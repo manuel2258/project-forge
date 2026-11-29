@@ -2399,6 +2399,7 @@ defmodule Forge.Jobs do
   """
   @spec complete(String.t(), Result.t()) :: {:ok, Job.t()} | {:error, :already_recorded | term()}
   def complete(job_id, %Result{} = result) do
+    result = moved_without_outcome(result)
     job = get!(job_id)
     ticket = job.ticket_id && Tickets.get!(job.ticket_id)
 
@@ -2423,6 +2424,21 @@ defmodule Forge.Jobs do
       true -> record_and_follow_up(job, ticket, result)
     end
   end
+
+  # **A run that ended with no outcome of its own and met a moved branch finishes `:cancelled`.**
+  # A park or a question has no outcome yet, and the job's row refuses `finished` without one
+  # (`Job.progress_changeset/2`), which dropped the report and left the job `running`
+  # (ticket 88). `:cancelled` is also what a pause that kept its work finishes as (`kept_result/2`
+  # sends it with no outcome, so it comes through here): the run
+  # was stopped from outside, and neither `:error` nor `:did_not_converge` claims a failure that did
+  # not happen. The stop reads `branch_moved["outcome"]`, never the row's, so *Keep the job's work*
+  # still sees the nil it needs.
+  defp moved_without_outcome(
+         %Result{status: :finished, outcome: nil, branch_moved: %{}} = result
+       ),
+       do: %{result | outcome: :cancelled}
+
+  defp moved_without_outcome(%Result{} = result), do: result
 
   # A job whose result is already in: it finished, **or it was extended since its latest start** —
   # the result of the run before a person's extension, sent again until acked and arriving after
@@ -2955,6 +2971,151 @@ defmodule Forge.Jobs do
     end
   end
 
+  @doc """
+  Ends a job whose terminal message — a result, a failure, a hibernation — the platform could not
+  store, so that it is not left `running` for good (ticket 88).
+
+  A worker forgets a message the moment it is answered, whatever the answer was
+  (`ForgeWorker.Link.handle_reply/3`), so a refusal is final: nothing re-sends it, and the job
+  would stay `running` until its machine rejoined without it. This finishes the job as `:error`,
+  closes its run, logs why, revokes its token and lets its machine go; a command's batch is looked
+  at as for any failure, and a workflow job's ticket **sticks for a person** with the refused
+  fields in its reason. `reason` is what refused it, as `{step, changeset}` or any term, and is
+  described in plain words for the person and left to the log verbatim.
+
+  **What the message reported is still recorded** when the caller hands in its `harness` map: the
+  run's usage on the run, the job and (for a workflow job) the ticket, its turns on the job, and
+  the Codex login it refreshed (`Credentials.put_renew/3`) — a refreshed refresh token that is
+  dropped leaves the next run on that login with one that no longer works.
+
+  **Only a workflow or command job that is `running` on `worker_id`, read again under the row's
+  lock**: a finished job is `Forge.Jobs.fail/3`'s `:already_recorded`, a re-queued one will run
+  again, and a job that is not that worker's is none of its business. The caller has already
+  checked `owns` (`ForgeWeb.WorkerChannel`); this checks it once more, because the row may have
+  changed since. **Written with `update_all`, not `progress_changeset/2`**: the refusal may come
+  from the row's own fields, which would refuse this write too. A conversation is left as it is —
+  a person is watching it and can close it.
+
+  Returns `:ok` once the job is ended, and `:ignored` when it was not this to end.
+  """
+  @spec abandon(String.t(), String.t(), String.t(), term(), map() | nil) :: :ok | :ignored
+  def abandon(job_id, worker_id, message, reason, harness \\ nil) do
+    now = DateTime.utc_now(:second)
+    why = describe_refusal(reason)
+    figure = Runs.figure(harness)
+
+    Multi.new()
+    |> Multi.run(:job, fn repo, _changes ->
+      case repo.one!(from j in Job, where: j.id == ^job_id, lock: "FOR UPDATE") do
+        %Job{status: :running, worker_id: ^worker_id, kind: kind} = job
+        when kind in [:workflow, :command] ->
+          {:ok, job}
+
+        _not_this_to_end ->
+          {:error, :ignored}
+      end
+    end)
+    |> Multi.update_all(
+      :ended,
+      fn %{job: job} -> from(j in Job, where: j.id == ^job.id) end,
+      set: [status: :finished, outcome: :error, finished_at: now],
+      inc: [usage: figure.usage, turns: turns_of(harness)]
+    )
+    |> Multi.merge(fn %{job: job} ->
+      Multi.new()
+      # Before the run is closed: a login is handed back by a run that is still live
+      # (`Credentials.put_renew/3` judges the run it is on), as in `record/3`.
+      |> Credentials.put_renew(job, harness && harness["credential_return"])
+      |> Runs.close(job.id, now, figure)
+      |> put_spend(job, figure.usage)
+      |> Events.log(:event, "job.finished", :system, %{
+        ticket_id: job.ticket_id,
+        job_id: job.id,
+        payload: %{
+          "outcome" => "error",
+          "reason" => "forge could not record the worker's #{message}: #{why}"
+        }
+      })
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{job: job}} ->
+        ended_unrecorded(get!(job.id), message, why)
+        :ok
+
+      # The refusal above, or a write that failed too: nothing was ended, and the caller keeps the
+      # error it had.
+      {:error, _step, _reason, _changes} ->
+        :ignored
+    end
+  end
+
+  # What the refused message reported is still what the run spent: the job's and the ticket's
+  # counts (a command has no ticket cost), and the run's own figure above. Neither write can be
+  # the one that refused the message — they are `update_all` increments, not a changeset.
+  defp turns_of(%{"turns" => turns})
+       when is_integer(turns) and turns > 0 and turns <= 2_147_483_647,
+       do: turns
+
+  defp turns_of(_harness), do: 0
+
+  defp put_spend(multi, %Job{kind: :workflow, ticket_id: ticket_id}, usage) when usage > 0 do
+    Multi.update_all(
+      multi,
+      :ticket_spend,
+      from(t in Ticket, where: t.id == ^ticket_id),
+      inc: [usage: usage]
+    )
+  end
+
+  defp put_spend(multi, _job, _usage), do: multi
+
+  defp ended_unrecorded(job, message, why) do
+    Tokens.revoke_for_job(job.id)
+    Workers.release(job.worker_id)
+
+    if job.kind == :command do
+      Forge.Jobs.Lines.drop_later(job.id)
+      Commands.follow_up(job)
+    else
+      stick_unrecorded(job, message, why)
+    end
+
+    Events.notify_changed(job)
+  end
+
+  # Only a ticket still waiting on this job's state: one cancelled, stuck already or moved on by a
+  # person is not made stuck again for a job that no longer decides anything.
+  defp stick_unrecorded(job, message, why) do
+    case job.ticket_id && Tickets.get!(job.ticket_id) do
+      %Ticket{status: :active, state: state} = ticket when state == job.state ->
+        Engine.stick(
+          ticket,
+          "forge could not record #{job.state}'s #{message}: #{why}. The job's run is over; " <>
+            "run the state again or decide"
+        )
+
+      _moved_on ->
+        :ok
+    end
+  end
+
+  # What a person can read of a changeset forge refused: the fields and what was wrong with them.
+  defp describe_refusal({_step, %Ecto.Changeset{} = changeset}), do: describe_refusal(changeset)
+
+  defp describe_refusal(%Ecto.Changeset{} = changeset) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+    |> Enum.map_join("; ", fn {field, messages} ->
+      "#{field} #{messages |> List.wrap() |> Enum.map_join(", ", &to_string_safe/1)}"
+    end)
+  end
+
+  defp describe_refusal(_other), do: "it hit an error, which the platform's log has"
+
+  defp to_string_safe(value) when is_binary(value), do: value
+  defp to_string_safe(value), do: inspect(value)
+
   defp fail_attrs(%Job{kind: :chat}),
     do: %{status: :finished, finished_at: DateTime.utc_now(:second)}
 
@@ -3283,14 +3444,15 @@ defmodule Forge.Jobs do
   end
 
   # What the pause would have reported had it ended: the run's own figures, no outcome of its own
-  # (it was stopped from outside, which is what `:cancelled` says) and nothing pushed.
+  # and nothing pushed. `complete/2` gives such a result the outcome `:cancelled` that it gives a
+  # worker's own moved park (`moved_without_outcome/1`), so the two cannot disagree.
   defp kept_result(result, kept) do
     base = Result.from_map(Map.put(result || %{}, "status", "finished"))
 
     %{
       base
       | status: :finished,
-        outcome: :cancelled,
+        outcome: nil,
         killed: nil,
         commit: nil,
         branch_moved: %{"lease" => nil, "kept" => kept, "remote" => nil, "outcome" => nil}

@@ -2122,6 +2122,40 @@ defmodule ForgeWorker.LinkTest do
              String.trim(git!(nil, ["-C", origin, "rev-parse", "refs/heads/ticket/1"]))
   end
 
+  # Ticket 88: the agent pushed its own commit with the job's token before it parked. That is the
+  # run's own push and not somebody else's: the squash sits on it, the park is a park, and the
+  # commands run at the head the worker pushed. It used to be taken for a moved branch, reported
+  # `finished` with no outcome (which the platform refused), and the work went to a kept ref.
+  test "a parked run whose agent pushed itself parks at the head the worker pushed", context do
+    %{client: client, origin: origin} = context
+    connect_and_assert_join(client, @topic, %{}, :ok)
+    assert_push(@topic, "ready", %{})
+
+    before = git!(nil, ["-C", origin, "rev-parse", "refs/heads/ticket/1"]) |> String.trim()
+
+    job =
+      origin
+      |> assignment(scenario: "pushes_then_invokes", env: [{"FAKE_COMMIT", "OWN.md"}])
+      |> put_in(["spec", "may_invoke"], %{"build" => %{"max" => 2}})
+
+    job_id = job["job_id"]
+    push(client, @topic, "assign", job)
+
+    {%{"job_id" => ^job_id, "result" => result}, _events} = take_push("result")
+
+    branch = git!(nil, ["-C", origin, "rev-parse", "refs/heads/ticket/1"]) |> String.trim()
+    refute branch == before
+
+    assert result["status"] == "parked"
+    assert result["branch_moved"] == nil
+    assert result["commit"] == branch
+    assert git!(nil, ["-C", origin, "show", "#{branch}:OWN.md"]) == "OWN.md\n"
+
+    # The agent's own commit is in the pushed history, and nothing was kept aside.
+    git!(nil, ["-C", origin, "merge-base", "--is-ancestor", before, branch])
+    assert git!(nil, ["-C", origin, "for-each-ref", "refs/forge/kept"]) == ""
+  end
+
   # `docs/design/worker-tier.md` § A machine whose systemd stops answering, as the link carries it:
   # the platform is told, the jobs here are stopped and reported to nobody, nothing new is started,
   # and the platform's answer decides the reboot — with the machine's own say on top.

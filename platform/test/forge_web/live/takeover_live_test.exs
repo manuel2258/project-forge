@@ -225,7 +225,7 @@ defmodule ForgeWeb.TakeoverLiveTest do
   describe "a branch that moved under a job (criterion 30)" do
     # The ticket stuck as the platform leaves it: the job's own commit kept at its ref, and
     # somebody else's on the branch.
-    defp stuck_for_moved_branch!(ctx, arrived, pushers \\ []) do
+    defp stuck_for_moved_branch!(ctx, arrived, pushers \\ [], opts \\ []) do
       %{project: project, ticket: ticket} = ctx
       repo = Projects.repo_path(project)
       [job] = Enum.filter(Jobs.for_ticket(ticket.id), &(&1.status == :pending))
@@ -246,6 +246,12 @@ defmodule ForgeWeb.TakeoverLiveTest do
 
       FakeWorker.put_transcript(assignment)
       result = FakeWorker.result(assignment, "success", doc: "refinement.md")
+
+      # `parked: true` is a run with no outcome of its own, as a park sends it (ticket 88).
+      result =
+        if opts[:parked],
+          do: %{result | outcome: nil, declared_outcome: nil, commit: nil},
+          else: result
 
       moved = %{
         "lease" => lease,
@@ -273,6 +279,20 @@ defmodule ForgeWeb.TakeoverLiveTest do
       assert has_element?(view, "#keep-work", "Keep the job's work")
       assert has_element?(view, "#moved-take-over")
       assert has_element?(view, "#ways-forward")
+    end
+
+    test "a parked run's moved branch is drawn the same, on the page and in the queue", ctx do
+      %{conn: conn, project: project, ticket: ticket} = ctx
+      run = stuck_for_moved_branch!(ctx, {"theirs.txt", "from a person"}, [], parked: true)
+
+      {:ok, view, _html} = live(conn, page(project, ticket))
+      assert has_element?(view, "#moved-branch")
+      assert has_element?(view, "#moved-arrived", "1 commit arrived")
+      assert has_element?(view, "#moved-fetch", "refs/forge/kept/#{run.job.id}")
+      assert has_element?(view, "#keep-work", "Keep the job's work")
+
+      {:ok, queue, _html} = live(conn, "/")
+      assert has_element?(queue, "#moved-branch")
     end
 
     test "names who pushed: a member by address, a token by its name, on the page and in the queue",

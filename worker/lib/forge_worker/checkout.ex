@@ -135,7 +135,8 @@ defmodule ForgeWorker.Checkout do
   Stages everything the run did as one change on top of `base` and commits it, saying whether
   there was anything to commit.
 
-  **`base` is the run's lease** (`lease/3`), the commit it fetched or last pushed, and not
+  **`base` is the run's lease** (`lease/3`), the commit it fetched or last pushed, or the branch's
+  head when the run's own history held it and it builds on the lease (`adopt/1`), and not
   `origin/<branch>`, which an agent's own `git fetch` moves: staged onto that, the squash would
   revert whatever the fetch brought.
 
@@ -382,6 +383,8 @@ defmodule ForgeWorker.Checkout do
     end
   end
 
+  # Exit 0 only: 1 is "not an ancestor", 128 a sha the checkout has not got — which is how `adopt/1`
+  # refuses a commit the run never saw.
   defp ancestor?(dir, ancestor, of, as),
     do: match?({:ok, _out}, git(dir, ["merge-base", "--is-ancestor", ancestor, of], as: as))
 
@@ -416,8 +419,9 @@ defmodule ForgeWorker.Checkout do
   end
 
   @doc """
-  The sha this run holds the branch at: what it fetched and reset to, or its own last successful
-  push (`push/1`) — the commit `squash/5` stages onto, and what a push expects the platform's
+  The sha this run holds the branch at: what it fetched and reset to, its own last successful
+  push (`push/1`), or the branch's head when the run's own history held it and it builds on the
+  lease (`adopt/1`) — the commit `squash/5` stages onto, and what a push expects the platform's
   branch still to be (`docs/design/worker-channel.md` § Protocol 17).
 
   **Kept in a ref of the checkout's own**, `refs/forge/lease/<branch>`, so that a resume on the same
@@ -450,6 +454,57 @@ defmodule ForgeWorker.Checkout do
     with {:ok, sha} <- rev(dir, rev, Keyword.fetch!(opts, :as)),
          {:ok, _out} <- git(dir, ["update-ref", lease_ref(branch), sha], opts),
          do: :ok
+  end
+
+  @doc """
+  Takes the platform's branch head as the run's lease **when the run's own history holds it and
+  builds on the lease**, and says which sha the lease is now.
+
+  The job token may write the branch, and an agent that runs `git push` itself moves it without
+  moving the lease (`set_lease/4` is written only by the worker's own fetch and push). Left alone,
+  the squash would sit on the old lease, a sibling of the agent's push, and `push/1` would take the
+  branch for moved by somebody else. So the branch is asked for (`git ls-remote`, the same lookup
+  `push/1` makes when it is refused) and, when it is not at the lease, `git merge-base
+  --is-ancestor` asks the checkout two things: that the run's `HEAD` — before the squash — already
+  contains it, **and that it contains the lease**, so the branch is the lease plus commits the run
+  holds. If so the run put it there (or merged what somebody pushed on top of the lease), and the
+  lease moves to it; the squash then stacks on it and the push fast-forwards it.
+
+  **A commit somebody else pushed is not adopted**: it is not in the run's history, or it is not
+  even an object of this checkout (`--is-ancestor` fails, as it does for a sha it has never
+  seen), and the lease stays where it was, so `push/1` still refuses and keeps the work aside.
+  **Nor is a rewind**: a person who force-pushed the branch back leaves a commit that is an
+  ancestor of the lease and so of `HEAD`, which the first question alone would take for the run's
+  own and push the removed commits back on top of. The second question refuses it, and with it any
+  branch whose history no longer contains the lease (an agent's own force-push of rewritten
+  history): that is kept aside, which is safe.
+  The question is git's own, asked in the repository the squash runs in; a string comparison with
+  the lease would not be it. Call this **before** `squash/5`, while `HEAD` is still the run's.
+
+  `opts` takes what `push/1` does: `:dir`, `:branch`, `:as`, and `:url` and `:token` for the lookup.
+  Returns the lease, which is the one `lease/3` now gives. A lookup that cannot be made is the
+  error git gave.
+  """
+  @spec adopt(opts()) :: {:ok, String.t()} | {:error, term()}
+  def adopt(opts) do
+    dir = Keyword.fetch!(opts, :dir)
+    branch = Keyword.fetch!(opts, :branch)
+    as = Keyword.fetch!(opts, :as)
+
+    with {:ok, lease} <- lease(dir, branch, as),
+         {:ok, remote} <- remote_head(dir, branch, opts) do
+      # `remote != lease` only saves a write where the lease ref exists (every checkout this worker
+      # made): dropped, the lease is set to the sha it already holds. Not claimed equivalent for a
+      # checkout from before the ref, whose lease is `origin/<branch>`: there it would pin the ref.
+      if is_binary(remote) and remote != lease and ancestor?(dir, remote, "HEAD", as) and
+           ancestor?(dir, lease, remote, as),
+         do: take(dir, branch, remote, opts),
+         else: {:ok, lease}
+    end
+  end
+
+  defp take(dir, branch, remote, opts) do
+    with :ok <- set_lease(dir, branch, remote, opts), do: {:ok, remote}
   end
 
   @doc """

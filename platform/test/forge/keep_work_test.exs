@@ -89,6 +89,14 @@ defmodule Forge.KeepWorkTest do
       end
 
     moved = %{"lease" => lease, "kept" => kept, "remote" => arrived, "outcome" => outcome}
+
+    # A run with no outcome of its own — a park, a question — sends none in the result either, which
+    # is the result the job's row used to refuse (ticket 88). Nor does it send a commit.
+    result =
+      if outcome == nil,
+        do: %{result | outcome: nil, declared_outcome: nil, commit: nil},
+        else: result
+
     {:ok, _job} = Jobs.complete(job.id, %{result | branch_moved: moved})
     %{job: job, lease: lease, kept: kept, arrived: arrived}
   end
@@ -150,6 +158,46 @@ defmodule Forge.KeepWorkTest do
       assert stuck.status == :stuck
       assert %{"job_id" => job_id, "kept" => kept} = Engine.branch_moved_stop(stuck)
       assert job_id == run.job.id and kept == run.kept
+    end
+
+    # Ticket 88: the result as `Link.terminal/2` sends it for a park whose branch moved. The job's
+    # row refused it (`outcome` "is required once finished"), the report was dropped and the job
+    # stayed `running` behind an active ticket.
+    test "a parked run that met a moved branch is recorded and sticks the ticket", context do
+      %{ticket: ticket} = context
+      run = moved_run!(context, outcome: nil)
+
+      assert %Forge.Jobs.Job{status: :finished, outcome: :cancelled} = Jobs.get!(run.job.id)
+      assert Forge.Repo.all(Forge.Jobs.Run) |> Enum.all?(&(&1.finished_at != nil))
+
+      stuck = fresh(ticket)
+      assert stuck.status == :stuck
+
+      assert %{"job_id" => job_id, "kept" => kept, "outcome" => nil} =
+               Engine.branch_moved_stop(stuck)
+
+      assert job_id == run.job.id and kept == run.kept
+    end
+
+    # `moved_without_outcome/1` is for a run that has none: a run that ended `done` keeps the row
+    # outcome it had, and a finished result with no outcome and no moved branch is still refused.
+    test "a moved run that has an outcome keeps it on the job's row", context do
+      run = moved_run!(context)
+
+      assert %Forge.Jobs.Job{status: :finished, outcome: :converged} = Jobs.get!(run.job.id)
+    end
+
+    test "a finished result with no outcome and no moved branch is still refused", context do
+      %{worker: worker, ticket: ticket} = context
+      [job] = pending(ticket)
+      assignment = FakeWorker.assign(job, worker)
+      FakeWorker.put_transcript(assignment)
+      result = FakeWorker.result(assignment, "success", doc: "refinement.md")
+
+      assert {:error, {:job, %Ecto.Changeset{}}} =
+               Jobs.complete(job.id, %{result | outcome: nil, declared_outcome: nil})
+
+      assert %Forge.Jobs.Job{status: :running} = Jobs.get!(job.id)
     end
 
     test "a run paused for an update that kept its work is a moved-branch stop, not a resume",

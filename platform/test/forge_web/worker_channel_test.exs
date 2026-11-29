@@ -11,6 +11,7 @@ defmodule ForgeWeb.WorkerChannelTest do
   import Forge.ImageBuildsFixtures, only: [put_release: 0, put_release: 1, release_build: 0]
 
   import Forge.GitFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Forge.{Conversations, Events, Jobs, Projects, Tickets, Workers}
   alias Forge.Workers.Log
@@ -777,6 +778,195 @@ defmodule ForgeWeb.WorkerChannelTest do
       assert %{status: :finished, outcome: :error} = Jobs.get!(job.id)
     end
 
+    # **A message the platform cannot store does not leave the job `running`** (ticket 88). The
+    # worker forgets a message once it is answered, whatever the answer, so a refusal was the last
+    # anybody heard of the run. `exhausted` with an outcome that ran out of nothing is a pair the
+    # job's changeset refuses (`Job.validate_ceiling_only_when_exhausted/1`).
+    defp unstorable_result do
+      Result.to_map(%Result{
+        status: :finished,
+        outcome: :converged,
+        declared_outcome: "done",
+        exhausted: :turns,
+        harness: %{"usage" => 7, "turns" => 1}
+      })
+    end
+
+    # The job's git credential and a machine that is busy with it: what ending the job has to revoke
+    # and let go. Without them those two would pass whether or not the job's end did either.
+    defp armed!(%{project: project, job: job, ticket: ticket, worker: worker}) do
+      ref = "refs/heads/" <> ticket.branch
+      {:ok, secret, _row} = Forge.Git.Tokens.issue(project, job_id: job.id, ref: ref)
+      {:ok, _worker} = Workers.update(worker, %{status: :busy})
+
+      {:ok, _} =
+        Ecto.Multi.new()
+        |> Forge.Jobs.Runs.open(job, worker, nil, now())
+        |> Forge.Repo.transaction()
+
+      secret
+    end
+
+    defp now, do: DateTime.utc_now(:second)
+
+    defp unrecorded!(job, ticket, project, secret, worker) do
+      assert Forge.Git.Tokens.authorise(secret, project, :write) == :error
+      assert Workers.get!(worker.id).status == :idle
+      assert %{status: :finished, outcome: :error} = Jobs.get!(job.id)
+
+      # The run `armed!/1` opened is closed: a list that could be empty would pass `all?` unopened.
+      assert [%{finished_at: %DateTime{}}] = Forge.Jobs.Runs.for_job(job.id)
+
+      stuck = Tickets.get!(ticket.id)
+      assert %Forge.Tickets.Ticket{status: :stuck} = stuck
+      Forge.Engine.why_stuck(stuck)
+    end
+
+    test "a result it cannot store ends the job in error and sticks the ticket", context do
+      %{worker: worker, token: token, job: job, ticket: ticket, project: project} = context
+      secret = armed!(context)
+      {:ok, _reply, socket} = join_running(worker, token, job)
+
+      reply = push(socket, "result", %{"job_id" => job.id, "result" => unstorable_result()})
+      assert_reply reply, :ok, %{}, 2_000
+
+      reason = unrecorded!(job, ticket, project, secret, worker)
+      assert reason =~ "could not record #{job.state}'s result"
+      assert reason =~ "exhausted only a budget_exhausted job ran out of a ceiling"
+      refute reason =~ "Ecto.Changeset"
+
+      assert Enum.any?(Events.for_job(job.id), &(&1.type == "job.finished"))
+
+      # What the refused result reported is still what the run spent, on the run, the job and the
+      # ticket (`unstorable_result/0` reports 7 and one turn).
+      assert [%{usage: 7}] = Forge.Jobs.Runs.for_job(job.id)
+      assert %{usage: 7, turns: 1} = Jobs.get!(job.id)
+      assert Tickets.get!(ticket.id).usage == 7
+    end
+
+    test "a failure it cannot store ends the job and sticks the ticket as well", context do
+      %{worker: worker, token: token, job: job, ticket: ticket, project: project} = context
+      secret = armed!(context)
+      {:ok, _reply, socket} = join_running(worker, token, job)
+
+      # A row that says it ran out of a ceiling cannot also finish as an error.
+      Forge.Repo.update_all(from(j in Jobs.Job, where: j.id == ^job.id), set: [exhausted: :turns])
+
+      ref = push(socket, "failed", %{"job_id" => job.id, "reason" => "the push was refused"})
+      assert_reply ref, :ok, %{}, 2_000
+
+      assert unrecorded!(job, ticket, project, secret, worker) =~
+               "could not record #{job.state}'s failure"
+    end
+
+    test "a hibernation it cannot store ends the job and sticks the ticket as well", context do
+      %{worker: worker, token: token, job: job, ticket: ticket, project: project} = context
+      secret = armed!(context)
+      {:ok, _reply, socket} = join_running(worker, token, job)
+
+      # A negative turn count is refused by the changeset (`Job.progress_changeset/2`); the usage
+      # beside it is what the refused hibernation still has to record.
+      ref =
+        push(socket, "hibernated", %{
+          "job_id" => job.id,
+          "commit" => nil,
+          "reason" => "update",
+          "kept" => String.duplicate("b", 40),
+          "result" => %{"harness" => %{"turns" => -1, "usage" => 9}}
+        })
+
+      assert_reply ref, :ok, %{}, 2_000
+
+      assert unrecorded!(job, ticket, project, secret, worker) =~
+               "could not record #{job.state}'s hibernation"
+
+      # What the refused hibernation reported is still what the run spent, on the run, the job (its
+      # bad turn count is dropped) and the ticket.
+      assert [%{usage: 9}] = Forge.Jobs.Runs.for_job(job.id)
+      assert %{usage: 9, turns: 0} = Jobs.get!(job.id)
+      assert Tickets.get!(ticket.id).usage == 9
+    end
+
+    # The guard: only a job still running on this worker is ended. Another worker's job is refused
+    # outright, a finished one is `already_recorded` and sticks nothing, a re-queued one will run again.
+    test "a refused message about a job that is not running here ends nothing", context do
+      %{worker: worker, token: token, job: job, ticket: ticket} = context
+      {:ok, _reply, socket} = join_running(worker, token, job)
+
+      {:ok, _job} =
+        job
+        |> Jobs.Job.progress_changeset(%{
+          status: :finished,
+          outcome: :did_not_converge,
+          finished_at: DateTime.utc_now(:second)
+        })
+        |> Forge.Repo.update()
+
+      ref = push(socket, "failed", %{"job_id" => job.id, "reason" => "late"})
+      assert_reply ref, :error, %{reason: "not_recorded"}
+      assert %{status: :finished, outcome: :did_not_converge} = Jobs.get!(job.id)
+      assert %Forge.Tickets.Ticket{status: :active} = Tickets.get!(ticket.id)
+    end
+
+    test "another worker's unstorable result leaves its job running", context do
+      %{worker: worker, token: token, job: job, ticket: ticket} = context
+      {:ok, other, _t} = Workers.create(%{provider: "local"})
+
+      Forge.Repo.update_all(from(j in Jobs.Job, where: j.id == ^job.id),
+        set: [worker_id: other.id]
+      )
+
+      {:ok, _reply, socket} = join_worker(worker, token)
+
+      ref = push(socket, "result", %{"job_id" => job.id, "result" => unstorable_result()})
+      assert_reply ref, :error, %{reason: _}
+
+      assert %{status: :running} = Jobs.get!(job.id)
+      assert %Forge.Tickets.Ticket{status: :active} = Tickets.get!(ticket.id)
+    end
+
+    # A job that no longer decides anything does not stick the ticket: a person moved it on while
+    # the run went, and the stop would be for a state it is no longer in.
+    test "a ticket that has moved on is not stuck for a job it left behind", context do
+      %{worker: worker, job: job, ticket: ticket} = context
+
+      Forge.Repo.update_all(from(t in Forge.Tickets.Ticket, where: t.id == ^ticket.id),
+        set: [state: "planning"]
+      )
+
+      assert Jobs.abandon(job.id, worker.id, "result", :refused) == :ok
+      assert %{status: :finished, outcome: :error} = Jobs.get!(job.id)
+      assert %Forge.Tickets.Ticket{status: :active, state: "planning"} = Tickets.get!(ticket.id)
+    end
+
+    # `owns/2` answers first for every message, so the channel alone cannot tell whether
+    # `Jobs.abandon/4` checks the worker itself; asked directly it must.
+    test "abandon ends a job only for the worker it is running on", context do
+      %{worker: worker, job: job, ticket: ticket} = context
+      {:ok, other, _t} = Workers.create(%{provider: "local"})
+
+      assert Jobs.abandon(job.id, other.id, "result", :refused) == :ignored
+      assert %{status: :running} = Jobs.get!(job.id)
+      assert %Forge.Tickets.Ticket{status: :active} = Tickets.get!(ticket.id)
+
+      assert Jobs.abandon(job.id, worker.id, "result", :refused) == :ok
+      assert %{status: :finished, outcome: :error} = Jobs.get!(job.id)
+    end
+
+    test "a refused result for a job that went back to the queue leaves it queued", context do
+      %{worker: worker, token: token, job: job} = context
+      {:ok, _reply, socket} = join_worker(worker, token)
+      assert Jobs.get!(job.id).status == :pending
+
+      Forge.Repo.update_all(from(j in Jobs.Job, where: j.id == ^job.id),
+        set: [worker_id: worker.id]
+      )
+
+      ref = push(socket, "result", %{"job_id" => job.id, "result" => unstorable_result()})
+      assert_reply ref, :error, %{reason: "not_recorded"}
+      assert Jobs.get!(job.id).status == :pending
+    end
+
     # `docs/design/worker-channel.md` § Messages: a cancelled ticket's run still reports, and its
     # report is how the platform settles what the run spent — the one report about a job that is no
     # longer running that is still heard.
@@ -1044,7 +1234,6 @@ defmodule ForgeWeb.WorkerChannelTest do
     # made (`Forge.Jobs.timeout_ms/1`). Written under it, as a workflow that declared one would
     # have — nothing is configured any more.
     defp with_timeout(job, ms) do
-      import Ecto.Query, only: [from: 2]
       budget = Map.put(job.spec["budget"], "timeout_ms", ms)
 
       {1, _} =

@@ -681,7 +681,9 @@ defmodule ForgeWorker.Job.Conversation do
   # (`Checkout.lease/3`), and a push moves it, so turn two is built on turn one rather than
   # replacing it. That was measured before it was relied on, because the opposite reading —
   # every turn rewriting the last into a single amended commit — is equally plausible from the
-  # code and would silently lose each turn's history.
+  # code and would silently lose each turn's history. A turn whose agent pushed its own commits
+  # goes on top of them, the lease having been moved to the branch's head before the squash
+  # (`Checkout.adopt/1`).
   #
   # **As the job's user**, which still owns the tree: the harness is running, and git refuses to
   # work in a repository somebody else owns. Run as root it refused every turn, and each turn's

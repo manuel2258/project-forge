@@ -77,8 +77,8 @@ member of another project are refused; the JSON API's `POST …/take-over {runni
 
 ## A job's push (built, platform and worker)
 
-A job pushes with a lease (`worker-channel.md` § Protocol 17): its own last fetched or pushed sha,
-so it may rewrite its own commits and never removes one someone else pushed. When the branch moved
+A job pushes with a lease (`worker-channel.md` § Protocol 17): its own last fetched or pushed sha, or the branch head when its own
+history holds it and it builds on the lease (an agent that pushed itself; `Checkout.adopt/1`), so it may rewrite its own commits and never removes one someone else pushed. When the branch moved
 under it, the worker keeps the run's work at `refs/forge/kept/<job id>` and reports `branch_moved`.
 The platform then records **no changeset** for that run (`Forge.Jobs`' `put_changeset/4`), and
 sticks the ticket with `cause: "branch_moved"` and `job_id`, `outcome`, `lease`, `kept`, `head` and
@@ -93,7 +93,10 @@ hibernation that carries `kept`** — a pause for an update that found the branc
 the run too, and `Forge.Jobs.hibernate/5` records it as the stop a result makes (the job finishes
 `cancelled`, the ticket sticks with `kept` and no outcome, so *Keep the job's work* runs the state
 again): a resume would believe its edits are in a tree that does not hold them and end `done` without
-them. **A cancelled ticket's run keeps nothing**: its job is already finished when its `hibernated`
+them. **So does a result with no outcome of its own** — a park or a question that met a moved branch —
+which `Forge.Jobs.complete/2` finishes `cancelled` as well (`moved_without_outcome/1`; the job's row refuses
+`finished` with no outcome, which used to drop the report and leave the job `running`, ticket 88); the
+stop's own `outcome` stays nil. **A cancelled ticket's run keeps nothing**: its job is already finished when its `hibernated`
 arrives, and cancelling revoked its token first, so the kept push is refused.
 
 **`pushers`** is who pushed to the branch while the run went: the distinct `actor` maps (`{"kind":

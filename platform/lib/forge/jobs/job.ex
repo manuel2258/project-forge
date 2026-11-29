@@ -243,12 +243,15 @@ defmodule Forge.Jobs.Job do
   # result would lose the whole run over a word.
   #
   # **Refusing is not free either**, and the comment above used to imply it was: an error here
-  # fails `Forge.Jobs.complete/2` with `not_recorded`, which the worker re-sends forever. No
-  # worker built from this `forge_core` can send that pair — every clause of
-  # `ForgeCore.Job.Outcome.finished/2` that names a ceiling returns `:budget_exhausted` — so the
-  # only window is a worker from a revision where that stopped being true, and the protocol is
-  # deliberately not bumped for an addition. Kept as a refusal rather than a silent drop because
-  # the pair means one of the two facts is wrong, and guessing which would be the worse answer.
+  # fails `Forge.Jobs.complete/2`, and the worker forgets the message on any answer, `not_recorded`
+  # included (`ForgeWorker.Link.handle_reply/3`) — it is *not* re-sent. A refused
+  # result is therefore ended by the channel as an error, with the refused fields as the reason
+  # (`Forge.Jobs.abandon/5`), rather than left `running`. No worker built from this `forge_core`
+  # can send that pair — every clause of `ForgeCore.Job.Outcome.finished/2` that names a ceiling
+  # returns `:budget_exhausted` — so the only window is a worker from a revision where that stopped
+  # being true, and the protocol is deliberately not bumped for an addition. Kept as a refusal rather
+  # than a silent drop because the pair means one of the two facts is wrong, and guessing which would
+  # be the worse answer.
   defp validate_ceiling_only_when_exhausted(changeset) do
     case {get_field(changeset, :outcome), get_field(changeset, :exhausted)} do
       {outcome, ceiling} when outcome != :budget_exhausted and ceiling != nil ->

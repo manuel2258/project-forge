@@ -657,7 +657,16 @@ what was sent.
 reply expected, and so is a chat's `turn`, because it carries the cost the daily cap is computed
 from, and since protocol 15 a chat's `delivered`, because the platform places a queued message from
 it; the platform replies only after the transaction that records them commits. Until the ack
-arrives the worker keeps the message and re-sends it after any reconnect. The platform therefore
+arrives the worker keeps the message and re-sends it after any reconnect. **An error reply is an
+answer too**: `ForgeWorker.Link.handle_reply/3` forgets the message on any reply, so a refusal is
+never re-sent (the platform used to say it was; ticket 88). A `result`, `failed` or `hibernated` the
+platform cannot store is therefore ended by the channel itself (`Forge.Jobs.abandon/5`): the job
+finishes `error`, its run closes (with what the message reported the run spent, which also reaches
+the job and the ticket, and a Codex login it refreshed handed back), its token is revoked and its machine let go, and a workflow job's
+ticket sticks for a person with the refused fields in its reason (a command's batch is looked at as
+for any failed command). Only for a job still `running` on that worker, read again under lock, after
+`owns/2` — a finished, re-queued or another worker's job is left alone — and not for a chat. The
+platform therefore
 must treat them as idempotent — keyed by the job, since the payloads carry no attempt, and a
 `turn` by its place in the conversation (`Conversations.record_turn/2`): a second `result` for a
 job already `finished` is acked and dropped, not recorded twice. A job row is not one run — a
@@ -989,8 +998,20 @@ job ran. `Forge.Jobs.protocol_needs/1` asks 17 of every workflow
 and chat job, as `pages: 16` does and for the same reason: a ticket can be taken over after a job is
 scheduled. A command pushes nothing, so `minimum` stays 4 and a worker at 14 to 16 still takes commands.
 
-**The lease.** A run holds the branch at one commit: what it fetched and reset to, or its own last
-successful push. It is kept in a ref of the checkout's own, `refs/forge/lease/<branch>`, so a resume on
+**The lease.** A run holds the branch at one commit: what it fetched and reset to, its own last
+successful push, or **the branch's head when the run's own history holds it and it builds on the lease** (ticket 88). The job's
+token may write the branch and an agent's own `git push` does, which moves the branch and not the
+lease; so before the squash the worker asks the platform where the branch is (`git ls-remote`, waited
+for like the push, `Workspace.patiently/3`) and, when it is not at the lease, asks git two things in the checkout the squash runs in
+(`git merge-base --is-ancestor`): that it is an ancestor of the run's `HEAD` **before** the squash, and
+that the lease is an ancestor of it. If both hold, the run put it there or merged what was pushed on
+top of the lease, the lease moves to it and the squash stacks on it, so the push fast-forwards. **A
+rewind is not adopted**: a person who force-pushed the branch back leaves a commit that is an ancestor
+of the lease and so of `HEAD`, and only the second question tells it from the run's own; nor is a
+push of rewritten history that no longer contains the lease. Both are kept aside. A commit somebody else pushed is not in that history, or not
+an object of the checkout at all, and is not adopted: the push is refused and the work kept as below.
+Someone pushing on top of the agent's own push is therefore still a move, and the kept commit then
+sits on the older lease, so `arrived` also lists the agent's own commits. The lease is kept in a ref of the checkout's own, `refs/forge/lease/<branch>`, so a resume on
 the same worktree keeps the lease it started with (a branch that moved meanwhile is what the push has to
 notice) and a fresh clone or a cold start takes what it just fetched. It is not `origin/<branch>`, which
 an agent's own `git fetch` moves: the squash resets onto the lease, so a fetch no longer makes it

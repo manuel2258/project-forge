@@ -326,6 +326,21 @@ defmodule Forge.CommandsTest do
       assert Tickets.get!(ticket.id).state == "implementing"
     end
 
+    # Ticket 88: a result the platform could not store ends the command as an error and decides the
+    # batch like any other failure; left alone it stayed running with its parent parked on it.
+    test "a command whose result could not be stored fails the batch", context do
+      ticket = implement(context)
+      [build, test] = pending(ticket, :command) |> Enum.sort_by(& &1.attempt)
+
+      {:ok, _job} = build |> FakeWorker.assign(context.worker) |> FakeWorker.finish_command(0)
+      FakeWorker.assign(test, context.worker)
+
+      assert :ok = Jobs.abandon(test.id, context.worker.id, "result", :refused)
+
+      assert %Job{status: :finished, outcome: :error} = Jobs.get!(test.id)
+      assert Tickets.get!(ticket.id).state == "implementing"
+    end
+
     test "a log under another job's key is not recorded as this one's", context do
       ticket = implement(context)
       [build | _] = pending(ticket, :command) |> Enum.sort_by(& &1.attempt)

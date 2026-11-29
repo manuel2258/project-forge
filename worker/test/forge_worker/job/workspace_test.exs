@@ -1231,6 +1231,125 @@ defmodule ForgeWorker.Job.WorkspaceTest do
       assert Workspace.base(job, dir, @direct) == {:ok, lease}
     end
 
+    # The job's token may write the branch and an agent that pushes itself does: the branch is then
+    # the run's own work, which the run's squash goes on top of (ticket 88). The lease used to be
+    # the commit fetched, so the squash was a sibling of the agent's push and was kept aside.
+    defp agent_push(dir), do: git!(dir, ["push", "--quiet", "origin", "HEAD:refs/heads/ticket/1"])
+
+    test "a run whose agent pushed its own commit pushes on top of it", context do
+      %{origin: origin, root: root} = context
+      job = assignment(origin)
+      {:ok, dir} = Workspace.prepare(job, root, @direct)
+      agent_commit(dir, "own.md", "the agent's own")
+      agent_push(dir)
+      pushed = rev(origin, "refs/heads/ticket/1")
+      File.write!(Path.join(dir, "NOTES.md"), "more work\n")
+
+      assert {:ok, head} = Workspace.commit_and_push(job, dir, "planning: attempt 1", @direct)
+      assert rev(origin, "refs/heads/ticket/1") == head
+      assert rev(origin, head <> "^") == pushed
+      assert git!(nil, ["-C", origin, "for-each-ref", "refs/forge/kept"]) == ""
+      assert lease(dir) == {:ok, head}
+    end
+
+    test "a run that pushed and then changed nothing reports what it pushed", context do
+      %{origin: origin, root: root} = context
+      job = assignment(origin)
+      {:ok, dir} = Workspace.prepare(job, root, @direct)
+      agent_commit(dir, "own.md", "the agent's own")
+      agent_push(dir)
+      pushed = rev(origin, "refs/heads/ticket/1")
+
+      assert {:ok, ^pushed} = Workspace.commit_and_push(job, dir, "planning: attempt 1", @direct)
+      assert rev(origin, "refs/heads/ticket/1") == pushed
+      assert git!(nil, ["-C", origin, "for-each-ref", "refs/forge/kept"]) == ""
+      assert Workspace.base(job, dir, @direct) == {:ok, pushed}
+    end
+
+    test "a foreign commit the agent merged into its history is pushed over", context do
+      %{origin: origin, root: root} = context
+      job = assignment(origin)
+      {:ok, dir} = Workspace.prepare(job, root, @direct)
+      foreign = foreign_push(origin, "ELSEWHERE.md")
+      git!(dir, ["fetch", "--quiet", "origin"])
+      git!(dir, ["config", "user.name", "agent"])
+      git!(dir, ["config", "user.email", "agent@forge"])
+      git!(dir, ["config", "commit.gpgsign", "false"])
+      git!(dir, ["merge", "--quiet", "--ff-only", foreign])
+      File.write!(Path.join(dir, "NOTES.md"), "the run's work\n")
+
+      assert {:ok, head} = Workspace.commit_and_push(job, dir, "planning: attempt 1", @direct)
+      assert rev(origin, "refs/heads/ticket/1") == head
+      assert rev(origin, head <> "^") == foreign
+      assert git!(nil, ["-C", origin, "show", head <> ":ELSEWHERE.md"]) == "from elsewhere\n"
+    end
+
+    # The guard: only a commit the run's history holds is the run's. Someone pushing on top of the
+    # agent's push is not, and the push is still refused and kept.
+    test "a commit someone else put on top of the agent's push is not overwritten", context do
+      %{origin: origin, root: root} = context
+      job = assignment(origin)
+      {:ok, dir} = Workspace.prepare(job, root, @direct)
+      agent_commit(dir, "own.md", "the agent's own")
+      agent_push(dir)
+      foreign = foreign_push(origin, "ELSEWHERE.md")
+      File.write!(Path.join(dir, "NOTES.md"), "more work\n")
+
+      assert {:moved, %{"remote" => ^foreign, "kept" => kept}} =
+               Workspace.commit_and_push(job, dir, "planning: attempt 1", @direct)
+
+      assert rev(origin, "refs/heads/ticket/1") == foreign
+      assert rev(origin, "refs/forge/kept/" <> job["job_id"]) == kept
+    end
+
+    # A person who rewinds the branch while the run goes leaves a commit that is an ancestor of the
+    # run's `HEAD` — it is an ancestor of the lease — and that must not be taken for the run's own: the
+    # squash would go on top of it from a tree that still holds what the person removed.
+    test "a branch someone rewound is not taken for the run's own push", context do
+      %{origin: origin, root: root} = context
+      before = rev(origin, "refs/heads/ticket/1")
+      added = foreign_push(origin, "BAD.md")
+      job = assignment(origin)
+      {:ok, dir} = Workspace.prepare(job, root, @direct)
+      {:ok, ^added} = lease(dir)
+
+      git!(nil, ["-C", origin, "update-ref", "refs/heads/ticket/1", before])
+      File.write!(Path.join(dir, "NOTES.md"), "the run's work\n")
+
+      assert {:moved, %{"lease" => ^added, "remote" => ^before, "kept" => kept}} =
+               Workspace.commit_and_push(job, dir, "planning: attempt 1", @direct)
+
+      assert rev(origin, "refs/heads/ticket/1") == before
+      assert rev(origin, "refs/forge/kept/" <> job["job_id"]) == kept
+      assert lease(dir) == {:ok, added}
+    end
+
+    test "a branch that is gone from the platform is reported moved, not crashed on", context do
+      %{origin: origin, root: root} = context
+      job = assignment(origin)
+      {:ok, dir} = Workspace.prepare(job, root, @direct)
+      git!(nil, ["-C", origin, "update-ref", "-d", "refs/heads/ticket/1"])
+      File.write!(Path.join(dir, "NOTES.md"), "the run's work\n")
+
+      assert {:moved, %{"remote" => nil}} =
+               Workspace.commit_and_push(job, dir, "planning: attempt 1", @direct)
+    end
+
+    # The lookup is a request to the platform like the push, and is waited for the same way
+    # (`Workspace.patiently/3`): one that did not get through is tried again before the run fails.
+    test "the lookup of the branch is waited for when the platform is not there", context do
+      %{origin: origin, root: root} = context
+      job = assignment(origin)
+      {:ok, dir} = Workspace.prepare(job, root, @direct)
+      git!(dir, ["remote", "set-url", "origin", "http://127.0.0.1:1/project.git"])
+      test = self()
+
+      assert {:error, {_code, _out}} =
+               Workspace.adopt(job["git"], dir, as(), 1, fn ms -> send(test, {:slept, ms}) end)
+
+      assert_received {:slept, 1_000}
+    end
+
     test "a resume keeps the lease it started with, a cold start takes the new one", context do
       %{origin: origin, root: root} = context
       job = assignment(origin)

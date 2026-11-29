@@ -1330,8 +1330,9 @@ defmodule Forge.Conversations do
   #
   # Every check is made here, before the transaction, rather than left to fail inside it: the
   # turn's transaction also carries its cost, its commit and its proposals, and the worker
-  # re-sends an unacked turn for ever — so a document that could not be stored would be a
-  # conversation whose spending was never recorded again. The worker made the name and file
+  # forgets a turn once it is answered, an error answer included
+  # (`ForgeWorker.Link.handle_reply/3`) — so a document that could not be stored would be a
+  # conversation whose spending was never recorded. The worker made the name and file
   # checks already; they are asked again because what crosses the channel is not a guard.
   # Each document goes to the scope its *name* says (`document_scope/2`), which for every name but
   # one is the conversation's single scope. `held` is a rule about the ticket's documents, so it

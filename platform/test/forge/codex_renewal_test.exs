@@ -380,6 +380,26 @@ defmodule Forge.CodexRenewalTest do
     refute_leaked(sealed)
   end
 
+  # Ticket 88: a message the platform cannot store still carried the login the run refreshed, and
+  # dropping it leaves the next run on that account a refresh token that no longer works.
+  test "a result the platform could not store still hands its login back", ctx do
+    {:ok, job} = codex_workflow_job(ctx)
+    FakeWorker.assign(job, ctx.worker)
+    renewed = login("acct-1", "rt-from-a-refused-result")
+    sealed = seal(renewed, ctx.worker, job)
+
+    assert :ok =
+             Jobs.abandon(job.id, ctx.worker.id, "result", :refused, %{
+               "usage" => 5,
+               "credential_return" => sealed
+             })
+
+    assert stored(ctx.credential) == renewed
+    assert [%{payload: %{"job_id" => job_id}}] = events("credential.renewed")
+    assert job_id == job.id
+    refute_leaked(sealed)
+  end
+
   test "a run that hibernates hands its refreshed login back with the report", ctx do
     {:ok, workflow_job} = codex_workflow_job(ctx)
     FakeWorker.assign(workflow_job, ctx.worker)

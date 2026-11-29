@@ -225,7 +225,9 @@ defmodule ForgeWorker.Job.Workspace do
   started from. As `user`, whose tree it is and whose hooks it would run.
 
   **The commit sits on the run's lease and the push expects the branch to be there**
-  (`Checkout.lease/3`, `Checkout.push/1`). Where somebody else has moved the branch since, nothing
+  (`Checkout.lease/3`, `Checkout.push/1`). The lease is first moved to the branch's head when the
+  run's own history holds it, which is what an agent's `git push` of its own commits leaves
+  (`Checkout.adopt/1`, waited for like the push). Where somebody else has moved the branch since, nothing
   is written to it: the commit is kept under `refs/forge/kept/<job id>` and the answer is
   `{:moved, %{"lease", "kept", "remote"}}` (`docs/design/worker-channel.md` § Protocol 17).
   """
@@ -235,7 +237,7 @@ defmodule ForgeWorker.Job.Workspace do
     git = assignment["git"]
     as = Slice.as_user(user)
 
-    with {:ok, lease} <- Checkout.lease(dir, git["branch"], as),
+    with {:ok, lease} <- adopt(git, dir, as),
          {:ok, committed?} <- Checkout.squash(dir, lease, message, as, keep: merged(git)),
          :ok <- maybe_push(assignment, dir, committed?, as) do
       Checkout.head(dir, as)
@@ -466,6 +468,34 @@ defmodule ForgeWorker.Job.Workspace do
     )
   end
 
+  # The lookup that decides the lease is a request to the platform like the push, and is waited
+  # for the same way: a lookup that failed once ends the run with its work unpushed (the `with` in
+  # `commit_and_push/4` has no other way out), which is the run a deploy used to lose
+  # (`patiently/3`).
+  # Public, with the patience and the sleep handed in, for its test, like `patiently/3`.
+  @doc false
+  @spec adopt(map(), String.t(), Slice.as(), non_neg_integer(), (pos_integer() -> any())) ::
+          {:ok, String.t()} | {:error, term()}
+  def adopt(
+        git,
+        dir,
+        as,
+        patience \\ Application.get_env(:forge_worker, :push_patience_ms, @push_patience_ms),
+        sleep \\ &Process.sleep/1
+      ) do
+    adopt = fn ->
+      Checkout.adopt(
+        dir: dir,
+        branch: git["branch"],
+        url: git["url"],
+        token: git["token"],
+        as: as
+      )
+    end
+
+    patiently(adopt, patience, sleep)
+  end
+
   defp maybe_push(_assignment, _dir, false, _as), do: :ok
 
   defp maybe_push(%{"git" => git} = assignment, dir, true, as) do
@@ -492,10 +522,10 @@ defmodule ForgeWorker.Job.Workspace do
   # rejected — fails at once, because waiting does not change it. Public, with the push and the
   # sleep handed in, for its test.
   @spec patiently(
-          (-> :ok | {:moved, map()} | {:error, term()}),
+          (-> :ok | {:ok, String.t()} | {:moved, map()} | {:error, term()}),
           non_neg_integer(),
           (pos_integer() -> any())
-        ) :: :ok | {:moved, map()} | {:error, term()}
+        ) :: :ok | {:ok, String.t()} | {:moved, map()} | {:error, term()}
   def patiently(push, patience, sleep \\ &Process.sleep/1),
     do: patiently(push, patience, sleep, 0, 1_000)
 

@@ -349,7 +349,8 @@ same gap on the mirror side.
 
 The paragraphs above say a job's token may rewrite its ticket's branch. **It may rewrite its own
 run's commits and never another's**: the worker pushes with `--force-with-lease` on the commit it
-fetched or last pushed, and when the branch moved it pushes its work to `refs/forge/kept/<job id>`
+fetched or last pushed, or on the branch head when the run's own history holds it and it builds on the lease (an agent that
+pushed itself, ticket 88), and when the branch moved it pushes its work to `refs/forge/kept/<job id>`
 instead (`worker-channel.md` § Protocol 17, `outside-work.md` § A job's push). A job's branch token
 may therefore also write exactly that one ref, which `pre-receive` admits when it is listed in
 `FORGE_ALLOWED_REFS` and never deletes.

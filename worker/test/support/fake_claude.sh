@@ -508,6 +508,14 @@ case "${FAKE_SCENARIO:-success}" in
       > "$FORGE_JOB/invoke.json"
     emit "$result_success"
     ;;
+  # An agent that pushes its own commit to the ticket's branch with the job's token, as Claude
+  # Code does when it is left to, and then parks (ticket 88). FAKE_COMMIT made the commit.
+  pushes_then_invokes)
+    printf -- '---\noutcome: done\n---\n# Plan\n\nHalf done.\n' > "$doc"
+    git push --quiet origin HEAD:refs/heads/ticket/1 >&2
+    printf '[{"command": "build"}]' > "$FORGE_JOB/invoke.json"
+    emit "$result_success"
+    ;;
   invokes_badly)
     printf '{"command": "build"}' > "$FORGE_JOB/invoke.json"
     emit "$result_success"

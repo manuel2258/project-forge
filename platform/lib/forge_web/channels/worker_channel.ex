@@ -266,7 +266,16 @@ defmodule ForgeWeb.WorkerChannel do
   end
 
   def handle_in("result", %{"job_id" => job_id, "result" => result}, socket) do
-    ack(with(:ok <- owns(socket, job_id), do: record(job_id, Result.from_map(result))), socket)
+    ack(
+      with(
+        :ok <- owns(socket, job_id),
+        do:
+          job_id
+          |> record(Result.from_map(result))
+          |> unless_refused(socket, job_id, "result", harness_of(result))
+      ),
+      socket
+    )
   end
 
   # Acked after the transaction commits, like a result, because it carries the turn's cost and
@@ -291,7 +300,10 @@ defmodule ForgeWeb.WorkerChannel do
       with(
         :ok <- owns(socket, job_id),
         :ok <- still_its(socket, job_id, "hibernated"),
-        do: hibernate(job_id, payload)
+        do:
+          job_id
+          |> hibernate(payload)
+          |> unless_refused(socket, job_id, "hibernation", harness_of(payload["result"]))
       ),
       socket
     )
@@ -302,7 +314,10 @@ defmodule ForgeWeb.WorkerChannel do
       with(
         :ok <- owns(socket, job_id),
         :ok <- still_its(socket, job_id, "failed"),
-        do: Jobs.fail(job_id, {:worker, payload["reason"]}, steps: payload["steps"])
+        do:
+          job_id
+          |> Jobs.fail({:worker, payload["reason"]}, steps: payload["steps"])
+          |> unless_refused(socket, job_id, "failure")
       ),
       socket
     )
@@ -466,6 +481,39 @@ defmodule ForgeWeb.WorkerChannel do
         {:ok, :dropped}
     end
   end
+
+  # **A terminal message the platform cannot store does not leave the job running** (ticket 88). The
+  # worker forgets a message once it is answered, whatever the answer, so a refusal here is the last
+  # the platform hears of the run: `Jobs.abandon/5` ends the job in `error`, lets the machine go and
+  # sticks the ticket with the reason, and the message is then answered as recorded. It runs only
+  # after `owns/2` (every caller has asked) and, inside, only for a job still `running` on this
+  # worker, so a finished job, a re-queued one or another worker's is left alone and the refusal
+  # stands. The changeset itself is logged here and nowhere a person reads.
+  #
+  # **`:already_recorded` is excluded only to save a second log line**: `Jobs.abandon/5` would
+  # ignore that finished job all the same, so removing the exclusion changes nothing a test can see
+  # (an equivalent mutant, and no test pretends otherwise).
+  defp unless_refused(outcome, socket, job_id, message, harness \\ nil)
+
+  defp unless_refused({:error, reason} = refused, socket, job_id, message, harness)
+       when reason not in [:not_your_job, :already_recorded] do
+    Logger.error(
+      "worker #{socket.assigns.worker_id} #{message} for job #{job_id} not recorded: " <>
+        inspect(reason)
+    )
+
+    case Jobs.abandon(job_id, socket.assigns.worker_id, message, reason, harness) do
+      :ok -> :ok
+      :ignored -> refused
+    end
+  end
+
+  defp unless_refused(recorded, _socket, _job_id, _message, _harness), do: recorded
+
+  # What a refused message said the run spent and the login it refreshed: the harness part of a
+  # result, or of the `result` a hibernation carries.
+  defp harness_of(%{"harness" => %{} = harness}), do: harness
+  defp harness_of(_payload), do: nil
 
   defp ack(:ok, socket), do: {:reply, :ok, socket}
   defp ack({:ok, _anything}, socket), do: {:reply, :ok, socket}

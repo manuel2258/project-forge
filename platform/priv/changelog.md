@@ -10,6 +10,10 @@ until it changes) or **may adopt** (new and optional). A project records the rel
 brought up to in `.forge/forge-release`; `platform.md` § Upgrading to a newer forge says how an
 upgrade goes.
 
+## 0.29.1
+
+Nothing for projects in this release.
+
 ## 0.29.0
 
 - **may adopt** — a ticket's command jobs now record the time of every step on the machine, and a command's log lines are kept with their times. Over the API, `GET /tickets/:project/:number/jobs/:id` gains `steps`, and `GET …/jobs/:id/log` returns a command's log as text (`times=true` puts each line's milliseconds since the command started before it). Nothing in a workflow changes. (The API is described in forge's own repository, `docs/design/api-and-ui.md`, as `platform.md` does not cover it.)

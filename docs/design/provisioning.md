@@ -665,14 +665,33 @@ that digest, made before anything is paid for, catches the commonest.
 **A build has a time limit** (30 minutes). Past it the build is abandoned, its builder deleted, and
 it is a failure of the template that asked for it, counted as a failed create is (§ A template that
 cannot make a working machine is taken out of service). **Every end of a build asks for its builder
-to be deleted** — success, failure and the limit — and a builder that could not be deleted, or
-whose build was lost, is deleted by `sweep_builders/2` once past the limit, whoever made it: the
-sweep runs on each tick for every account that has a build running, so a leaked builder is caught
-by the next build in that account and not before. A build whose builder
-could not be deleted is not over: it stays running and is ended again each tick, which asks for the deletion again (for a build that never began, `begin` runs again too and finds its builder by name), until
-it takes or the limit ends the build. A build that never got a handle — the platform stopped
+to be deleted** — success, failure and the limit. A build whose builder could not be deleted is not
+over, **except at the limit**: a `failed` end stays running and is ended again each tick, which asks for the deletion again (for a build that never began, `begin` runs again too and finds its builder by name), until it takes or the limit ends the build. At the limit the build has to end, so the row says **the builder is not known to be gone** instead
+(`builder_left_at`, set where the refused deletion is tolerated; ticket 93). **The migration that added it marked every build that had already ended `abandoned` or `failed`**, which is how builders left before the fix are found once after the deploy (a server that is gone answers 404, which clears the mark). The row's `status` says
+the build is over and counted against its template; that column says whether anything is still
+billing, and it is cleared **only by that row's own `discard_build/2` answering `:ok`**, never by a
+sweep, which cannot tell a refused delete from a server that is gone.
+
+**A pass that needs no running build** (`ImageBuilds.tidy/0`, run by the runner at start and about every ten
+minutes after, for as long as a row is marked or recent) asks again for the builder of every marked row, and sweeps with `sweep_builders/2` each
+account that has a marked row or a build that ended with no handle and was started less than the limit plus an hour ago: such a build's
+builder may have been made after the lookup by name found nothing, and only a sweep of the account,
+once the builder is past the limit, can find it. So a builder left by any end of a build is asked for
+again about every ten minutes, whether or not another build ever starts, until a deletion takes (a
+refusal that persists is retried for as long as it does; one the lookup by name missed is swept
+within the hour after the limit). While a build runs the
+sweep still runs on each tick for its account. A runner with no build running, no marked row and
+no recent one asks the provider for nothing. A builder that is **not** this build's own is still
+only deleted when past the limit, whoever made it. A build that never got a handle — the platform stopped
 between the request that made the builder and its answer — is discarded by its id, and the driver
-finds the builder by name. A platform restarted mid-build carries on the
+finds the builder by name. **Removing a credential** asks for the builders of its running *and* its marked builds first, and
+still removes the credential whatever the provider answers (a revoked token would make it
+impossible otherwise): the builders it could not delete are returned, named by the driver
+(`describe_builder/1`), and the page says which were left, under the credential's name, so the owner
+can delete them by hand in that account. Not closed, on purpose: a `Runner` tick inside `begin/3` for a row with no handle
+yet when the credential is removed can make a builder after the removal looked for it by name;
+the window is one `POST`, and the builder is labelled and named in the console.
+A platform restarted mid-build carries on the
 builds still running (`Runner.init/1`); a build abandoned at the limit is started again the next
 time one is needed. **A builder is never deleted merely because this node does not know it**: two
 nodes on one project, or two users' credentials into one, see each other's builders, and only one

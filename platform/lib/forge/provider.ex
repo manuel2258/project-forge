@@ -335,11 +335,20 @@ defmodule Forge.Provider do
   """
   @callback sweep_builders(map() | nil, pos_integer()) :: :ok | {:error, term()}
 
+  @doc """
+  What the provider's own console calls this build's builder, for a person to find and delete by
+  hand when the platform could not (`docs/design/provisioning.md` § Putting the release's image into
+  an account). Not a secret: the name the builder was made with where the handle carries it. A handle is
+  what `discard_build/2` takes.
+  """
+  @callback describe_builder(handle()) :: String.t()
+
   @optional_callbacks start_build: 2,
                       build_progress: 2,
                       snapshot_build: 3,
                       discard_build: 2,
-                      sweep_builders: 2
+                      sweep_builders: 2,
+                      describe_builder: 1
 
   @doc "Whether this provider can build an image into an account at all."
   @spec builds?(String.t() | nil) :: boolean()
@@ -378,6 +387,20 @@ defmodule Forge.Provider do
   @spec discard_build(String.t(), map() | nil, handle()) :: :ok | {:error, term()}
   def discard_build(provider, credential, handle),
     do: with({:ok, driver} <- driver(provider), do: driver.discard_build(credential, handle))
+
+  @doc "What a person calls the builder `handle` names (`c:describe_builder/1`), or the handle itself if the driver cannot say."
+  @spec describe_builder(String.t(), handle()) :: String.t()
+  def describe_builder(provider, handle) do
+    case driver(provider) do
+      {:ok, driver} ->
+        if Code.ensure_loaded?(driver) and function_exported?(driver, :describe_builder, 1),
+          do: driver.describe_builder(handle),
+          else: inspect(handle)
+
+      {:error, _reason} ->
+        inspect(handle)
+    end
+  end
 
   @spec sweep_builders(String.t(), map() | nil, pos_integer()) :: :ok | {:error, term()}
   def sweep_builders(provider, credential, max_age_ms),

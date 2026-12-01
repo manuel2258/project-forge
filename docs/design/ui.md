@@ -3285,7 +3285,10 @@ a *Build now* button with what it costs beside it (a few minutes of a small mach
 account, no confirmation), and the account's last five builds, newest first: when it started, which
 worker build, what started it (a template by name, or *build now*), and how it stands — running
 since when, built, failed with the provider's or the builder's words, or abandoned at the time
-limit. *Build now* is offered only when it would do something: when the current build is already in
+limit. **A build whose builder could not be deleted when it ended says so after its words** (*its
+builder could not be deleted and is being tried again*) until a later try deletes it, and then reads as
+any other. **Removing a credential** that leaves a builder says which, by the name the provider
+knows it by, and that the credential is removed anyway (ticket 93). *Build now* is offered only when it would do something: when the current build is already in
 the account or one is running it is not, and the row says which. On a node that does not know its
 own release build there is neither switch nor button, and the row says so. With no builds the row
 says what would fill it. The words are text, never markup, cut to one line on the row (an ellipsis, the whole in its title) and

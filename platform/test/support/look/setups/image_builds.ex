@@ -3,7 +3,8 @@ defmodule Forge.Look.Setups.ImageBuilds do
   One user with three provider credentials on the fake driver, for the credential rows of
   the credentials view of `/templates` (`docs/design/provisioning.md` § Putting the release's image into an account):
   `main` with a build running and four that ended in every way, among them a provider's words that
-  are hostile and long; `empty`, which has never built; and `off`, whose automatic building is off.
+  are hostile and long, and an abandoned one whose builder could not be deleted (ticket 93: removing
+  `main` is refused its builders, so the page names them); `empty`, which has never built; and `off`, whose automatic building is off.
   Users: `owner`. Paths: `credentials`.
 
   The platform is given a made-up release, so the switch and *Build now* are drawn; the fake
@@ -32,6 +33,8 @@ defmodule Forge.Look.Setups.ImageBuilds do
       }
     )
 
+    Forge.Provider.Fake.refuse_discard("locked")
+
     owner = user_fixture()
     main = credential_fixture(owner, %{name: "main"})
     credential_fixture(owner, %{name: "empty"})
@@ -53,7 +56,8 @@ defmodule Forge.Look.Setups.ImageBuilds do
            %{
              status: :abandoned,
              message:
-               "abandoned at the time limit: the builder powers off only after writing and reading back a verified image, so it never did"
+               "abandoned at the time limit: the builder powers off only after writing and reading back a verified image, so it never did",
+             builder_left_at: now
            }}
         ] do
       Repo.insert!(

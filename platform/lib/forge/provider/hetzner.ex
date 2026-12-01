@@ -518,6 +518,12 @@ defmodule Forge.Provider.Hetzner do
   end
 
   @impl Provider
+  def describe_builder(%{"build_id" => build_id}) when is_binary(build_id),
+    do: builder_name(build_id)
+
+  def describe_builder(%{"server_id" => id}), do: "server #{id}"
+
+  @impl Provider
   def sweep_builders(credential, max_age_ms) do
     with {:ok, token} <- token(%{credential: credential}),
          {:ok, servers} <-

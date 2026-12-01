@@ -427,6 +427,17 @@ defmodule Forge.Provider.HetznerBuildTest do
     end
   end
 
+  describe "describe_builder/1" do
+    test "names the builder as it was made, by its build's id" do
+      assert Hetzner.describe_builder(%{"build_id" => "abc", "server_id" => "9"}) ==
+               "forge-builder-abc"
+    end
+
+    test "a handle with only a server id names the server" do
+      assert Hetzner.describe_builder(%{"server_id" => "9"}) == "server 9"
+    end
+  end
+
   describe "sweep_builders/2" do
     test "deletes the builders past the limit and no other" do
       old = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_iso8601()

@@ -23,6 +23,9 @@ defmodule Forge.ImageBuilds.Build do
     field :handle, :map
     field :started_at, :utc_datetime_usec
     field :finished_at, :utc_datetime_usec
+    # Set when the build ended with its builder not known to be gone; cleared by the deletion that
+    # takes (`Forge.ImageBuilds.tidy/0`).
+    field :builder_left_at, :utc_datetime_usec
     belongs_to :started_by_user, Forge.Accounts.User
     belongs_to :started_by_template, Forge.Provisioning.Template
     field :template_name, :string

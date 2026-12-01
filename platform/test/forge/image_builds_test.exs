@@ -43,6 +43,17 @@ defmodule Forge.ImageBuildsTest do
   defp builds(credential),
     do: Repo.all(from b in Build, where: b.provider_credential_id == ^credential.id)
 
+  defp flush_provider do
+    receive do
+      {:provider_discard_build, _, _} -> flush_provider()
+      {:provider_sweep_builders, _, _} -> flush_provider()
+      {:provider_start_build, _, _} -> flush_provider()
+      {:provider_build_progress, _, _} -> flush_provider()
+    after
+      0 -> :ok
+    end
+  end
+
   defp only_build(credential) do
     assert [build] = builds(credential)
     build
@@ -411,8 +422,52 @@ defmodule Forge.ImageBuildsTest do
       Provider.Fake.refuse_discard("locked")
 
       assert ImageBuilds.advance_all() == 0
-      assert %{status: :abandoned} = only_build(c.credential)
+      assert %{status: :abandoned, builder_left_at: %DateTime{}} = only_build(c.credential)
       assert Repo.get!(Provisioning.Template, c.template.id).failures == 1
+    end
+
+    # `tidy/0` needs no running build; the real driver's half of this is `image_builds_left_test.exs`.
+    test "a marked build's builder is asked for again until a deletion takes", c do
+      ImageBuilds.advance_all()
+      Repo.update_all(Build, set: [started_at: DateTime.add(DateTime.utc_now(), -31 * 60)])
+      Provider.Fake.refuse_discard("locked")
+      assert ImageBuilds.advance_all() == 0
+      assert_receive {:provider_discard_build, _cred, %{"builder" => _}}
+
+      assert ImageBuilds.tidy()
+      assert_receive {:provider_discard_build, _cred, %{"builder" => _}}
+      assert %{builder_left_at: %DateTime{}} = only_build(c.credential)
+
+      Provider.Fake.allow()
+      refute ImageBuilds.tidy()
+      assert_receive {:provider_discard_build, _cred, %{"builder" => _}}
+      assert %{status: :abandoned, builder_left_at: nil} = only_build(c.credential)
+    end
+
+    test "a pass with nothing marked or recent asks the driver for nothing", _c do
+      ImageBuilds.advance_all()
+      Repo.update_all(Build, set: [status: :built])
+      flush_provider()
+
+      refute ImageBuilds.tidy()
+      refute_received {:provider_discard_build, _, _}
+      refute_received {:provider_sweep_builders, _, _}
+    end
+
+    # A driver without the callback, and a provider this node does not have, still say something a
+    # person can look for.
+    test "a builder is named by its driver, or by its handle when the driver cannot", _c do
+      assert Provider.describe_builder("fake", %{"builder" => "b-1"}) == "b-1"
+      assert Provider.describe_builder("local", %{"x" => 1}) == ~s(%{"x" => 1})
+      assert Provider.describe_builder("nowhere", %{"x" => 1}) == ~s(%{"x" => 1})
+    end
+
+    test "removing the credential names a builder that could not be deleted", c do
+      ImageBuilds.advance_all()
+      Provider.Fake.refuse_discard("locked")
+
+      assert {:ok, ["builder-" <> _]} = Provisioning.delete_credential(c.user, c.credential.id)
+      assert Provisioning.credential(c.user, c.credential.id) == nil
     end
 
     # The platform may have stopped between the request that made the builder and the answer that
@@ -428,7 +483,7 @@ defmodule Forge.ImageBuildsTest do
     end
 
     test "removing the credential discards a build that never got a handle", c do
-      assert :ok = Provisioning.delete_credential(c.user, c.credential.id)
+      assert {:ok, []} = Provisioning.delete_credential(c.user, c.credential.id)
       assert_receive {:provider_discard_build, _cred, %{"build_id" => _id}}
     end
 
@@ -492,7 +547,7 @@ defmodule Forge.ImageBuildsTest do
 
     test "removing the credential discards its builder", c do
       ImageBuilds.advance_all()
-      assert :ok = Provisioning.delete_credential(c.user, c.credential.id)
+      assert {:ok, []} = Provisioning.delete_credential(c.user, c.credential.id)
       assert_receive {:provider_discard_build, _cred, %{"builder" => _}}
     end
   end

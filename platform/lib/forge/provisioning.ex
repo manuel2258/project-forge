@@ -53,18 +53,24 @@ defmodule Forge.Provisioning do
   Templates that named it keep working in the sense that their rows survive — the column is
   nilified — but they can no longer create anything, and the page says so. That is better than
   refusing the delete: a credential the operator wants gone is usually one that has leaked.
+
+  Answers `{:ok, left}`: the names of the image builders the provider would not delete, which are
+  nobody's to try again once this has run.
   """
-  @spec delete_credential(User.t(), String.t()) :: :ok | {:error, :not_found}
+  @spec delete_credential(User.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, :not_found}
   def delete_credential(%User{} = user, id) do
     case credential(user, id) do
       nil ->
         {:error, :not_found}
 
       credential ->
-        # A build running in the account would leak its builder with the credential that could
-        # delete it.
-        Forge.ImageBuilds.discard_running(credential)
-        with {:ok, _} <- Repo.delete(credential), do: :ok
+        # A build running in the account, or ended with its builder not known to be gone, would leak
+        # that builder with the credential that could delete it. **A refused deletion does not stop
+        # the removal** (a revoked token would make it impossible): the answer names the builders
+        # left, so the person can delete them by hand.
+        left = Forge.ImageBuilds.discard_running(credential)
+        with {:ok, _} <- Repo.delete(credential), do: {:ok, left}
     end
   end
 

@@ -484,8 +484,15 @@ defmodule ForgeWeb.TemplatesLive do
   end
 
   def handle_event("delete-credential", %{"id" => id}, socket) do
-    Provisioning.delete_credential(socket.assigns.current_scope.user, id)
-    {:noreply, socket |> load() |> refresh_credential() |> assign(error: nil)}
+    name = Enum.find_value(socket.assigns.credentials, &(&1.id == id && &1.name))
+
+    error =
+      case Provisioning.delete_credential(socket.assigns.current_scope.user, id) do
+        {:ok, [_ | _] = left} -> builders_left(name, left)
+        _removed_or_not_found -> nil
+      end
+
+    {:noreply, socket |> load() |> refresh_credential() |> assign(error: error)}
   end
 
   def handle_event("template-provider", %{"template" => params}, socket) do
@@ -925,8 +932,29 @@ defmodule ForgeWeb.TemplatesLive do
     do: "running, started #{Format.ago_phrase(at)}"
 
   defp standing(%{status: :built}), do: "built"
-  defp standing(%{status: :failed, message: message}), do: "failed: #{message}"
-  defp standing(%{status: :abandoned, message: message}), do: message
+
+  defp standing(%{status: :failed, message: message} = build),
+    do: left("failed: #{message}", build)
+
+  defp standing(%{status: :abandoned, message: message} = build), do: left(message, build)
+
+  # A build that ended with its builder not known to be gone says so, and that it is asked for again
+  # (`ImageBuilds.tidy/0`), until a deletion takes.
+  defp left(words, %{builder_left_at: nil}), do: words
+
+  defp left(words, _build),
+    do: "#{words} (its builder could not be deleted and is being tried again)"
+
+  defp builder_words([_]), do: "its image builder"
+  defp builder_words(_many), do: "its image builders"
+
+  # What removing a credential says when the provider would not delete a builder: the credential is
+  # gone, so the person has to, by the name the provider knows it by.
+  defp builders_left(name, left) do
+    "Removed #{name || "the credential"}, but #{builder_words(left)} could not be deleted: " <>
+      "#{Enum.join(left, ", ")}. Delete #{if match?([_], left), do: "it", else: "them"} by hand " <>
+      "in that account."
+  end
 
   defp standing_tone(%{status: :failed}), do: "credential-build-standing--danger"
   defp standing_tone(%{status: :abandoned}), do: "credential-build-standing--warning"

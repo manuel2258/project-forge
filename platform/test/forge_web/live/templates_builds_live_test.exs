@@ -182,6 +182,93 @@ defmodule ForgeWeb.TemplatesBuildsLiveTest do
     assert html =~ "abandoned at the time limit"
   end
 
+  test "a build whose builder could not be deleted says so, until it is", %{
+    conn: conn,
+    credential: credential
+  } do
+    build =
+      insert_build(credential, %{
+        status: :abandoned,
+        message: "abandoned at the time limit",
+        builder_left_at: DateTime.utc_now()
+      })
+
+    {_lv, html} = mount_page(conn)
+    assert html =~ "its builder could not be deleted and is being tried again"
+
+    Repo.update_all(from(b in Build, where: b.id == ^build.id), set: [builder_left_at: nil])
+    {_lv, html} = mount_page(conn)
+    assert html =~ "abandoned at the time limit"
+    refute html =~ "could not be deleted"
+  end
+
+  # The migration marks every earlier `failed` build, so this is the line most seen after a deploy.
+  test "a failed build whose builder could not be deleted says so too", %{
+    conn: conn,
+    credential: credential
+  } do
+    insert_build(credential, %{
+      status: :failed,
+      message: "boom",
+      builder_left_at: DateTime.utc_now()
+    })
+
+    {_lv, html} = mount_page(conn)
+    assert html =~ "failed: boom (its builder could not be deleted and is being tried again)"
+  end
+
+  describe "removing a credential whose builder cannot be deleted" do
+    test "says it for one builder", %{
+      conn: conn,
+      credential: credential
+    } do
+      insert_build(credential, %{status: :running, handle: %{"builder" => "builder-only"}})
+      Provider.Fake.refuse_discard("locked")
+      {lv, _html} = mount_page(conn)
+
+      html = render_click(lv, "delete-credential", %{"id" => credential.id})
+
+      assert html =~ "its image builder could not be deleted: builder-only. Delete it by hand"
+    end
+
+    test "removes it and names the builder left, in the credential's name", %{
+      conn: conn,
+      credential: credential
+    } do
+      insert_build(credential, %{status: :running, handle: %{"builder" => "builder-running-1"}})
+
+      insert_build(credential, %{
+        build: "fedcba654321",
+        status: :abandoned,
+        message: "abandoned at the time limit",
+        handle: %{"builder" => "builder-left-2"},
+        builder_left_at: DateTime.utc_now()
+      })
+
+      Provider.Fake.refuse_discard("locked")
+      {lv, _html} = mount_page(conn)
+
+      html = render_click(lv, "delete-credential", %{"id" => credential.id})
+
+      assert html =~ "Removed #{credential.name}"
+      assert html =~ "its image builders could not be deleted"
+      assert html =~ "Delete them by hand"
+      assert html =~ "builder-running-1"
+      assert html =~ "builder-left-2"
+      assert Repo.get(Forge.Provisioning.Credential, credential.id) == nil
+    end
+
+    test "says nothing of builders when every one went", %{conn: conn, credential: credential} do
+      insert_build(credential, %{status: :running, handle: %{"builder" => "builder-ok"}})
+      {lv, _html} = mount_page(conn)
+
+      html = render_click(lv, "delete-credential", %{"id" => credential.id})
+
+      refute html =~ "could not be deleted"
+      assert Repo.get(Forge.Provisioning.Credential, credential.id) == nil
+    end
+  end
+
   test "another user's builds are never shown", %{conn: conn} do
     other = credential_fixture(user_fixture())
     insert_build(other, %{build: "theirs0000000", template_name: "their-template"})

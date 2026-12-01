@@ -219,28 +219,102 @@ defmodule Forge.ImageBuilds do
 
   @doc """
   Moves every running build one step, and sweeps the builders past the limit in the accounts that
-  have one. Returns how many builds are still running.
+  have one. Returns how many builds are still running. **Builders left by a build that has ended are
+  `tidy/0`'s**, which needs no running build.
   """
   @spec advance_all() :: non_neg_integer()
   def advance_all do
     builds = Repo.all(from b in Build, where: b.status == :running, preload: :provider_credential)
 
-    for build <- builds, do: guarded(build)
+    for build <- builds, do: guarded(build, fn -> advance(build) end)
 
-    for credential <- builds |> Enum.map(& &1.provider_credential) |> Enum.uniq_by(& &1.id) do
-      Provider.sweep_builders(credential.provider, secret(credential), timeout_ms())
-    end
+    builds |> Enum.map(& &1.provider_credential) |> sweep()
 
     Repo.aggregate(from(b in Build, where: b.status == :running), :count)
   end
 
+  # A sweep of each account once, for the credentials whose driver can build at all: the optional
+  # callbacks raise for one that cannot, and one account's refusal must not stop the others.
+  defp sweep(credentials) do
+    for credential <- Enum.uniq_by(credentials, & &1.id), Provider.builds?(credential.provider) do
+      guarded(credential, fn ->
+        Provider.sweep_builders(credential.provider, secret(credential), timeout_ms())
+      end)
+    end
+
+    :ok
+  end
+
   # One build that raises must not stop the others, nor the runner. Untested: no test makes a
   # driver raise.
-  defp guarded(build) do
-    advance(build)
+  defp guarded(subject, fun) do
+    fun.()
   rescue
     exception ->
-      Logger.error("image build #{build.id} raised: #{Exception.message(exception)}")
+      Logger.error("image builds: #{subject.id} raised: #{Exception.message(exception)}")
+  end
+
+  # How long after the limit a build that ended with no handle is still looked for: its builder may
+  # have been made after the lookup by name found nothing, and is swept once past the limit.
+  @recent_after_limit :timer.hours(1)
+
+  @doc """
+  **What needs no running build**: asks again for the builder of every build that ended with it not
+  known to be gone, and sweeps the accounts that may still hold one — those of a marked build, and
+  those of a build that ended with no handle and was started less than the limit plus an hour ago, whose builder the
+  lookup by name may have missed (`docs/design/provisioning.md` § Putting the release's image into
+  an account).
+
+  **A mark is cleared only by its own row's deletion answering `:ok`**, never by a sweep, which
+  cannot tell a refused delete from a server that is gone. Returns whether any build is still
+  marked or recent, which is whether the runner should come back.
+  """
+  @spec tidy() :: boolean()
+  def tidy do
+    marked =
+      Repo.all(
+        from b in Build, where: not is_nil(b.builder_left_at), preload: :provider_credential
+      )
+
+    for build <- marked, Provider.builds?(build.provider_credential.provider) do
+      guarded(build, fn -> retry(build) end)
+    end
+
+    sweepable = Repo.all(from b in pending_builds(), preload: :provider_credential)
+
+    sweepable |> Enum.map(& &1.provider_credential) |> sweep()
+
+    pending?()
+  end
+
+  @doc "Whether a build still has its builder not known to be gone, or ended recently with no handle."
+  @spec pending?() :: boolean()
+  def pending?, do: Repo.exists?(pending_builds())
+
+  # Marked, or ended with no handle and started less than the limit plus an hour ago.
+  defp pending_builds do
+    since = DateTime.add(DateTime.utc_now(), -(timeout_ms() + @recent_after_limit), :millisecond)
+
+    from b in Build,
+      where:
+        not is_nil(b.builder_left_at) or
+          (b.status in [:failed, :abandoned] and is_nil(b.handle) and b.started_at > ^since)
+  end
+
+  defp retry(%Build{provider_credential: credential} = build) do
+    case Provider.discard_build(credential.provider, secret(credential), discard_handle(build)) do
+      :ok ->
+        Repo.update_all(from(b in Build, where: b.id == ^build.id),
+          set: [builder_left_at: nil, updated_at: DateTime.utc_now(:second)]
+        )
+
+      {:error, reason} ->
+        Logger.warning(
+          "image build #{build.id}: its builder is still not deleted: #{inspect(reason)}"
+        )
+    end
+
+    :ok
   end
 
   @doc false
@@ -338,8 +412,8 @@ defmodule Forge.ImageBuilds do
   # **The builder's deletion comes first, and a build whose builder could not be deleted is not
   # over**: it stays running and the next tick ends it again, so a failed `DELETE` is retried
   # until it takes or the time limit is reached. An abandoned build ends regardless — the limit
-  # has been spent — and a builder still there is the sweep's, once past the limit, in the
-  # account's next build.
+  # has been spent — **and the row says its builder is not known to be gone** (`builder_left_at`),
+  # which `tidy/0` asks about again until a deletion takes, with no build running.
   #
   # A build that never got a handle is discarded by its id (`discard_handle/1`): the platform may
   # have stopped between the request that made the builder and the answer that named it.
@@ -350,7 +424,7 @@ defmodule Forge.ImageBuilds do
 
       {:error, reason} when status == :abandoned ->
         Logger.warning("image build #{build.id}: its builder was not deleted: #{inspect(reason)}")
-        finish(build, status, message)
+        finish(build, status, message, DateTime.utc_now())
 
       {:error, reason} ->
         Logger.warning(
@@ -363,14 +437,15 @@ defmodule Forge.ImageBuilds do
   defp discard_handle(%Build{handle: nil, id: id}), do: %{"build_id" => id}
   defp discard_handle(%Build{handle: handle}), do: handle
 
-  defp finish(build, status, message) do
+  defp finish(build, status, message, builder_left_at \\ nil) do
     # The row keeps a bounded piece of it; the whole is here.
     Logger.warning("image build #{build.id} #{status}: #{message}")
 
     save(build,
       status: status,
       message: String.slice(message, 0, 2000),
-      finished_at: DateTime.utc_now()
+      finished_at: DateTime.utc_now(),
+      builder_left_at: builder_left_at
     )
 
     # A failed or abandoned build is a failure of the template that asked for it, counted as a
@@ -388,18 +463,33 @@ defmodule Forge.ImageBuilds do
   end
 
   @doc """
-  Discards the builders of a credential that is about to be deleted, so removing the credential
-  leaks no server.
-  """
-  @spec discard_running(Credential.t()) :: :ok
-  def discard_running(%Credential{id: id} = credential) do
-    for build <-
-          Repo.all(
-            from b in Build, where: b.provider_credential_id == ^id and b.status == :running
-          ),
-        do: Provider.discard_build(credential.provider, secret(credential), discard_handle(build))
+  Asks for the builders of a credential that is about to be deleted to go — the builds running and
+  the ones that ended with their builder not known to be gone — and answers **the names of the
+  ones that could not be deleted**, which the caller tells the person, since nothing will try again
+  once the credential and its rows are gone (`docs/design/provisioning.md` § Putting the release's
+  image into an account). A removal is never blocked by this: a revoked token would make a
+  credential impossible to remove.
 
-    :ok
+  The name is the driver's (`Forge.Provider.describe_builder/2`), so this module says nothing of
+  servers. A build that ended with no handle and a lookup that found nothing is not here: it is
+  past what this can know, and the sweep that would find it goes with the credential.
+  """
+  @spec discard_running(Credential.t()) :: [String.t()]
+  def discard_running(%Credential{id: id} = credential) do
+    Repo.all(
+      from b in Build,
+        where:
+          b.provider_credential_id == ^id and
+            (b.status == :running or not is_nil(b.builder_left_at))
+    )
+    |> Enum.flat_map(fn build ->
+      handle = discard_handle(build)
+
+      case Provider.discard_build(credential.provider, secret(credential), handle) do
+        :ok -> []
+        {:error, _reason} -> [Provider.describe_builder(credential.provider, handle)]
+      end
+    end)
   end
 
   defp words(reason) when is_binary(reason), do: reason

@@ -1161,7 +1161,7 @@ defmodule ForgeWeb.TemplatesLiveTest do
       user: user,
       credential: c
     } do
-      :ok = Provisioning.delete_credential(user, c.id)
+      {:ok, []} = Provisioning.delete_credential(user, c.id)
       {:ok, view, _html} = live(conn, ~p"/templates")
 
       refute has_element?(view, "#none-yet .templates-step--done")

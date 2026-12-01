@@ -737,7 +737,7 @@ defmodule Forge.ProvisioningTest do
         })
 
       {:ok, stale} = create_template(user, %{provider_credential_id: mine.id})
-      :ok = Provisioning.delete_credential(user, mine.id)
+      {:ok, []} = Provisioning.delete_credential(user, mine.id)
 
       assert Provisioning.spendable_credential(stale) == {:ok, nil}
     end

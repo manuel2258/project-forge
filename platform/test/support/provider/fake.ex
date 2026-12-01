@@ -244,6 +244,10 @@ defmodule Forge.Provider.Fake do
   end
 
   @impl Forge.Provider
+  def describe_builder(%{"builder" => name}), do: name
+  def describe_builder(%{"build_id" => id}), do: "builder-" <> id
+
+  @impl Forge.Provider
   def sweep_builders(credential, max_age_ms) do
     notify({:provider_sweep_builders, credential, max_age_ms})
     :ok

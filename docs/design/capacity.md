@@ -317,7 +317,9 @@ limited credential. Staleness is self-evident rather than hidden: a `resets_at` 
 the window has rolled over and utilization is unknown again, which is the same state as having no
 figure yet. **A window's figure is the newest report's that names it**, either as its own type
 or in `unifiedWindows`, and so is its reset — except that a window that blocks keeps the reset of
-the report that blocks it, which is what it blocks until. A report that leaves a window out leaves
+the report that blocks it, which is what it blocks until — **and only while it blocks**: a blocking
+report whose reset has passed or that has none blocks nothing, and the newest naming then decides
+the window again (ticket 90: a week once blocked had stayed hidden for good). A report that leaves a window out leaves
 it as it was, until its reset passes (`Forge.Credentials.windows/2`; the week vanished from the top
 bar when a five-hour report whose `unifiedWindows` held only `five_hour` followed one that held
 both, ticket 32). Blocking is unaffected — only a report's own status decides it.

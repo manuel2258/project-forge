@@ -406,7 +406,11 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
              # Measured, not assumed: `measure/lib/streaming.sh` drives the real harness and
              # asserts it. A runner asked for a conversation refuses a driver without this
              # rather than starting one that can never be spoken to.
-             streaming_input: true
+             streaming_input: true,
+             # Measured on 2.1.330 and 2.1.332 against a local Messages API, in both directions
+             # (`docs/measurements.md` § Session resume): the version that wrote a session file is
+             # not what decides whether the next one reads it.
+             resume_across_versions: true
            }
   end
 end

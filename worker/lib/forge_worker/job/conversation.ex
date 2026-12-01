@@ -100,8 +100,9 @@ defmodule ForgeWorker.Job.Conversation do
        # next turn report says so to the person (`files_lost` in `{:turn, …}`'s report).
        files_lost: [],
        hold: hold,
-       # The CLI's version, from its `system/init`: recorded with each session upload, so a
-       # reopen restores the file only onto the CLI that wrote it.
+       # The CLI's version, from its `system/init`: recorded with each session upload, and a
+       # reopen restores the file only onto it for a harness that does not read another release's
+       # (Codex), not for Claude Code (`ForgeWorker.Job.Session`).
        version: nil,
        # What the session this process resumed had already spent, which every turn's total starts
        # from: set when the runner's options are made, once the session has been checked.
@@ -793,9 +794,10 @@ defmodule ForgeWorker.Job.Conversation do
   # String keys: this crosses the channel as JSON, and an atom key here arrives as a string key
   # there. The same trap `harness_summary/3` already carries a comment about.
   #
-  # `cost_usd` is the turn's total less what the resumed session had already spent, so it is the
-  # process's own running total; the platform sets it on the run (`Forge.Jobs.Runs.record/3`) and
-  # the next reopen's baseline is `session_cost_usd`, the harness's total as it came.
+  # `cost_usd` is the turn's total less what the restored file carried, so it is the process's own
+  # running total; the platform sets it on the run (`Forge.Jobs.Runs.record/3`). `session_cost_usd`
+  # is the harness's total as it came, which only a worker older than this one read back at the
+  # next reopen: this one reads the baseline from the restored file.
   defp turn_summary(event, session, state) do
     payload = event.payload
     total = payload[:total_cost_usd]

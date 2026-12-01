@@ -2688,6 +2688,9 @@ defmodule ForgeWorker.LinkTest do
   # with nothing there exits before `init`, as measured.
   describe "the harness session" do
     @session ~s({"type":"user","sessionId":"sess-42","parentUuid":null,"uuid":"u1","message":{"content":"remember PELICAN"}}\n)
+    # What a process that spent 9.0 leaves at its end, and a file uploaded after it holds.
+    @spent_nine @session <>
+                  ~s({"type":"cost-state","sessionId":"sess-42","totalCostUSD":9.0}\n)
 
     # A store that serves `files` by path and records every upload.
     defp store_serving(files) do
@@ -2819,21 +2822,18 @@ defmodule ForgeWorker.LinkTest do
     end
 
     # `docs/measurements.md` § Session resume: the harness's total starts from what the restored
-    # session had spent, so the result reports the run's own and the session's total beside it.
+    # file's last `cost-state` says, so the result reports the run's own and the session's total
+    # beside it.
     test "a fork reports what it spent, not what its predecessor's session had", context do
       %{client: client, origin: origin} = context
-      store_serving(%{"/store/job/j0/session-x/1.jsonl" => @session})
+      store_serving(%{"/store/job/j0/session-x/1.jsonl" => @spent_nine})
 
       job =
-        session_job(
-          origin,
-          %{
-            "resume_session" => "sess-42",
-            "fork_session" => true,
-            "session" => carried("9.9.9", 9.0)
-          },
-          [{"FAKE_CARRY", "9.0"}]
-        )
+        session_job(origin, %{
+          "resume_session" => "sess-42",
+          "fork_session" => true,
+          "session" => carried("9.9.9", 9.0)
+        })
 
       harness = run_job(client, job)["harness"]
 
@@ -2842,22 +2842,55 @@ defmodule ForgeWorker.LinkTest do
     end
 
     # A session that is not restored is a cold start whose total starts from nothing, so there is
-    # nothing to take off it.
-    test "a resume dropped for another version of the CLI takes nothing off the cost", context do
+    # nothing to take off it: not the file's `cost-state`, which the harness never reads here, and
+    # not the figure the platform kept.
+    test "a resume dropped because the file is not the session's own takes nothing off the cost",
+         context do
       %{client: client, origin: origin} = context
-      store_serving(%{"/store/job/j0/session-x/1.jsonl" => @session})
+
+      store_serving(%{
+        "/store/job/j0/session-x/1.jsonl" =>
+          ~s({"type":"system","subtype":"init","session_id":"sess-42"}\n) <>
+            ~s({"type":"cost-state","sessionId":"sess-42","totalCostUSD":9.0}\n)
+      })
 
       job =
-        session_job(
-          origin,
-          %{"resume_session" => "sess-42", "session" => carried("1.0.0", 9.0)},
-          [{"FAKE_CARRY", "9.0"}]
-        )
+        session_job(origin, %{"resume_session" => "sess-42", "session" => carried("9.9.9", 9.0)})
 
       harness = run_job(client, job)["harness"]
 
       assert_in_delta harness["cost_usd"], 0.01, 1.0e-9
       assert_in_delta harness["session_cost_usd"], 0.01, 1.0e-9
+    end
+
+    # The baseline is the file's, not the figure that crossed the wire: a session uploaded while
+    # its process ran holds no `cost-state` for it, and the harness then carries nothing.
+    test "a resume of a file with no cost-state takes nothing off, whatever was reported",
+         context do
+      %{client: client, origin: origin} = context
+      store_serving(%{"/store/job/j0/session-x/1.jsonl" => @session})
+
+      job =
+        session_job(origin, %{"resume_session" => "sess-42", "session" => carried("9.9.9", 9.0)})
+
+      harness = run_job(client, job)["harness"]
+
+      assert_in_delta harness["cost_usd"], 0.01, 1.0e-9
+      assert_in_delta harness["session_cost_usd"], 0.01, 1.0e-9
+    end
+
+    # An extension after a token stop: the killed run's `cost-state` is in the file, and no figure
+    # was kept for it.
+    test "an extension takes the killed run's total off, though none was reported", context do
+      %{client: client, origin: origin} = context
+      store_serving(%{"/store/job/j0/session-x/1.jsonl" => @spent_nine})
+
+      job = session_job(origin, %{"resume_session" => "sess-42", "session" => carried()})
+
+      harness = run_job(client, job)["harness"]
+
+      assert_in_delta harness["cost_usd"], 0.01, 1.0e-9
+      assert_in_delta harness["session_cost_usd"], 9.01, 1.0e-9
     end
 
     # A fork is told its output directory is empty. Run again on the machine that lost it, what
@@ -2885,19 +2918,66 @@ defmodule ForgeWorker.LinkTest do
       refute File.exists?(stale)
     end
 
-    # A file restored onto another CLI, or one that is not the session's own, starts a session
-    # with no memory rather than failing (`docs/measurements.md` § Session resume). So neither is
-    # restored, and the run is a cold start: no `--resume`, the whole prompt.
-    test "a session written by another version of the CLI is not restored", context do
+    # `docs/measurements.md` § Session resume: Claude Code reads a session another release wrote,
+    # so an update between two runs of a job does not send it cold, and a session recorded with
+    # no version is not refused either.
+    test "a session written by another version of the CLI is restored", context do
       %{client: client, origin: origin, root: root} = context
       store_serving(%{"/store/job/j0/session-x/1.jsonl" => @session})
-      job = session_job(origin, %{"resume_session" => "sess-42", "session" => carried("1.0.0")})
 
-      result = run_job(client, job)
+      for version <- ["1.0.0", nil] do
+        job =
+          session_job(origin, %{"resume_session" => "sess-42", "session" => carried(version)})
 
-      assert result["documents"]["plan.md"]["raw"] =~ "Remembered nothing."
-      refute job_file(root, job, "fake-args.txt") =~ "--resume"
-      assert job_file(root, job, "prompt.md") =~ "# You are one job in a ticket lifecycle"
+        result = run_job(client, job)
+
+        assert result["documents"]["plan.md"]["raw"] =~ "Remembered PELICAN."
+        assert job_file(root, job, "fake-args.txt") =~ "--resume sess-42"
+        assert job_file(root, job, "prompt.md") =~ "# Continue this job"
+      end
+    end
+
+    # Codex's rollout is carried the same way, and its version rule is the old one: the exact
+    # release that wrote it (`docs/design/codex.md` § The version check).
+    for {version, resumes?} <- [{"9.9.9", true}, {"1.0.0", false}, {nil, false}] do
+      test "a Codex rollout written by #{inspect(version)} #{if resumes?, do: "is", else: "is not"} resumed",
+           context do
+        %{client: client, origin: origin, root: root} = context
+        version = unquote(version)
+
+        ForgeTest.Config.put(:forge_worker, :harness_opts,
+          codex_executable: fake_codex_executable()
+        )
+
+        ForgeTest.Config.put(:forge_worker, :extra_env, [{"FAKE_CODEX_SCENARIO", "success"}])
+        on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :extra_env) end)
+
+        rollout = ~s({"type":"session_meta","payload":{"id":"th-1"}}\n)
+        store_serving(%{"/store/job/j0/session-x/1.jsonl" => rollout})
+
+        job =
+          origin
+          |> assignment()
+          |> then(&put_in(&1, ["spec", "job_id"], &1["job_id"]))
+          |> Map.merge(%{
+            "harness" => "codex",
+            "resume_session" => "th-1",
+            "session" => %{
+              "key" => "job/j0/session-x/1.jsonl",
+              "token" => "get",
+              "id" => "th-1",
+              "version" => version
+            }
+          })
+          |> put_in(["store", "session_prefix"], "job/x/session-abc/")
+          |> put_in(["store", "session_token"], "session-token")
+
+        run_job(client, job)
+
+        thread = job_file(root, job, "fake-thread.json")
+        assert thread =~ if(unquote(resumes?), do: "thread/resume", else: "thread/start")
+        refute thread =~ if(unquote(resumes?), do: "thread/start", else: "thread/resume")
+      end
     end
 
     test "a file that is not the session's own is not restored", context do
@@ -4667,63 +4747,73 @@ defmodule ForgeWorker.LinkTest do
     end
 
     # `docs/measurements.md` § Session resume: the reopened process's total starts from what the
-    # session had spent, and every turn reports its own running total beside the session's.
-    test "a reopened conversation's turns report what the process spent, not its session's",
-         context do
-      %{client: client, origin: origin} = context
-      connect_and_assert_join(client, @topic, %{}, :ok)
-      assert_push(@topic, "ready", %{})
+    # restored file's last `cost-state` says, and every turn reports its own running total beside
+    # the session's. A conversation uploads after every turn, with its process still running, so
+    # the file it reopens from holds no record for that process: the figure the platform kept is
+    # the running total at the upload, which the harness does not carry.
+    for {name, record, carried} <- [
+          {"a file uploaded mid-process", "", 0},
+          {"a file that ends in a cost-state",
+           ~s({"type":"cost-state","sessionId":"sess-42","totalCostUSD":0.5}\n), 0.5}
+        ] do
+      test "a conversation reopened from #{name} reports what the process spent", context do
+        %{client: client, origin: origin} = context
+        connect_and_assert_join(client, @topic, %{}, :ok)
+        assert_push(@topic, "ready", %{})
 
-      session =
-        ~s({"type":"user","sessionId":"sess-42","parentUuid":null,"uuid":"u1","message":{"content":"remember PELICAN"}}\n)
+        session =
+          ~s({"type":"user","sessionId":"sess-42","parentUuid":null,"uuid":"u1","message":{"content":"remember PELICAN"}}\n) <>
+            unquote(record)
 
-      test = self()
+        test = self()
 
-      ForgeTest.Config.put(:forge_worker, :req_options,
-        plug: fn conn ->
-          if conn.method == "GET" do
-            Plug.Conn.send_resp(conn, 200, session)
-          else
-            {:ok, body, conn} = Plug.Conn.read_body(conn, length: 8_000_000)
-            send(test, {:uploaded, conn.request_path, [], "", body})
-            Req.Test.json(conn, %{"key" => conn.request_path, "size" => byte_size(body)})
+        ForgeTest.Config.put(:forge_worker, :req_options,
+          plug: fn conn ->
+            if conn.method == "GET" do
+              Plug.Conn.send_resp(conn, 200, session)
+            else
+              {:ok, body, conn} = Plug.Conn.read_body(conn, length: 8_000_000)
+              send(test, {:uploaded, conn.request_path, [], "", body})
+              Req.Test.json(conn, %{"key" => conn.request_path, "size" => byte_size(body)})
+            end
           end
-        end
-      )
+        )
 
-      job =
-        origin
-        |> chat(env: [{"FAKE_CARRY", "0.50"}])
-        |> put_in(["spec", "kind"], "chat")
-        |> put_in(["spec", "prompt"], "Did it land?")
-        |> Map.merge(%{
-          "resume_session" => "sess-42",
-          "fork_session" => true,
-          "session" => %{
-            "key" => "job/c1/session-s/3.jsonl",
-            "token" => "get",
-            "id" => "sess-42",
-            "version" => "9.9.9",
-            "cost_usd" => 0.5
-          }
+        # The platform kept 0.5 as the session's total at the last upload, in both.
+        job =
+          origin
+          |> chat()
+          |> put_in(["spec", "kind"], "chat")
+          |> put_in(["spec", "prompt"], "Did it land?")
+          |> Map.merge(%{
+            "resume_session" => "sess-42",
+            "fork_session" => true,
+            "session" => %{
+              "key" => "job/c1/session-s/3.jsonl",
+              "token" => "get",
+              "id" => "sess-42",
+              "version" => "9.9.9",
+              "cost_usd" => 0.5
+            }
+          })
+
+        job_id = job["job_id"]
+        push(client, @topic, "assign", job)
+        {%{"turn" => 1, "harness" => first}, _} = take_push("turn")
+
+        push(client, @topic, "message", %{
+          "job_id" => job_id,
+          "message_id" => "m-2",
+          "text" => "and the second?"
         })
 
-      job_id = job["job_id"]
-      push(client, @topic, "assign", job)
-      {%{"turn" => 1, "harness" => first}, _} = take_push("turn")
+        {%{"turn" => 2, "harness" => second}, _} = take_push("turn")
 
-      push(client, @topic, "message", %{
-        "job_id" => job_id,
-        "message_id" => "m-2",
-        "text" => "and the second?"
-      })
-
-      {%{"turn" => 2, "harness" => second}, _} = take_push("turn")
-
-      assert_in_delta first["cost_usd"], 0.01, 1.0e-9
-      assert_in_delta first["session_cost_usd"], 0.51, 1.0e-9
-      assert_in_delta second["cost_usd"], 0.02, 1.0e-9
-      assert_in_delta second["session_cost_usd"], 0.52, 1.0e-9
+        assert_in_delta first["cost_usd"], 0.01, 1.0e-9
+        assert_in_delta first["session_cost_usd"], unquote(carried) + 0.01, 1.0e-9
+        assert_in_delta second["cost_usd"], 0.02, 1.0e-9
+        assert_in_delta second["session_cost_usd"], unquote(carried) + 0.02, 1.0e-9
+      end
     end
 
     # A reopen on another machine: the carried session is restored, forked so that its turns,

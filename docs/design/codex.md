@@ -128,8 +128,12 @@ under the job's own `HOME` (`CODEX_HOME=$HOME/.codex`). The driver declares `ses
   is then copied by the same owner-and-size-checked, `lstat`-first copy Claude's session uses.
 - **Checked before a resume**: every line JSON, and a `session_meta` record whose payload names the
   thread. Anything else starts cold, as a Claude session that fails its check does.
-- **The version check** is the same: a rollout written by another version of `codex` is not
-  resumed, since the machine's probe version is compared with the one recorded at upload.
+- **The version check** is the exact match, and Codex is the harness that keeps it: a rollout
+  written by another version of `codex`, or by none recorded, is not resumed, since the machine's
+  probe version is compared with the one recorded at upload. Claude Code's session is not held to
+  its version (`claude-code-events.md` § Resume); the rule is the driver's, `resume_across_versions`
+  in `capabilities/0`, which Codex does not declare because nothing about its resume across versions
+  was measured.
 - **Placed** under today's date directory with a name of the form Codex writes. **Whether
   `thread/resume` finds a file by that name in that place is not verified here.**
 

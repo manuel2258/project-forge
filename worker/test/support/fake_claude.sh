@@ -7,6 +7,14 @@
 # behaviours the spike measured on the real harness (measure/lib/streaming.sh) — the message is
 # echoed back when it is taken, num_turns counts one turn, and total_cost_usd is cumulative
 # across the session.
+#
+# What a resume carries is what the real harness carries (docs/measurements.md § Session resume,
+# "What a resume carries, and what lets a version read another's file"): the `totalCostUSD` of the last `cost-state` record in the
+# restored file that names the resumed session, 0 when the file holds none, and this process's own
+# spend on top. A process appends such a record when it ends (the `session` scenario) or when its
+# stdin closes (`chat`), and not before — which is why a file copied while it runs carries nothing
+# for that process. The scenarios that keep no session file (the default and the rest) take
+# what the restored session carries from $FAKE_CARRY instead.
 set -u
 
 # Answered before anything else and without a job directory, because that is how the real binary
@@ -70,6 +78,19 @@ open_session() {
   fi
 }
 
+# The `totalCostUSD` of the last `cost-state` in file $1 that names session $2, or 0.
+carried_by() {
+  local t
+  t="$(grep -F '"type":"cost-state"' "$1" 2> /dev/null | grep -F "\"sessionId\":\"$2\"" |
+    tail -n 1 | sed -n 's/.*"totalCostUSD":\([0-9.]*\).*/\1/p')"
+  printf '%s' "${t:-0}"
+}
+
+# What a process writes at its end: its session's running total.
+write_cost_state() {
+  printf '%s\n' "{\"type\":\"cost-state\",\"sessionId\":\"$2\",\"totalCostUSD\":$3}" >> "$1"
+}
+
 if [ "${FAKE_SCENARIO:-success}" != "chat" ]; then
   prompt="$(cat)"
   printf '%s' "$prompt" > "$FORGE_JOB/fake-prompt.txt"
@@ -123,8 +144,11 @@ case "${FAKE_SCENARIO:-success}" in
     printf 'args: %s\n' "$*" > "$FORGE_JOB/fake-args.txt"
     emit "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"model\":\"fake-model\",\"claude_code_version\":\"9.9.9\",\"tools\":[]}"
     printf -- '---\noutcome: done\n---\n# Plan\n\nRemembered %s.\n' "$remembered" > "$doc"
-    total="$(awk -v a="${FAKE_CARRY:-0}" -v r="$resume" 'BEGIN { printf "%.4f", (r == "" ? 0 : a) + 0.01 }')"
+    carried=0
+    [ -n "$found" ] && carried="$(carried_by "$found" "$resume")"
+    total="$(awk -v a="$carried" 'BEGIN { printf "%.4f", a + 0.01 }')"
     emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"duration_ms\":5,\"total_cost_usd\":$total,\"result\":\"Done.\",\"session_id\":\"$sid\"}"
+    write_cost_state "$here/$sid.jsonl" "$sid" "$total"
     exit 0
     ;;
   chat)
@@ -139,8 +163,8 @@ case "${FAKE_SCENARIO:-success}" in
         exit 1
       fi
       sed -n 's/.*remember \([A-Z]*\).*/\1/p' "$found" | head -n 1 > "$FORGE_JOB/fake-remembered.txt"
-      # The running total starts from what the restored session had spent, as the real one's does.
-      cost="${FAKE_CARRY:-0}"
+      # The running total starts from what the restored file carries, as the real one's does.
+      cost="$(carried_by "$found" "$resume")"
     fi
     # Every message the runner writes arrives here as one JSON line. Reading until stdin closes
     # is what makes this a conversation: the process outlives each turn and ends on EOF.
@@ -305,6 +329,8 @@ case "${FAKE_SCENARIO:-success}" in
       cost=$(awk -v c="$cost" 'BEGIN { printf "%.4f", c + 0.01 }')
       emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"duration_ms\":12,\"total_cost_usd\":$cost,\"usage\":{\"input_tokens\":1,\"output_tokens\":2},\"result\":\"reply to $(json_escape "$text")\",\"session_id\":\"$sid\"}"
     done
+    # Stdin closed: the one moment the real process writes its total down.
+    [ -f "$here/$sid.jsonl" ] && write_cost_state "$here/$sid.jsonl" "$sid" "$cost"
     exit 0
     ;;
 esac

@@ -493,19 +493,25 @@ nothing, is re-queued cold with the fork cleared, and runs as a new attempt alwa
 conversation it reopens never read `resume_session`, so it starts cold with the replay.
 
 **The session's running total is an addition too** (`docs/design/claude-code-events.md` §
-Accounting): `session.cost_usd` on `assign` is what the file's session had spent, and
+Accounting). **Its reading has since changed** (ticket 90): a worker no longer subtracts
+`session.cost_usd`, the platform's record of the total when the file was uploaded, because that is
+not what the harness carries (a conversation uploads after every turn, with its process still
+running, and a token stop leaves none). It reads the baseline from the restored file, the last
+`cost-state` naming the session, and the platform still sends the figure for an older worker. The
+paragraph that follows is how that older reading worked. `session.cost_usd` on `assign` is what the file's session had spent, and
 `session_cost_usd` in a result's or a turn's harness summary is the harness's total as it reported
 it, where `cost_usd` becomes only what that run spent. No bump: every pairing reads the
-figures it understands. A new worker on an older platform is sent no `cost_usd`, takes nothing off,
-and reports the raw total as it always did. An older worker on a new platform ignores the baseline
-and still reports raw totals; the platform keeps `cost_usd` as the session's total when there is
+figures it understands. Read the old way, a new worker on an older platform was sent no `cost_usd`,
+took nothing off, and reported the raw total as it always did; a worker of this release takes its
+baseline from the file whichever platform it is on. An older worker on a new platform ignores the
+baseline and still reports raw totals; the platform keeps `cost_usd` as the session's total when there is
 no `session_cost_usd`, which is right for a first run. It is not right for a job whose correction
 rounds that older worker summed: each round's total already held the rounds before it, so the
 stored baseline counts every earlier round's total again — with rounds ending at totals T1, T2 and
 T3 it is T1 + T2 + T3 against a true T3, and with two rounds T1 + T2 against T2. The next run,
-resumed by a newer worker, is under-recorded by that excess (T1 + T2 for three rounds, T1 for
+resumed by a worker that subtracts the stored figure, is under-recorded by that excess (T1 + T2 for three rounds, T1 for
 two), and clamped at 0 where it would go negative. Under-recording is the direction to err, and only sessions an older
-worker wrote are affected.
+worker wrote are affected, and only for a worker that still reads the stored figure.
 
 **Protocol 4 is an unhealthy machine** (§ An unhealthy machine): the `unhealthy` message and its
 reply, and `unhealthy` in the join. It is a bump because a protocol 4 worker acts on the platform

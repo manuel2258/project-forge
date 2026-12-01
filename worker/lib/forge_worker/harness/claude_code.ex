@@ -18,7 +18,11 @@ defmodule ForgeWorker.Harness.ClaudeCode do
       permission_prompting: false,
       budget_turns: true,
       budget_usd: true,
-      streaming_input: true
+      streaming_input: true,
+      # A session another release wrote is read as the same one: `ForgeWorker.Job.Session` does
+      # not hold a resume to the version that wrote the file (`docs/measurements.md` § Session
+      # resume, measured on 2.1.330 and 2.1.332).
+      resume_across_versions: true
     }
 
   @impl true

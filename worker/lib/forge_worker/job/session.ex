@@ -28,9 +28,12 @@ defmodule ForgeWorker.Job.Session do
     whatever the machine holds, which is the case before sessions were carried.
   - Named, and it will not download: the same for a job, and a line saying so. A conversation
     starts cold instead, since nothing re-queues it.
-  - Downloaded, and written by another version of the CLI, or not the session's own: the resume
-    is dropped — a cold start — and a line says why.
-  - Otherwise: restored, and resumed.
+  - Downloaded, and not the session's own: the resume is dropped — a cold start — and a line says
+    why. So is one written by another version of the CLI, **for a harness that does not say it reads
+    those** (`:resume_across_versions`): Claude Code does, whichever version wrote the file or none
+    recorded, and Codex does not.
+  - Otherwise: restored, and resumed, with the run's baseline read from the restored file
+    (`ForgeWorker.Job.Dir.session_cost/3`).
   """
   @spec restore(map(), String.t(), String.t(), keyword(), module()) ::
           {keyword(), map() | nil}
@@ -64,27 +67,48 @@ defmodule ForgeWorker.Job.Session do
   end
 
   defp check(path, id, session, worktree, harness_opts, harness, assignment) do
-    version = session["version"]
-    local = harness.probe(harness_opts).version
+    case version_rule(session["version"], harness, harness_opts) do
+      {:refused, why} ->
+        cold(harness_opts, assignment, why)
 
-    cond do
-      is_nil(version) or version != local ->
-        cold(
-          harness_opts,
-          assignment,
-          "it was written by #{version || "?"} and this machine runs #{local || "?"}"
-        )
+      :ok ->
+        check_file(path, id, worktree, harness_opts, harness, assignment)
+    end
+  end
 
-      not Dir.session_file?(path, id, layout(harness)) ->
-        cold(harness_opts, assignment, "the file is not session #{id}'s own")
+  defp check_file(path, id, worktree, harness_opts, harness, assignment) do
+    if Dir.session_file?(path, id, layout(harness)) do
+      # What the restored session had already spent, which the harness will carry into its own
+      # total: read from the file it will read, because that is where the harness reads it from
+      # and not from a figure a worker reported when the file was uploaded, which a file copied
+      # while its process ran does not match (`docs/measurements.md` § Session resume). Only
+      # here, beside the file it describes: a resume that is dropped, or that finds whatever the
+      # machine holds, has no figure to subtract, and `cold/3` drops it with the resume.
+      {put_baseline(harness_opts, Dir.session_cost(path, id, layout(harness))),
+       %{id: id, source: path, cwd: worktree, layout: layout(harness)}}
+    else
+      cold(harness_opts, assignment, "the file is not session #{id}'s own")
+    end
+  end
 
-      true ->
-        # What the restored session had already spent, which the harness will carry into its own
-        # total (`docs/measurements.md` § Session resume). Only here, beside the file it
-        # describes: a resume that is dropped, or that finds whatever the machine holds, has no
-        # figure to subtract, and `cold/3` drops it with the resume.
-        {put_baseline(harness_opts, session["cost_usd"]),
-         %{id: id, source: path, cwd: worktree, layout: layout(harness)}}
+  # **The version rule is the harness's own.** Claude Code reads a session another release wrote,
+  # which was measured with 2.1.330 and 2.1.332 in both directions (`docs/measurements.md` §
+  # Session resume), so it says so with `:resume_across_versions` and is never refused for its
+  # version, nor for having none recorded. A harness that says nothing is held to the exact match
+  # it was held to before: nothing measured says another release reads its file, and a cold start
+  # costs one run its warmth where a wrong guess costs it a session that remembers nothing.
+  # Codex is that case (`docs/design/codex.md` § The version check).
+  defp version_rule(version, harness, harness_opts) do
+    if Map.get(harness.capabilities(), :resume_across_versions, false) do
+      :ok
+    else
+      local = harness.probe(harness_opts).version
+
+      if is_nil(version) or version != local do
+        {:refused, "it was written by #{version || "?"} and this machine runs #{local || "?"}"}
+      else
+        :ok
+      end
     end
   end
 
@@ -93,12 +117,12 @@ defmodule ForgeWorker.Job.Session do
   defp put_baseline(harness_opts, cost) when is_number(cost) and cost > 0,
     do: Keyword.put(harness_opts, :session_cost_usd, cost)
 
-  # An older platform sends none, and a session that had spent nothing has nothing to subtract.
+  # A file with no `cost-state` carries nothing, so there is nothing to subtract.
   defp put_baseline(harness_opts, _cost), do: harness_opts
 
   @doc """
   What a run's harness options say its restored session had already spent: the figure
-  `restore/5` put there, and 0 for any run that is not resuming — read from the same
+  `restore/5` read from the restored file and put there, and 0 for any run that is not resuming — read from the same
   `:resume_session` key the runner decides `--resume` by, so a figure is never subtracted from a
   run that started cold.
   """
@@ -110,12 +134,14 @@ defmodule ForgeWorker.Job.Session do
   end
 
   @doc """
-  What a run spent itself, from the `total_cost_usd` its harness reported: that total starts from
-  what the resumed session had already spent, so the baseline comes off. Nil stays nil.
+  What a run spent itself, from the `total_cost_usd` its harness reported. Claude Code starts a
+  resumed run's total from the last `cost-state` its restored file holds for the session, so that
+  baseline comes off (`ForgeWorker.Job.Dir.session_cost/3` reads it); a file with none carries
+  nothing, and the baseline is 0. Nil stays nil.
 
-  A total below the baseline means the file and the figure do not belong together; it is
-  recorded as 0 rather than as a negative, which nothing downstream expects: it would take money
-  off the job's, the ticket's, the day's and the credential's totals, or fail the job's own
+  A total below the baseline means the harness carried less than the file said; it is recorded as
+  0 rather than as a negative, which nothing downstream expects: it would take money off the
+  job's, the ticket's, the day's and the credential's totals, or fail the job's own
   `cost_usd >= 0` check on a first run. The line says both numbers.
   """
   @spec own_cost(number() | nil, number(), String.t() | nil) :: number() | nil
@@ -129,7 +155,7 @@ defmodule ForgeWorker.Job.Session do
       Log.line(
         "session.cost.below",
         :warning,
-        "the harness reported a total of #{total}, below the #{baseline} its session had spent: recording 0",
+        "the harness reported a total of #{total}, below the #{baseline} its restored file carries: recording 0",
         job_id: job_id
       )
 
@@ -142,8 +168,8 @@ defmodule ForgeWorker.Job.Session do
   # Dropping `:fork_session` with the resume is an equivalent mutant: the driver and the runner
   # read it only beside `:resume_session`, and without one there is nothing to fork. Dropped so
   # the options say what the run is. So is dropping `:session_cost_usd`, for the same reason:
-  # `baseline/1` reads it only beside `:resume_session` (and `check/7` sets it only on the path
-  # that keeps the resume), so it is dropped for the options' sake and no test can tell.
+  # `baseline/1` reads it only beside `:resume_session` (and `check_file/6` sets it only on the
+  # path that keeps the resume), so it is dropped for the options' sake and no test can tell.
   defp cold(harness_opts, assignment, why) do
     Log.line("session.unrestored", :warning, "starting cold rather than resuming: #{why}",
       job_id: assignment["job_id"]

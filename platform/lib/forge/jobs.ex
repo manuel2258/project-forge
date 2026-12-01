@@ -1250,9 +1250,11 @@ defmodule Forge.Jobs do
           Storage.Token.sign(:get, key, job: job_id, outlasting_ms: preparation_margin_ms()),
         "id" => id,
         "version" => blob["version"],
-        # What the session had spent when the file was written, which the harness will carry into
-        # the next run's total: the worker takes it off, so the run reports only its own. Nil on
-        # a session recorded before this was kept, which the worker reads as nothing to take off.
+        # What the worker reported the session had spent when it uploaded the file. **A worker
+        # that reads Claude Code's `cost-state` from the file itself ignores it**: the
+        # file is what the harness carries from, and this figure is the total of a process that
+        # may still have been running when the file was copied. An older worker took it off the
+        # next run's total, and still does. Nil on a session recorded before this was kept.
         "cost_usd" => blob["cost_usd"]
       }
     }
@@ -3301,8 +3303,9 @@ defmodule Forge.Jobs do
   the version that wrote it and the session's running total when it did — or nil.
 
   The total is `session_cost_usd`, the harness's own figure, which carries everything the session
-  had spent where `cost_usd` is only what that run did. A run that resumes the file reports a
-  total that starts from it, and the worker takes it off (`ForgeWorker.Job.Session.own_cost/3`).
+  had spent where `cost_usd` is only what that run did. It is kept for a worker that subtracts it
+  from the next resume's total (`ForgeWorker.Job.Session.own_cost/3`): a current worker takes its
+  baseline from the file instead (`ForgeWorker.Job.Dir.session_cost/3`).
   A worker that reports no `session_cost_usd` is an older one, whose `cost_usd` is the raw total.
 
   Only a key under the job's own prefix is taken: the worker names it, and a key elsewhere in the

@@ -934,8 +934,12 @@ to the one thing that can run unattended all day. Each turn writes its cost to i
 completes — the job row's cost is the sum of its runs, so a reopened conversation, a new process
 whose own total starts again, adds to what it had rather than replacing it (`credentials.md` §
 Spend). A reopen resumes its session as a fork, and the harness starts that process's total from
-what the session had already spent (`docs/measurements.md` § Session resume), so the worker takes
-the baseline the assignment names off each turn's figure and reports the rest as `cost_usd`.
+the last `cost-state` its restored file holds for the session (`docs/measurements.md` § Session
+resume). **A conversation uploads its file after every turn, with its process still running, and the
+harness writes that record only when stdin closes**, so a file from a turn carries nothing for the
+process that wrote it. The worker therefore reads the baseline from the restored file, not from
+the total the platform kept at the upload (which overstated it, and a total below it was recorded as
+0), takes it off each turn's figure and reports the rest as `cost_usd`.
 
 **The ceiling is set once, not per turn, and it is the worker's.** What is left of the day, in weighted
 tokens, is read when the conversation is assigned — `remaining_today/0`, in `Jobs.assignment/4` —
@@ -950,8 +954,8 @@ nothing once the day is gone.
 
 **Cost is set on the run, and added across runs; turns are added.** The spike measured
 `total_cost_usd` as cumulative across the process and `num_turns` as per turn; a process that
-resumed a session starts its total from that session's (`docs/measurements.md` § Session resume),
-which the worker takes off before a turn is reported.
+resumed a session starts its total from the last `cost-state` its restored file holds
+(`docs/measurements.md` § Session resume), which the worker takes off before a turn is reported.
 `Jobs.progress_attrs/2` adds both, so recording a turn's `total_cost_usd` the way a job's is
 recorded would count turn one's cost in every later turn — by turn five a conversation reports
 several times what it spent, and the daily cap trips early on money nobody spent. This is written

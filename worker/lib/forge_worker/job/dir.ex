@@ -619,6 +619,49 @@ defmodule ForgeWorker.Job.Dir do
     end
   end
 
+  @doc """
+  What the session at `path` had already spent, as the harness will read it: the `totalCostUSD` of
+  the last `cost-state` record that names `session_id`, and 0 when there is none, when that
+  record's figure is not a positive number, and for any layout but Claude Code's (`:projects`) — Codex's
+  total is nil anyway.
+
+  Claude Code appends that record when a process exits (in a conversation, when its stdin closes)
+  and starts a resumed run's total from the last one it finds for the session it resumes: **the last,
+  not the largest, and a record naming another session carries nothing**
+  (`docs/measurements.md` § Session resume, "What a resume carries, and what lets a version read
+  another's file"). A file copied
+  while its process still runs holds none for that process, which is why this reads the file the
+  harness will read and not a figure the worker reported earlier.
+
+  Call it on a file `session_file?/3` has passed: that is where the size is held to its cap.
+  """
+  @spec session_cost(String.t(), String.t(), atom()) :: number()
+  def session_cost(path, session_id, layout \\ :projects)
+
+  def session_cost(_path, _session_id, layout) when layout != :projects, do: 0
+
+  def session_cost(path, session_id, :projects) do
+    path
+    |> File.stream!(:line)
+    |> Enum.reduce(0, fn line, total -> cost_state(line, session_id, total) end)
+  end
+
+  # Only a line that can be one is decoded: a session is mostly messages. A record that is not
+  # this session's `cost-state` leaves the total as it was; one whose figure is not a positive
+  # number sets it to 0, because the harness's own last record is the one that counts.
+  defp cost_state(line, session_id, total) do
+    with true <- String.contains?(line, "cost-state"),
+         {:ok, %{"type" => "cost-state", "sessionId" => ^session_id} = record} <-
+           Jason.decode(line) do
+      figure_of(record["totalCostUSD"])
+    else
+      _other_record -> total
+    end
+  end
+
+  defp figure_of(figure) when is_number(figure) and figure > 0, do: figure
+  defp figure_of(_not_a_figure), do: 0
+
   # Every line a record, or the file is not a session; linked once any record is.
   defp read_record(line, linked, session_id, layout) do
     case Jason.decode(line) do

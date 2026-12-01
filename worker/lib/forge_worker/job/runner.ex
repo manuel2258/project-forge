@@ -225,9 +225,10 @@ defmodule ForgeWorker.Job.Runner do
       # the hash and not the value, kept to tell whether Codex rewrote it (`credential_return/1`).
       credential_hash: nil,
       budget_tokens: token_budget(mode, spec, opts),
-      # What the session this run resumes had already spent, which the harness's total starts
-      # from (`Session.baseline/1`). Every round of a job resumes the same session, so each
-      # round's total still starts from it and it stays the same for the whole job.
+      # What the session this run resumes carries, which the harness's total starts from: the
+      # `cost-state` of the file it was restored from (`Session.baseline/1`). Every round of a job
+      # resumes the same session, so each round's total still starts from it and it stays the same
+      # for the whole job.
       baseline: Session.baseline(harness_opts),
       start_notice_ms: setting(opts, :start_notice_ms, @default_start_notice_ms),
       start_timeout_ms: setting(opts, :start_timeout_ms, @default_start_timeout_ms),
@@ -1052,8 +1053,9 @@ defmodule ForgeWorker.Job.Runner do
   # session the one before it ended, so a round's total already holds the rounds before it, and
   # what `harness_summary/6` reports as its `cost_usd` is the whole job's own spend so far. The
   # latest round's figure is the job's, and a round that reported none leaves the one before.
-  # `duration_ms` is summed on the assumption, not measured, that a resume does not carry it as
-  # it carries the cost; nothing on the platform reads it.
+  # `duration_ms` is summed because a resume does not carry it as it carries the cost
+  # (measured on 2.1.330 and 2.1.332, `docs/measurements.md` § Session resume); nothing on the
+  # platform reads it.
   defp add_up(nil, harness),
     do: add_up(%{"turns" => 0, "duration_ms" => 0, "usage" => 0, "cost_usd" => 0}, harness)
 
@@ -1435,10 +1437,11 @@ defmodule ForgeWorker.Job.Runner do
       "subtype" => Map.get(finished, :subtype),
       "is_error" => Map.get(finished, :is_error),
       "turns" => Map.get(finished, :num_turns),
-      # What this run spent, and the session's total as the harness reported it: the platform
-      # keeps the second with the session file, for the next run that resumes it to take off.
-      # The harness's total starts from what a restored session had already spent, so reporting
-      # it as the run's own charged a resume for its session's past.
+      # What this run spent, and the session's total as the harness reported it. The platform
+      # still keeps the second with the session file, for a worker older than this one, which
+      # took it off the next resume's total; this one reads the figure from the file itself
+      # (`Session.restore/5`). The harness's total starts from what a restored file carries, so
+      # reporting it as the run's own charged a resume for its session's past.
       "cost_usd" => Session.own_cost(total, baseline, job_id),
       "session_cost_usd" => total,
       "duration_ms" => Map.get(finished, :duration_ms),

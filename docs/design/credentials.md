@@ -244,7 +244,11 @@ passes, so a report that leaves a window out leaves it as it was. When the newes
 window gives no utilization, the newest figure given for the same reset stands; a different reset
 is a new window and starts with none. Whether it *blocks* still comes only from a report's own
 status, because `unifiedWindows` carries none. So it is drawn from (§ Showing the windows), and
-nothing decides on it.
+nothing decides on it. A window that blocks keeps its blocking report's reset, **but only while that
+reset is ahead**: once it has passed, or when the report had none, the report blocks nothing and the
+newest naming gives the window's figure and reset again (ticket 90: a `seven_day` report that was
+rejected stays the week's own report until another of that type replaces it, which never comes now
+that every report is typed `five_hour`, and kept the week off the page for good).
 
 **The stamp is the platform's, from the job's row, when the event arrives**
 (`Forge.Jobs.record_harness_event/2`). Not looked up later through the job, because a job whose

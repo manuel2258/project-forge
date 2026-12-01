@@ -394,6 +394,48 @@ defmodule ForgeWeb.UserLive.SettingsCredentialsTest do
              "week 30% · resets #{Calendar.strftime(week, "%a %H:%M")} UTC"
   end
 
+  # Ticket 90: a week once blocked, its reset now past, hid the newest report's current week from
+  # the row for good. The report is what a running platform received: typed `five_hour`, naming both.
+  test "a row draws the week the newest report names after a week that was blocked",
+       %{conn: conn, user: user} do
+    project = Forge.ForgeFixtures.project_fixture()
+    credential = Forge.ForgeFixtures.credential_fixture(user)
+    now = DateTime.utc_now(:second)
+    hour = DateTime.add(now, 3600)
+    week = DateTime.add(now, 2 * 86_400)
+
+    :ok =
+      Forge.Jobs.record_harness_event(ran(project, credential, 0).id, %{
+        type: "job.harness.rate_limit",
+        payload: %{
+          status: "rejected",
+          rate_limit_type: "seven_day",
+          resets_at: DateTime.to_unix(DateTime.add(now, -3 * 86_400))
+        }
+      })
+
+    :ok =
+      Forge.Jobs.record_harness_event(ran(project, credential, 0).id, %{
+        type: "job.harness.rate_limit",
+        payload: %{
+          status: "allowed",
+          rate_limit_type: "five_hour",
+          resets_at: DateTime.to_unix(hour),
+          windows: %{
+            "five_hour" => %{utilization: 0.11, resets_at: DateTime.to_unix(hour)},
+            "seven_day" => %{utilization: 0.66, resets_at: DateTime.to_unix(week)}
+          }
+        }
+      })
+
+    {view, _html} = open(conn)
+
+    assert view |> element("#credential-#{credential.id}-seven_day") |> render() =~
+             "week 66% · resets #{Calendar.strftime(week, "%a %H:%M")} UTC"
+
+    refute has_element?(view, "#credential-#{credential.id} .text-warning")
+  end
+
   # A job in `project` that started just now on `credential` and used `usage`.
   defp ran(project, credential, usage) do
     job = Forge.ForgeFixtures.chat_fixture(%{project: project})

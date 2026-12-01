@@ -523,7 +523,10 @@ defmodule Forge.Credentials do
   was (Claude Code has sent one naming both and then one naming only the five-hour window), until
   its reset passes. When a report names a window both ways, the `windows` entry is the one read.
   An entry never decides whether a window blocks: it carries no status. A window that blocks
-  keeps its blocking report's reset, which is what it blocks until.
+  keeps its blocking report's reset, which is what it blocks until, **and only while it blocks**:
+  a blocking report whose reset has passed, or that has none, blocks nothing and gives way to the
+  newest report naming the window, so a week that was once blocked is drawn again when a later
+  report names it (ticket 90).
 
   **A figure is carried within a window.** When the newest report naming a window gives no
   utilization, the newest figure given for the same reset, from either kind of naming, is used;
@@ -617,14 +620,14 @@ defmodule Forge.Credentials do
   # `windows/2` does.
   #
   # **The `WHERE` on the reset is an equivalent mutant**: it narrows what is returned, and the key
-  # (see `merge/5`) already picks the reset a window asked for, so dropping the `WHERE` alone
+  # (see `merge/6`) already picks the reset a window asked for, so dropping the `WHERE` alone
   # changes how many rows come back and not the answer. The reset *in the key* is the guard, and
   # the test "does not carry a figure from another window's reset" fails without it.
   defp carried_figures(named, now) do
     wanted =
       for {id, rows} <- named,
           {type, row} <- rows,
-          # **The `is_nil` condition is an equivalent mutant**: `merge/5` prefers a naming's own
+          # **The `is_nil` condition is an equivalent mutant**: `merge/6` prefers a naming's own
           # figure to a carried one, so asking about a window that has one only reads a row that
           # is never used. `ahead/2` is not: a blocking window keeps its own reset, so `open/3`
           # does not drop it when its newest naming is over, and a figure of that old window would
@@ -731,23 +734,35 @@ defmodule Forge.Credentials do
       |> Map.new(fn {_seq, report} -> {type(report), window(report)} end)
 
     for type <- Enum.uniq(Map.keys(own) ++ Map.keys(named)),
-        window <- open(type, merge(own[type], named[type], type, carried, id), now),
+        window <- open(type, merge(own[type], named[type], type, carried, id, now), now),
         into: %{},
         do: window
   end
 
   # What blocks is the window's own report; the figure and the reset are the newest naming of it.
-  # A window that blocks keeps its own reset, which is what it blocks until.
-  defp merge(own, nil, _type, _carried, _id), do: own
+  # A window that blocks keeps its own reset, which is what it blocks until — **while it blocks**:
+  # a blocking report whose reset has passed, or that has none, blocks nothing (`open/3` drops it),
+  # and it must not then stand in for a newer naming of the same window, which is what hid a
+  # current week behind an old block (ticket 90). That is the model `limited/2` and `blocks_until/2`
+  # already read, so a window is blocked here exactly where they say it is.
+  defp merge(own, nil, _type, _carried, _id, _now), do: own
 
-  defp merge(own, row, type, carried, id) do
+  defp merge(own, row, type, carried, id, now) do
     figure = fraction(row.utilization) || fraction(carried[{id, type, row.resets_at}])
 
     case own do
-      %{limited: true} -> %{own | utilization: figure}
-      _permits -> %{utilization: figure, resets_at: at(row.resets_at), limited: false}
+      %{limited: true, resets_at: %DateTime{} = reset} = blocking ->
+        if DateTime.compare(reset, now) == :gt,
+          do: %{blocking | utilization: figure},
+          else: newest(figure, row)
+
+      _permits ->
+        newest(figure, row)
     end
   end
+
+  defp newest(figure, row),
+    do: %{utilization: figure, resets_at: at(row.resets_at), limited: false}
 
   defp type(%{"rate_limit_type" => type}) when is_binary(type), do: type
   defp type(_report), do: "unknown"

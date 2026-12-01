@@ -709,6 +709,82 @@ defmodule Forge.CredentialsTest do
                Credentials.windows([credential.id], @now)[credential.id]
     end
 
+    # **A block that is over is not a window.** A rejected `seven_day` report stays the week's own
+    # report until another of that type replaces it, and every report Claude Code sends now is
+    # typed `five_hour`, so it never was. `open/3` drops it once its reset has passed or when it
+    # has none, and it must not take the newest report's current week down with it (ticket 90).
+    for {name, history} <- [
+          {"a rejected seven_day report whose reset has passed", :harness_past},
+          {"a job.rate_limited record for the week, its reset passed", :limited_past},
+          {"a rejected seven_day report with no reset", :harness_none}
+        ] do
+      test "draws the week the newest report names after #{name}",
+           %{user: user, project: project} do
+        [credential] = pool_in_order!(project, user, 1)
+        past = DateTime.add(@now, -3, :day)
+        hour = DateTime.add(@now, 3600)
+        week = DateTime.add(@now, 2, :day)
+
+        case unquote(history) do
+          :harness_past ->
+            reports!(project, credential, "rejected", past, %{rate_limit_type: "seven_day"})
+
+          :harness_none ->
+            reports!(project, credential, "rejected", nil, %{rate_limit_type: "seven_day"})
+
+          :limited_past ->
+            job = on(chat_fixture(%{project: project}), credential)
+
+            {:ok, _event} =
+              Forge.Events.append("job.rate_limited", {:job, job.id}, %{
+                job_id: job.id,
+                payload: %{
+                  "credential_id" => credential.id,
+                  "status" => "rejected",
+                  "rate_limit_type" => "seven_day",
+                  "resets_at" => DateTime.to_unix(past)
+                }
+              })
+        end
+
+        # What a running platform received (ticket 90's `answers.md`): typed `five_hour`, naming
+        # both windows.
+        reports!(project, credential, "allowed", hour, %{
+          windows: %{
+            "five_hour" => %{utilization: 0.11, resets_at: DateTime.to_unix(hour)},
+            "seven_day" => %{utilization: 0.66, resets_at: DateTime.to_unix(week)}
+          }
+        })
+
+        assert Credentials.windows([credential.id], @now)[credential.id]["seven_day"] ==
+                 %{utilization: 0.66, resets_at: week, limited: false}
+
+        # Not a blocking change: an over block blocked nothing before, and blocks nothing now.
+        assert Credentials.limited([credential.id], @now) == %{}
+        assert %{"seven_day" => %{mean: 0.66}} = Credentials.gauge([credential.id], @now)
+      end
+    end
+
+    # The same history with the block still ahead is the case the rule exists for: it keeps its
+    # own reset, stays limited, and takes only the figure from the newer naming.
+    test "a week that blocks until a reset still ahead stays limited through a newer naming",
+         %{user: user, project: project} do
+      [credential] = pool_in_order!(project, user, 1)
+      hour = DateTime.add(@now, 3600)
+      week = DateTime.add(@now, 2, :day)
+
+      reports!(project, credential, "rejected", week, %{rate_limit_type: "seven_day"})
+
+      reports!(project, credential, "allowed", hour, %{
+        windows: %{"seven_day" => %{utilization: 0.66, resets_at: DateTime.to_unix(week)}}
+      })
+
+      assert Credentials.windows([credential.id], @now)[credential.id]["seven_day"] ==
+               %{utilization: 0.66, resets_at: week, limited: true}
+
+      assert Credentials.limited([credential.id], @now) == %{credential.id => week}
+    end
+
     # `unifiedWindows` gives the figures for every window a report names. It is the newer figure
     # for each window it names, and never what decides whether one blocks: it carries no status,
     # and a window that blocks keeps its own reset.

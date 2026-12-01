@@ -410,10 +410,54 @@ everything together cost under five cents.
   from 0.00518; a resume at $0.0005 on 0.00518 stopped after two calls, its own spend about
   0.0006.
 
-**What this decided.** The worker reports a run's cost as the harness's total less the total its
-restored session had reported, and the platform keeps that total beside the session file
-(`docs/design/claude-code-events.md` § Accounting). The per-run `--max-budget-usd` is not changed:
-it is already the run's own.
+**What this decided, then, and what has since replaced it.** It decided that the worker reports a
+run's cost as the harness's total less the total its restored session had reported, with the
+platform keeping that total beside the session file. **That figure was the wrong one to subtract**
+(ticket 90, below). The per-run `--max-budget-usd` is not changed: it is already the run's own.
+
+**What a resume carries, and what lets a version read another's file.** Measured in ticket 90's
+refinement and diagnosis (late November 2026) against Claude Code **2.1.330 and 2.1.332**, the two
+binaries on the machine, **and a local fake Messages API** (a Python `http.server` answering
+`POST /v1/messages` with an SSE stream, `ANTHROPIC_BASE_URL` pointing at it, a dummy
+`ANTHROPIC_API_KEY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`), each run under `env -i` with a
+scratch `HOME` and the driver's flags. Every call reports a million input tokens, so each costs $1
+on `claude-haiku-4-5`, and the API logs every request: "carried" means **the request held every
+earlier message**. The model's answer is canned, so nothing here says a real model remembers.
+
+| Session file last written by | Resumed by | Request held |
+|---|---|---|
+| 2.1.330 | 2.1.332 | all 3 messages |
+| 2.1.330, then 2.1.332 (a resume and a streaming turn) | 2.1.330 | all 7 |
+| the same file | 2.1.332 `--fork-session` | all 7 |
+
+- **A session another release wrote is read.** This is why `ClaudeCode.capabilities/0` declares
+  `resume_across_versions` and `Session.restore/5` holds no Claude Code resume to the version that
+  wrote it. The exact-match rule it replaces came with the first carrying of sessions, measured on
+  2.1.284 alone.
+- **A resume's `total_cost_usd` is the `totalCostUSD` of the last `cost-state` record in the
+  restored file that names the resumed session, plus this process's spend.** At exit Claude Code
+  appends `{"type":"cost-state","sessionId":S,"totalCostUSD":X,…}`: when a prompt-mode run ends, and
+  in streaming mode only when stdin closes. A file copied while the process runs holds none for it,
+  and a resume of that file carries nothing: a conversation reopened from its per-turn upload was
+  measured at 1 then 2 where the same file after exit gave 3 then 4. Swapping two records' order
+  (2 then 1) carried 1: **the last counts, not the largest.** A `cost-state` naming another session
+  carries nothing, and it need not be the file's last line. A fork carries from the resumed
+  session's records. `duration_ms` in a result is the process's own and is not carried.
+- **What was seen and not rerun:** a run killed by SIGTERM mid-tool wrote its `cost-state` and
+  printed no `result`, and the next resume reported its total carried (the refinement's run).
+
+**Not verified:** a real model answering from the carried session; any release but 2.1.330 and
+2.1.332 (so a future one that refuses an older file would fail or forget, as any harness error
+does, and nothing here detects it); a SIGKILL or OOM kill, which is inferred from the rule and not
+run; a file whose `cost-state` records name two sessions in mixed order; Codex, whose version rule
+is unchanged because nothing about its resume was measured.
+
+**What this decides.** The worker reads a restored session's baseline from the file it restores
+(`ForgeWorker.Job.Dir.session_cost/3`): the last `cost-state` naming the session, 0 when there is
+none. It no longer subtracts the figure the platform kept, which is a running total at the moment
+the file was copied. The 72 `session.cost.below` lines across 16 jobs in prod match
+that mismatch (a total of 0.92 below a stored 1.33, recorded as 0); whether those 16 were
+conversations is not known (`answers.md`, `prod-jobs-kind`).
 
 ### The worker at its ceiling, on the image
 

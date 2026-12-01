@@ -228,19 +228,29 @@ is never rendered live; it exists for debugging after the fact.
 
 `total_cost_usd` and `num_turns` from the `result` message are written to the job — **added to
 what is already there**, with one correction to the cost: `total_cost_usd` is the *session's*
-running total, and a run that resumes a session, forked or not, starts it from what the restored
-session had already spent (measured on 2.1.316, `docs/measurements.md` § Session resume). The
-worker reports a run's own spend as `cost_usd` — the total less the baseline its assignment's
-`session.cost_usd` names — and the total as it came as `session_cost_usd`, which the platform keeps
-with the session file (`jobs.session_blob`) for the next run that resumes it. A resumed run's ceiling is its
-own: the worker counts only that process's calls, so the carry is never charged against it
-(`--max-budget-usd` is no longer passed).
+running total, and a run that resumes a session, forked or not, starts it from **what the restored
+file carries: the `totalCostUSD` of its last `cost-state` record naming the session**, plus this
+process's spend (measured on 2.1.330 and 2.1.332, `docs/measurements.md` § Session resume). Claude
+Code writes that record when a process exits, and in a conversation only when its stdin closes, so
+a file copied while its process runs carries nothing for that process.
 
-A resume with no baseline to take off — no file was carried (none of the job's uploads succeeded),
-it would not download, or the session was recorded before the total was kept — still reports the
-raw total. A run that reports no total reports none, and the session file it uploads is recorded
-with no total either, so the next resume of it has no baseline. A total below the baseline is
-recorded as 0, with a line saying so.
+The worker reads the baseline from the file it restores (`ForgeWorker.Job.Dir.session_cost/3`, in
+`Session.restore/5`) and reports a run's own spend as `cost_usd`, the total less that baseline, and
+the total as it came as `session_cost_usd`. **It does not read `session.cost_usd`**, the figure the
+platform kept when the file was uploaded: that is the running total at that moment, which is not what
+the harness carries for a conversation's per-turn upload (it overstated the baseline, and a total
+below it was recorded as 0) or for a run a token stop killed (no total was kept, so the carried one
+was recorded as its own). The platform still stores and sends it, for a worker older than this one
+(`Forge.Jobs.session_blob/2`). A resumed run's ceiling is its own: the worker counts only that
+process's calls, so the carry is never charged against it (`--max-budget-usd` is no longer passed).
+
+A resume with no baseline to take off — the file holds no `cost-state` for the session, no file was
+carried (none of the job's uploads succeeded), or it would not download — reports the raw total. If
+the file will not download and the resume finds what the machine holds, that file may carry a
+`cost-state` the worker has not read (it is the job user's, and is not read before the run), so the run's
+cost is then over-recorded by it. A run that reports no total reports none. A total below the
+baseline means the harness carried less than its file says; it is recorded as 0, with a line
+saying so (`session.cost.below`).
 
 ### Usage, counted during the run
 
@@ -466,16 +476,23 @@ and `HOME` is `$FORGE_JOB/home` — on the machine that ran the job and on no ot
 run the worker reads that file the way it reads `out/` (one open, the handle's owner checked, a
 size cap; `ForgeWorker.Job.Dir.stage_session/4`) and uploads it under the job's own key, and the
 platform records it as `jobs.session_blob`, beside the Claude Code version that wrote it
-(`system/init`'s `claude_code_version`) and the session's running cost when it did, which the next
-run that resumes the file takes off its own (§ Accounting). A resume's assignment carries a `get` token for it, and
+(`system/init`'s `claude_code_version`) and the session's running cost when it did, which a worker
+older than this one took off the next run's total (§ Accounting says where this one reads it). A resume's assignment carries a `get` token for it, and
 the worker puts it back before the harness starts — on whatever machine that is. The transcript
 that is already uploaded is the harness's stdout and is not this file; it cannot stand in for it
 (below).
 
 **It is checked before it is used, because a wrong file does not fail.** The worker restores the
-file only when the machine's Claude Code reports the version that wrote it and the file holds
-this session's own chained records — every line JSON, and a `user` or `assistant` record naming
-the session and carrying `parentUuid`. Anything else is a cold start: the worker drops the
+file only when it holds this session's own chained records — every line JSON, and a `user` or
+`assistant` record naming the session and carrying `parentUuid` — and, **for a harness that does not
+say it reads another release's file, when the machine's version is the one that wrote it.** Claude
+Code says it does (`resume_across_versions`): a session written by 2.1.330 was resumed by 2.1.332
+and the reverse, with every earlier message in the request, so an update between two runs of a job
+no longer sends it cold, and a session recorded with no version is restored too. **That was measured
+on two releases and a fake API, which a future release can still overturn**: one that refuses an
+older file would fail or forget like any harness error, and nothing detects it
+(`docs/measurements.md` § Session resume, what was not verified). Codex keeps the exact match
+(`codex.md` § The version check). Anything else is a cold start: the worker drops the
 session, runs the full composed prompt, and logs `session.unrestored`. A file that fails to
 download, or that no run uploaded, leaves the resume to whatever the machine holds, which is the
 case this section used to be about: found on the machine that ran it, and not on any other.

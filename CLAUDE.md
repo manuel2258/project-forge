@@ -47,7 +47,7 @@ declared on every module's `use` line, a guard that checks each test where its o
 global state a test writes, seams with contract suites, and the order the gate and the `test` command
 run them in. **The kit, the tiers and the gate's order are built** (ticket 86); **the migration is not
 finished**: the 12 platform and 5 worker modules on each project's `test/legacy_modules.txt` are e2e, run alone and
-may write global state because each needs something the whole VM shares, and the note's § Built, attempt 8 and
+may write global state because each needs something the whole VM shares, and the note's § Built (The legacy list) and
 § Not built yet say which and what is left. Read it before writing a test.
 
 `docs/design/conversations.md` is the standard for chats — the work that does not fit a workflow

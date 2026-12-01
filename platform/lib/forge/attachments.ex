@@ -259,7 +259,7 @@ defmodule Forge.Attachments do
 
     Enum.count(keys, fn uri ->
       with {:ok, key} <- Storage.key_from_uri(uri),
-           {:ok, _info} <- Storage.stat(key) do
+           {:ok, _info} <- Storage.read_range(key, 0, 0) do
         Storage.delete(key) == :ok
       else
         _gone -> false

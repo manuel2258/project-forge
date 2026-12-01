@@ -1,7 +1,8 @@
 defmodule ForgeCore.CommandSteps do
   @moduledoc """
-  The steps of a command's run on a machine, in the order the worker takes them
-  (`docs/design/worker-tier.md` § Looking into a copy, ticket 84).
+  The steps of a command's run on a machine, in the order a command's page lists them
+  (`docs/design/worker-tier.md` § Looking into a copy, ticket 84). On a clone that is the order
+  they run; from a copy, the ticket's volume or the seed, `own` runs before `fetch` and `reset`.
 
   They live in core because three places say them and must agree: the worker times them, the
   platform keeps one `command.step` event for each and draws them on a command's page, and the

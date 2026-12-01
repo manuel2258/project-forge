@@ -13,7 +13,7 @@ defmodule ForgeWeb.BuildViews do
   use ForgeWeb, :html
 
   alias ForgeCore.CommandSteps
-  alias ForgeWeb.{Blob, Format, WorkScreen}
+  alias ForgeWeb.{Format, WorkScreen}
 
   # How long a silence between two lines of output is before the page marks it.
   @silence_ms 10_000
@@ -360,10 +360,4 @@ defmodule ForgeWeb.BuildViews do
     </li>
     """
   end
-
-  # Used by the explorer: a size the way a person reads one, or nothing for one nobody knows.
-  @doc false
-  @spec size_or_nil(non_neg_integer() | nil) :: String.t() | nil
-  def size_or_nil(nil), do: nil
-  def size_or_nil(bytes), do: Blob.size_label(bytes)
 end

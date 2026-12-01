@@ -3,7 +3,7 @@
 
   inputs = {
     # Pinned to a revision so evaluation never needs the GitHub API.
-    nixpkgs.url = "github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
+    nixpkgs.url = "github:NixOS/nixpkgs/e713fda5ec9fad59317d86214b1ee646a11896ea";
   };
 
   outputs = { self, nixpkgs }:
@@ -85,7 +85,7 @@
           platformDeps = mixDeps {
             name = "forge";
             subdir = "platform";
-            hash = "sha256-Cgw9cruZ76M0isCOrtynvaZzUKuSwfdLss9n4DH5nGA=";
+            hash = "sha256-w4efvN7NKDpFwYvzpzlYQBkHQzQsTWI5Bs9lO4Abc0k=";
           };
 
           # Lumis's NIF (`ForgeWeb.Highlight`), which `rustler_precompiled` downloads while Mix

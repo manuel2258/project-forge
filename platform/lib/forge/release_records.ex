@@ -215,7 +215,7 @@ defmodule Forge.ReleaseRecords do
 
   defp size(%Version{blob_uri: uri}) do
     with {:ok, key} <- Storage.key_from_uri(uri || ""),
-         {:ok, %{size: size}} <- Storage.stat(key) do
+         {:ok, %{size: size}} <- Storage.read_range(key, 0, 0) do
       size
     else
       _unreadable -> nil

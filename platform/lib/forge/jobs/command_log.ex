@@ -202,7 +202,7 @@ defmodule Forge.Jobs.CommandLog do
   # One decimal millisecond per line; a blob that is missing, unreadable or past `@times_limit` is
   # no times.
   defp times(key) when is_binary(key) do
-    with {:ok, %{size: size}} <- Storage.stat(key),
+    with {:ok, %{size: size}} <- Storage.read_range(key, 0, 0),
          true <- size <= times_limit(),
          {:ok, bytes} <- Storage.get(key) do
       bytes |> lines() |> Enum.map(&time_line/1)

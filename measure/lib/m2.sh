@@ -239,7 +239,6 @@ cmd_m2() {
   [ -d "$M1_WARM/$build_dir" ] || warn "no warm build directory; run m1 first for a realistic seed"
 
   vol_up
-  # shellcheck disable=SC2064  # the paths are wanted as they are now
   trap "m2_teardown" EXIT INT TERM
 
   section "seed"

@@ -113,9 +113,10 @@ The short version, because these are the rules most easily broken by habit:
   - A plug `:require_authenticated_user` that redirects to the log in page when the user is not authenticated
   - A plug `:require_approved_user` (ours, not generated) that sends a *pending* account to `/users/pending`. Approval is the perimeter (`docs/design/identity.md` § Approval), so every operator route pipes through it
   - A `live_session :current_user` scope - for routes that need the current user but don't require authentication, similar to `:fetch_current_scope_for_user`
-  - A `live_session :operator` scope (ours) - the product's pages, `on_mount: [{ForgeWeb.UserAuth, :require_approved}, {ForgeWeb.Capacity, :own}]` (the second draws the top bar's window gauge)
+  - A `live_session :operator` scope (ours) - the product's pages, `on_mount: [{ForgeWeb.UserAuth, :require_approved}, {ForgeWeb.Frame, :signed_in}]` (the second is the frame: the queue count and the usage lines)
   - A `live_session :require_authenticated_user` scope - the generated settings pages, which here also mount `:require_approved`
   - `live_session :node_admin` (`/accounts`, `:require_node_admin`) and `live_session :pending` (`/users/pending`, the one page behind authentication that does not require approval)
+  - `live_session :page` (a page's own view, `:require_approved` with no frame: the page's script is sandboxed and the document is its own)
   - In every case, a `@current_scope` is assigned to the Plug connection and LiveView socket
   - **A new route fails `test/forge_web/authorization_inventory_test.exs` until it is classified there** with the guard it carries
 - **Always let the user know in which router scopes, `live_session`, and pipeline you are placing the route, AND SAY WHY**
@@ -133,7 +134,7 @@ LiveViews that require login should **always be placed inside the __existing__ `
       pipe_through [:browser, :require_authenticated_user, :require_approved_user]
 
       live_session :operator,
-        on_mount: [{ForgeWeb.UserAuth, :require_approved}, {ForgeWeb.Capacity, :own}] do
+        on_mount: [{ForgeWeb.UserAuth, :require_approved}, {ForgeWeb.Frame, :signed_in}] do
         live "/", QueueLive
         # our own routes that require an approved user
         live "/my-page", MyLiveThatRequiresAuth

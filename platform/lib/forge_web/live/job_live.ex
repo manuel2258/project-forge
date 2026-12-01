@@ -208,9 +208,6 @@ defmodule ForgeWeb.JobLive do
   defp reload_streams(%{assigns: %{stream: stream, raw: raw}} = socket),
     do: assign(socket, stream: JobStream.reload(stream), raw: JobStream.reload(raw))
 
-  # What a person gave this job, oldest first, with who (an address, or the token's name) and the
-  # cap raise that came with each: none for a job nobody extended, which the page then does not
-  # mention (`docs/design/ui.md` § The job page).
   # A command's `timeout` as the workflow writes it (`20m`, not `1200s`): one writer for every time
   # on a page (`ForgeCore.Duration.format/1`). A spec with none says `0s`, as it did.
   defp command_timeout(%{"timeout_ms" => ms}) when is_integer(ms) and ms > 0,
@@ -218,6 +215,9 @@ defmodule ForgeWeb.JobLive do
 
   defp command_timeout(_command), do: "0s"
 
+  # What a person gave this job, oldest first, with who (an address, or the token's name) and the
+  # cap raise that came with each: none for a job nobody extended, which the page then does not
+  # mention (`docs/design/ui.md` § The job page).
   defp extensions(%{id: job_id}) do
     extensions = job_id |> Forge.Jobs.Extensions.all() |> Forge.Repo.preload([:user, :token])
 

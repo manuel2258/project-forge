@@ -3849,17 +3849,11 @@ looked.
   no longer on build-2*, saying it was replaced (linking the command that replaced it) when a later
   command kept a build there, swept when it is past its two days, and no more than that otherwise.
 
-**Being built** (ticket 84): what the code at a commit does is only as far as § Not built yet says.
+**Built** (ticket 84). Not verified here: a real phone, and a real machine's answers.
 
 ## Not built yet
 
-- **The explorer and a command's steps and live log** (ticket 84, `worker-tier.md` § Looking into a
-  copy) are being built: § The explorer, the warm build's rows in § The details and the steps and
-  timed log on a command's page in § The job page describe what the code at this commit does only as
-  far as the ticket's commits have landed. Not verified here: a real phone, and a real machine's answers.
-- **Pages** (ticket 66, `pages.md` § Not built yet) are being built: § Pages and the rows named in
-  § Docs, § The job page and § The queue describe what the code at this commit does only as far as
-  that note's *Built* says.
+- **Pages** (ticket 66): what `pages.md` § Not built yet lists is not built here either.
 
 The code at this commit follows the previous version of this note (§ Where this comes from, and
 what is built). Each

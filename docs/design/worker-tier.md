@@ -891,11 +891,13 @@ A command that started warm and was still slow could not be diagnosed: the log h
 steps around the script were not measured and what the copy held was visible to nobody. This
 subsection is what a person, a script and an agent can look at now. **None of it reads a build
 tool's output**: it reads times, files and folders, so it is the same for Mix, Cargo or anything
-else. It makes nothing faster; what it shows is for other tickets. **It is being built**; its
+else. It makes nothing faster; what it shows is for other tickets. **It is built**; its
 *Not verified here* is at the end.
 
-**Steps, timed on the machine.** `ForgeCore.CommandSteps` names them in the order a command takes
-them: `snapshot` (the copy, the ticket's volume or the seed, the seed's download included; skipped
+**Steps, timed on the machine.** `ForgeCore.CommandSteps` names them in the order a command's page
+lists them. On a clone that is the order a command takes them; a command from a copy, the ticket's
+volume or the seed takes `own` before `fetch` and `reset`. They are `snapshot` (the copy, the
+ticket's volume or the seed, the seed's download included; skipped
 `no_source` on a clone), `fetch`, `reset` (checkout, reset, clean and the detach), `own`,
 `devshell`, `script`, `ignored` (listing what git ignores, below), `hand_back`, `keep`, `upload`,
 `discard`, `sweep` and `other`. The first ten are the criterion's list plus `ignored`; `discard`

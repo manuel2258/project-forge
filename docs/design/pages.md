@@ -8,7 +8,7 @@ that everyone with the page open sees, and that a later job reads and writes whi
 (`refinement.md` v11 is the requirement; this is the standard the code follows). It replaces the
 ticket as filed — claude.ai Artifacts in jobs — which is dropped; `CLAUDE_CODE_ARTIFACT` is not set.
 
-**Status: being built** (ticket 66). § Built and § Not built yet say what the code at this commit
+**Status: built** (ticket 66). § Built and § Not built yet say what the code at this commit
 does; read them before relying on a sentence below.
 
 ## What a page is
@@ -293,7 +293,8 @@ every request and a sandboxed frame sends none.
 - `bin/look` screenshots of the screens, at phone and desktop widths.
 - A watched-failing mutation of any guard in this ticket (`CLAUDE.md` § Testing): the tests were
   written without being broken first.
-- The changelog section (`changelog.md` § Writing a section).
+- The changelog's 0.27.0 section does not name the reserved `forge-page.js` (`changelog.md` § Writing a
+  section).
 
 ## Not verified here
 

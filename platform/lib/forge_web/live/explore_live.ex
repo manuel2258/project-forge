@@ -18,7 +18,8 @@ defmodule ForgeWeb.ExploreLive do
   and a link is shown as its target and never followed.
 
   The machine is asked by `Forge.Config.get_env(:explore_module, Forge.Explore)`, which the
-  tests and the looks replace with a stand-in; nothing else reads that key.
+  tests and the looks replace with a stand-in; the build download
+  (`ForgeWeb.BuildDownloadController`) reads that key too, and nothing else does.
   """
 
   use ForgeWeb, :live_view

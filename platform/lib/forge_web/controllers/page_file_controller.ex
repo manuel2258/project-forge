@@ -6,7 +6,7 @@ defmodule ForgeWeb.PageFileController do
   `SameSite=Lax`, so the browser sends none on the page's own requests for `app.js` or `clip.webm`.
   What names the viewer is the first segment of the path: a `Phoenix.Token` (salt `"forge page"`,
   24 hours) over the viewer, the page and the page version, minted by the page view
-  (`token/2`). The relative names the page writes land under the same token.
+  (`ForgeWeb.PageToken.sign/3`). The relative names the page writes land under the same token.
 
   **Every request asks again.** The token says who it was minted for and when; whether that person
   is still active and still reaches the page's project is read from the database on each request,

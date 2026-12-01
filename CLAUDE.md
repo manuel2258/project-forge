@@ -30,7 +30,7 @@ ticket's command copies: every step of a command timed on the machine and kept a
 command's lines live with their times (not events), a live explorer that asks the machine holding a
 copy (listing, a file's content and hash, a streamed download that nothing stores), the hold that keeps
 a copy as it was for ten minutes after the last action, and the sizes of its ignored folders saved at
-keep. **It is being built** (ticket 84); it is a migration and worker protocol 18 without a new
+keep. **It is built** (ticket 84); it is a migration and worker protocol 18 without a new
 minimum, and its *Not verified here* is what no real machine has yet shown.
 
 `docs/design/outside-work.md` is the standard for work done outside forge's machines: **taking a ticket
@@ -138,7 +138,7 @@ secrets set, listed and deleted on project settings and sealed at rest; `secrets
 and a command, and picked when a conversation is opened; each run holding them in its environment,
 sealed to its worker until spawn and needing protocol 6, a missing one sticking the ticket before
 a machine; and the worker masking the value and its JSON-escaped form in everything it uploads
-but commits and groups of files, holding no value between uses. What a real agent does with one
+but commits, groups of files and pages, holding no value between uses. What a real agent does with one
 on a real machine is unobserved here. It says plainly that every project secret is readable by
 every member, and its § Open holds the two checks a key no member should hold would need.
 
@@ -196,7 +196,7 @@ own and **sandboxed** (`sandbox allow-scripts`, never `allow-same-origin`) so it
 the viewer, with a live store of JSON keys of its own that people fill in through a slim forge bar and
 a running job reads and writes live through `/job/pages` (`$FORGE_PAGES_URL`), pinned to nothing. It
 needs **worker protocol 16**; read it before touching anything a page's script can reach. **It is
-being built** (ticket 66): its § Built and § Not built yet say what the code does. **Not verified
+built** (ticket 66), except what its § Not built yet lists. **Not verified
 here:** iPhone Safari and video scrubbing on a phone, a Codex job's page against OpenAI, a real
 worker against `/job/pages`, and Project Sundive's own page (`docs/design/pages.md` § Not verified here).
 
@@ -421,7 +421,7 @@ release commit — not a job's working commits, which are thrown away.
 
 **A release is `chore(release): X.Y.Z`**, and that subject is also a marker several places parse.
 Anything looking for the last release must match it *and* the `Version X.Y.Z` subject used up to
-0.15.0, or the first conventional release leaves every later one computing its diff from 0.15.0:
+0.16.0, or the first conventional release leaves every later one computing its diff from 0.16.0:
 
 ```
 git log -1 --format=%h --grep='^chore(release): [0-9]' --grep='^Version [0-9]'

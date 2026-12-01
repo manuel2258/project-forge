@@ -388,7 +388,7 @@ defmodule Forge.Artifacts do
           {:text, binary()} | {:bytes, binary()} | {:file, Path.t()} | {:error, term()}
   def served(%Version{blob_uri: "store:" <> _rest = uri} = version, path) do
     with {:ok, key} <- key(uri),
-         {:ok, %{size: size}} <- Storage.stat(key) do
+         {:ok, %{size: size}} <- Storage.read_range(key, 0, 0) do
       if size <= ForgeCore.Document.max_bytes(),
         do: small(version),
         else: fetched(key, path)

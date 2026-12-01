@@ -411,7 +411,7 @@ defmodule Forge.Jobs.Commands do
   # The line times are a blob of the job's own too, and one that is there: a key the store does not
   # hold would be a page's read failing, for every later look at the log.
   defp owned_times(%Job{id: id}, key) do
-    if Storage.Key.job?(key, id) and match?({:ok, _stat}, Storage.stat(key)), do: key
+    if Storage.Key.job?(key, id) and match?({:ok, _stat}, Storage.read_range(key, 0, 0)), do: key
   end
 
   # A status is the script's answer only when it ran to one: a killed command's is the signal's.

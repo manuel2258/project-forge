@@ -53,7 +53,9 @@ contributor's branch beside the repository's secrets.
 **And a command that keeps its build may leave a secret on disk for the ticket's next command.** A
 command that declares `keep_build` (`worker-tier.md` § The command copy) leaves its tree as the
 ticket's command copy, and what its script wrote into that tree — a file, a cache, a token a tool
-saved — stays there on that machine for up to two days, for the ticket's later commands to find,
+saved — stays there on that machine until two days after the ticket's last command there, carried
+into every later copy (each is a snapshot of the last, and every command the ticket runs there
+moves the sweep two days on), for the ticket's later commands to find,
 including ones whose own definition does not name the secret. This changes the sentence below, "a
 job whose state does not name it does not hold it", for *files on disk* and for the ticket's own
 later commands, and only for them: the value is in no environment it was not already in, the

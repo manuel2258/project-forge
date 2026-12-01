@@ -12,9 +12,9 @@ and the platform image at `ghcr.io/manuel2258/forge:X.Y.Z` — which
 release in git, and `bin/release` refuses a version the registry already holds, which is what the
 tag used to enforce. (Releases up to 0.7.0 also carry a `vX.Y.Z` tag.)
 
-**The subject changed at 0.16.0**, from `Version X.Y.Z` to the conventional form (`CLAUDE.md`
+**The subject changed at 0.17.0**, from `Version X.Y.Z` to the conventional form (`CLAUDE.md`
 § Commit messages). Every search for the last release therefore carries both patterns, and
-dropping the old one would make every release after the first conventional one diff from 0.15.0.
+dropping the old one would make every release after the first conventional one diff from 0.16.0.
 
 `bin/release` does the build and the push of both images; this skill decides what goes into
 `VERSION` first. **It builds no Hetzner snapshot**: the platform builds one in each account that
@@ -150,7 +150,7 @@ devshell — `nix develop --command bash` for a shell, or prefix a command with
    for the operator, in prose, not a list of commits — then the worker protocol (unchanged at N,
    or bumped to N) and whether there are migrations. The body follows the earlier ones
    (`git log --grep '^chore(release): ' --grep '^Version ' -3`); their subject does not, being
-   pre-0.16.0. Keep the attribution trailers the session requires. Nobody approves it; write it
+   pre-0.17.0. Keep the attribution trailers the session requires. Nobody approves it; write it
    as if someone will read it in `git log` a year from now, because that is who reads it.
 
 4a. **Write the changelog section** — the release's section of the changelog every hosted

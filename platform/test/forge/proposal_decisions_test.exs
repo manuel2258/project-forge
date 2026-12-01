@@ -9,7 +9,7 @@ defmodule Forge.ProposalDecisionsTest do
   undoing the decline.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures

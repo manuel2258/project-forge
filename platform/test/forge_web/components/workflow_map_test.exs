@@ -5,7 +5,7 @@ defmodule ForgeWeb.WorkflowMapTest do
   link colour, and which state's box a ticket's dot sits on.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
 
   import Phoenix.LiveViewTest
 
@@ -13,10 +13,14 @@ defmodule ForgeWeb.WorkflowMapTest do
   alias ForgeWeb.WorkflowMap
   alias ForgeWeb.WorkflowMap.Arcs
 
-  @example Path.expand("../../../../core/test/fixtures/workflow_example.yml", __DIR__)
+  # The checkout's files this module reads, taken when it compiles (`Forge.SourceTree`).
+  require Forge.SourceTree
+  @files Forge.SourceTree.tree(["../.forge/**/*", "../core/test/fixtures/workflow_example.yml"])
 
   defp example do
-    {:ok, workflow} = Parser.parse(File.read!(@example))
+    {:ok, workflow} =
+      Parser.parse(Map.fetch!(@files, "../core/test/fixtures/workflow_example.yml"))
+
     workflow
   end
 
@@ -181,11 +185,11 @@ defmodule ForgeWeb.WorkflowMapTest do
 
   # -- the arcs (ticket 48) -------------------------------------------------------------------
 
-  @dev Path.expand("../../../../.forge/workflows/dev.yml", __DIR__)
-  @forge Path.expand("../../../../.forge", __DIR__)
+  @dev "../.forge/workflows/dev.yml"
+  @forge "../.forge"
 
   # This repository's own workflow, read with its library as the parser's tests read it.
-  defp dev, do: parse_dev(File.read!(@dev))
+  defp dev, do: parse_dev(Map.fetch!(@files, @dev))
 
   # `dev.yml` with the `budget_exhausted` edges `7a68029` took out of it put back: one arc that
   # carries two outcomes (`reviewing → presenting` on `done` and `budget_exhausted`) and states that
@@ -201,18 +205,18 @@ defmodule ForgeWeb.WorkflowMapTest do
     limits:
     """
 
-    [head, tail] = String.split(File.read!(@dev), "\nlimits:\n", parts: 2)
+    [head, tail] = String.split(Map.fetch!(@files, @dev), "\nlimits:\n", parts: 2)
     parse_dev(head <> "\n" <> edges <> tail)
   end
 
   defp parse_dev(text) do
     opts = [
-      prompt_exists: &File.exists?(Path.join(@forge, &1)),
-      file_exists: &File.exists?(Path.join(Path.dirname(@forge), &1)),
+      prompt_exists: &Map.has_key?(@files, Path.join(@forge, &1)),
+      file_exists: &Map.has_key?(@files, Path.join(Path.dirname(@forge), &1)),
       read_library: fn path ->
-        case File.read(Path.join(@forge, path)) do
+        case Map.fetch(@files, Path.join(@forge, path)) do
           {:ok, text} -> {:ok, text}
-          {:error, _reason} -> :error
+          :error -> :error
         end
       end
     ]

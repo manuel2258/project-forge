@@ -4,7 +4,7 @@ defmodule ForgeWorker.Job.LinesTest do
   directly and holds the clock, so nothing waits for a tick.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import ForgeWorker.Fixtures, only: [sealed_secrets: 2, tmp_dir: 1]
 
@@ -50,8 +50,9 @@ defmodule ForgeWorker.Job.LinesTest do
     assert_receive {:lines, "j1", 0, [[100, "whole"]]}
 
     append(path, "ial")
+    # `poll/1` is a call, so whatever it sent is in the mailbox when it returns.
     Lines.poll(tailer)
-    refute_receive {:lines, _job, _from, _lines}, 50
+    refute_received {:lines, _job, _from, _lines}
 
     assert {:ok, [100, 100]} = Lines.finish(tailer)
     assert_receive {:lines, "j1", 1, [[100, "partial"]]}
@@ -60,7 +61,7 @@ defmodule ForgeWorker.Job.LinesTest do
   test "nothing is sent before the file exists, and a log that ends in a newline has no extra line",
        %{tailer: tailer, path: path} do
     Lines.poll(tailer)
-    refute_receive {:lines, _job, _from, _lines}, 50
+    refute_received {:lines, _job, _from, _lines}
 
     append(path, "a\n")
     assert {:ok, [100]} = Lines.finish(tailer)
@@ -174,8 +175,10 @@ defmodule ForgeWorker.Job.LinesTest do
     assert_receive {:lines, "j1", 0, [[_, "one"]]}
 
     Lines.resend(tailer)
-    assert_receive {:lines, "j1", 0, [[_, "one"]]}
-    refute_receive {:lines, "j1", _from, [[_, "half"]]}, 20
+    # The resend is a cast: once the tailer answers a later call, all it sent for it has arrived.
+    :sys.get_state(tailer)
+    assert_received {:lines, "j1", 0, [[_, "one"]]}
+    refute_received {:lines, "j1", _from, [[_, "half"]]}
   end
 
   # What a resend says again is what the platform can hold, so a command that printed more keeps
@@ -201,7 +204,7 @@ defmodule ForgeWorker.Job.LinesTest do
        %{tailer: tailer, path: path} do
     append(path, String.duplicate("x", 70 * 1024))
     Lines.poll(tailer)
-    refute_receive {:lines, "j1", _from, _lines}, 50
+    refute_received {:lines, "j1", _from, _lines}
 
     # What is held while it waits for its newline is the bound: 64 KiB, not the 70 that were written.
     assert byte_size(:sys.get_state(tailer).partial) == 64 * 1024

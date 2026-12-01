@@ -7,7 +7,7 @@ defmodule Forge.WarmBuildsTest do
   The scheduler's preference is `Forge.WarmSchedulerTest`'s, and the pages and the API have theirs.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -212,10 +212,10 @@ defmodule Forge.WarmBuildsTest do
     end
 
     test "the retention is the platform's setting", %{ticket: ticket, worker: worker} do
-      previous = Application.get_env(:forge, Forge.Jobs)
-      on_exit(fn -> Application.put_env(:forge, Forge.Jobs, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, previous) end)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.put(previous || [], :warm_retention_ms, 1_000)

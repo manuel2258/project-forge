@@ -11,7 +11,7 @@ defmodule ForgeWorker.LinkTest.CrashingHarness do
 
   @impl true
   def command(_spec, _job_dir, _opts) do
-    send(Application.get_env(:forge_worker, :crashing_harness_test), :crashing)
+    send(ForgeTest.Config.get_env(:forge_worker, :crashing_harness_test), {:crashing, self()})
     raise("this driver cannot build a command")
   end
 
@@ -79,7 +79,9 @@ defmodule ForgeWorker.LinkTest.RecordingSlice do
 
   @impl ForgeWorker.Slice
   def prepare(opts) do
-    if test = Application.get_env(:forge_worker, :slice_reporter), do: send(test, {:slice, opts})
+    if test = ForgeTest.Config.get_env(:forge_worker, :slice_reporter),
+      do: send(test, {:slice, opts})
+
     ForgeWorker.Slice.Direct.prepare(opts)
   end
 
@@ -152,7 +154,7 @@ defmodule ForgeWorker.LinkTest.UserSlice do
   @impl ForgeWorker.Slice
   def leave(_owner, paths) do
     kept =
-      case Application.get_env(:forge_worker, :template_probe) do
+      case ForgeTest.Config.get_env(:forge_worker, :template_probe) do
         nil -> nil
         template -> File.exists?(template)
       end
@@ -162,7 +164,7 @@ defmodule ForgeWorker.LinkTest.UserSlice do
   end
 
   defp tell(message) do
-    if test = Application.get_env(:forge_worker, :slice_reporter),
+    if test = ForgeTest.Config.get_env(:forge_worker, :slice_reporter),
       do: send(test, {:user, message})
   end
 
@@ -178,25 +180,18 @@ defmodule ForgeWorker.LinkTest.UserSlice do
   defdelegate probe(), to: ForgeWorker.Slice.Direct
 end
 
-defmodule ForgeWorker.LinkTest.LogToTest do
-  @moduledoc """
-  A `:logger` handler that sends each line, formatted as the logger would, to the test that added
-  it, so that a test can wait for the line instead of for time.
-  """
-
-  def log(event, %{config: %{pid: pid}}) do
-    text = event |> :logger_formatter.format(%{template: [:msg]}) |> IO.chardata_to_string()
-    send(pid, {:logged, text})
-  end
-end
-
 defmodule ForgeWorker.LinkTest do
   @moduledoc """
   The worker's end of the protocol, against a simulated platform: what it says on joining,
   what it does with an assignment, and what it keeps saying until it is acked.
+
+  **Why end to end.** The worker's whole link to a platform: a real channel, real git and real
+  harness scripts, and the job's user and slice.
   """
 
-  use Slipstream.SocketTest
+  use ForgeTest.Case, tier: :e2e, async: true
+
+  import Slipstream.SocketTest
 
   import ForgeWorker.Fixtures
 
@@ -226,7 +221,7 @@ defmodule ForgeWorker.LinkTest do
     # uploaded to the key the assignment names, with the token it carries.
     test = self()
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn, length: 8_000_000)
 
@@ -240,35 +235,50 @@ defmodule ForgeWorker.LinkTest do
       end
     )
 
-    Application.put_env(:forge_worker, :harness_opts, executable: fake_executable())
-    Application.put_env(:forge_worker, :platform_url, "http://platform.test")
-    stats_ms = Application.fetch_env!(:forge_worker, :stats_ms)
+    ForgeTest.Config.put(:forge_worker, :harness_opts, executable: fake_executable())
+    ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
+    stats_ms = ForgeTest.Config.get_env(:forge_worker, :stats_ms)
 
     on_exit(fn ->
-      # A job outliving its test would carry on against directories that are about to go.
-      ForgeWorker.TaskSupervisor
-      |> Task.Supervisor.children()
+      # A job outliving its test would carry on against directories that are about to go. Only
+      # this test's: the supervisors are the application's, and other tests' jobs run in them.
+      jobs =
+        Task.Supervisor.children(ForgeWorker.TaskSupervisor) ++
+          for {_, pid, _, _} <- DynamicSupervisor.which_children(ForgeWorker.Job.Supervisor),
+              is_pid(pid),
+              do: pid
+
+      jobs
+      |> Enum.filter(&(ForgeTest.Owner.owner(&1) == test))
       |> Enum.each(&Process.exit(&1, :kill))
 
-      Application.delete_env(:forge_worker, :req_options)
-      Application.delete_env(:forge_worker, :harness_opts)
-      Application.delete_env(:forge_worker, :platform_url)
-      Application.delete_env(:forge_worker, :extra_env)
-      Application.delete_env(:forge_worker, :harness)
-      Application.delete_env(:forge_worker, :heartbeat_ms)
-      Application.delete_env(:forge_worker, :refused_retry_ms)
+      ForgeTest.Config.delete(:forge_worker, :req_options)
+      ForgeTest.Config.delete(:forge_worker, :harness_opts)
+      ForgeTest.Config.delete(:forge_worker, :platform_url)
+      ForgeTest.Config.delete(:forge_worker, :extra_env)
+      ForgeTest.Config.delete(:forge_worker, :harness)
+      ForgeTest.Config.delete(:forge_worker, :heartbeat_ms)
+      ForgeTest.Config.delete(:forge_worker, :refused_retry_ms)
       # Put back rather than deleted: the test config sets it long, and deleting it would leave
       # the five-second default for every test after this one.
-      Application.put_env(:forge_worker, :stats_ms, stats_ms)
-      Application.delete_env(:forge_worker, :slice)
-      Application.delete_env(:forge_worker, :slice_reporter)
-      Application.delete_env(:forge_worker, :token)
+      ForgeTest.Config.put(:forge_worker, :stats_ms, stats_ms)
+      ForgeTest.Config.delete(:forge_worker, :slice)
+      ForgeTest.Config.delete(:forge_worker, :slice_reporter)
+      ForgeTest.Config.delete(:forge_worker, :token)
+      ForgeTest.Config.delete(:forge_worker, :link)
     end)
+
+    # A name of its own: the link is registered under `ForgeWorker.Link` in a release, and two tests
+    # that ran at once could not both hold it. The lines the machine writes find it through the
+    # overlay (`ForgeWorker.Log`).
+    link = :"link-#{System.unique_integer([:positive])}"
+    ForgeTest.Config.put(:forge_worker, :link, link)
 
     client =
       start_supervised!(
         {Link,
          [
+           name: link,
            uri: "ws://localhost/worker/websocket",
            test_mode?: true,
            worker_id: "w-1",
@@ -281,10 +291,10 @@ defmodule ForgeWorker.LinkTest do
 
   defp assignment(origin, opts \\ []) do
     if scenario = Keyword.get(opts, :scenario) do
-      harness = Application.get_env(:forge_worker, :harness_opts, [])
-      Application.put_env(:forge_worker, :harness_opts, harness)
+      harness = ForgeTest.Config.get_env(:forge_worker, :harness_opts, [])
+      ForgeTest.Config.put(:forge_worker, :harness_opts, harness)
       env = [{"FAKE_SCENARIO", scenario} | Keyword.get(opts, :env, [])]
-      Application.put_env(:forge_worker, :extra_env, env)
+      ForgeTest.Config.put(:forge_worker, :extra_env, env)
     end
 
     %{
@@ -329,33 +339,11 @@ defmodule ForgeWorker.LinkTest do
     refute request =~ ~s("effort")
   end
 
-  # What `ForgeWorker.LinkTest.LogToTest` was sent, up to and including the line that says `text`
-  # and whatever else had arrived by then.
-  defp logged_until(text, seen \\ "") do
-    receive do
-      {:logged, line} ->
-        seen = seen <> line
-
-        if seen =~ text,
-          do: seen <> drain_logged(),
-          else: logged_until(text, seen)
-    after
-      10_000 -> flunk("nothing logged said #{inspect(text)}; the log so far: #{seen}")
-    end
-  end
-
-  defp drain_logged(seen \\ "") do
-    receive do
-      {:logged, line} -> drain_logged(seen <> line)
-    after
-      0 -> seen
-    end
-  end
-
   defp wait_until(fun, attempts \\ 1_500) do
     cond do
       fun.() -> :ok
       attempts == 0 -> flunk("condition not met in time")
+      # to be converted: a poll of the link's state, which the test does not drive
       true -> Process.sleep(20) && wait_until(fun, attempts - 1)
     end
   end
@@ -388,7 +376,7 @@ defmodule ForgeWorker.LinkTest do
 
   # A store that answers every request the same way, and not with what was asked for.
   defp store_answers(status, body) do
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn -> Plug.Conn.send_resp(conn, status, body) end
     )
   end
@@ -438,8 +426,8 @@ defmodule ForgeWorker.LinkTest do
   describe "what ready says about the gate's other two dimensions" do
     setup %{root: root} do
       previous = {
-        Application.get_env(:forge_worker, :cores),
-        Application.get_env(:forge_worker, :accepts)
+        ForgeTest.Config.get_env(:forge_worker, :cores),
+        ForgeTest.Config.get_env(:forge_worker, :accepts)
       }
 
       on_exit(fn ->
@@ -448,17 +436,17 @@ defmodule ForgeWorker.LinkTest do
         restore(:accepts, accepts)
       end)
 
-      Application.delete_env(:forge_worker, :cores)
-      Application.delete_env(:forge_worker, :accepts)
+      ForgeTest.Config.delete(:forge_worker, :cores)
+      ForgeTest.Config.delete(:forge_worker, :accepts)
       %{socket: Slipstream.Socket.assign(Slipstream.Socket.new(), %{root: root})}
     end
 
-    defp restore(key, nil), do: Application.delete_env(:forge_worker, key)
-    defp restore(key, value), do: Application.put_env(:forge_worker, key, value)
+    defp restore(key, nil), do: ForgeTest.Config.delete(:forge_worker, key)
+    defp restore(key, value), do: ForgeTest.Config.put(:forge_worker, key, value)
 
     test "a machine that restricts itself says so", %{socket: socket} do
-      Application.put_env(:forge_worker, :cores, 4)
-      Application.put_env(:forge_worker, :accepts, ["command"])
+      ForgeTest.Config.put(:forge_worker, :cores, 4)
+      ForgeTest.Config.put(:forge_worker, :accepts, ["command"])
 
       assert %{"cores" => 4, "accepts" => ["command"]} = Link.ready_payload(socket)
     end
@@ -477,8 +465,8 @@ defmodule ForgeWorker.LinkTest do
     # cannot measure its own memory offers nothing and the platform assigns it nothing. The two
     # dimensions are deliberately not symmetric — see `ForgeWorker.Config.cores/0`.
     test "memory is reported whatever it is", %{socket: socket} do
-      Application.put_env(:forge_worker, :memory_budget, 0)
-      on_exit(fn -> Application.delete_env(:forge_worker, :memory_budget) end)
+      ForgeTest.Config.put(:forge_worker, :memory_budget, 0)
+      on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :memory_budget) end)
 
       assert %{"memory_budget" => 0} = Link.ready_payload(socket)
     end
@@ -486,20 +474,23 @@ defmodule ForgeWorker.LinkTest do
     # Every harness the machine can run, each with its version: the configured one always, and
     # Codex when its binary answers (`docs/design/worker-channel.md` § Protocol 11).
     test "the harnesses it can run are offered, each with its version", %{socket: socket} do
-      previous = Application.get_env(:forge_worker, :harness_opts)
+      previous = ForgeTest.Config.get_env(:forge_worker, :harness_opts)
 
       on_exit(fn ->
         if previous,
-          do: Application.put_env(:forge_worker, :harness_opts, previous),
-          else: Application.delete_env(:forge_worker, :harness_opts)
+          do: ForgeTest.Config.put(:forge_worker, :harness_opts, previous),
+          else: ForgeTest.Config.delete(:forge_worker, :harness_opts)
       end)
 
       # No `codex` here: the one harness it has is offered alone, and the old key is its first.
-      Application.put_env(:forge_worker, :harness_opts, codex_executable: "/nonexistent/codex")
+      ForgeTest.Config.put(:forge_worker, :harness_opts, codex_executable: "/nonexistent/codex")
       assert %{"harness" => primary, "harnesses" => [offered]} = Link.ready_payload(socket)
       assert offered == primary
 
-      Application.put_env(:forge_worker, :harness_opts, codex_executable: fake_codex_executable())
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
+        codex_executable: fake_codex_executable()
+      )
+
       assert %{"harnesses" => [^primary, codex]} = Link.ready_payload(socket)
 
       assert %{
@@ -515,7 +506,7 @@ defmodule ForgeWorker.LinkTest do
       # `codex` of its own, the machine offers no Codex, rather than probing `claude`. The Codex
       # path is named and absent, because the default is whatever `codex` is on this machine's `PATH`
       # — and a worker image has one.
-      Application.put_env(:forge_worker, :harness_opts,
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
         codex_executable: "/nonexistent/codex",
         executable: fake_codex_executable(),
         model: "opus",
@@ -527,7 +518,7 @@ defmodule ForgeWorker.LinkTest do
       # And with no `:codex_executable` at all the probe asks `codex` on the PATH, which a worker
       # image puts a real one on, so the gate's own command machine may offer it. What must not be
       # offered is Codex answering from Claude Code's binary.
-      Application.put_env(:forge_worker, :harness_opts,
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
         executable: fake_codex_executable(),
         model: "opus",
         effort: "high"
@@ -546,23 +537,23 @@ defmodule ForgeWorker.LinkTest do
       origin: origin,
       root: root
     } do
-      previous = Application.get_env(:forge_worker, :harness_opts)
+      previous = ForgeTest.Config.get_env(:forge_worker, :harness_opts)
 
       on_exit(fn ->
         if previous,
-          do: Application.put_env(:forge_worker, :harness_opts, previous),
-          else: Application.delete_env(:forge_worker, :harness_opts)
+          do: ForgeTest.Config.put(:forge_worker, :harness_opts, previous),
+          else: ForgeTest.Config.delete(:forge_worker, :harness_opts)
 
-        Application.delete_env(:forge_worker, :extra_env)
+        ForgeTest.Config.delete(:forge_worker, :extra_env)
       end)
 
-      Application.put_env(:forge_worker, :harness_opts,
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
         codex_executable: fake_codex_executable(),
         model: "opus-from-the-machine",
         effort: "effort-from-the-machine"
       )
 
-      Application.put_env(:forge_worker, :extra_env, [{"FAKE_CODEX_SCENARIO", "success"}])
+      ForgeTest.Config.put(:forge_worker, :extra_env, [{"FAKE_CODEX_SCENARIO", "success"}])
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 
@@ -590,12 +581,12 @@ defmodule ForgeWorker.LinkTest do
     # and alone — without a `credential`, so that the platform gives it no job — when the install
     # failed and there is no binary to answer (`docs/design/codex.md` § On the image).
     test "Codex's update attempt rides its own offer", %{socket: socket, root: root} do
-      previous = Application.get_env(:forge_worker, :harness_opts)
+      previous = ForgeTest.Config.get_env(:forge_worker, :harness_opts)
 
       on_exit(fn ->
         if previous,
-          do: Application.put_env(:forge_worker, :harness_opts, previous),
-          else: Application.delete_env(:forge_worker, :harness_opts)
+          do: ForgeTest.Config.put(:forge_worker, :harness_opts, previous),
+          else: ForgeTest.Config.delete(:forge_worker, :harness_opts)
       end)
 
       File.write!(
@@ -603,7 +594,7 @@ defmodule ForgeWorker.LinkTest do
         ~s|{"outcome":"failed","error":"curl: (6) could not resolve host"}|
       )
 
-      Application.put_env(:forge_worker, :harness_opts, codex_executable: "/nonexistent/codex")
+      ForgeTest.Config.put(:forge_worker, :harness_opts, codex_executable: "/nonexistent/codex")
       assert %{"harnesses" => [primary, failed]} = Link.ready_payload(socket)
       refute Map.has_key?(primary, "update")
 
@@ -614,7 +605,11 @@ defmodule ForgeWorker.LinkTest do
              }
 
       File.write!(Path.join(root, "codex-update.json"), ~s|{"outcome":"succeeded"}|)
-      Application.put_env(:forge_worker, :harness_opts, codex_executable: fake_codex_executable())
+
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
+        codex_executable: fake_codex_executable()
+      )
+
       assert %{"harnesses" => [_primary, codex]} = Link.ready_payload(socket)
       assert codex["update"] == %{"outcome" => "succeeded"}
       assert codex["credential"] == "per_job"
@@ -628,17 +623,17 @@ defmodule ForgeWorker.LinkTest do
       socket: socket,
       root: root
     } do
-      previous = Application.get_env(:forge_worker, :harness_opts)
+      previous = ForgeTest.Config.get_env(:forge_worker, :harness_opts)
 
       on_exit(fn ->
         if previous,
-          do: Application.put_env(:forge_worker, :harness_opts, previous),
-          else: Application.delete_env(:forge_worker, :harness_opts)
+          do: ForgeTest.Config.put(:forge_worker, :harness_opts, previous),
+          else: ForgeTest.Config.delete(:forge_worker, :harness_opts)
       end)
 
       File.write!(Path.join(root, "codex-update.json"), ~s|{"outcome":"succeeded"}|)
       codex = stage_fake_codex(tmp_dir("codex"), host: false)
-      Application.put_env(:forge_worker, :harness_opts, codex_executable: codex)
+      ForgeTest.Config.put(:forge_worker, :harness_opts, codex_executable: codex)
 
       assert %{"harnesses" => [_primary, entry]} = Link.ready_payload(socket)
 
@@ -688,7 +683,7 @@ defmodule ForgeWorker.LinkTest do
   # mid-job with the suite green. The interval is shortened for the test; see `Link.heartbeat_ms/0`.
   test "it heartbeats on its own, saying what it is running", context do
     %{client: client, origin: origin, root: root} = context
-    Application.put_env(:forge_worker, :heartbeat_ms, 100)
+    ForgeTest.Config.put(:forge_worker, :heartbeat_ms, 100)
 
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
@@ -714,7 +709,7 @@ defmodule ForgeWorker.LinkTest do
   test "it reports how full it is on its own, and a CPU figure from the second reading", %{
     client: client
   } do
-    Application.put_env(:forge_worker, :stats_ms, 100)
+    ForgeTest.Config.put(:forge_worker, :stats_ms, 100)
 
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
@@ -733,7 +728,7 @@ defmodule ForgeWorker.LinkTest do
   # join, so each reconnect added another heartbeat — each a write to the row — for the life of
   # the machine.
   test "a rejoin does not start a second heartbeat", %{client: client} do
-    Application.put_env(:forge_worker, :heartbeat_ms, 100)
+    ForgeTest.Config.put(:forge_worker, :heartbeat_ms, 100)
 
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
@@ -775,7 +770,7 @@ defmodule ForgeWorker.LinkTest do
       client: client,
       root: root
     } do
-      Application.put_env(:forge_worker, :refused_retry_ms, 1_500)
+      ForgeTest.Config.put(:forge_worker, :refused_retry_ms, 1_500)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -806,7 +801,7 @@ defmodule ForgeWorker.LinkTest do
     # The one before it must not also fire: every reconnect — every platform deploy — would add
     # another refused join and log line every few minutes, for as long as the machine is refused.
     test "a reconnect while refused leaves one retry, not two", %{client: client} do
-      Application.put_env(:forge_worker, :refused_retry_ms, 1_500)
+      ForgeTest.Config.put(:forge_worker, :refused_retry_ms, 1_500)
       refused = {:error, %{"reason" => "protocol", "minimum" => 2, "current" => 3}}
 
       ExUnit.CaptureLog.capture_log(fn ->
@@ -828,7 +823,7 @@ defmodule ForgeWorker.LinkTest do
     # A permanent machine that ran on would spend their credentials on runs nobody records.
     test "a refused join stops what the machine is running, and reports none of it", context do
       %{client: client, origin: origin} = context
-      Application.put_env(:forge_worker, :refused_retry_ms, 60_000)
+      ForgeTest.Config.put(:forge_worker, :refused_retry_ms, 60_000)
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 
@@ -874,7 +869,7 @@ defmodule ForgeWorker.LinkTest do
     end
 
     test "a retired machine is asked about in minutes too", %{client: client} do
-      Application.put_env(:forge_worker, :refused_retry_ms, 60_000)
+      ForgeTest.Config.put(:forge_worker, :refused_retry_ms, 60_000)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -888,7 +883,7 @@ defmodule ForgeWorker.LinkTest do
     # Any other refusal is Slipstream's to retry: an `already_connected` is a stale channel of
     # this machine's own that is gone in a moment.
     test "any other refusal is retried as before", %{client: client} do
-      Application.put_env(:forge_worker, :refused_retry_ms, 60_000)
+      ForgeTest.Config.put(:forge_worker, :refused_retry_ms, 60_000)
 
       connect_and_assert_join(client, @topic, %{}, {:error, %{"reason" => "already_connected"}})
       assert_join(@topic, %{}, :ok, 2_000)
@@ -923,7 +918,7 @@ defmodule ForgeWorker.LinkTest do
   test "a worker whose harness binary is missing still goes ready, and says whose it is", %{
     client: client
   } do
-    Application.put_env(:forge_worker, :harness_opts, executable: "/nonexistent/claude")
+    ForgeTest.Config.put(:forge_worker, :harness_opts, executable: "/nonexistent/claude")
 
     connect_and_assert_join(client, @topic, %{}, :ok)
 
@@ -942,7 +937,7 @@ defmodule ForgeWorker.LinkTest do
   # there. It still says which driver this is and that it takes a job's credential, because a
   # platform that heard neither would give it no agent job at all.
   test "a harness whose probe raises does not stop this machine going ready", %{client: client} do
-    Application.put_env(:forge_worker, :harness, RaisingHarness)
+    ForgeTest.Config.put(:forge_worker, :harness, RaisingHarness)
 
     connect_and_assert_join(client, @topic, %{}, :ok)
 
@@ -959,7 +954,8 @@ defmodule ForgeWorker.LinkTest do
     # A worker boots minutes before anyone dials it back, and it is destroyed and recreated
     # several times a day: losing the connection is the normal case, not the exceptional one.
     # This link used to die on the first one and take the release with it.
-    Process.sleep(100)
+    # A call the link answers after it has dealt with the disconnect: it is alive, or this exits.
+    _ = :sys.get_state(client)
     assert Process.alive?(client)
     assert Link.unacked(client) == []
   end
@@ -970,7 +966,7 @@ defmodule ForgeWorker.LinkTest do
   test "a transcript the store refuses does not cost the job its result", context do
     %{client: client, origin: origin} = context
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         conn
         |> Plug.Conn.put_status(401)
@@ -1684,8 +1680,7 @@ defmodule ForgeWorker.LinkTest do
     test "a command's lines go to the platform as they are written, from the first",
          context do
       %{client: client, origin: origin} = context
-      Application.put_env(:forge_worker, :lines_stream, true)
-      on_exit(fn -> Application.put_env(:forge_worker, :lines_stream, false) end)
+      ForgeTest.Config.put(:forge_worker, :lines_stream, true)
       ready(context)
 
       job = origin |> command_assignment("#!/bin/sh\necho one\necho two\n") |> warm()
@@ -1888,17 +1883,17 @@ defmodule ForgeWorker.LinkTest do
       ready(context)
 
       {:ok, readings} = Agent.start_link(fn -> [nil] end)
-      Application.put_env(:forge_worker, :slice, ForgeWorker.ScriptedSlice)
-      Application.put_env(:forge_worker, :scripted_readings, readings)
+      ForgeTest.Config.put(:forge_worker, :slice, ForgeWorker.ScriptedSlice)
+      ForgeTest.Config.put(:forge_worker, :scripted_readings, readings)
 
-      Application.put_env(:forge_worker, :scripted_ending, %{
+      ForgeTest.Config.put(:forge_worker, :scripted_ending, %{
         exit: %{code: "killed", status: "KILL", result: "signal"},
         memory: %{peak: 1_073_741_824, oom_kills: 1}
       })
 
       on_exit(fn ->
-        Application.delete_env(:forge_worker, :scripted_readings)
-        Application.delete_env(:forge_worker, :scripted_ending)
+        ForgeTest.Config.delete(:forge_worker, :scripted_readings)
+        ForgeTest.Config.delete(:forge_worker, :scripted_ending)
       end)
 
       job =
@@ -1972,29 +1967,29 @@ defmodule ForgeWorker.LinkTest do
       marker = Path.join([root, "volumes", "command", @warm_ticket <> ".json"])
       before = File.read!(marker)
 
-      Application.put_env(:forge_worker, :volume, ForgeWorker.RefusingVolume)
-      Application.put_env(:forge_worker, :refuse_snapshot, "/worktrees/")
+      ForgeTest.Config.put(:forge_worker, :volume, ForgeWorker.RefusingVolume)
+      ForgeTest.Config.put(:forge_worker, :refuse_snapshot, "/worktrees/")
 
       on_exit(fn ->
-        Application.delete_env(:forge_worker, :volume)
-        Application.delete_env(:forge_worker, :refuse_snapshot)
+        ForgeTest.Config.delete(:forge_worker, :volume)
+        ForgeTest.Config.delete(:forge_worker, :refuse_snapshot)
       end)
 
-      handler = :"log_to_#{System.unique_integer([:positive])}"
-
-      :ok =
-        :logger.add_handler(handler, ForgeWorker.LinkTest.LogToTest, %{config: %{pid: self()}})
-
-      on_exit(fn -> :logger.remove_handler(handler) end)
-
       job = origin |> command_assignment("#!/bin/sh\nexit 0\n") |> warm()
-      push(client, @topic, "assign", job)
-      {%{"result" => result}, _before} = take_push("result")
+
+      # The line is written before the result is pushed, so the logger had it by then.
+      {result, machine_log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          push(client, @topic, "assign", job)
+          {%{"result" => result}, _before} = take_push("result")
+          result
+        end)
+
       path = "/store/" <> job["store"]["log_key"]
       assert_receive {:uploaded, ^path, _auth, _query, log}
 
       # And the machine's own log says so, so an operator can see why the next command is cold.
-      logged_until("could not keep the build as the ticket's warm build")
+      assert machine_log =~ "could not keep the build as the ticket's warm build"
 
       assert %{"outcome" => "converged", "exit_status" => 0} = result
       assert %{"kept" => false, "unkept" => "failed"} = result["warm"]
@@ -2342,7 +2337,7 @@ defmodule ForgeWorker.LinkTest do
       disconnect(client, :closed)
       assert_receive {:"$gen_cast", :link_down}, 2_000
 
-      Application.put_env(:forge_worker, :refused_retry_ms, 60_000)
+      ForgeTest.Config.put(:forge_worker, :refused_retry_ms, 60_000)
 
       ExUnit.CaptureLog.capture_log(fn ->
         connect_and_assert_join(
@@ -2360,8 +2355,8 @@ defmodule ForgeWorker.LinkTest do
 
     test "carries what the update has to say of itself in its join", context do
       %{client: client} = context
-      :persistent_term.put({ForgeWorker.Update, :snapshot}, %{"unable" => "layout"})
-      on_exit(fn -> :persistent_term.erase({ForgeWorker.Update, :snapshot}) end)
+      ForgeWorker.Config.remember({ForgeWorker.Update, :snapshot}, %{"unable" => "layout"})
+      on_exit(fn -> ForgeWorker.Config.forget({ForgeWorker.Update, :snapshot}) end)
 
       disconnect(client, :closed)
       connect_and_assert_join(client, @topic, %{"update" => %{"unable" => "layout"}}, :ok)
@@ -2371,13 +2366,14 @@ defmodule ForgeWorker.LinkTest do
   describe "an unhealthy machine" do
     setup do
       name = :"link-health-#{System.unique_integer([:positive])}"
-      Application.put_env(:forge_worker, :health, name)
-      on_exit(fn -> Application.delete_env(:forge_worker, :health) end)
+      ForgeTest.Config.put(:forge_worker, :health, name)
+      on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :health) end)
       %{health: name}
     end
 
-    defp health(%{health: name}, managed, link \\ ForgeWorker.Link) do
+    defp health(%{health: name, client: client}, managed, link \\ nil) do
       test = self()
+      link = link || client
 
       start_supervised!(
         {ForgeWorker.Health,
@@ -2420,7 +2416,7 @@ defmodule ForgeWorker.LinkTest do
       # and a result from here would be recorded as the job's own.
       wait_until(fn -> :sys.get_state(client).assigns.jobs == %{} end)
       refute_push(@topic, "result", _payload, 200)
-      assert Link.unacked() == [{:machine, "unhealthy"}]
+      assert Link.unacked(client) == [{:machine, "unhealthy"}]
     end
 
     test "starts nothing it is given afterwards, and reports nothing of it", context do
@@ -2434,7 +2430,7 @@ defmodule ForgeWorker.LinkTest do
 
       push(client, @topic, "assign", assignment(origin))
       refute_push(@topic, "result", _payload, 500)
-      assert Link.running() == []
+      assert Link.running(client) == []
     end
 
     test "reboots on the platform's yes when a driver made it", context do
@@ -2448,7 +2444,7 @@ defmodule ForgeWorker.LinkTest do
       reply(client, last_push_ref(), {:ok, %{"reboot" => true, "why" => "told to reboot"}})
 
       assert_receive :rebooted, 10_000
-      wait_until(fn -> Link.unacked() == [] end)
+      wait_until(fn -> Link.unacked(client) == [] end)
     end
 
     # **An unmanaged machine never reboots itself**, whatever the platform says.
@@ -2521,7 +2517,7 @@ defmodule ForgeWorker.LinkTest do
       ForgeWorker.Health.unreachable(@why, health)
       take_push("unhealthy")
       reply(client, last_push_ref(), {:ok, %{"reboot" => false, "why" => "not ours"}})
-      wait_until(fn -> Link.unacked() == [] end)
+      wait_until(fn -> Link.unacked(client) == [] end)
 
       disconnect(client, :closed)
       accept_connect(client)
@@ -2541,7 +2537,7 @@ defmodule ForgeWorker.LinkTest do
       ForgeWorker.Health.unreachable(@why, health)
       take_push("unhealthy")
       reply(client, last_push_ref(), {:ok, %{"reboot" => false, "why" => "not ours"}})
-      wait_until(fn -> Link.unacked() == [] end)
+      wait_until(fn -> Link.unacked(client) == [] end)
 
       stop_supervised!(ForgeWorker.Health)
       health = health(context, false)
@@ -2604,7 +2600,7 @@ defmodule ForgeWorker.LinkTest do
       # Nothing ran: no harness said a word, and nothing reached the branch.
       refute Enum.any?(pushed, &match?({"event", _}, &1))
       assert git!(nil, ["-C", origin, "rev-parse", "refs/heads/ticket/1"]) == before
-      assert Link.running() == []
+      assert Link.running(client) == []
     end
 
     test "the minimum itself runs", context do
@@ -2697,7 +2693,7 @@ defmodule ForgeWorker.LinkTest do
     defp store_serving(files) do
       test = self()
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           case {conn.method, Map.fetch(files, conn.request_path)} do
             {"GET", {:ok, body}} ->
@@ -3095,7 +3091,9 @@ defmodule ForgeWorker.LinkTest do
     refute last_push_ref() == old
 
     reply(client, old, :ok)
-    Process.sleep(100)
+    # The link has dealt with the reply to the old push once it answers a call: it is not the
+    # result's ack, so the result is still not acked.
+    _ = :sys.get_state(client)
     assert Link.unacked(client) == [{job_id, "result"}]
   end
 
@@ -3127,9 +3125,9 @@ defmodule ForgeWorker.LinkTest do
   # the test config, since a push nobody asked for stalls this link, and on for these.
   describe "the machine's log" do
     setup do
-      stream = Application.get_env(:forge_worker, :log_stream)
-      Application.put_env(:forge_worker, :log_stream, true)
-      on_exit(fn -> Application.put_env(:forge_worker, :log_stream, stream) end)
+      stream = ForgeTest.Config.get_env(:forge_worker, :log_stream)
+      ForgeTest.Config.put(:forge_worker, :log_stream, true)
+      on_exit(fn -> ForgeTest.Config.put(:forge_worker, :log_stream, stream) end)
     end
 
     # `job.abandoned`, once per run whichever give-up comes first: a second word about a run
@@ -3270,12 +3268,12 @@ defmodule ForgeWorker.LinkTest do
     # the platform is told why it ended rather than "ended".
     test "a chat whose harness never starts ends saying so", context do
       %{client: client, origin: origin} = context
-      Application.put_env(:forge_worker, :start_notice_ms, 50)
-      Application.put_env(:forge_worker, :start_timeout_ms, 100)
+      ForgeTest.Config.put(:forge_worker, :start_notice_ms, 50)
+      ForgeTest.Config.put(:forge_worker, :start_timeout_ms, 100)
 
       on_exit(fn ->
-        Application.delete_env(:forge_worker, :start_notice_ms)
-        Application.delete_env(:forge_worker, :start_timeout_ms)
+        ForgeTest.Config.delete(:forge_worker, :start_notice_ms)
+        ForgeTest.Config.delete(:forge_worker, :start_timeout_ms)
       end)
 
       connect_and_assert_join(client, @topic, %{}, :ok)
@@ -3358,7 +3356,7 @@ defmodule ForgeWorker.LinkTest do
     end
 
     test "a harness that cannot describe itself is a line", %{client: client} do
-      Application.put_env(:forge_worker, :harness, RaisingHarness)
+      ForgeTest.Config.put(:forge_worker, :harness, RaisingHarness)
 
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
@@ -3400,7 +3398,7 @@ defmodule ForgeWorker.LinkTest do
     end
 
     test "with the stream off, nothing is sent and nothing is held", %{client: client} do
-      Application.put_env(:forge_worker, :log_stream, false)
+      ForgeTest.Config.put(:forge_worker, :log_stream, false)
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 
@@ -3690,7 +3688,7 @@ defmodule ForgeWorker.LinkTest do
     # A run with work to push: it commits, then hangs until the cancel.
     job = assignment(origin, scenario: "hang")
 
-    Application.put_env(:forge_worker, :extra_env, [
+    ForgeTest.Config.put(:forge_worker, :extra_env, [
       {"FAKE_SCENARIO", "hang"},
       {"FAKE_COMMIT", "work.txt"}
     ])
@@ -3757,7 +3755,7 @@ defmodule ForgeWorker.LinkTest do
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
 
-    Application.put_env(:forge_worker, :harness_opts,
+    ForgeTest.Config.put(:forge_worker, :harness_opts,
       executable: fake_executable(),
       model: "the-machines"
     )
@@ -3781,7 +3779,7 @@ defmodule ForgeWorker.LinkTest do
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
 
-    Application.put_env(:forge_worker, :harness_opts,
+    ForgeTest.Config.put(:forge_worker, :harness_opts,
       executable: fake_executable(),
       effort: "the-machines"
     )
@@ -3801,7 +3799,7 @@ defmodule ForgeWorker.LinkTest do
   # (`ForgeCore.Job.Credential`), with this machine's token configured to open it.
   defp with_credential(job, secret, kind \\ "oauth", sealed_for \\ nil) do
     token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-    Application.put_env(:forge_worker, :token, token)
+    ForgeTest.Config.put(:forge_worker, :token, token)
     {:ok, hash} = ForgeCore.Job.Credential.token_hash(token)
 
     Map.put(job, "credential", %{
@@ -3850,8 +3848,8 @@ defmodule ForgeWorker.LinkTest do
   # `describe "a conversation"`.
   test "the auto-updater is off in the environment a job's process is given", context do
     %{client: client, origin: origin} = context
-    Application.put_env(:forge_worker, :slice, RecordingSlice)
-    Application.put_env(:forge_worker, :slice_reporter, self())
+    ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+    ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
 
@@ -3868,8 +3866,8 @@ defmodule ForgeWorker.LinkTest do
   test "a job's secrets reach its environment, and what it prints of them leaves masked",
        context do
     %{client: client, origin: origin, root: root} = context
-    Application.put_env(:forge_worker, :slice, RecordingSlice)
-    Application.put_env(:forge_worker, :slice_reporter, self())
+    ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+    ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
 
@@ -3950,21 +3948,24 @@ defmodule ForgeWorker.LinkTest do
     %{client: client, origin: origin} = context
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
-    Application.put_env(:forge_worker, :harness, CrashingHarness)
-    Application.put_env(:forge_worker, :crashing_harness_test, self())
-    on_exit(fn -> Application.delete_env(:forge_worker, :crashing_harness_test) end)
+    ForgeTest.Config.put(:forge_worker, :harness, CrashingHarness)
+    ForgeTest.Config.put(:forge_worker, :crashing_harness_test, self())
+    on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :crashing_harness_test) end)
 
-    # Every line the logger is given, sent here as it is written, so that the test waits for the
-    # report of the crash and not for a time it hopes is long enough — the report is written by
-    # the runner as it dies, which a busy machine does late.
-    handler = :"log_to_#{System.unique_integer([:positive])}"
-    :ok = :logger.add_handler(handler, ForgeWorker.LinkTest.LogToTest, %{config: %{pid: self()}})
-    on_exit(fn -> :logger.remove_handler(handler) end)
-
+    # Every line the logger is given while the job fails. The report of the crash is written by the
+    # process that crashed, before it is gone, so the test waits for it to be gone and not for a
+    # time it hopes is long enough.
     job = origin |> assignment() |> with_credential("sk-ant-oat01-never-in-a-log")
-    push(client, @topic, "assign", job)
-    assert_receive :crashing, 10_000
-    log = logged_until("this driver cannot build a command")
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        push(client, @topic, "assign", job)
+        assert_receive {:crashing, runner}, 10_000
+        ref = Process.monitor(runner)
+        assert_receive {:DOWN, ^ref, :process, ^runner, _reason}, 10_000
+      end)
+
+    assert log =~ "this driver cannot build a command"
 
     # The crash was reported (above), or the refutation below proves nothing.
     refute log =~ "sk-ant-oat01-never-in-a-log"
@@ -3978,7 +3979,7 @@ defmodule ForgeWorker.LinkTest do
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
 
-    Application.put_env(:forge_worker, :harness_opts,
+    ForgeTest.Config.put(:forge_worker, :harness_opts,
       executable: fake_executable(),
       credential: {:api_key, "the-machines-own"}
     )
@@ -4033,8 +4034,8 @@ defmodule ForgeWorker.LinkTest do
   # itself. See docs/design/secrets.md § Delivery.
   test "the push credential reaches the job as a secret, never as an argument", context do
     %{client: client, origin: origin} = context
-    Application.put_env(:forge_worker, :slice, RecordingSlice)
-    Application.put_env(:forge_worker, :slice_reporter, self())
+    ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+    ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
 
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
@@ -4054,8 +4055,8 @@ defmodule ForgeWorker.LinkTest do
   # git token — the harness is not asked, so it is the same for Claude Code and Codex.
   test "a job is told where the pages' door is, and a job with no token is not", context do
     %{client: client, origin: origin} = context
-    Application.put_env(:forge_worker, :slice, RecordingSlice)
-    Application.put_env(:forge_worker, :slice_reporter, self())
+    ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+    ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
 
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
@@ -4183,9 +4184,9 @@ defmodule ForgeWorker.LinkTest do
   # user — made first, handed the tree before the first git command, gone after the last.
   describe "the job's user" do
     setup do
-      Application.put_env(:forge_worker, :slice, UserSlice)
-      Application.put_env(:forge_worker, :slice_reporter, self())
-      on_exit(fn -> Application.delete_env(:forge_worker, :template_probe) end)
+      ForgeTest.Config.put(:forge_worker, :slice, UserSlice)
+      ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
+      on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :template_probe) end)
     end
 
     test "a job's git is its user's, and the user goes before the tree is kept", context do
@@ -4195,9 +4196,9 @@ defmodule ForgeWorker.LinkTest do
 
       %{root: root} = context
       job = assignment(origin)
-      Application.put_env(:forge_worker, :extra_env, [{"FAKE_COMMIT", "NOTES.md"}])
+      ForgeTest.Config.put(:forge_worker, :extra_env, [{"FAKE_COMMIT", "NOTES.md"}])
       template = ForgeWorker.Job.Workspace.template(job, root)
-      Application.put_env(:forge_worker, :template_probe, template)
+      ForgeTest.Config.put(:forge_worker, :template_probe, template)
       job_id = job["job_id"]
       push(client, @topic, "assign", job)
       {%{"job_id" => ^job_id}, _events} = take_push("result")
@@ -4319,10 +4320,10 @@ defmodule ForgeWorker.LinkTest do
     defp chat(origin, opts \\ []) do
       job_id = Keyword.get(opts, :job_id, uuid())
 
-      harness = Application.get_env(:forge_worker, :harness_opts, [])
-      Application.put_env(:forge_worker, :harness_opts, harness)
+      harness = ForgeTest.Config.get_env(:forge_worker, :harness_opts, [])
+      ForgeTest.Config.put(:forge_worker, :harness_opts, harness)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge_worker,
         :extra_env,
         [{"FAKE_SCENARIO", "chat"} | Keyword.get(opts, :env, [])]
@@ -4367,9 +4368,9 @@ defmodule ForgeWorker.LinkTest do
           [%{ceiling: gib, current: gib, peak: gib, max_events: 1, oom_kills: 2, pressure: 0.0}]
         end)
 
-      Application.put_env(:forge_worker, :slice, ForgeWorker.ScriptedSlice)
-      Application.put_env(:forge_worker, :scripted_readings, readings)
-      on_exit(fn -> Application.delete_env(:forge_worker, :scripted_readings) end)
+      ForgeTest.Config.put(:forge_worker, :slice, ForgeWorker.ScriptedSlice)
+      ForgeTest.Config.put(:forge_worker, :scripted_readings, readings)
+      on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :scripted_readings) end)
 
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
@@ -4428,7 +4429,7 @@ defmodule ForgeWorker.LinkTest do
       key = "upload/" <> uuid()
       bytes = "pixels"
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           cond do
             conn.method == "GET" and conn.request_path == "/store/" <> key ->
@@ -4500,7 +4501,7 @@ defmodule ForgeWorker.LinkTest do
     defp attached(bytes, name \\ "shot.png") do
       key = "upload/" <> uuid()
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           if conn.method == "GET" and conn.request_path == "/store/" <> key,
             do: Plug.Conn.send_resp(conn, 200, bytes),
@@ -4678,7 +4679,7 @@ defmodule ForgeWorker.LinkTest do
 
       test = self()
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           if conn.method == "GET" do
             Plug.Conn.send_resp(conn, 200, session)
@@ -4738,7 +4739,7 @@ defmodule ForgeWorker.LinkTest do
 
       test = self()
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           if conn.method == "GET" do
             Plug.Conn.send_resp(conn, 200, session)
@@ -4826,7 +4827,7 @@ defmodule ForgeWorker.LinkTest do
       session =
         ~s({"type":"user","sessionId":"sess-42","parentUuid":null,"uuid":"u1","message":{"content":"remember PELICAN"}}\n)
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           if conn.method == "GET",
             do: Plug.Conn.send_resp(conn, 200, session),
@@ -5347,8 +5348,8 @@ defmodule ForgeWorker.LinkTest do
     # — the same reason the push credential is asserted twice, just below. `CLAUDE.md` § Rules.
     test "the auto-updater is off in a chat's environment too", context do
       %{client: client, origin: origin} = context
-      Application.put_env(:forge_worker, :slice, RecordingSlice)
-      Application.put_env(:forge_worker, :slice_reporter, self())
+      ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+      ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
 
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
@@ -5362,24 +5363,24 @@ defmodule ForgeWorker.LinkTest do
 
     test "a Codex chat is not given the machine's Claude model or effort either", context do
       %{client: client, origin: origin, root: root} = context
-      previous = Application.get_env(:forge_worker, :harness_opts)
+      previous = ForgeTest.Config.get_env(:forge_worker, :harness_opts)
 
       on_exit(fn ->
         if previous,
-          do: Application.put_env(:forge_worker, :harness_opts, previous),
-          else: Application.delete_env(:forge_worker, :harness_opts)
+          do: ForgeTest.Config.put(:forge_worker, :harness_opts, previous),
+          else: ForgeTest.Config.delete(:forge_worker, :harness_opts)
 
-        Application.delete_env(:forge_worker, :extra_env)
+        ForgeTest.Config.delete(:forge_worker, :extra_env)
       end)
 
-      Application.put_env(:forge_worker, :harness_opts,
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
         codex_executable: fake_codex_executable(),
         model: "opus-from-the-machine",
         effort: "effort-from-the-machine"
       )
 
       job = origin |> chat() |> Map.put("harness", "codex")
-      Application.put_env(:forge_worker, :extra_env, [{"FAKE_CODEX_SCENARIO", "success"}])
+      ForgeTest.Config.put(:forge_worker, :extra_env, [{"FAKE_CODEX_SCENARIO", "success"}])
 
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
@@ -5395,8 +5396,8 @@ defmodule ForgeWorker.LinkTest do
     # the class rather than the instance.
     test "the push credential reaches a chat as a secret, never as an argument", context do
       %{client: client, origin: origin} = context
-      Application.put_env(:forge_worker, :slice, RecordingSlice)
-      Application.put_env(:forge_worker, :slice_reporter, self())
+      ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+      ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
 
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
@@ -5432,8 +5433,8 @@ defmodule ForgeWorker.LinkTest do
     # a message that carries one comes back masked in the echo and in the uploaded transcript.
     test "a chat holds its secrets, and what it says of them leaves masked", context do
       %{client: client, origin: origin} = context
-      Application.put_env(:forge_worker, :slice, RecordingSlice)
-      Application.put_env(:forge_worker, :slice_reporter, self())
+      ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+      ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 
@@ -5566,7 +5567,7 @@ defmodule ForgeWorker.LinkTest do
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 
-      Application.put_env(:forge_worker, :harness_opts,
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
         executable: fake_executable(),
         model: "the-machines"
       )
@@ -5588,7 +5589,7 @@ defmodule ForgeWorker.LinkTest do
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 
-      Application.put_env(:forge_worker, :harness_opts,
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
         executable: fake_executable(),
         model: "the-machines"
       )
@@ -5608,7 +5609,7 @@ defmodule ForgeWorker.LinkTest do
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 
-      Application.put_env(:forge_worker, :harness_opts,
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
         executable: fake_executable(),
         effort: "the-machines"
       )
@@ -5630,7 +5631,7 @@ defmodule ForgeWorker.LinkTest do
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 
-      Application.put_env(:forge_worker, :harness_opts,
+      ForgeTest.Config.put(:forge_worker, :harness_opts,
         executable: fake_executable(),
         effort: "the-machines"
       )
@@ -5799,8 +5800,8 @@ defmodule ForgeWorker.LinkTest do
 
     test "a conversation is told where the pages' door is, as a job is", context do
       %{client: client, origin: origin} = context
-      Application.put_env(:forge_worker, :slice, RecordingSlice)
-      Application.put_env(:forge_worker, :slice_reporter, self())
+      ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+      ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
 

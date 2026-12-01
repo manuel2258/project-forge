@@ -296,7 +296,7 @@ defmodule ForgeWorker.Job.Runner do
   # An option, else the application's setting, else the default — so a conversation, which starts
   # its runner without naming these, is timed the way the machine is configured to time it.
   defp setting(opts, key, default),
-    do: Keyword.get(opts, key, Application.get_env(:forge_worker, key, default))
+    do: Keyword.get(opts, key, ForgeWorker.Config.get_env(key, default))
 
   # A run that resumes its session is handed what changed while it was stopped, not the whole
   # prompt again. Chosen from `resume?`, which is `:resume_session` — the value the driver turns

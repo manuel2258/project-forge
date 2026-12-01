@@ -116,9 +116,12 @@ defmodule ForgeWorker.Job.CommandTest do
   @moduledoc """
   One command job on the worker (`docs/design/commands.md`): the spec's script, the argument
   vector as a vector, the log, the status, and the three ways a command ends without one.
+
+  **Why end to end.** Real shell commands run as a job: their exit statuses and the environment
+  they see.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e, async: false
 
   import ForgeWorker.Fixtures, only: [sealed_secrets: 2, tmp_dir: 1, uuid: 0]
 

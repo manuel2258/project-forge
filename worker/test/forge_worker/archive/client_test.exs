@@ -5,8 +5,9 @@ defmodule ForgeWorker.Archive.ClientTest do
   is left looking complete.
   """
 
-  # The Req plug and the timeouts are the application's environment, which is global.
-  use ExUnit.Case, async: false
+  # The Req plug and the timeouts are set for this test's own processes (`ForgeTest.Config`).
+
+  use ForgeTest.Case, tier: :integration
 
   import ForgeWorker.Fixtures
 
@@ -20,15 +21,10 @@ defmodule ForgeWorker.Archive.ClientTest do
   def token, do: "secret-token"
 
   setup do
-    on_exit(fn ->
-      for key <- [:req_options, :archive_connect_ms, :archive_receive_ms, :archive_retry],
-          do: Application.delete_env(:forge_worker, key)
-    end)
-
     %{dir: tmp_dir("client")}
   end
 
-  defp answer(fun), do: Application.put_env(:forge_worker, :req_options, plug: fun)
+  defp answer(fun), do: ForgeTest.Config.put(:forge_worker, :req_options, plug: fun)
 
   test "a listing is the platform's JSON, asked for with the job's token as a header" do
     test = self()
@@ -82,7 +78,7 @@ defmodule ForgeWorker.Archive.ClientTest do
   defp clock(jitter \\ fn _max -> 0 end, bound_ms \\ :production) do
     {:ok, time} = Agent.start_link(fn -> {0, []} end)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge_worker,
       :archive_retry,
       [
@@ -406,7 +402,7 @@ defmodule ForgeWorker.Archive.ClientTest do
   test "a connection that cannot be made is not waited for" do
     clock()
     Req.Test.stub(__MODULE__, fn conn -> Req.Test.transport_error(conn, :econnrefused) end)
-    Application.put_env(:forge_worker, :req_options, plug: {Req.Test, __MODULE__})
+    ForgeTest.Config.put(:forge_worker, :req_options, plug: {Req.Test, __MODULE__})
 
     assert Client.listing(@config, :root) == {:error, :etimedout}
     assert pauses() == []
@@ -450,7 +446,7 @@ defmodule ForgeWorker.Archive.ClientTest do
   test "a platform that is not there is a timeout, and a hash is not asked for when none was kept",
        %{dir: dir} do
     Req.Test.stub(__MODULE__, fn conn -> Req.Test.transport_error(conn, :econnrefused) end)
-    Application.put_env(:forge_worker, :req_options, plug: {Req.Test, __MODULE__})
+    ForgeTest.Config.put(:forge_worker, :req_options, plug: {Req.Test, __MODULE__})
 
     assert Client.listing(@config, :root) == {:error, :etimedout}
     assert Client.fetch(@config, "1", @entry, Path.join(dir, "x")) == {:error, :etimedout}
@@ -467,7 +463,7 @@ defmodule ForgeWorker.Archive.ClientTest do
 
   # A real socket, because a plug cannot go quiet: one that accepts and says nothing.
   test "a transfer that goes silent is cut off, and so is a listing that does", %{dir: dir} do
-    Application.put_env(:forge_worker, :archive_receive_ms, 150)
+    ForgeTest.Config.put(:forge_worker, :archive_receive_ms, 150)
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
     on_exit(fn -> :gen_tcp.close(listener) end)

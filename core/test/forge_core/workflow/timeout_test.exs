@@ -5,7 +5,7 @@ defmodule ForgeCore.Workflow.TimeoutTest do
   libraries supply it and what the manifest tells the agent.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.{Duration, Prompt, Workflow}
   alias ForgeCore.Job.Spec

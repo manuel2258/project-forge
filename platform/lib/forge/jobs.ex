@@ -3617,5 +3617,5 @@ defmodule Forge.Jobs do
 
   @doc false
   def config(key, default),
-    do: Application.get_env(:forge, __MODULE__, []) |> Keyword.get(key, default)
+    do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(key, default)
 end

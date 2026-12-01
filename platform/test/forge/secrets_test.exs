@@ -4,7 +4,7 @@ defmodule Forge.SecretsTest do
   that a value is never read back by accident, and that deleting one destroys it.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -338,7 +338,7 @@ defmodule Forge.SecretsTest do
   test "a repository with no commit receives nothing yet" do
     bare =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-empty-#{System.unique_integer([:positive])}.git"
       )
 

@@ -8,7 +8,7 @@ defmodule Forge.EffortTest do
   wrong effort produces work, just not the work that was asked for.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures

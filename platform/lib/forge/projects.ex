@@ -63,23 +63,17 @@ defmodule Forge.Projects do
     path = Path.expand(project.repo_path)
     we_made_it? = not File.exists?(path)
 
-    with :ok <- Git.init_bare(path),
-         # `Hooks.install/2` also points HEAD at the default branch. A bare repository `git init`
-         # made points HEAD at whatever git's default is, which a worker's `clone --branch
-         # <default>` then cannot find; not harmless once the clone comes over the wire.
-         # `Git.ensure_head/2` ran here as well, two or three more processes to set what `install` had
-         # just set (ticket 68).
-         :ok <- Hooks.install(path, project),
-         # And a commit on it. Everything the platform does starts from the default branch — a
-         # ticket's base, a conversation's branch, a merge's destination — and `pre-receive`
-         # lets nothing but the platform's own merge write it, so no push could create it.
-         :ok <- Git.ensure_initial_commit(path, project.default_branch) do
-      {:ok, path}
-    else
+    # The repository is one question to the git seam (`Forge.Git.create_repository/2`): bare, its
+    # hooks and the configuration they read, HEAD on the default branch, and that branch's first
+    # commit.
+    case Git.create_repository(path, project) do
+      :ok ->
+        {:ok, path}
+
       {:error, reason} ->
         # Remove only a directory this call created: an imported repository the caller pushed
         # first is theirs, and a rollback must not delete it.
-        if we_made_it?, do: File.rm_rf(path)
+        if we_made_it?, do: Git.drop_repository(path)
         {:error, reason}
     end
   end
@@ -556,7 +550,7 @@ defmodule Forge.Projects do
   end
 
   defp install_hooks(project, path) do
-    case Hooks.install(path, project) do
+    case Forge.Git.install_hooks(path, project) do
       :ok ->
         :ok
 
@@ -814,7 +808,7 @@ defmodule Forge.Projects do
   """
   @spec repos_dir() :: String.t()
   def repos_dir do
-    case Application.get_env(:forge, Forge.Jobs, [])[:repos_dir] do
+    case Forge.Config.get_env(Forge.Jobs, [])[:repos_dir] do
       nil -> Path.join(Path.dirname(Forge.Jobs.data_dir()), "repos")
       dir -> Path.expand(dir)
     end

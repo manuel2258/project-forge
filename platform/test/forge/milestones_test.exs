@@ -5,7 +5,7 @@ defmodule Forge.MilestonesTest do
   its event.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -571,6 +571,7 @@ defmodule Forge.MilestonesTest do
 
       Events.subscribe_project(project.id)
       milestone!(other, member_fixture(other))
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:project_changed, _}, 100
 
       milestone!(project, user)

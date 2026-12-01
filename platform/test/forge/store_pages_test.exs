@@ -4,7 +4,7 @@ defmodule Forge.StorePagesTest do
   read only, who a job reaches, the audit burst, and recording a version from a publish.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -16,13 +16,13 @@ defmodule Forge.StorePagesTest do
   alias Forge.Pages.{Bursts, Page}
 
   setup do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    limits = Application.get_env(:forge, Forge.Pages, [])
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    limits = ForgeTest.Config.get_env(:forge, Forge.Pages, [])
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, store)
-      Application.put_env(:forge, Forge.Pages, limits)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Pages, limits)
     end)
 
     project = project_fixture()
@@ -34,7 +34,7 @@ defmodule Forge.StorePagesTest do
     %{project: project, ticket: ticket, user: user, job: job, page: page, me: {:user, user.id}}
   end
 
-  defp limits!(limits), do: Application.put_env(:forge, Forge.Pages, limits)
+  defp limits!(limits), do: ForgeTest.Config.put(:forge, Forge.Pages, limits)
 
   defp set_status!(ticket, status) do
     Repo.update_all(from(t in Forge.Tickets.Ticket, where: t.id == ^ticket.id),
@@ -442,6 +442,7 @@ defmodule Forge.StorePagesTest do
 
       # A refused write is not told to anyone.
       {:error, _} = Pages.put(page, "a", "v", me, counter: 9)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:page_changed, _, _}, 50
     end
   end
@@ -725,6 +726,7 @@ defmodule Forge.StorePagesTest do
       {:ok, changes} =
         publish!(job, {:ticket, ticket.id}, %{"form/index.html" => upload!(job, "i", "x")})
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:page_published, _, _}, 20
 
       Blobs.announce(changes)

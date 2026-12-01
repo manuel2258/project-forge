@@ -5,7 +5,7 @@ defmodule ForgeWeb.TranscriptTest do
   makes the messages; here they are written out, so each rule is aimed at directly.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import Phoenix.LiveViewTest
 

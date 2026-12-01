@@ -2,9 +2,11 @@ defmodule Forge.MergeTest do
   @moduledoc """
   Merging, from the operator's approval down to the commit on the default branch and its copy on
   the mirror. The whole arc, because the point of the design is that they are one path.
+
+  **Why end to end.** A real merge of real branches, the real hooks and a mirror.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e, async: false
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures
@@ -16,7 +18,7 @@ defmodule Forge.MergeTest do
 
   setup do
     data_dir = tmp_dir("merge-data")
-    config = Application.get_env(:forge, Forge.Jobs)
+    config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
     # `repos_dir` too, not only `data_dir`: the mirror below is authenticated, and the hook
     # derives its mirror-credential directory from its own working directory while
@@ -26,7 +28,7 @@ defmodule Forge.MergeTest do
     # `System.tmp_dir/0` sibling: unique per test, so an interrupted run never leaves a stale
     # `<name>.git` behind for the next run's `File.rename!` to collide with, and it is already
     # under `System.tmp_dir/0` so the rename stays same-filesystem.
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.merge(config, data_dir: data_dir, repos_dir: node_repos_dir())
@@ -40,7 +42,7 @@ defmodule Forge.MergeTest do
     credentials_dir = Forge.Git.Credentials.dir()
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, config)
+      ForgeTest.Config.put(:forge, Forge.Jobs, config)
       File.rm_rf(credentials_dir)
     end)
 

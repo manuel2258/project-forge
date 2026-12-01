@@ -4,7 +4,7 @@ defmodule ForgeWorker.Job.StepsTest do
   Time is driven by the test: `:clock` is an Agent holding the milliseconds, and nothing waits.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.CommandSteps
   alias ForgeWorker.Job.Steps

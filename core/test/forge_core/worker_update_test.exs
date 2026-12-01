@@ -4,7 +4,7 @@ defmodule ForgeCore.WorkerUpdateTest do
   (`docs/design/worker-tier.md` § Updating a permanent machine).
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.WorkerUpdate
 

@@ -9,9 +9,12 @@ defmodule ForgeWorker.Job.WorkspaceLfsTest do
   platform over HTTP, which is named in the note's *Not verified here*.
 
   Not async: `GIT_LFS_SKIP_SMUDGE` is the worker's own environment, which every test shares.
+
+  **Why end to end.** Real git and git-lfs against a bare repository, and the worker's real
+  environment.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e, async: false
 
   import ForgeWorker.Fixtures
 

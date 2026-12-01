@@ -1,5 +1,5 @@
 defmodule ForgeWeb.UserSessionControllerTest do
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   alias Forge.Accounts

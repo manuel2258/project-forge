@@ -1,5 +1,5 @@
 defmodule ForgeCore.UsageTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Usage
 

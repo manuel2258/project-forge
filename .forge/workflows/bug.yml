@@ -54,7 +54,7 @@ states:
     effort: high
     may_invoke:
       static: { max: 50 }
-      test: { max: 150 }
+      test: { max: 300 }
       check: { max: 30 }
     inputs: [ticket, refinement.md, diagnosis.md, report.md, feedback.md]
     produces: [implementation.md, changeset, screenshots/*]

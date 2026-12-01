@@ -6,7 +6,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
   a failed command carries its steps.
   """
 
-  use ForgeWeb.ChannelCase, async: false
+  use ForgeWeb.ChannelCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.WarmFixtures, only: [kept!: 3, ticket_in_checking!: 0]
@@ -14,6 +14,11 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
   alias Forge.{Explore, Jobs, WarmBuilds, Workers}
   alias Forge.Jobs.Lines
   alias ForgeWeb.{WorkerChannel, WorkerSocket}
+
+  # How long a reply or a push may take to arrive: the channel is a process of its own, which a
+  # loaded machine schedules late, and a wait ends the moment its message is there. ExUnit's 100 ms
+  # failed here on a shared machine of four cores, with the replies' tests alone in the BEAM.
+  @wait 2_000
 
   # `running` is what the machine says it is running when it joins: a job the platform has running
   # there that it does not list is requeued, which is what a rejoin reconciles.
@@ -78,10 +83,11 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
       # Unacked: a message the same channel handles next is one it handled the forged lines before.
       ref = push(ctx.other, "heartbeat", %{})
-      assert_reply ref, :ok
+      assert_reply ref, :ok, %{}, @wait
 
       push(ctx.socket, "lines", %{"job_id" => id, "from" => 0, "lines" => [[1, "real"]]})
-      wait_until(fn -> Lines.all(id) != nil end)
+      ref = push(ctx.socket, "heartbeat", %{})
+      assert_reply ref, :ok, %{}, @wait
 
       assert %{lines: [[1, "real"]]} = Lines.all(id)
     end
@@ -111,7 +117,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
       push(ctx.socket, "lines", %{"job_id" => "nonsense", "from" => 0, "lines" => [[1, "x"]]})
       # A message the channel handles after those two is a message they were handled before.
       ref = push(ctx.socket, "heartbeat", %{})
-      assert_reply ref, :ok
+      assert_reply ref, :ok, %{}, @wait
 
       assert Lines.all(finished.id) == nil
       assert Lines.all(agent.id) == nil
@@ -121,7 +127,9 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
       id = ctx.command.id
       before = length(Forge.Events.for_job(id))
       push(ctx.socket, "lines", %{"job_id" => id, "from" => 0, "lines" => [[1, "x"], [2, "y"]]})
-      wait_until(fn -> Lines.all(id) != nil end)
+      ref = push(ctx.socket, "heartbeat", %{})
+      assert_reply ref, :ok, %{}, @wait
+      assert Lines.all(id) != nil
 
       assert length(Forge.Events.for_job(id)) == before
     end
@@ -140,7 +148,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
     ref =
       push(socket, "failed", %{"job_id" => command.id, "reason" => "no fetch", "steps" => steps})
 
-    assert_reply ref, :ok
+    assert_reply ref, :ok, %{}, @wait
 
     assert {:steps, ^steps} = Jobs.command_steps(command.id)
   end
@@ -165,7 +173,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
          ctx do
       task = ask(fn -> Explore.list(ctx.copy, "src", 400) end)
 
-      assert_push "explore", %{"ref" => ref, "op" => "list"} = payload
+      assert_push "explore", %{"ref" => ref, "op" => "list"} = payload, @wait
       assert payload["ticket"] == ctx.ticket.id
       assert payload["copy"] == ctx.kept.id
       assert payload["path_b64"] == Base.encode64("src")
@@ -190,10 +198,14 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
     test "an answer from a machine that was not asked is ignored", ctx do
       task = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", %{"ref" => ref}
+      assert_push "explore", %{"ref" => ref}, @wait
 
       push(ctx.other, "explored", %{"ref" => ref, "ok" => %{"kind" => "file", "size" => 666}})
-      assert Task.yield(task, 100) == nil
+      # The other machine's channel has handled it once it answers what came after; had it passed
+      # the answer on, the task would end on 666 and not on the answer below.
+      heartbeat = push(ctx.other, "heartbeat", %{})
+      assert_reply heartbeat, :ok, %{}, @wait
+      assert Task.yield(task, 0) == nil
 
       push(ctx.socket, "explored", %{"ref" => ref, "ok" => %{"kind" => "file", "size" => 1}})
       assert {:ok, %{size: 1}} = Task.await(task)
@@ -201,16 +213,19 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
     test "an error word is the asker's error, and one it does not know is a failure", ctx do
       task = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", %{"ref" => ref}
+      assert_push "explore", %{"ref" => ref}, @wait
       push(ctx.socket, "explored", %{"ref" => ref, "error" => "path_not_found"})
       assert Task.await(task) == {:error, :path_not_found}
 
       task = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", %{"ref" => ref}
+      assert_push "explore", %{"ref" => ref}, @wait
       push(ctx.socket, "explored", %{"ref" => ref, "error" => "the moon is full"})
       assert Task.await(task) == {:error, :failed}
     end
 
+    # Why end to end: what it asserts is a real timer's, the answer time that progress puts off,
+    # and the test does not drive that clock yet.
+    @tag tier: :e2e
     test "silence for the answer time is the machine not answering, and progress keeps it alive",
          ctx do
       put_answer_ms(200)
@@ -222,9 +237,10 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
           Explore.hash(ctx.copy, "big", fn done, total -> send(test, {:progress, done, total}) end)
         end)
 
-      assert_push "explore", %{"ref" => ref}
+      assert_push "explore", %{"ref" => ref}, @wait
 
       for done <- [10, 20] do
+        # to be converted: the answer time's clock, which the test does not drive
         Process.sleep(120)
 
         push(ctx.socket, "explored", %{
@@ -233,6 +249,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
         })
       end
 
+      # to be converted: the answer time's clock, which the test does not drive
       Process.sleep(120)
 
       push(ctx.socket, "explored", %{
@@ -246,13 +263,14 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
       assert sha == String.duplicate("a", 64)
 
       silent = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", %{"ref" => _silent_ref}
+      assert_push "explore", %{"ref" => _silent_ref}, @wait
       assert Task.await(silent) == {:error, :machine_not_answering}
     end
 
     test "a machine that says nothing for the answer time did not answer, whatever is asked",
          ctx do
-      put_answer_ms(30)
+      # Nothing is going to answer, so no time need pass for that to be so.
+      put_answer_ms(0)
 
       for request <- [
             fn -> Explore.list(ctx.copy, "", 0) end,
@@ -260,7 +278,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
             fn -> Explore.hash(ctx.copy, "a", nil) end
           ] do
         task = ask(request)
-        assert_push "explore", %{"ref" => _ref}
+        assert_push "explore", %{"ref" => _ref}, @wait
         assert Task.await(task) == {:error, :machine_not_answering}
       end
     end
@@ -270,12 +288,15 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
         assert Explore.list(ctx.copy, path, 0) == {:error, :path_refused}
       end
 
-      refute_push "explore", _payload, 50
+      # Each was refused in this process; a question it had sent would have reached the channel
+      # first, and been pushed before the channel answers this.
+      :sys.get_state(ctx.socket.channel_pid)
+      refute_received %Phoenix.Socket.Message{event: "explore"}
     end
 
     test "a machine that leaves while it is asked is not connected", ctx do
       task = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", _payload
+      assert_push "explore", _payload, @wait
       Process.unlink(ctx.socket.channel_pid)
       GenServer.stop(ctx.socket.channel_pid)
 
@@ -283,22 +304,5 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
     end
   end
 
-  defp put_answer_ms(ms) do
-    previous = Application.get_env(:forge, :explore_answer_ms)
-    Application.put_env(:forge, :explore_answer_ms, ms)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:forge, :explore_answer_ms, previous),
-        else: Application.delete_env(:forge, :explore_answer_ms)
-    end)
-  end
-
-  defp wait_until(fun, attempts \\ 100) do
-    cond do
-      fun.() -> :ok
-      attempts == 0 -> flunk("did not happen")
-      true -> Process.sleep(10) && wait_until(fun, attempts - 1)
-    end
-  end
+  defp put_answer_ms(ms), do: ForgeTest.Config.put(:forge, :explore_answer_ms, ms)
 end

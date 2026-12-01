@@ -87,12 +87,7 @@ defmodule Forge.Git.Hooks do
   @doc "Removes one mirror and everything the hook recorded about it."
   @spec delete_mirror(String.t(), String.t()) :: :ok | {:error, term()}
   def delete_mirror(repo_path, name) do
-    case Git.run(repo_path, ["config", "--local", "--remove-section", "forge.mirror.#{name}"]) do
-      {:ok, _out} -> :ok
-      # 128 is "no such section", which is the state the caller wanted anyway.
-      {:error, {128, _out}} -> :ok
-      {:error, reason} -> {:error, reason}
-    end
+    Git.config_remove_section(repo_path, "forge.mirror.#{name}")
   end
 
   # `https://user:token@host/x` becomes `https://host/x`, and anything without a `scheme://user@`
@@ -107,26 +102,11 @@ defmodule Forge.Git.Hooks do
   # would otherwise be listed as a mirror of every repository on the node, and could not be
   # removed from the UI, because `delete_mirror/2` unsets `--local`.
   defp names(repo_path) do
-    case Git.run(repo_path, [
-           "config",
-           "--local",
-           "--get-regexp",
-           ~S(^forge\.mirror\.[a-z0-9-]+\.url$)
-         ]) do
-      {:ok, out} ->
-        out
-        |> String.split("\n", trim: true)
-        |> Enum.map(fn line ->
-          line
-          |> String.split(" ", parts: 2)
-          |> hd()
-          |> String.replace_prefix("forge.mirror.", "")
-          |> String.replace_suffix(".url", "")
-        end)
-
-      {:error, _reason} ->
-        []
-    end
+    repo_path
+    |> Git.config_list(~S(^forge\.mirror\.[a-z0-9-]+\.url$))
+    |> Enum.map(fn {key, _value} ->
+      key |> String.replace_prefix("forge.mirror.", "") |> String.replace_suffix(".url", "")
+    end)
   end
 
   # **Runs on every boot, because there is no other moment every repository passes.** A node that
@@ -155,10 +135,7 @@ defmodule Forge.Git.Hooks do
 
   # `key value` lines of `config --local --get-regexp`, nothing when none match (exit 1).
   defp config_lines(repo_path, regexp) do
-    case Git.run(repo_path, ["config", "--local", "--get-regexp", regexp]) do
-      {:ok, out} -> String.split(out, "\n", trim: true)
-      {:error, _reason} -> []
-    end
+    for {key, value} <- Git.config_list(repo_path, regexp), do: "#{key} #{value}"
   end
 
   defp scalar(lines, key) do
@@ -206,27 +183,18 @@ defmodule Forge.Git.Hooks do
   end
 
   defp get(repo_path, key) do
-    case Git.run(repo_path, ["config", "--local", "--get", key]) do
+    case Git.config_get(repo_path, key) do
       {:ok, value} -> blank_to_nil(String.trim(value))
-      {:error, _reason} -> nil
+      :error -> nil
     end
   end
 
   defp config(repo_path, key, nil), do: unset(repo_path, key)
   defp config(repo_path, key, ""), do: unset(repo_path, key)
 
-  defp config(repo_path, key, value) do
-    with {:ok, _out} <- Git.run(repo_path, ["config", "--local", key, value]), do: :ok
-  end
+  defp config(repo_path, key, value), do: Git.config_put(repo_path, key, value)
 
-  # `--unset` answers 5 for a key that was not set, which is not a failure here.
-  defp unset(repo_path, key) do
-    case Git.run(repo_path, ["config", "--local", "--unset", key]) do
-      {:ok, _out} -> :ok
-      {:error, {5, _out}} -> :ok
-      {:error, reason} -> {:error, reason}
-    end
-  end
+  defp unset(repo_path, key), do: Git.config_put(repo_path, key, nil)
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value

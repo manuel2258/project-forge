@@ -405,8 +405,8 @@ defmodule Forge.Push do
 
   # The queue button's figure for a person. A seam, like `sender/0`, so a test can make it raise.
   defp counter,
-    do: Application.get_env(:forge, __MODULE__, [])[:counter] || (&Queue.count/1)
+    do: Forge.Config.get_env(__MODULE__, [])[:counter] || (&Queue.count/1)
 
   defp sender,
-    do: Application.get_env(:forge, __MODULE__, [])[:sender] || Forge.Push.Sender.WebPush
+    do: Forge.Config.get_env(__MODULE__, [])[:sender] || Forge.Push.Sender.WebPush
 end

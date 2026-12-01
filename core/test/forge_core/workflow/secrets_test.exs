@@ -4,7 +4,7 @@ defmodule ForgeCore.Workflow.SecretsTest do
   state and a command name the project secrets their jobs are handed, and nothing else may.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Workflow.Parser
 

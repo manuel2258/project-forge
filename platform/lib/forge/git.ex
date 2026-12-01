@@ -1,1023 +1,258 @@
 defmodule Forge.Git do
   @moduledoc """
-  The platform's git operations, as thin calls to the git CLI. Repositories are bare and
-  owned by the platform; jobs work in worktrees checked out from them. Every function
+  The platform's git operations: the one door every caller uses, and nothing else. Repositories
+  are bare and owned by the platform; jobs work in worktrees checked out from them. Every question
   returns `{:ok, value}` or `{:error, reason}` and never raises on git failures.
+
+  **A facade over `Forge.Git.Backend`** (`docs/design/testing.md` § Seams). `Forge.Git.Cli` is the
+  git command line and the only implementation a release has; a test may use the in-memory
+  implementation (`Forge.Git.Memory`, `test/support`) in its place. Which one answers is decided
+  **by the repository**, not by the caller: a repository the in-memory implementation made is its,
+  wherever the question comes from — a LiveView, a task, a process no test started — and every
+  other is the command line's. Only the creation of a repository asks which implementation the
+  *test* chose (`:git_backend`, set through `Forge.Config`). In a release `backend/1` is the
+  command line's and nothing is looked up.
+
+  What is not a question of forge's own — `run/3` and the helpers around the command line — is
+  `Forge.Git.Cli`'s, delegated here for the callers that are not run in a test of a lower tier,
+  and **`run/3` on a repository that is in memory raises**: that caller is an end-to-end test's.
   """
+
+  alias Forge.Git.Cli
 
   @type repo :: String.t()
   @type sha :: String.t()
+  @typedoc "A commit as a list of them shows it: the author is the name git recorded, as written."
+  @type commit :: Forge.Git.Backend.commit()
+  @type arg :: Cli.arg()
 
-  @doc """
-  Creates a bare repository at `path` unless one exists.
+  @memory Application.compile_env(:forge, :git_memory)
 
-  It installs no hooks. There is exactly one `pre-receive` in this product — the generated one
-  in `Forge.Git.Hooks`, which `Projects.register/2` installs on the next line and `ensure_hooks/0`
-  re-asserts at boot — and a second implementation here was a weaker copy of a security control:
-  it checked only the ref scope, with no default-branch guard, no internal marker and no delete
-  guard. Nothing served it, because registration overwrote it immediately. A hostile review
-  still called it out, and rightly: two implementations of a rule is one waiting to be picked up
-  by a refactor as though it were the rule.
-  """
-  @spec init_bare(String.t()) :: :ok | {:error, term()}
-  def init_bare(path) do
-    if File.exists?(Path.join(path, "HEAD")) do
-      :ok
-    else
-      File.mkdir_p!(path)
+  if @memory do
+    @doc "The implementation that answers questions about `repo`."
+    @spec backend(repo()) :: module()
+    def backend(repo) when is_binary(repo),
+      do: if(@memory.registered?(repo), do: @memory, else: Cli)
 
-      with {:ok, _output} <- run(path, ["init", "--bare", "--quiet"]), do: :ok
-    end
+    def backend(_repo), do: Cli
+
+    @doc "The implementation a *new* repository is made by, as the calling test chose."
+    @spec creation_backend() :: module()
+    def creation_backend, do: Forge.Config.get_env(:git_backend, Cli)
+  else
+    @doc false
+    def backend(_repo), do: Cli
+    @doc false
+    def creation_backend, do: Cli
   end
 
-  @root_message """
-  Empty
+  # Repositories ---------------------------------------------------------------------------------
 
-  Made by forge so the default branch exists. Everything else starts from it: a ticket's base
-  commit, a conversation's branch, and the merge that puts work back.
-  """
+  @doc "A new project's repository at `path`: bare, with its hooks and its default branch's first commit."
+  @spec create_repository(repo(), Forge.Projects.Project.t()) :: :ok | {:error, term()}
+  def create_repository(path, project), do: creation_backend().create_repository(path, project)
+
+  @doc "Removes the repository at `path`."
+  @spec drop_repository(repo()) :: :ok
+  def drop_repository(path), do: backend(path).drop_repository(path)
 
   @doc """
-  Makes sure `branch` exists, with an empty root commit if the repository has nothing yet.
-
-  A bare repository `git init` made has no commits, so its default branch is unborn — and
-  everything the platform does starts from it. A conversation forks its branch from it, a ticket
-  takes its base commit from it, and a merge fast-forwards onto it; all three fail on a repository
-  that has never been written to, with an error naming a ref rather than the situation.
-
-  Nothing can fix that from outside either: `pre-receive` lets only the platform's own merge write
-  the default branch, so there is no push an operator could make to create it. The first commit
-  has to be the platform's, and this is it.
-
-  Written with `commit-tree` and `update-ref` rather than a worktree: there is nothing to check
-  out, and the empty tree is a constant.
+  Brings the repository's hooks and the configuration they read up to date: the default branch
+  `project` names, and HEAD pointing at it. Safe to repeat; the platform does it at every boot.
   """
+  @spec install_hooks(repo(), Forge.Projects.Project.t()) :: :ok | {:error, term()}
+  def install_hooks(repo, project), do: backend(repo).install_hooks(repo, project)
+
+  @doc "Creates a bare repository at `path` unless one exists. It installs no hooks."
+  @spec init_bare(repo()) :: :ok | {:error, term()}
+  def init_bare(path), do: creation_backend().init_bare(path)
+
+  @doc "Whether `branch` is a name git accepts for a branch."
+  @spec valid_branch_name?(String.t()) :: boolean()
+  def valid_branch_name?(branch), do: creation_backend().valid_branch_name?(branch)
+
+  @doc "Makes sure `branch` exists, with an empty root commit if the repository has nothing yet."
   @spec ensure_initial_commit(repo(), String.t()) :: :ok | {:error, term()}
-  def ensure_initial_commit(repo, branch) do
-    if branch_exists?(repo, branch) do
-      :ok
-    else
-      create_root_commit(repo, branch)
-    end
-  end
+  def ensure_initial_commit(repo, branch), do: backend(repo).ensure_initial_commit(repo, branch)
 
-  defp create_root_commit(repo, branch) do
-    {name, email} = identity()
-    env = [{"GIT_AUTHOR_NAME", name}, {"GIT_AUTHOR_EMAIL", email}] ++ committer_env()
-
-    with {:ok, tree} <- empty_tree(repo, write: true),
-         {:ok, sha} <- run(repo, ["commit-tree", {:data, tree}, "-m", @root_message], env: env),
-         {:ok, _out} <-
-           run(repo, ["update-ref", {:data, "refs/heads/" <> branch}, {:data, String.trim(sha)}],
-             env: env
-           ) do
-      :ok
-    end
-  end
-
-  @doc """
-  The empty tree, written into `repo` and named.
-
-  `hash-object -w -t tree /dev/null` writes it and prints its id. `mktree` would want it on
-  stdin, and `run/3` has no stdin to give — nor should it grow one for this. The empty tree's id
-  is also a well-known constant, and is deliberately not hard-coded here: it is only constant for
-  SHA-1, and a repository can be SHA-256.
-
-  **`write: true` only when a commit will reference it.** Git carries the empty tree as a cached
-  object, so `cat-file`, `commit-tree` and `diff` all accept its id in a repository holding no
-  objects at all — which is why a page reading a root commit's diff against it needs nothing
-  written, and why browsing a repository writes nothing whatsoever.
-
-  A commit that *references* it is the other case, and the difference is observable:
-  `commit-tree` accepts the unwritten id happily and `git clone` of the result checks out fine,
-  but `git fsck` on that repository then reports `missing tree 4b825dc…` for ever. So
-  `create_root_commit/2` writes it and nothing else does.
-  """
+  @doc "The empty tree, written into `repo` with `write: true`, and named."
   @spec empty_tree(repo(), keyword()) :: {:ok, sha()} | {:error, term()}
-  def empty_tree(repo, opts \\ []) do
-    write = if Keyword.get(opts, :write, false), do: ["-w"], else: []
+  def empty_tree(repo, opts \\ []), do: backend(repo).empty_tree(repo, opts)
 
-    with {:ok, out} <- run(repo, ["hash-object"] ++ write ++ ["-t", "tree", "/dev/null"]) do
-      {:ok, String.trim(out)}
-    end
-  end
-
-  @doc """
-  The identity the platform's own commits and tags carry: `forge <forge@localhost>`, stated rather
-  than left to the host's passwd entry, which is a different identity on every host and none at all
-  in a container (`Forge.Merge` and the release tag both rely on it).
-  """
-  @spec identity() :: {String.t(), String.t()}
-  def identity, do: {"forge", "forge@localhost"}
-
-  @doc "`identity/0` as the committer environment of a git call."
-  @spec committer_env() :: [{String.t(), String.t()}]
-  def committer_env do
-    {name, email} = identity()
-    [{"GIT_COMMITTER_NAME", name}, {"GIT_COMMITTER_EMAIL", email}]
-  end
-
-  @doc """
-  Pushes `refspec` into `repo` itself with `FORGE_INTERNAL=1`, which is what `pre-receive` accepts
-  as the platform's own write. **Set here and nowhere else**, and the git endpoint removes it from
-  every child it spawns, so nothing on the network can claim it.
-
-  Pushing over the local transport spawns `receive-pack`, which runs both hooks: the platform's
-  writes are enforced by, and mirrored by, the code path a job's push takes
-  (`docs/design/git-hosting.md` § The merge). `{:error, reason}` carries git's own report.
-
-  `lease: {ref, sha}` adds `--force-with-lease=<ref>:<sha>`: the push is refused unless `ref` is at
-  `sha`, which is how a write that decided from a head it read keeps from overwriting what was
-  pushed since (`docs/design/git-hosting.md` § Where it runs, and what a conflict does). **A lease is
-  a force that is conditional on `ref` being at `sha`**, so it also lets a push that is not a
-  fast-forward of `sha` replace it: the caller pushes a descendant of `sha`, as `Forge.Update` does
-  by construction (a merge of it, or the default branch it is already in).
-  """
-  @spec push_internal(repo(), String.t(), keyword()) :: :ok | {:error, term()}
-  def push_internal(repo, refspec, opts \\ []) do
-    lease =
-      case Keyword.fetch(opts, :lease) do
-        {:ok, {ref, sha}} -> ["--force-with-lease=#{ref}:#{sha}"]
-        :error -> []
-      end
-
-    case run(repo, ["push", "--quiet"] ++ lease ++ [".", {:data, refspec}],
-           env: [{"FORGE_INTERNAL", "1"}]
-         ) do
-      {:ok, _out} -> :ok
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  @doc """
-  The absolute path of `name` (`"git"`, `"sh"`), found once and kept in `:persistent_term`.
-
-  **Every process the platform starts for git goes by this path.** `System.cmd/3` given a bare name
-  runs `:os.find_executable/1` on each call, which splits the whole `PATH` — 8,263 characters in the
-  devshell — and stats directories until one holds the file: 1.3 to 1.9 ms of the BEAM's CPU per
-  spawn against 0.4 ms by path, over about 90,000 spawns a gate run (ticket 68). A name that is
-  not found is not remembered, and is handed on as the bare name, so the failure is `System.cmd/3`'s
-  own `:enoent` as before.
-  """
-  @spec executable(String.t()) :: String.t()
-  def executable(name) do
-    key = {__MODULE__, :executable, name}
-
-    case :persistent_term.get(key, nil) do
-      nil ->
-        case System.find_executable(name) do
-          nil ->
-            name
-
-          path ->
-            :persistent_term.put(key, path)
-            path
-        end
-
-      path ->
-        path
-    end
-  end
-
-  @doc """
-  `System.cmd/3` for `"git"` or `"sh"`, by `executable/1`, announcing the spawn as the telemetry
-  event `[:forge, :git, :spawn]` with `%{executable: path, args: args}`. **With `Forge.Git.Reader`,
-  which announces its own, the places the platform starts a git process**, so that a test can count
-  them (`Forge.GitSpawnTest`): the cost of a question is the number of processes it takes.
-  """
-  @spec spawn_cmd(String.t(), [String.t()], keyword()) :: {String.t(), non_neg_integer()}
-  def spawn_cmd(name, args, opts \\ []) do
-    path = executable(name)
-    :telemetry.execute([:forge, :git, :spawn], %{}, %{executable: path, args: args})
-    System.cmd(path, args, opts)
-  end
+  # Content at a commit --------------------------------------------------------------------------
 
   @doc "Resolves a ref to a commit sha."
   @spec resolve(repo(), String.t()) :: {:ok, sha()} | {:error, {:unknown_ref, String.t()}}
-  def resolve(repo, ref) do
-    case run(repo, ["rev-parse", "--verify", "--quiet", {:data, ref <> "^{commit}"}]) do
-      {:ok, sha} -> {:ok, String.trim(sha)}
-      # The ref travels with the error: this is called with a project's default branch and
-      # with a ticket's own branch, and a caller reporting the failure cannot tell which.
-      {:error, _} -> {:error, {:unknown_ref, ref}}
-    end
-  end
+  def resolve(repo, ref), do: backend(repo).resolve(repo, ref)
 
   @doc "The content of `path` at `sha`."
   @spec show(repo(), sha(), String.t()) :: {:ok, String.t()} | {:error, :not_found}
-  def show(repo, sha, path) do
-    case run(repo, ["show", {:data, "#{sha}:#{path}"}]) do
-      {:ok, content} -> {:ok, content}
-      {:error, _} -> {:error, :not_found}
-    end
-  end
+  def show(repo, sha, path), do: backend(repo).show(repo, sha, path)
 
-  @doc """
-  The size in bytes of the blob at `path` in `sha`, without reading it.
-
-  What `show/3` would return the length of, asked first: a caller that draws a bounded slice of a
-  file has to be able to refuse the file before it is in memory, and `show/3` captures all of it
-  (`ForgeWeb.Presentation`). `:not_found` where git can read no object there — a missing path, an
-  unknown sha.
-
-  **And `:not_found` for a path that is not a blob**, because the size and the content would then
-  be of different things. `cat-file -s` reports the size of whatever object the path resolves to:
-  a tree for a directory, and for a gitlink — a `160000` entry, which an agent can commit on its
-  own branch — the *commit* it names, whose size is a hundred-odd bytes while `show/3` prints the
-  commit with its whole diff. A caller that bounded a read by the first number and then took the
-  second would have no bound at all, which is the trap `CLAUDE.md` § Rules describes: the guard
-  has to use the same model as the operation it guards.
-  """
+  @doc "The size in bytes of the blob at `path` in `sha`, without reading it."
   @spec blob_size(repo(), sha(), String.t()) :: {:ok, non_neg_integer()} | {:error, :not_found}
-  def blob_size(repo, sha, path) do
-    with {:ok, "blob"} <- object_type(repo, sha, path),
-         {:ok, output} <- cat_file(repo, "-s", sha, path),
-         {bytes, _rest} <- Integer.parse(String.trim(output)) do
-      {:ok, bytes}
-    else
-      _other -> {:error, :not_found}
-    end
-  end
+  def blob_size(repo, sha, path), do: backend(repo).blob_size(repo, sha, path)
 
-  defp object_type(repo, sha, path) do
-    with {:ok, output} <- cat_file(repo, "-t", sha, path) do
-      {:ok, String.trim(output)}
-    end
-  end
-
-  # `{:data, …}` because the revision is composed of two values a caller was handed, and
-  # `stderr: :separate` because "not a valid object name" on the terminal is noise for a question
-  # whose answer is already `{:error, :not_found}`.
-  defp cat_file(repo, flag, sha, path) do
-    run(repo, ["cat-file", flag, {:data, "#{sha}:#{path}"}], stderr: :separate)
-  end
-
+  @doc "Whether `path` exists at `sha`."
   @spec exists?(repo(), sha(), String.t()) :: boolean()
-  def exists?(repo, sha, path), do: match?({:ok, _}, show(repo, sha, path))
+  def exists?(repo, sha, path), do: backend(repo).exists?(repo, sha, path)
+
+  @doc "What is directly in `dir` at `sha`, with a Git LFS pointer's size marked."
+  @spec ls_dir(repo(), sha(), String.t()) :: {:ok, [map()]} | {:error, term()}
+  def ls_dir(repo, sha, dir), do: backend(repo).ls_dir(repo, sha, dir)
+
+  @doc "What is at each of `paths` in `sha`."
+  @spec ls_paths(repo(), sha(), [String.t()]) :: {:ok, [map()]} | {:error, term()}
+  def ls_paths(repo, sha, paths), do: backend(repo).ls_paths(repo, sha, paths)
+
+  @doc false
+  @spec small_blobs(repo(), [sha()]) :: [sha()]
+  def small_blobs(repo, shas), do: backend(repo).small_blobs(repo, shas)
+
+  # Branch tips ----------------------------------------------------------------------------------
 
   @doc "Creates `branch` at `sha`. Fails if the branch exists."
   @spec create_branch(repo(), String.t(), sha()) :: :ok | {:error, term()}
-  def create_branch(repo, branch, sha) do
-    with {:ok, _} <- run(repo, ["branch", {:data, branch}, {:data, sha}]) do
-      :ok
-    end
-  end
+  def create_branch(repo, branch, sha), do: backend(repo).create_branch(repo, branch, sha)
 
-  @doc """
-  Moves `branch` from `old` to `new` as a compare-and-swap (`git update-ref <ref> <new> <old>`):
-  git refuses when the branch is not at `old`, so a branch somebody moved is never overwritten.
-
-  A branch already at `new` is `:ok`, so a move whose transaction rolled back afterwards can be
-  made again. That is the one case where the branch is not at `old` and nothing is lost.
-  """
+  @doc "Moves `branch` from `old` to `new` as a compare-and-swap."
   @spec move_branch(repo(), String.t(), sha(), sha()) :: :ok | {:error, term()}
-  def move_branch(repo, branch, new, old) do
-    ref = "refs/heads/" <> branch
+  def move_branch(repo, branch, new, old), do: backend(repo).move_branch(repo, branch, new, old)
 
-    case resolve(repo, ref) do
-      {:ok, ^new} ->
-        :ok
-
-      _other ->
-        with {:ok, _out} <- run(repo, ["update-ref", {:data, ref}, {:data, new}, {:data, old}]),
-             do: :ok
-    end
-  end
-
+  @doc "Whether `branch` exists."
   @spec branch_exists?(repo(), String.t()) :: boolean()
-  def branch_exists?(repo, branch), do: match?({:ok, _}, resolve(repo, "refs/heads/" <> branch))
+  def branch_exists?(repo, branch), do: backend(repo).branch_exists?(repo, branch)
 
-  @doc """
-  Deletes `branch`. A branch that is not there is not an error — this runs after work that may
-  already have removed it, and failing then would report a problem that is not one.
-
-  `-D` rather than `-d`: the branch may not be merged, which is the caller's decision and not
-  git's. What keeps a merged commit reachable afterwards is the pin under `refs/forge/*`.
-  """
+  @doc "Deletes `branch`; one that is not there is not an error."
   @spec delete_branch(repo(), String.t()) :: :ok | {:error, term()}
-  def delete_branch(repo, branch) do
-    if branch_exists?(repo, branch) do
-      with {:ok, _out} <- run(repo, ["branch", "-D", {:data, branch}]), do: :ok
-    else
-      :ok
-    end
-  end
+  def delete_branch(repo, branch), do: backend(repo).delete_branch(repo, branch)
 
-  @doc "Checks `branch` out into a new worktree at `dir`, which must not exist."
-  @spec worktree_add(repo(), String.t(), String.t()) :: :ok | {:error, term()}
-  def worktree_add(repo, dir, branch) do
-    File.mkdir_p!(Path.dirname(dir))
-
-    with {:ok, _} <- run(repo, ["worktree", "add", "--quiet", {:data, dir}, {:data, branch}]) do
-      :ok
-    end
-  end
-
-  @doc """
-  Returns the existing worktree at `dir` to `branch`'s head, discarding everything that was
-  not committed. Ignored files are left alone, so a build directory survives.
-  """
-  @spec worktree_reset(String.t(), String.t()) :: :ok | {:error, term()}
-  def worktree_reset(dir, branch) do
-    with {:ok, _} <- run(dir, ["reset", "--quiet", "--hard", {:data, "refs/heads/" <> branch}]),
-         {:ok, _} <- run(dir, ["clean", "--quiet", "-fd"]) do
-      :ok
-    end
-  end
-
-  @doc "Removes the worktree at `dir`, discarding uncommitted changes."
-  @spec worktree_remove(repo(), String.t()) :: :ok | {:error, term()}
-  def worktree_remove(repo, dir) do
-    with {:ok, _} <- run(repo, ["worktree", "remove", "--force", {:data, dir}]) do
-      :ok
-    end
-  end
-
-  # A path is printed as it is written, not with every byte outside ASCII escaped: `résumé.md`
-  # and not `"r\303\251sum\303\251.md"`. Only a path with a quote, a backslash or a control
-  # character in it is still quoted, the same way in the patch and in `--numstat`, and
-  # `unquote/1` reads it back.
-  @paths_as_written ["-c", "core.quotePath=false"]
-
-  @doc "The diff from `base` to `head`, as a patch. `paths` narrows it to those files."
-  @spec diff(repo(), sha(), String.t(), [String.t()]) :: {:ok, String.t()} | {:error, term()}
-  def diff(repo, base, head, paths \\ []) do
-    args = @paths_as_written ++ ["diff", {:data, "#{base}..#{head}"}]
-    paths = Enum.map(paths, &{:data, &1})
-    run(repo, if(paths == [], do: args, else: args ++ ["--"] ++ paths), stderr: :separate)
-  end
-
-  @doc """
-  A path as git prints it, unquoted: git wraps one containing a quote, a backslash or a control
-  character in double quotes with C escapes (`\"`, `\\`, `\t`, octal bytes), and prints any
-  other as it is.
-  """
-  @spec unquote_path(String.t()) :: String.t()
-  def unquote_path("\"" <> quoted) do
-    # One closing quote, not every trailing one: `String.trim_trailing/2` took them all, so a
-    # path that is itself quoted — `"quoted"`, which git prints as `"\"quoted\""` — came back
-    # with its last escape eaten and did not round-trip through `printable_path/1`.
-    quoted |> String.replace_suffix("\"", "") |> unescape(<<>>)
-  end
-
-  def unquote_path(path), do: path
-
-  defp unescape(<<>>, acc), do: acc
-
-  defp unescape(<<"\\", a, b, c, rest::binary>>, acc)
-       when a in ?0..?3 and b in ?0..?7 and c in ?0..?7,
-       do: unescape(rest, <<acc::binary, (a - ?0) * 64 + (b - ?0) * 8 + (c - ?0)>>)
-
-  defp unescape(<<"\\", char, rest::binary>>, acc),
-    do: unescape(rest, <<acc::binary, escaped(char)>>)
-
-  defp unescape(<<char, rest::binary>>, acc), do: unescape(rest, <<acc::binary, char>>)
-
-  @doc """
-  A path as a page may draw it and as JSON may carry it: as git printed it when that is text, and
-  C-escaped in double quotes — git's own form for a path it cannot print — when it is not.
-
-  **Every path this module returns has been through it.** A repository may hold a file whose name
-  is not valid UTF-8 (`caf\xE9.txt`), and `@paths_as_written` plus `ls-tree -z` are exactly what
-  make git hand those bytes over raw rather than quoted. Drawn into a page they make the rendered
-  HTML invalid UTF-8, and `Phoenix.Socket.V2.JSONSerializer.encode!/1` then raises on it in the
-  socket's own transport process — taking every LiveView on that connection down, not just the
-  page that drew the name. The same byte in a JSON response is a 500 from `Jason`.
-
-  It is applied here rather than at each place a path is drawn so that the rule cannot be
-  forgotten by the next caller: nothing downstream has to remember anything, because there is
-  nothing left to remember it about.
-
-  `unquote_path/1` is its exact inverse, which is what lets a path make the round trip out to a
-  browser and back into a git argument. A path that is already quoted-looking — one that begins
-  with a `"` — is escaped too, so that the inverse has only one reading.
-  """
-  @spec printable_path(String.t()) :: String.t()
-  def printable_path(path) do
-    if String.valid?(path) and not String.starts_with?(path, "\"") and not control?(path),
-      do: path,
-      else: escape(path)
-  end
-
-  defp control?(path), do: String.to_charlist(path) |> Enum.any?(&(&1 < 0x20))
-
-  # The form `unquote_path/1` reads: double quotes around it, `\\` and `\"` escaped, the escapes
-  # git itself prints for a tab or a newline, and every other byte outside printable ASCII as
-  # three octal digits.
-  defp escape(path), do: "\"" <> escape(path, <<>>) <> "\""
-
-  defp escape(<<>>, acc), do: acc
-
-  defp escape(<<byte, rest::binary>>, acc) when byte in [?\\, ?"],
-    do: escape(rest, <<acc::binary, ?\\, byte>>)
-
-  defp escape(<<byte, rest::binary>>, acc) when byte in 0x20..0x7E,
-    do: escape(rest, <<acc::binary, byte>>)
-
-  defp escape(<<byte, rest::binary>>, acc) do
-    case escape_char(byte) do
-      nil -> escape(rest, <<acc::binary, octal(byte)::binary>>)
-      char -> escape(rest, <<acc::binary, ?\\, char>>)
-    end
-  end
-
-  defp escape_char(?\t), do: ?t
-  defp escape_char(?\n), do: ?n
-  defp escape_char(?\r), do: ?r
-  defp escape_char(7), do: ?a
-  defp escape_char(?\b), do: ?b
-  defp escape_char(?\f), do: ?f
-  defp escape_char(?\v), do: ?v
-  defp escape_char(_byte), do: nil
-
-  defp octal(byte),
-    do: "\\" <> (byte |> Integer.to_string(8) |> String.pad_leading(3, "0"))
-
-  defp escaped(?t), do: ?\t
-  defp escaped(?n), do: ?\n
-  defp escaped(?r), do: ?\r
-  defp escaped(?a), do: 7
-  defp escaped(?b), do: ?\b
-  defp escaped(?f), do: ?\f
-  defp escaped(?v), do: ?\v
-  defp escaped(char), do: char
-
-  @doc """
-  Per-file line counts from `base` to `head`: `{path, added, removed}`, binary files as `:binary`.
-  """
-  @spec diff_stat(repo(), sha(), String.t()) ::
-          {:ok, [{String.t(), non_neg_integer() | :binary, non_neg_integer() | :binary}]}
-          | {:error, term()}
-  def diff_stat(repo, base, head) do
-    with {:ok, out} <-
-           run(repo, @paths_as_written ++ ["diff", "--numstat", {:data, "#{base}..#{head}"}],
-             stderr: :separate
-           ) do
-      {:ok, out |> String.split("\n", trim: true) |> Enum.map(&numstat_line/1)}
-    end
-  end
-
-  defp numstat_line(line) do
-    case String.split(line, "\t", parts: 3) do
-      [added, removed, path] ->
-        {path |> unquote_path() |> printable_path(), count(added), count(removed)}
-
-      _other ->
-        {line, :binary, :binary}
-    end
-  end
-
-  defp count("-"), do: :binary
-  defp count(value), do: String.to_integer(value)
-
-  @doc """
-  What is directly in `dir` at `sha`: each entry's name, its path from the repository's root and
-  its kind — `:blob`, `:link` (a symbolic link, which git stores as a blob of its own mode),
-  `:tree`, or `:commit` for a submodule — and `lfs`, the size of the object a Git LFS pointer
-  stands for, or nil for any entry that is not one. None when `dir` is not there.
-
-  NUL-separated, so a name git would quote arrives as it was written.
-  """
-  @spec ls_dir(repo(), sha(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def ls_dir(repo, sha, dir) do
-    # The repository's root is no pathspec at all: `ls-tree -z <sha> -- "/"` is a path that
-    # matches nothing, not "everything at the top", so a root asked for with one came back empty.
-    pathspec = if dir == "", do: [], else: ["--", {:data, dir <> "/"}]
-
-    with {:ok, out} <-
-           run(repo, ["ls-tree", "-z", "-l", {:data, sha}] ++ pathspec, stderr: :separate) do
-      entries = out |> String.split(<<0>>, trim: true) |> Enum.map(&tree_entry/1)
-      {:ok, mark_lfs(repo, entries)}
-    end
-  end
-
-  @doc """
-  What is at each of `paths` in `sha`, in one `ls-tree`: a file as itself, a path ending in `/` as
-  what is directly inside it. The entries `ls_dir/3` gives, without its look at whether a small blob
-  is an LFS pointer — which costs a further process (a `cat-file`) when a small blob is listed and which a caller that wants names and
-  kinds does not need. And no `stderr: :separate`, which is a `sh`, a scratch file and the read of
-  it for a command that writes nothing to stderr when it works.
-  """
-  @spec ls_paths(repo(), sha(), [String.t()]) :: {:ok, [map()]} | {:error, term()}
-  def ls_paths(repo, sha, paths) do
-    with {:ok, out} <-
-           run(
-             repo,
-             ["ls-tree", "-z", "-l", {:data, sha}, "--"] ++ Enum.map(paths, &{:data, &1})
-           ) do
-      {:ok, out |> String.split(<<0>>, trim: true) |> Enum.map(&tree_entry/1)}
-    end
-  end
-
-  # `-l` pads the size, so the meta is split on whitespace; a tree and a submodule have `-`.
-  defp tree_entry(line) do
-    [meta, path] = String.split(line, "\t", parts: 2)
-    [mode, type, object, size] = String.split(meta)
-
-    %{
-      name: path |> Path.basename() |> printable_path(),
-      path: printable_path(path),
-      kind: tree_kind(mode, type),
-      object: object,
-      bytes: parse_size(size)
-    }
-  end
-
-  defp tree_kind("120000", _type), do: :link
-  defp tree_kind(_mode, "tree"), do: :tree
-  defp tree_kind(_mode, "commit"), do: :commit
-  defp tree_kind(_mode, _blob), do: :blob
-
-  defp parse_size(size) do
-    case Integer.parse(size) do
-      {bytes, ""} -> bytes
-      _none -> nil
-    end
-  end
-
-  # A blob that could be a Git LFS pointer — a regular file of 100 to 1023 bytes, a window that is
-  # **a cost guard and an equivalent mutant at both ends**: `Pointer.parse/1` decides, and refuses
-  # anything of 1024 bytes or more, or too short to hold a version, an oid and a size — is read, all of
-  # them in one `cat-file --batch`, and an entry whose content is a valid pointer says so: `lfs` is
-  # the size of the object it stands for, else nil. The rule that decides is
-  # `Forge.Git.Lfs.Pointer`'s, and what a tree draws is the same as what its file screen draws.
-  defp mark_lfs(repo, entries) do
-    candidates =
-      for %{kind: :blob, bytes: bytes, object: object} <- entries,
-          is_integer(bytes) and bytes >= 100 and bytes < 1024,
-          uniq: true,
-          do: object
-
-    sizes = pointer_sizes(repo, candidates)
-
-    Enum.map(entries, fn entry ->
-      entry |> Map.put(:lfs, Map.get(sizes, entry.object)) |> Map.delete(:object)
-    end)
-  end
-
-  # `%{blob sha => size of the object it points at}` for the blobs among `shas` that are pointers.
-  defp pointer_sizes(_repo, []), do: %{}
-
-  defp pointer_sizes(repo, shas) do
-    case cat_blobs(repo, shas) do
-      {:ok, blobs} ->
-        for {sha, content} <- blobs,
-            {:ok, %{size: size}} <- [Forge.Git.Lfs.Pointer.parse(content)],
-            into: %{},
-            do: {sha, size}
-
-      {:error, _reason} ->
-        %{}
-    end
-  end
-
-  # `git cat-file --batch` over `shas`, which `run/3` has no way to feed: the names go in a scratch
-  # file the command reads as its standard input. `{:ok, [{sha, content}]}` for the ones that exist.
-  defp cat_blobs(repo, shas) do
-    with_scratch_file("cat-file", Enum.map_join(shas, "", &(&1 <> "\n")), fn input ->
-      case spawn_cmd("sh", ["-c", ~s(exec git cat-file --batch < "$0"), input],
-             cd: repo,
-             env: [{"GIT_TERMINAL_PROMPT", "0"}]
-           ) do
-        {out, 0} -> {:ok, batch_entries(out, [])}
-        {_out, code} -> {:error, {code, "cat-file"}}
-      end
-    end)
-  end
-
-  # The ones among `shas` that are blobs under 1024 bytes, by `cat-file --batch-check`, which says
-  # sizes and reads none of them.
-  #
-  # **Taking it out of `lfs_changes/3` is an equivalent mutant**: every blob it would then read whole
-  # is refused by `Pointer.parse/1` all the same, so the result is the same and only the memory is
-  # not. `small_blobs/2` is what is tested.
-  @doc false
-  @spec small_blobs(repo(), [sha()]) :: [sha()]
-  def small_blobs(_repo, []), do: []
-
-  def small_blobs(repo, shas) do
-    result =
-      with_scratch_file("cat-file", Enum.map_join(shas, "", &(&1 <> "\n")), fn input ->
-        spawn_cmd("sh", ["-c", ~s(exec git cat-file --batch-check < "$0"), input],
-          cd: repo,
-          env: [{"GIT_TERMINAL_PROMPT", "0"}]
-        )
-      end)
-
-    case result do
-      {out, 0} -> out |> String.split("\n", trim: true) |> Enum.flat_map(&small_line/1)
-      _failed -> []
-    end
-  end
-
-  # `<sha> blob <size>` for a blob under 1024 bytes; nothing for a tree, a missing object or a big one.
-  defp small_line(line) do
-    case String.split(line, " ") do
-      [sha, "blob", size] -> if String.to_integer(size) < 1024, do: [sha], else: []
-      _other -> []
-    end
-  end
-
-  defp batch_entries("", acc), do: Enum.reverse(acc)
-
-  defp batch_entries(out, acc) do
-    [header, rest] = String.split(out, "\n", parts: 2)
-
-    case String.split(header, " ") do
-      [sha, "blob", size] ->
-        size = String.to_integer(size)
-        <<content::binary-size(size), "\n", rest::binary>> = rest
-        batch_entries(rest, [{sha, content} | acc])
-
-      [_sha, _type, size] ->
-        size = String.to_integer(size)
-        <<_content::binary-size(size), "\n", rest::binary>> = rest
-        batch_entries(rest, acc)
-
-      [_sha, "missing"] ->
-        batch_entries(rest, acc)
-    end
-  end
-
-  @zero String.duplicate("0", 40)
-
-  @doc """
-  The Git LFS files that changed from `base` to `head`: `%{path => {old, new}}`, each the size of
-  the object a pointer on that side stands for, or nil where the file is not a pointer there (it is
-  absent, or an ordinary file). Only paths where at least one side is a pointer are listed.
-
-  Read with `diff --raw -z --no-renames`, so a path is exactly git's and a rename is a removal and
-  an addition, then the blobs on both sides that are under 1024 bytes (`small_blobs/2`) in one
-  `cat-file --batch`. The paths are
-  in `printable_path/1`'s form, which is `diff_stat/3`'s, so a row finds its own entry.
-  """
-  @spec lfs_changes(repo(), sha(), String.t()) ::
-          {:ok, %{String.t() => {integer() | nil, integer() | nil}}} | {:error, term()}
-  def lfs_changes(repo, base, head) do
-    args = ["diff", "--raw", "-z", "--no-renames", "--abbrev=40", {:data, "#{base}..#{head}"}]
-
-    with {:ok, out} <- run(repo, args, stderr: :separate) do
-      changes = raw_changes(String.split(out, <<0>>, trim: true), [])
-
-      shas =
-        for {_path, old, new} <- changes, sha <- [old, new], sha != @zero, uniq: true, do: sha
-
-      # Only the blobs small enough to be a pointer are read: a change may carry a 200 MB file, and
-      # reading it whole to find out it is not a pointer would cost this page that much memory on
-      # every render, in a project that has no LFS at all.
-      sizes = pointer_sizes(repo, small_blobs(repo, shas))
-
-      found =
-        for {path, old, new} <- changes,
-            sides = {Map.get(sizes, old), Map.get(sizes, new)},
-            sides != {nil, nil},
-            into: %{},
-            do: {printable_path(path), sides}
-
-      {:ok, found}
-    end
-  end
-
-  # `:<old mode> <new mode> <old sha> <new sha> <status>` NUL `<path>` NUL, with no rename or copy
-  # to carry a second path.
-  defp raw_changes([], acc), do: Enum.reverse(acc)
-
-  defp raw_changes([":" <> meta, path | rest], acc) do
-    [_old_mode, _new_mode, old, new | _status] = String.split(meta, " ")
-    raw_changes(rest, [{path, old, new} | acc])
-  end
-
-  defp raw_changes([_other | rest], acc), do: raw_changes(rest, acc)
-
-  @doc """
-  The repository's branches, by their short names, sorted.
-
-  `refs/heads/` only: this is what a person is offered to look at, and the platform's own
-  bookkeeping refs — `refs/forge/approved/*` and anything else outside `refs/heads/` — are not
-  branches anybody chooses.
-  """
+  @doc "The repository's branches, by their short names, sorted."
   @spec branches(repo()) :: {:ok, [String.t()]} | {:error, term()}
-  def branches(repo) do
-    args = ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]
+  def branches(repo), do: backend(repo).branches(repo)
 
-    with {:ok, out} <- run(repo, args, stderr: :separate) do
-      {:ok, out |> String.split("\n", trim: true) |> Enum.sort()}
-    end
-  end
+  @doc "Points `ref` at `sha`, creating it."
+  @spec pin(repo(), String.t(), sha()) :: :ok | {:error, term()}
+  def pin(repo, ref, sha), do: backend(repo).pin(repo, ref, sha)
 
-  @doc "The paths under `pathspec` that differ from `base` to `head`, unquoted."
-  @spec changed_paths(repo(), sha(), sha(), [String.t()]) ::
-          {:ok, [String.t()]} | {:error, term()}
-  def changed_paths(repo, base, head, pathspec) do
-    pathspec = Enum.map(pathspec, &{:data, &1})
-
-    args =
-      @paths_as_written ++ ["diff", "--name-only", {:data, "#{base}..#{head}"}, "--" | pathspec]
-
-    with {:ok, out} <- run(repo, args, stderr: :separate) do
-      {:ok,
-       out
-       |> String.split("\n", trim: true)
-       |> Enum.map(&(&1 |> unquote_path() |> printable_path()))}
-    end
-  end
-
-  @doc """
-  Whether some ref of the repository contains the commit `sha` (`git for-each-ref --contains`):
-  that the repository *holds* it as part of a branch, a tag or one of forge's own refs, and not
-  merely that an object of that name sits unreferenced in it. False for an object that is not a
-  commit or is not there. The asking is the caller's to make after it has checked the shape of
-  `sha`; a leading dash is refused here regardless (`{:data, _}`).
-  """
+  @doc "Whether some ref of the repository contains the commit `sha`."
   @spec reachable?(repo(), String.t()) :: boolean()
-  def reachable?(repo, sha) do
-    case run(
-           repo,
-           ["for-each-ref", "--count=1", "--format=%(refname)", "--contains", {:data, sha}],
-           stderr: :separate
-         ) do
-      {:ok, out} -> String.trim(out) != ""
-      {:error, _reason} -> false
-    end
-  end
+  def reachable?(repo, sha), do: backend(repo).reachable?(repo, sha)
+
+  @doc "Pushes `refspec` into `repo` itself, as the platform's own write."
+  @spec push_internal(repo(), String.t(), keyword()) :: :ok | {:error, term()}
+  def push_internal(repo, refspec, opts \\ []),
+    do: backend(repo).push_internal(repo, refspec, opts)
+
+  # History --------------------------------------------------------------------------------------
 
   @doc "Whether `ancestor` is reachable from `descendant`."
   @spec ancestor?(repo(), String.t(), String.t()) :: boolean()
   def ancestor?(repo, ancestor, descendant),
-    do:
-      match?(
-        {:ok, _},
-        run(repo, ["merge-base", "--is-ancestor", {:data, ancestor}, {:data, descendant}])
-      )
-
-  @doc """
-  Points `ref` at `sha`, creating it. Used for `refs/forge/approved/<n>`, which keeps an approved
-  commit reachable after the ticket branch is rewritten.
-  """
-  @spec pin(repo(), String.t(), sha()) :: :ok | {:error, term()}
-  def pin(repo, ref, sha) do
-    with {:ok, _out} <- run(repo, ["update-ref", {:data, ref}, {:data, sha}]), do: :ok
-  end
-
-  @doc "Commit shas on `head` since `base`, newest first."
-  @spec commits_since(repo(), sha(), String.t()) :: {:ok, [sha()]} | {:error, term()}
-  def commits_since(repo, base, head) do
-    with {:ok, out} <- run(repo, ["rev-list", {:data, "#{base}..#{head}"}]) do
-      {:ok, String.split(out, "\n", trim: true)}
-    end
-  end
+    do: backend(repo).ancestor?(repo, ancestor, descendant)
 
   @doc "The best common ancestor of `a` and `b`."
   @spec merge_base(repo(), String.t(), String.t()) :: {:ok, sha()} | {:error, term()}
-  def merge_base(repo, a, b) do
-    with {:ok, out} <- run(repo, ["merge-base", {:data, a}, {:data, b}]),
-         do: {:ok, String.trim(out)}
-  end
+  def merge_base(repo, a, b), do: backend(repo).merge_base(repo, a, b)
 
-  # Sha, committer time, author name and subject, unit-separated: a subject may hold anything
-  # but a newline, so the separator cannot be one of the characters it may hold. The subject is
-  # last and the split stops before it, so a subject holding the separator is still one subject;
-  # and a line with a field fewer than this asks for is not a commit, rather than a commit whose
-  # author is its subject (`log_line/1`).
-  @log_format "--format=%H%x1f%ct%x1f%an%x1f%s"
+  @doc "Commit shas on `head` since `base`, newest first."
+  @spec commits_since(repo(), sha(), String.t()) :: {:ok, [sha()]} | {:error, term()}
+  def commits_since(repo, base, head), do: backend(repo).commits_since(repo, base, head)
 
-  @doc """
-  The commits on `head` since `base`, newest first: sha, subject, author, and when each was
-  committed.
-  The same range as `commits_since/3`, with what a list of commits shows a person.
-  """
-  @spec log(repo(), String.t(), String.t(), keyword()) ::
-          {:ok, [commit()]} | {:error, term()}
-  def log(repo, base, head, opts \\ []) do
-    # `first_parent: true` is the line a branch's own merges make, and not what each brought in.
-    first = if Keyword.get(opts, :first_parent, false), do: ["--first-parent"], else: []
+  @doc "The commits on `head` since `base`, newest first."
+  @spec log(repo(), String.t(), String.t(), keyword()) :: {:ok, [commit()]} | {:error, term()}
+  def log(repo, base, head, opts \\ []), do: backend(repo).log(repo, base, head, opts)
 
-    with {:ok, out} <-
-           run(repo, ["log", @log_format] ++ first ++ [{:data, "#{base}..#{head}"}],
-             stderr: :separate
-           ) do
-      {:ok, commits(out)}
-    end
-  end
-
-  @typedoc "A commit as a list of them shows it: the author is the name git recorded, as written."
-  @type commit :: %{sha: sha(), subject: String.t(), author: String.t(), at: DateTime.t()}
-
-  @doc """
-  One page of `ref`'s own history, newest first: `limit` commits from `skip`, and whether there
-  are more behind them — or, with `path`, only the commits that changed that path.
-
-  A single ref rather than a range — this is the whole branch, not what one branch added — and
-  one row more than `limit` is asked of git so that `more` is known without a second counting
-  pass over every commit in the repository. The extra row is trimmed before it is returned.
-
-  `path` is git's own: a path in the ref's tree, after `--`, so it is never read as a revision.
-  It is still marked `{:data, …}`, which refuses one beginning with a dash; a file whose name
-  does has no history here, which is the price of the rule having no exceptions.
-  """
+  @doc "One page of `ref`'s own history, newest first."
   @spec history(repo(), String.t(), non_neg_integer(), pos_integer(), String.t() | nil) ::
           {:ok, %{commits: [commit()], more: boolean()}} | {:error, term()}
   def history(repo, ref, skip, limit, path \\ nil)
-      when is_integer(skip) and skip >= 0 and is_integer(limit) and limit > 0 do
-    # `skip` and `limit` are the caller's too, and they are interpolated into flags rather than
-    # marked `{:data, …}` — a flag's own value is not a position git reads an option in. The
-    # guard is what makes that safe rather than lucky: a binary here would put whatever it held
-    # inside `--skip=`, and the mark cannot be used on something that is not a whole argument.
-    only = if path, do: ["--", {:data, path}], else: []
+      when is_integer(skip) and skip >= 0 and is_integer(limit) and limit > 0,
+      do: backend(repo).history(repo, ref, skip, limit, path)
 
-    args =
-      ["log", @log_format, "--skip=#{skip}", "--max-count=#{limit + 1}", {:data, ref}] ++ only
-
-    with {:ok, out} <- run(repo, args, stderr: :separate) do
-      commits = commits(out)
-      {:ok, %{commits: Enum.take(commits, limit), more: length(commits) > limit}}
-    end
-  end
-
-  @doc """
-  The first parent of `sha`, or `{:error, :no_parent}` for a root commit.
-
-  First parent only, which is what a merge commit's own diff is read against — the same reading
-  `log/4`'s `first_parent: true` takes of a branch.
-  """
+  @doc "The first parent of `sha`, or `{:error, :no_parent}` for a root commit."
   @spec parent(repo(), sha()) :: {:ok, sha()} | {:error, :no_parent}
-  def parent(repo, sha) do
-    case run(repo, ["rev-parse", "--verify", "--quiet", {:data, sha <> "^"}]) do
-      {:ok, out} -> {:ok, String.trim(out)}
-      {:error, _reason} -> {:error, :no_parent}
-    end
-  end
+  def parent(repo, sha), do: backend(repo).parent(repo, sha)
 
-  defp commits(out), do: out |> String.split("\n", trim: true) |> Enum.flat_map(&log_line/1)
+  # Changes between two commits ------------------------------------------------------------------
 
-  # A line that is not one of ours is skipped rather than raised on: the list is for reading,
-  # and a page that shows it should not be the thing a surprise from git takes down.
-  defp log_line(line) do
-    with [sha, time, author, subject] <- String.split(line, "\x1f", parts: 4),
-         {seconds, ""} <- Integer.parse(time),
-         {:ok, at} <- DateTime.from_unix(seconds) do
-      [%{sha: sha, subject: subject, author: author, at: at}]
-    else
-      _other -> []
-    end
-  end
+  @doc "The diff from `base` to `head`, as a patch. `paths` narrows it to those files."
+  @spec diff(repo(), sha(), String.t(), [String.t()]) :: {:ok, String.t()} | {:error, term()}
+  def diff(repo, base, head, paths \\ []), do: backend(repo).diff(repo, base, head, paths)
 
-  @typedoc """
-  One argument to git: a literal written at the call site, or `{:data, value}` for a ref, a rev,
-  a range or a path the caller was handed.
-  """
-  @type arg :: String.t() | {:data, String.t()}
+  @doc "Per-file line counts from `base` to `head`: `{path, added, removed}`."
+  @spec diff_stat(repo(), sha(), String.t()) ::
+          {:ok, [{String.t(), non_neg_integer() | :binary, non_neg_integer() | :binary}]}
+          | {:error, term()}
+  def diff_stat(repo, base, head), do: backend(repo).diff_stat(repo, base, head)
+
+  @doc "The paths under `pathspec` that differ from `base` to `head`, unquoted."
+  @spec changed_paths(repo(), sha(), sha(), [String.t()]) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def changed_paths(repo, base, head, pathspec),
+    do: backend(repo).changed_paths(repo, base, head, pathspec)
+
+  @doc "The Git LFS files that changed from `base` to `head`."
+  @spec lfs_changes(repo(), sha(), String.t()) ::
+          {:ok, %{String.t() => {integer() | nil, integer() | nil}}} | {:error, term()}
+  def lfs_changes(repo, base, head), do: backend(repo).lfs_changes(repo, base, head)
+
+  # Merging ---------------------------------------------------------------------------------------
 
   @doc """
-  Runs git with `args` in `dir`. Public so contexts can do the odd extra call.
-
-  **An argument the caller was handed is marked `{:data, value}`, and is refused when it begins
-  with a dash.** git reads an argument beginning with `-` as an option wherever it sits in the
-  command line — `log --output=<file>` writes a file, relative to the working directory — so a
-  rev that arrives from outside and starts with a dash is an arbitrary create-or-truncate as the
-  platform's own user, not a lookup that misses. A page served
-  `/projects/:name/repo/commits/--output=config` emptied the project's `HEAD` with one GET, and
-  `--output=../../x` wrote outside the repositories directory entirely.
-
-  The mark is on the value rather than a check inside each function because the rule has to hold
-  for the *next* caller too, and because it is greppable: every value in this module that is not
-  a literal carries it, so a new one that does not is visible in review. The refusal is the whole
-  rule — `--end-of-options` would close the same hole, but only on the subcommands that parse it,
-  and there is no position in any git command line where a leading dash is a legitimate rev, ref
-  or path.
-
-  Options: `:env` adds variables to the child's environment, and `:stderr` set to `:separate`
-  keeps stderr out of the returned output — a hook's messages arrive there, and a caller that
-  parses stdout must not have them mixed in. Separate is not discarded: on a failure the error
-  carries stdout followed by stderr. (`Forge.Merge` reads a conflict's paths out of that text by
-  their tab, wherever they sit, so the order is for a person reading it, and swapping it is an
-  equivalent mutant.)
-
-  **Separate used to mean inherited.** `System.cmd/3` cannot capture stderr apart from stdout,
-  so stderr went to the platform's own, and a chat page reading the commits of a branch its
-  close had deleted wrote `fatal: ambiguous argument 'refs/heads/main..refs/heads/chat/…'` into
-  the server log on every render — eleven times for two chats in production. It is written to a
-  file of its own now and read back.
-
-  **Started by absolute path** (`executable/1`), and announced as `[:forge, :git, :spawn]`
-  (`spawn_cmd/3`): a call is a process of its own, 3 ms of CPU before it does anything, so the
-  number a question takes is what to keep down. `Forge.Git.Reader` answers many reads of files at a
-  commit with one.
+  Merges `approved` into `head` without writing a ref: `{:ok, tree}`, or `{:conflict, paths}`.
   """
-  @spec run(String.t(), [arg()], keyword()) ::
-          {:ok, String.t()} | {:error, {integer(), String.t()} | {:not_a_rev, String.t()}}
+  @spec merge_tree(repo(), sha(), sha()) ::
+          {:ok, sha()} | {:conflict, [String.t()]} | {:error, term()}
+  def merge_tree(repo, head, approved), do: backend(repo).merge_tree(repo, head, approved)
+
+  @doc "A commit of `tree` with `parents`; `author` is `{name, email}` or nil for the platform."
+  @spec commit_tree(repo(), sha(), [sha()], String.t(), {String.t(), String.t()} | nil) ::
+          {:ok, sha()} | {:error, term()}
+  def commit_tree(repo, tree, parents, message, author),
+    do: backend(repo).commit_tree(repo, tree, parents, message, author)
+
+  # The repository's own configuration (`git config --local`) --------------------------------
+
+  @doc "One key of the repository's own configuration (the mirrors, the default branch)."
+  @spec config_get(repo(), String.t()) :: {:ok, String.t()} | :error
+  def config_get(repo, key), do: backend(repo).config_get(repo, key)
+
+  @doc "Sets a key of the repository's own configuration; `nil` removes it, and is no error if it is not set."
+  @spec config_put(repo(), String.t(), String.t() | nil) :: :ok | {:error, term()}
+  def config_put(repo, key, value), do: backend(repo).config_put(repo, key, value)
+
+  @doc "The `{key, value}` pairs whose key matches the extended regular expression, in the order set."
+  @spec config_list(repo(), String.t()) :: [{String.t(), String.t()}]
+  def config_list(repo, regexp), do: backend(repo).config_list(repo, regexp)
+
+  @doc "Removes a whole section (`forge.mirror.name`); a section that is not there is no error."
+  @spec config_remove_section(repo(), String.t()) :: :ok | {:error, term()}
+  def config_remove_section(repo, section), do: backend(repo).config_remove_section(repo, section)
+
+  # The command line, and what only it can do ---------------------------------------------------
+
+  @doc """
+  Runs git with `args` in `dir` (`Forge.Git.Cli.run/3`). **Raises for a repository that is in
+  memory**: a caller of `run/3` needs the real thing, which is an end-to-end test's.
+  """
+  @spec run(String.t(), [arg()], keyword()) :: {:ok, String.t()} | {:error, term()}
   def run(dir, args, opts \\ []) do
-    env = [{"GIT_TERMINAL_PROMPT", "0"} | Keyword.get(opts, :env, [])]
-
-    with {:ok, argv} <- argv(args) do
-      case cmd(dir, argv, env, Keyword.get(opts, :stderr)) do
-        {out, 0, _err} -> {:ok, out}
-        {out, code, err} -> {:error, {code, out <> err}}
-      end
+    if backend(dir) != Cli do
+      raise ArgumentError, "Forge.Git.run/3 on a repository that is in memory: #{dir}"
     end
+
+    Cli.run(dir, args, opts)
   end
 
-  defp argv(args) do
-    Enum.reduce_while(args, {:ok, []}, fn arg, {:ok, acc} ->
-      case arg do
-        {:data, "-" <> _rest = value} -> {:halt, {:error, {:not_a_rev, value}}}
-        {:data, value} when is_binary(value) -> {:cont, {:ok, [value | acc]}}
-        # A `{:data, …}` that is not a binary is the same mistake one line later: git is given
-        # a term it cannot be given, and `System.cmd/3` raises rather than refusing.
-        {:data, value} -> {:halt, {:error, {:not_a_rev, inspect(value)}}}
-        literal when is_binary(literal) -> {:cont, {:ok, [literal | acc]}}
-      end
-    end)
-    |> case do
-      {:ok, reversed} -> {:ok, Enum.reverse(reversed)}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  @doc """
-  Runs `fun` with the path of a scratch file holding `content`, and removes the file afterwards —
-  the stderr of a `:separate` run, or the message of a `commit-tree`, the two places a git call
-  needs a file of its own. `{:error, {:scratch_file, reason}}` when one cannot be made or cannot
-  be written — never a raise, because the merge reads this and a merge that cannot write its
-  message sticks its ticket with the reason.
-
-  **Named by the OS process as well as `System.unique_integer/1`**, which is unique only within
-  one BEAM: two platform nodes on a host, or two `bin/check` runs in sibling worktrees, share the
-  system temp directory and are handed interleaved integers, so the same name recurs within a few
-  allocations. The loser of that race found its file gone — or, where the file carries a commit
-  message, wrote the other merge's text into its commit. `Forge.GitFixtures.tmp_dir/1` carries
-  the pid for the same reason.
-
-  **Created with `:exclusive`**, so a name somebody put a symlink at first is refused rather than
-  followed: the name is guessable and the system temp directory is world-writable. That flag is
-  an equivalent mutant — the suite cannot create the file the next call will pick, because the
-  name carries a fresh `System.unique_integer/1` — so there is no test for it and none should be
-  written; what is tested is the error it reports when a file cannot be made at all.
-  """
-  @spec with_scratch_file(String.t(), binary(), (String.t() -> result)) ::
-          result | {:error, {:scratch_file, term()}}
-        when result: var
-  def with_scratch_file(label, content, fun) do
-    path =
-      Path.join(
-        System.tmp_dir!(),
-        "forge-#{label}-#{System.pid()}-#{System.unique_integer([:positive])}"
-      )
-
-    # **One call that writes and returns**, rather than an open and an `IO.binwrite/2`: that pair
-    # *raises* where the write fails — a full temp filesystem is `** (ErlangError) :enospc` out of
-    # `IO.binwrite/2` on a non-raw device — and the only caller that can fail here is the merge,
-    # whose entry action runs after its transaction has committed. A raise there left a ticket in
-    # its merging state reading `done` with nothing merged and no reason; `File.write/3` gives
-    # back `{:error, :enospc}`, which sticks it saying so.
-    case File.write(path, content, [:exclusive]) do
-      :ok ->
-        try do
-          fun.(path)
-        after
-          File.rm(path)
-        end
-
-      {:error, reason} ->
-        {:error, {:scratch_file, reason}}
-    end
-  end
-
-  defp cmd(dir, args, env, :separate) do
-    case with_scratch_file("git", "", &separated(dir, args, env, &1)) do
-      # No scratch file, so there is nowhere to put the stderr: run it the other way, where git's
-      # stderr goes to stdout. For eight of the ten callers that is strictly more than the
-      # empty string a failed `File.read` used to give them. Two read a *position* in stdout
-      # rather than all of it — `Forge.Merge`'s `merge_tree/3` takes the tree as the first line
-      # and `commit_tree/5` the commit as the whole of it — so for those two a git that wrote to
-      # stderr on success would be read as a bad sha. Nothing observed git doing that on a
-      # successful run, and the alternative is failing a call that would have worked.
-      #
-      # An equivalent mutant: the label here is fixed, so the suite has no way to make this one
-      # call fail to get a file while the rest of it still runs — a temp directory that has gone
-      # takes the whole run with it. What the clause is for is a machine in that state, where a
-      # git call that would have worked should not fail for want of somewhere to put stderr.
-      {:error, {:scratch_file, _reason}} -> cmd(dir, args, env, :merged)
-      result -> result
-    end
-  end
-
-  defp cmd(dir, args, env, _merged) do
-    {out, code} = spawn_cmd("git", args, cd: dir, stderr_to_stdout: true, env: env)
-    {out, code, ""}
-  end
-
-  defp separated(dir, args, env, err) do
-    # `$0` is the file and `"$@"` git's arguments, so nothing in them is read by the shell.
-    {out, code} =
-      spawn_cmd("sh", ["-c", ~s(exec git "$@" 2>"$0"), err | args], cd: dir, env: env)
-
-    stderr =
-      case File.read(err) do
-        {:ok, text} -> text
-        {:error, _reason} -> ""
-      end
-
-    {out, code, stderr}
-  end
+  defdelegate identity, to: Cli
+  defdelegate committer_env, to: Cli
+  defdelegate executable(name), to: Cli
+  defdelegate spawn_cmd(name, args, opts \\ []), to: Cli
+  defdelegate unquote_path(path), to: Cli
+  defdelegate printable_path(path), to: Cli
+  defdelegate with_scratch_file(label, content, fun), to: Cli
+  defdelegate worktree_add(repo, dir, branch), to: Cli
+  defdelegate worktree_reset(dir, branch), to: Cli
+  defdelegate worktree_remove(repo, dir), to: Cli
 end

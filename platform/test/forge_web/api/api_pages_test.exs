@@ -5,7 +5,7 @@ defmodule ForgeWeb.Api.ApiPagesTest do
   every way into another project's pages that is a 404.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures
@@ -17,18 +17,18 @@ defmodule ForgeWeb.Api.ApiPagesTest do
   alias Forge.Tickets.Ticket
 
   setup do
-    original = Application.get_env(:forge, Forge.Storage, [])
+    original = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
 
     dir =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-pages-api-#{System.unique_integer([:positive])}"
       )
 
-    Application.put_env(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, original)
       File.rm_rf!(dir)
     end)
 
@@ -253,9 +253,9 @@ defmodule ForgeWeb.Api.ApiPagesTest do
 
     test "a limit is a 413 naming it", ctx do
       %{conn: conn, project: project, ticket: ticket, member: member} = ctx
-      original = Application.get_env(:forge, Forge.Pages, [])
-      Application.put_env(:forge, Forge.Pages, value_bytes: 8)
-      on_exit(fn -> Application.put_env(:forge, Forge.Pages, original) end)
+      original = ForgeTest.Config.get_env(:forge, Forge.Pages, [])
+      ForgeTest.Config.put(:forge, Forge.Pages, value_bytes: 8)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Pages, original) end)
 
       assert %{"error" => %{"reason" => "limit", "max" => 8}} =
                conn

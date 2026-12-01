@@ -31,7 +31,7 @@ defmodule Forge.Accounts.Oidc do
   issuers configured shows no buttons and behaves exactly as it did before this existed.
   """
   @spec providers() :: [Provider.t()]
-  def providers, do: Application.get_env(:forge, __MODULE__, [])[:providers] || []
+  def providers, do: Forge.Config.get_env(__MODULE__, [])[:providers] || []
 
   @doc "The provider with that id, or nil. The id is what appears in the URL."
   @spec provider(String.t()) :: Provider.t() | nil
@@ -202,7 +202,7 @@ defmodule Forge.Accounts.Oidc do
   # default it would pick anyway; naming it here is what gives the tests somewhere to put an
   # issuer of their own.
   defp http_opts do
-    case Application.get_env(:forge, __MODULE__, [])[:http_adapter] do
+    case Forge.Config.get_env(__MODULE__, [])[:http_adapter] do
       nil -> []
       adapter -> [http_adapter: adapter]
     end

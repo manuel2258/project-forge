@@ -4,9 +4,11 @@ defmodule ForgeWorker.CleanupsTest do
   last ran and the bytes it removed, sized before the removal. One test module and not
   two sweeps' own, because the record is the machine's one file and a neighbour's sweep would
   overwrite it.
+
+  **Why end to end.** Real directories left by jobs, removed.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.{Config, Disk}
   alias ForgeWorker.Job.{Dir, Workspace}
@@ -14,7 +16,9 @@ defmodule ForgeWorker.CleanupsTest do
   @week_ms 7 * 24 * 60 * 60 * 1000
 
   setup do
-    base = Path.join(System.tmp_dir!(), "cleanups-test-#{System.unique_integer([:positive])}")
+    base =
+      Path.join(ForgeTest.Case.tmp_dir(), "cleanups-test-#{System.unique_integer([:positive])}")
+
     File.mkdir_p!(base)
     File.rm(Config.cleanups_path())
     on_exit(fn -> File.rm_rf!(base) end)

@@ -10,7 +10,8 @@ defmodule ForgeWeb.OidcControllerTest do
 
   # Not `async: true`, for the reason given in `Forge.OidcTest`: the fake issuer is installed
   # through node-global application config.
-  use ForgeWeb.ConnCase, async: false
+
+  use ForgeWeb.ConnCase, tier: :integration
 
   alias Forge.Accounts
   alias Forge.FakeIssuer

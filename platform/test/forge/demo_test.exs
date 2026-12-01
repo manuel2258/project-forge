@@ -7,9 +7,12 @@ defmodule Forge.DemoTest do
   The agents are the fake harness, so this proves the machinery rather than the writing: the
   statechart, the git endpoint a job clones and pushes over, the hooks that guard it, the merge
   the approval triggers, and the mirror the merge reaches.
+
+  **Why end to end.** A real repository, the real hooks and a mirror push over the platform's
+  own git endpoint.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e, async: false
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -31,7 +34,7 @@ defmodule Forge.DemoTest do
 
   setup do
     data_dir = tmp_dir("demo-data")
-    config = Application.get_env(:forge, Forge.Jobs)
+    config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
     # `repos_dir` too, not only `data_dir`: the mirror below is authenticated, and the hook
     # derives its mirror-credential directory from its own working directory while
@@ -41,7 +44,7 @@ defmodule Forge.DemoTest do
     # `System.tmp_dir/0` sibling: unique per test, so an interrupted run never leaves a stale
     # `<name>.git` behind for the next run's `File.rename!` to collide with, and it is already
     # under `System.tmp_dir/0` so the rename stays same-filesystem.
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.merge(config, data_dir: data_dir, repos_dir: node_repos_dir())
@@ -55,7 +58,7 @@ defmodule Forge.DemoTest do
     credentials_dir = Forge.Git.Credentials.dir()
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, config)
+      ForgeTest.Config.put(:forge, Forge.Jobs, config)
       File.rm_rf(credentials_dir)
     end)
 

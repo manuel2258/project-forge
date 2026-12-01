@@ -1,5 +1,5 @@
 defmodule Forge.AccountsTest do
-  use Forge.DataCase
+  use Forge.DataCase, tier: :integration
 
   alias Forge.Accounts
 
@@ -448,9 +448,9 @@ defmodule Forge.AccountsTest do
     # `FORGE_MAIL_FROM` is what a release sets — see `config/runtime.exs` § Mail. Pin it to the
     # configured value rather than to a literal, or this test passes against the literal.
     test "the sender is what configuration says, not a literal in the notifier", %{user: user} do
-      previous = Application.get_env(:forge, :mail_from)
-      on_exit(fn -> Application.put_env(:forge, :mail_from, previous) end)
-      Application.put_env(:forge, :mail_from, {"acme forge", "forge@example.org"})
+      previous = ForgeTest.Config.get_env(:forge, :mail_from)
+      on_exit(fn -> ForgeTest.Config.put(:forge, :mail_from, previous) end)
+      ForgeTest.Config.put(:forge, :mail_from, {"acme forge", "forge@example.org"})
 
       {:ok, email} = Forge.Accounts.UserNotifier.deliver_login_instructions(user, "http://x/y")
 

@@ -5,7 +5,7 @@ defmodule ForgeWeb.ProjectTicketsTest do
   projects (`named`) and show usage whenever there is some (`usage_always`).
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Phoenix.Component, only: [sigil_H: 2]

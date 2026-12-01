@@ -8,7 +8,7 @@ defmodule Forge.MergeQueueTest do
   `Forge.Engine.advance_queue/1` directly.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures
@@ -171,10 +171,12 @@ defmodule Forge.MergeQueueTest do
 
       assert order(project) == []
       for ticket <- [a, b, c], do: assert(fresh(ticket).state == "merged")
-      {out, 0} = git(bare, ["show", "main:a.txt"])
+      {:ok, out} = Git.show(bare, head!(bare), "a.txt")
       assert out =~ "contents of a.txt"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "merges the version that was approved, under the message that was current then",
          context do
       %{project: project, user: user, bare: bare} = context
@@ -974,7 +976,7 @@ defmodule Forge.MergeQueueTest do
       assert Engine.recover_queue() == 1
 
       assert head!(bare) != main
-      assert {_out, 0} = git(bare, ["cat-file", "-e", "main:a.txt"])
+      assert Git.exists?(bare, head!(bare), "a.txt")
       assert MergeQueue.entry(ticket) == nil
       assert "ticket.merged" in types(ticket)
     end
@@ -1069,13 +1071,15 @@ defmodule Forge.MergeQueueTest do
       assert {:merged, _id} = Engine.advance_queue(project.id)
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a kick is what starts the runner on an approval", context do
       %{project: project, user: user} = context
       [a, b] = for file <- ~w(a.txt b.txt), do: ticket!(project, user, file)
 
       # No poll to lean on: the approval's own kick has to do it.
       put_env(:merge_queue_poll_ms, 600_000)
-      start_supervised!(Forge.MergeQueue.Runner)
+      start_server!(Forge.MergeQueue.Runner)
 
       for ticket <- [b, a], do: approve!(ticket, user)
       eventually(fn -> fresh(a).state == "merged" and fresh(b).state == "merged" end)
@@ -1085,6 +1089,8 @@ defmodule Forge.MergeQueueTest do
       assert seq.(b) < seq.(a)
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "one pass works the whole line", context do
       %{project: project, user: user} = context
       [a, b] = for file <- ~w(a.txt b.txt), do: ticket!(project, user, file)
@@ -1092,13 +1098,15 @@ defmodule Forge.MergeQueueTest do
 
       # Both are waiting before the runner exists, and its first pass is the only one there is.
       put_env(:merge_queue_poll_ms, 600_000)
-      start_supervised!(Forge.MergeQueue.Runner)
+      start_server!(Forge.MergeQueue.Runner)
 
       eventually(fn -> order(project) == [] end)
       assert fresh(a).state == "merged"
       assert fresh(b).state == "merged"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a restarted runner leaves a merge a live task holds", context do
       %{project: project, user: user} = context
       ticket = ticket!(project, user, "a.txt")
@@ -1115,7 +1123,8 @@ defmodule Forge.MergeQueueTest do
         end)
 
       put_env(:merge_queue_poll_ms, 600_000)
-      start_supervised!(Forge.MergeQueue.Runner)
+      start_server!(Forge.MergeQueue.Runner)
+      # to be converted: a sleep, which the test does not drive
       Process.sleep(500)
 
       assert %{status: :merging} = MergeQueue.entry(ticket)
@@ -1124,6 +1133,8 @@ defmodule Forge.MergeQueueTest do
       Agent.stop(owner)
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a merge whose task is gone is recovered by the next start", context do
       %{project: project, user: user} = context
       ticket = ticket!(project, user, "a.txt")
@@ -1132,13 +1143,15 @@ defmodule Forge.MergeQueueTest do
 
       # Nothing holds the project's name: the task died, with the runner or before it.
       put_env(:merge_queue_poll_ms, 600_000)
-      start_supervised!(Forge.MergeQueue.Runner)
+      start_server!(Forge.MergeQueue.Runner)
 
       # The state is moved before the merge is made; the row goes after it.
       eventually(fn -> MergeQueue.entry(ticket) == nil end)
       assert fresh(ticket).state == "merged"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a task that dies is replaced, and recovers its project and no other", context do
       %{project: project, user: user} = context
       {other, _bare} = new_project(queueing(:b))
@@ -1158,7 +1171,7 @@ defmodule Forge.MergeQueueTest do
       put_env(:merge_queue_poll_ms, 600_000)
       put_env(:merge_queue_retry_ms, 1_000)
       put_env(:merge_queue_name_tries, 0)
-      start_supervised!(Forge.MergeQueue.Runner)
+      runner = start_server!(Forge.MergeQueue.Runner)
       for ticket <- [mine, theirs], do: approve!(ticket, user)
       assert %{status: :merging} = MergeQueue.claim(project.id)
       assert %{status: :merging} = MergeQueue.claim(other.id)
@@ -1167,8 +1180,6 @@ defmodule Forge.MergeQueueTest do
       # while one ran has had its second pass (it stopped at once as well). Only then are the names
       # let go: a pass still to come would find `other`'s free and merge it, which is this test's
       # one claim that no task but the dead one's is replaced.
-      runner = Process.whereis(Forge.MergeQueue.Runner)
-
       eventually(fn ->
         state = :sys.get_state(runner)
         state.running == %{} and MapSet.size(state.again) == 0
@@ -1186,6 +1197,7 @@ defmodule Forge.MergeQueueTest do
       send(runner, {:DOWN, ref, :process, self(), :killed})
 
       # Replaced after the delay, not at once: a row that kills its task every time does not spin.
+      # to be converted: a sleep, which the test does not drive
       Process.sleep(300)
       assert %{status: :merging} = MergeQueue.entry(mine)
 
@@ -1197,12 +1209,12 @@ defmodule Forge.MergeQueueTest do
 
   defp put_env(key, value) do
     previous = Application.fetch_env(:forge, key)
-    Application.put_env(:forge, key, value)
+    ForgeTest.Config.put(:forge, key, value)
 
     on_exit(fn ->
       case previous do
-        {:ok, old} -> Application.put_env(:forge, key, old)
-        :error -> Application.delete_env(:forge, key)
+        {:ok, old} -> ForgeTest.Config.put(:forge, key, old)
+        :error -> ForgeTest.Config.delete(:forge, key)
       end
     end)
   end
@@ -1211,6 +1223,7 @@ defmodule Forge.MergeQueueTest do
     cond do
       check.() -> :ok
       System.monotonic_time(:millisecond) > deadline -> flunk("did not happen in time")
+      # to be converted: a sleep, which the test does not drive
       true -> Process.sleep(50) && eventually(check, deadline)
     end
   end

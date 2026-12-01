@@ -40,7 +40,7 @@ defmodule Forge.SettingsFixtures do
     ]
 
     for {key, value} <- config, value do
-      {:ok, _} = Forge.Git.run(repo, ["config", "--local", "forge.mirror.#{name}.#{key}", value])
+      :ok = Forge.Git.config_put(repo, "forge.mirror.#{name}.#{key}", value)
     end
 
     :ok

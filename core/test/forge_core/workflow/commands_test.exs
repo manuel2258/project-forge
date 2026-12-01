@@ -5,7 +5,7 @@ defmodule ForgeCore.Workflow.CommandsTest do
   about them — outcomes, resources and the mapping of a batch's exit statuses.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.{Engine, Error, Workflow}
   alias ForgeCore.Workflow.{Command, Parser, Resources, State}

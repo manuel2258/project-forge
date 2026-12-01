@@ -1,0 +1,9 @@
+# Platform modules a probe cannot place because it does not look at the file system, and that the
+# guard has shown read the tree (the source, the workflows, a data directory): they stay e2e until
+# they read what they need when they compile. `tiers_from_probe.py` skips them.
+Forge.Look.RunnerTest
+Forge.StorageTest
+ForgeWeb.AssertionProbeTest
+ForgeWeb.AuthorizationInventoryTest
+ForgeWeb.SourceGuardTest
+ForgeWeb.WorkflowMapTest

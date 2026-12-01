@@ -245,8 +245,10 @@ Time: a nine-step look took 17 s start to finish, almost all of it building the 
 and starting the app; a step is a fraction of a second. The gate's browser modules (`bin/check` runs them with the rest of the suite) were timed at
 **about 14 s** when it was five tests and **about 38 s** at eleven; the figures are stale. At ticket
 68 there were two modules and **25 tests** (`browser_test.exs` 19, `installed_app_test.exs` 6) by its count;
-counted again at ticket 80 there are **27** (`browser_test.exs` 20, `installed_app_test.exs` 7), and the figures
-that follow were timed at 25 and not re-timed. Each starts a browser and logs in: about **100 s** of wall time alone and about **110 CPU-seconds**
+counted again at ticket 86 there are **29** in three modules (`browser_test.exs` 20, `installed_app_test.exs` 7,
+`sandbox_pages_browser_test.exs` 2: ticket 80's count of 27 missed the third), all of them **e2e**
+(`docs/design/testing.md`), and the figures that follow were timed at 25 and not re-timed. The plan of
+ticket 86 was to cut them to four journeys that share a browser session; that is **not built**. Each starts a browser and logs in: about **100 s** of wall time alone and about **110 CPU-seconds**
 run alone (the BEAM 13.5 of it); in the diagnosis's run of the gate (1659 CPU-seconds) Chromium was about 90,
 which is 3.6 a test. Their peak was about **450 MiB**, measured at five tests, one
 browser at a time (Chromium 428 + chromedriver 18), inside the 4 GiB the `check` command asks for.

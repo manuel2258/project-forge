@@ -1,6 +1,11 @@
 defmodule Forge.Look.RunnerTest do
+  @moduledoc """
+  **Why end to end.** The look runner's steps run as the tool runs them.
+  """
+
   # No browser here: what the runner decides before one exists, and its pure checks.
-  use ExUnit.Case, async: true
+
+  use ForgeTest.Case, tier: :e2e
 
   import ExUnit.CaptureIO
 

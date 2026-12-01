@@ -7,7 +7,7 @@ defmodule ForgeWeb.TemplatesLiveTest do
   template and being in the project (`docs/design/provisioning.md` § Whose account).
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
 
@@ -44,7 +44,7 @@ defmodule ForgeWeb.TemplatesLiveTest do
       Forge.Projects.register(
         %{
           name: "proj-#{n}",
-          repo_path: Path.join(System.tmp_dir!(), "#{System.pid()}-forge-tl-#{n}.git")
+          repo_path: Path.join(ForgeTest.Case.tmp_dir(), "#{System.pid()}-forge-tl-#{n}.git")
         },
         user
       )
@@ -593,10 +593,10 @@ defmodule ForgeWeb.TemplatesLiveTest do
   # (`docs/design/provisioning.md` § A snapshot that speaks the wrong protocol).
   describe "what a snapshot carries" do
     setup do
-      previous = Application.get_env(:forge, Forge.Workers, [])
-      on_exit(fn -> Application.put_env(:forge, Forge.Workers, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Workers, [])
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Workers, previous) end)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Workers,
         Keyword.put(previous, :current_build, "aaaaaaaaaaaa")
@@ -1094,6 +1094,7 @@ defmodule ForgeWeb.TemplatesLiveTest do
       # Two mounts — the page as first served, and the connected one — so two reads, not six.
       assert_receive {:provider_shapes, _secret}
       assert_receive {:provider_shapes, _secret}
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_shapes, _secret}, 50
     end
 

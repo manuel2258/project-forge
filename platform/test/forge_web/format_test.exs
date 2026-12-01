@@ -9,7 +9,14 @@ defmodule ForgeWeb.FormatTest do
   each boundary is pinned here with a duration whose answer is different in every clause.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
+
+  # A unit test reads no environment (`docs/design/testing.md`): the size of a window, which
+  # `windows/1` divides by, is set here for this test and is what `config/config.exs` says.
+  setup do
+    ForgeTest.Config.put(:forge, :capacity, window_tokens: 1_000_000)
+    :ok
+  end
 
   alias ForgeWeb.Format
 

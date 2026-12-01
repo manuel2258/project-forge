@@ -5,7 +5,7 @@ defmodule Forge.UpdateWordsTest do
   reasons a ticket sticks or a re-pin is skipped.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Events.Event
   alias Forge.Update

@@ -140,7 +140,7 @@ defmodule ForgeWorker.Job.CommandCopy do
     # walk of a large `target/` takes minutes, and every `open/3` waits for the same lock, so sizing
     # inside it left a person looking at the old copy with an *Asking…* that never answered. The
     # copy is the tree, byte for byte, so the figures are the same ones.
-    sizer = Application.get_env(:forge_worker, :copy_sizer, &sized/2)
+    sizer = ForgeWorker.Config.get_env(:copy_sizer, &sized/2)
     sizes = sizer.(worktree, ignored)
     locked(key, fn -> replace(root, key, worktree, facts, sizes) end)
   end
@@ -250,7 +250,7 @@ defmodule ForgeWorker.Job.CommandCopy do
   @spec hold_path(String.t(), String.t(), String.t()) :: String.t()
   def hold_path(root, ticket, job), do: Path.join([root, "volumes", "hold", ticket <> "." <> job])
 
-  defp hold_ms, do: Application.get_env(:forge_worker, :hold_ms, ForgeCore.Explore.hold_ms())
+  defp hold_ms, do: ForgeWorker.Config.get_env(:hold_ms, ForgeCore.Explore.hold_ms())
 
   @doc """
   Whether the copy the job `job` kept for `ticket` is held: someone took an action on it less than

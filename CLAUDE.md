@@ -41,6 +41,15 @@ removes a commit someone else pushed, an MCP endpoint, the screens). **It is bui
 of it has run with a real agent on a real PC**: its § Not built, and not verified says what the suite could
 not. It is a migration and a worker protocol bump (17).
 
+`docs/design/testing.md` is the standard for tests, in all three projects: the three tiers (unit touches
+only the BEAM, integration adds a real Postgres, e2e has the real git, scripts and Chromium), a tier
+declared on every module's `use` line, a guard that checks each test where its operations happen, no
+global state a test writes, seams with contract suites, and the order the gate and the `test` command
+run them in. **The kit, the tiers and the gate's order are built** (ticket 86); **the migration is not
+finished**: the 12 platform and 5 worker modules on each project's `test/legacy_modules.txt` are e2e, run alone and
+may write global state because each needs something the whole VM shares, and the note's § Built, attempt 8 and
+§ Not built yet say which and what is left. Read it before writing a test.
+
 `docs/design/conversations.md` is the standard for chats — the work that does not fit a workflow
 state.
 
@@ -226,26 +235,32 @@ Run before every commit, from the repository root:
 bin/check
 ```
 
-It lints the shell (shellcheck, shfmt) and runs `mix check` in `core` and `worker`: compile with
-warnings as errors, format check, Credo strict, tests with coverage. In `platform` it runs the
-same checks, but the tests as **three partitions side by side** (`mix check.static`, then
-`mix test --partitions 3 --cover` three times at once, then `mix test.coverage`, which is where
-the coverage floor is now checked — a partitioned `--cover` run exports its coverage and reports
-none). Each partition also has a `TMPDIR` of its own, and runs with the BEAM's scheduler busy-wait off
-(`ERL_FLAGS="+sbwt none …"`: on two cores three spinning BEAMs take CPU from each other, `bin/check`'s
-comment has the figures).
+It lints the shell (shellcheck, shfmt), then runs, **stopping at the first failure**: static in every
+project (compile with warnings as errors, format check, Credo strict, and the platform's assets);
+the **unit** tier of core; the **unit and integration** tiers of worker and platform, in one BEAM
+each (a BEAM's boot and cover compile are most of what a small tier costs); the **e2e** tier of
+core, worker and platform; and `mix test.coverage` in each project, which merges that
+project's tier exports and is where the coverage floor is held. Each step runs in a BEAM of its own,
+on the files that declare it (`bin/lib/tier-files.sh`: `mix test` compiles every file it is given,
+and with none that is all of them), with a `TMPDIR` of its own, and with the BEAM's scheduler
+busy-wait off (`ERL_FLAGS="+sbwt none …"`: on two cores spinning BEAMs take CPU from each other,
+`bin/check`'s comment has the figures). The cheap tiers go first so that a broken change fails in
+seconds and e2e never starts on a change a cheaper tier refused. **While the platform's e2e tier
+still holds the suite's sync modules it runs as three partitions side by side**
+(`mix test --partitions 3`), each with a database and directory of its own; unit and integration run
+as one process each on `forge_test`. The log of each tier names it and says how long it took.
 `mix check` in `platform` is still the one-process version, which is what to run by hand. A commit
 that does not pass the gate is not made.
 
 **Two suites on one machine do not collide on the endpoint.** The platform suite's endpoint
 listens on a port the kernel picks (`port: 0` in `platform/config/test.exs`; `Forge.TestEndpoint`
 publishes it to everything that builds a URL to it), where it used to take 4002 on the loopback
-every job on a machine shares and the second suite died at boot with `:eaddrinuse`. Each partition
-has a database (`forge_test<N>`), a data directory (`tmp/test<N>`) and, under `bin/check`, a
-`TMPDIR` of its own. No test dials the endpoint on a number written down: one that does asks
+every job on a machine shares and the second suite died at boot with `:eaddrinuse`. Each platform e2e
+partition has a database (`forge_test<N>`), a data directory (`tmp/test<N>`) and, under `bin/check`, a
+`TMPDIR` of its own; each tier's run has a `TMPDIR` of its own. No test dials the endpoint on a number written down: one that does asks
 `Forge.TestEndpoint` (the other port numbers in the tests are in URLs and arguments that are compared or validated, except port 1, which a few tests and Chromium's `--proxy-server` dial on purpose as an address with nothing on it).
 **Not covered:** when `bin/check` can log in to an operator's own postgres on 5432 it uses it, and
-two gates then share `forge_test1..3` as they shared `forge_test` before — the gate's own throwaway
+two gates then share `forge_test` and `forge_test1..3` as they shared `forge_test` before — the gate's own throwaway
 postgres, which is what a machine with nothing on 5432 gets, is per run. This also does not close *Jobs on one
 machine share a loopback*: the endpoint and chromedriver are still on the shared loopback, on a
 port that changes each run.
@@ -276,11 +291,12 @@ irrelevant. It goes when the run does.
 writes to a checkout: it can rewrite `mix.lock` where `mix.exs` has moved on. None of them
 relaxes a check — the suite runs against a real database either way.
 
-The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs` and
-`installed_app_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the
-next UI ticket. Their 27 tests start a Chromium each (counted at ticket 80, which added one) and cost about 100
-seconds of wall time alone, about 110 CPU-seconds and 450 MiB at the peak (timed at ticket 68's 25 and not
-since; it said "about 40 seconds" at eleven tests).
+The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
+`installed_app_test.exs` and `sandbox_pages_browser_test.exs` go through `Forge.Look`, so a broken
+browser setup fails here and not on the next UI ticket. Their 29 tests (20, 7 and 2: counted at
+ticket 86, which found the third module; this note said 27) start a Chromium each, in the e2e tier.
+The wall time, CPU and memory this note once gave (about 100 seconds, 110 CPU-seconds and 450 MiB)
+were timed at ticket 68's 25 tests and **have not been timed since**.
 The gate builds the assets it loads (`tailwind forge`, `esbuild forge`) first, and needs `FORGE_CHROMIUM` and `FORGE_CHROMEDRIVER`, which
 `nix develop` sets (`docs/design/look.md`).
 
@@ -293,9 +309,9 @@ automatically — may start cold:** the volume holds an agent job's sources, plu
 that agent ran one by hand, and `implement.md` tells it not to. A command can keep its build for the
 ticket's next command on that machine, but only when its definition in the workflow declares
 `keep_build`, and **forge's own `check`, `static` and `test` declare it** (`.forge/common.yml`, since
-0.27.0; `docs/design/worker-tier.md` § The command copy), so a ticket's later runs of them start from
-what an earlier one built, on the same machine. Exported for the gate's own processes only; your
-`~/.mix` is not read and not written.
+0.27.0, with the exit statuses each keeps; `docs/design/worker-tier.md` § The command copy), so a
+ticket's later runs of them start from what an earlier one built, on the same machine. Exported for
+the gate's own processes only; your `~/.mix` is not read and not written.
 
 **Export the same two before running `mix` by hand**, which is also how an agent job leaves the
 caches warm for the next one:
@@ -322,7 +338,11 @@ machine. `bin/measure selftest` is what stands in for a test run.
 
 `mix check` runs `test --cover` against a threshold set per project in `mix.exs`
 (`test_coverage: [summary: [threshold: N]]` — nested under `:summary`, because a top-level
-`:threshold` is silently ignored and leaves Elixir's default of 90 in force).
+`:threshold` is silently ignored and leaves Elixir's default of 90 in force). **`bin/check` holds the
+same floor differently**: each step's run exports its coverage (`cover/unit.coverdata`, `unit+integration.coverdata`,
+`e2e.coverdata`; the platform's e2e partitions `1`, `2`, `3`) and `mix test.coverage` merges them, counting the exports it expects
+first — a merge of nothing exits 0 and would pass a gate that never looked. `ForgeTest.*`, the kit,
+is ignored in every project: it is test support.
 
 **The threshold is a floor and a ratchet.**
 
@@ -343,6 +363,13 @@ what § Testing below is for.
 
 Tests are part of the implementation, not a step after it. A change that adds behaviour and no
 test is not finished, and neither is one whose tests pass against the broken version.
+
+**Where a test goes and how it is written is `docs/design/testing.md`**: the lowest tier that can
+hold it (unit, then integration, e2e only for what needs the real thing, with a `**Why end to end.**`
+paragraph), declared on its `use` line; no global state a test writes (a test configures what it
+needs for its own processes); no sleep, no waiting for nothing; a fake only as a seam with a contract
+suite that runs against the real one too. The rules below — watching a test fail, aiming at the guard,
+equivalent mutants — apply to every tier and are what this section keeps.
 
 - **Write the test with the code, in the same commit.** A commit that adds a rule and leaves
   testing it for later is a commit claiming something nothing checks.
@@ -411,7 +438,9 @@ operation it guards and a `!` in a subject is a claim.
 Work that is committed but not landed gets a pass by reviewers who did not write it: the
 `review` skill (`.claude/skills/review/SKILL.md`). It dispatches independent subagents — one on
 correctness and security, one mutation-testing whether the new tests can fail, one on duplication
-and whether the design notes still describe the code — and they report rather than fix.
+and whether the design notes still describe the code — and they report rather than fix. The test
+lens also holds new tests to `docs/design/testing.md`: the right tier, no global state, a contract
+suite for a new fake, the e2e paragraph.
 
 `bin/check` says the code runs. This says whether it does what it claims, which is a different
 question and the one this repository gets wrong more often.

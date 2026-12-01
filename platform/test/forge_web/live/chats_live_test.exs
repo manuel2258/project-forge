@@ -12,7 +12,7 @@ defmodule ForgeWeb.ChatsLiveTest do
   `ForgeWeb.ChatsLive`'s own doc says why it is not a queue.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.GitFixtures
   import Ecto.Query
@@ -379,10 +379,7 @@ defmodule ForgeWeb.ChatsLiveTest do
     refute confirm =~ String.duplicate("a", 141)
   end
 
-  test "a node with no conversations says so instead of drawing an empty list", %{
-    conn: conn,
-    user: user
-  } do
+  test "a node with no conversations says so instead of drawing an empty list", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/chats")
 
     refute has_element?(view, "ol li")

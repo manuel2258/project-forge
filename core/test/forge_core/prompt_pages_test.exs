@@ -4,7 +4,7 @@ defmodule ForgeCore.PromptPagesTest do
   and the shape of `spec.pages` on its way to the worker.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import ForgeCore.Fixtures
 

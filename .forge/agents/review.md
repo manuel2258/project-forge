@@ -76,6 +76,10 @@ below.
 - Data loss, a crash, or a path that leaves something half-written and unrecoverable.
 - A test that cannot fail, proven by mutating the code it covers and re-running it. The mutation
   is the finding; without it there is nothing to report.
+- A new test that breaks `docs/design/testing.md`: placed in a higher tier than it needs, writing
+  global state, sleeping, a fake of git's command line or a new fake with no contract suite, an e2e
+  module with no `**Why end to end.**` paragraph, or a name added to a `test/legacy_modules.txt`
+  (the lists only shrink).
 - A claim nothing checks: a `docs/design/` note, a moduledoc, a comment or a commit message that
   says something the code does not do. `CLAUDE.md` makes the notes the standard, so this stays a
   defect at every round and is not a documentation nit.

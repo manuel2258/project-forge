@@ -4,7 +4,7 @@ defmodule Forge.WorkersLogTest do
   to a machine, what it keeps of the lines a machine sends, and how much of either it keeps.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 
@@ -13,11 +13,11 @@ defmodule Forge.WorkersLogTest do
 
   setup do
     Provider.Fake.watch()
-    previous = Application.get_env(:forge, Workers, [])
+    previous = ForgeTest.Config.get_env(:forge, Workers, [])
 
     on_exit(fn ->
       Provider.Fake.allow()
-      Application.put_env(:forge, Workers, previous)
+      ForgeTest.Config.put(:forge, Workers, previous)
     end)
 
     :ok
@@ -38,14 +38,14 @@ defmodule Forge.WorkersLogTest do
   end
 
   defp configure(opts) do
-    current = Application.get_env(:forge, Workers, [])
-    Application.put_env(:forge, Workers, Keyword.merge(current, opts))
+    current = ForgeTest.Config.get_env(:forge, Workers, [])
+    ForgeTest.Config.put(:forge, Workers, Keyword.merge(current, opts))
   end
 
   defp keep(n) do
-    current = Application.get_env(:forge, Log, [])
-    on_exit(fn -> Application.put_env(:forge, Log, current) end)
-    Application.put_env(:forge, Log, keep: n)
+    current = ForgeTest.Config.get_env(:forge, Log, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Log, current) end)
+    ForgeTest.Config.put(:forge, Log, keep: n)
   end
 
   defp ago(seconds), do: DateTime.add(DateTime.utc_now(), -seconds)

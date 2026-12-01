@@ -6,7 +6,7 @@ defmodule ForgeWeb.ProjectSettingsDefaultsTest do
   or a box while none does; and beside *the machine's*, what it was last observed to be.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
 

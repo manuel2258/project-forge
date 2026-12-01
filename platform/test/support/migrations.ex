@@ -3,23 +3,60 @@ defmodule Forge.Migrations do
   For tests that roll the schema back to before a migration and bring it forward again — the
   upgrade path of a backfill, checked against a database filled the way an old node's would be.
 
-  Such a test cannot run in the SQL sandbox: `Ecto.Migrator` runs each migration from its own
-  connection (`Forge.ReleaseMigrateTest` says why). So it takes the repo out of sandbox mode,
-  records what it writes, and deletes it and puts the schema back on exit.
+  Such a test cannot run in the SQL sandbox (`Ecto.Migrator` runs each migration from its own
+  connection, `Forge.ReleaseMigrateTest` says why), and it must not touch the database the other
+  tests are using: rolling its schema back under them, or deadlocking with a migration of their own
+  tables, is what made these modules the last ones that could not run beside the rest. So each test
+  **makes a database of its own** (`own_database/0`), migrates it to the current schema, and the
+  test's process uses it (`Forge.Repo.put_dynamic_repo/1`); it is dropped when the test ends.
   """
 
   alias Forge.Repo
 
+  @doc """
+  Creates a database for this test, starts a repository on it for the test's own process, and
+  migrates it to the current schema. Returns the repository's pid, which is also the process's
+  dynamic repo. Only the calling process uses it: a process the test starts talks to the suite's
+  database, which is not the one being migrated.
+  """
+  @spec own_database() :: pid()
+  def own_database do
+    name = "forge_mig_#{System.pid()}_#{System.unique_integer([:positive])}"
+    config = Keyword.put(Repo.config(), :database, name)
+
+    :ok = Ecto.Adapters.Postgres.storage_up(config)
+
+    # Stopped by the test's supervisor before its `on_exit` callbacks run, so the connections are
+    # closed by the time the database is dropped.
+    pid =
+      ExUnit.Callbacks.start_supervised!(%{
+        id: :own_database,
+        start:
+          {Repo, :start_link,
+           [[name: nil, database: name, pool: DBConnection.ConnectionPool, pool_size: 4]]}
+      })
+
+    ExUnit.Callbacks.on_exit(fn -> Ecto.Adapters.Postgres.storage_down(config) end)
+
+    Repo.put_dynamic_repo(pid)
+    run(Repo, :up, all: true)
+    pid
+  end
+
   @doc "Rolls the schema back to before `version`, which rolls back every migration after it too."
   def back_to(version) do
-    forget(version)
-    Ecto.Migrator.run(Repo, :down, to: version, log: false)
+    locked(fn ->
+      forget(version)
+      run(Repo, :down, to: version)
+    end)
   end
 
   @doc "Runs the migrations up to and including `version`."
   def up_to(version) do
-    forget(version)
-    Ecto.Migrator.run(Repo, :up, to: version, log: false)
+    locked(fn ->
+      forget(version)
+      run(Repo, :up, to: version)
+    end)
   end
 
   @doc """
@@ -39,6 +76,27 @@ defmodule Forge.Migrations do
       :code.purge(module)
       :code.delete(module)
     end
+  end
+
+  @doc """
+  Runs `fun` as the only test in the VM that compiles, forgets or runs a migration: the migrator
+  compiles each migration's file, and two tests compiling one module at once purge each other's
+  (a run found `TicketTakeovers.__migration__/0` undefined for that reason). A test that calls
+  `Forge.Release.migrate/0` or `Ecto.Migrator` itself does it inside this.
+  """
+  @spec locked((-> result)) :: result when result: term()
+  def locked(fun), do: :global.trans({{__MODULE__, :migrator}, self()}, fun)
+
+  # Every run names the process's own repository: the migrator runs a migration from a task, which
+  # has not the test's process dictionary.
+  defp run(repo, direction, opts) do
+    locked(fn ->
+      Ecto.Migrator.run(
+        repo,
+        direction,
+        [log: false, dynamic_repo: Repo.get_dynamic_repo()] ++ opts
+      )
+    end)
   end
 
   defp migrations do

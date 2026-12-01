@@ -8,6 +8,101 @@ defmodule ForgeWorker.Config do
 
   @reserve 2 * 1024 * 1024 * 1024
 
+  # `config :forge_worker, :test_overlay, ForgeTest.Config` is set in `:test` only (`config/config.exs`),
+  # so a release compiles the plain read and does not have the module (`docs/design/testing.md` §
+  # No global state). With it, a test sets a value for **its own processes** and a unit test with
+  # nothing set reads the code's default, never the application's or the system's environment.
+  @overlay Application.compile_env(:forge_worker, :test_overlay)
+
+  # What the node remembers in `:persistent_term` (the update's state for the join payload). In
+  # `:test` each test keeps its own, in the overlay; a process no test owns, and a module still on
+  # the legacy list, keeps it in `:persistent_term` as a release does.
+  if @overlay do
+    @doc "What the worker remembered under `key`."
+    def remembered(key, default \\ nil) do
+      case @overlay.get_cache(key) do
+        {:ok, value} -> value
+        :unset -> default
+        :global -> :persistent_term.get({__MODULE__, key}, default)
+      end
+    end
+
+    @doc "Remembers `value` under `key`."
+    def remember(key, value) do
+      if @overlay.put_cache(key, value) == :global,
+        do: :persistent_term.put({__MODULE__, key}, value)
+
+      :ok
+    end
+
+    @doc "Forgets what was remembered under `key`."
+    def forget(key) do
+      if @overlay.erase_cache(key) == :global, do: :persistent_term.erase({__MODULE__, key})
+      :ok
+    end
+  else
+    @doc "What the worker remembered under `key`."
+    def remembered(key, default \\ nil), do: :persistent_term.get({__MODULE__, key}, default)
+
+    @doc "Remembers `value` under `key`."
+    def remember(key, value) do
+      :persistent_term.put({__MODULE__, key}, value)
+      :ok
+    end
+
+    @doc "Forgets what was remembered under `key`."
+    def forget(key) do
+      :persistent_term.erase({__MODULE__, key})
+      :ok
+    end
+  end
+
+  if @overlay do
+    @doc """
+    One key of `:forge_worker`'s application environment, as `Application.get_env/3` gives it:
+    in `:test` the calling test's own value first (`ForgeTest.Config`).
+    """
+    @spec get_env(atom(), term()) :: term()
+    def get_env(key, default \\ nil) do
+      case @overlay.lookup(:forge_worker, key) do
+        {:ok, value} -> value
+        :default -> default
+        :global -> Application.get_env(:forge_worker, key, default)
+      end
+    end
+
+    # A test that wants the worker's *system environment* to say something sets
+    # `:system_env` (a map of name to value) for its own processes, so the VM's is never written.
+    defp lookup_system(key, env) do
+      case @overlay.lookup(:forge_worker, :system_env) do
+        {:ok, vars} ->
+          Map.get(vars, env)
+
+        _none ->
+          case @overlay.lookup(:forge_worker, key) do
+            :default -> nil
+            _set_or_global -> System.get_env(env)
+          end
+      end
+    end
+  else
+    @doc """
+    One key of `:forge_worker`'s application environment, as `Application.get_env/3` gives it.
+    """
+    @spec get_env(atom(), term()) :: term()
+    def get_env(key, default \\ nil), do: Application.get_env(:forge_worker, key, default)
+
+    defp lookup_system(_key, env), do: System.get_env(env)
+  end
+
+  @doc """
+  A variable of the worker's own environment, as `System.get_env/1` gives it: in `:test` the calling
+  test's `:system_env` first, so that a test gives a process the worker starts a `PATH` of its own
+  without writing the VM's (`docs/design/testing.md` § No global state).
+  """
+  @spec system_env(String.t()) :: String.t() | nil
+  def system_env(name), do: lookup_system(:system_env, name)
+
   @doc "Whether this machine has been told what it is. Nothing starts until it has."
   @spec configured?() :: boolean()
   def configured?, do: worker_id() != nil and token() != nil and platform_url() != nil
@@ -79,7 +174,7 @@ defmodule ForgeWorker.Config do
     end
   end
 
-  defp reserve, do: Application.get_env(:forge_worker, :memory_reserve, @reserve)
+  defp reserve, do: get_env(:memory_reserve, @reserve)
 
   # MemTotal is in kibibytes. A machine that cannot tell us offers nothing rather than
   # guessing high: the platform then assigns it nothing, which is visible, rather than
@@ -214,8 +309,8 @@ defmodule ForgeWorker.Config do
   def running_system, do: get(:running_system, "FORGE_UPDATE_RUNNING") || "/run/current-system"
 
   defp get(key, env) do
-    case Application.get_env(:forge_worker, key) do
-      nil -> System.get_env(env)
+    case get_env(key) do
+      nil -> lookup_system(key, env)
       value -> value
     end
   end

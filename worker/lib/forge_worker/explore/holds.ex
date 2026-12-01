@@ -24,8 +24,7 @@ defmodule ForgeWorker.Explore.Holds do
   def init(opts) do
     state = %{
       root: Keyword.get(opts, :root, Config.root()),
-      every_ms:
-        Keyword.get(opts, :every_ms, Application.get_env(:forge_worker, :holds_ms, @every_ms))
+      every_ms: Keyword.get(opts, :every_ms, ForgeWorker.Config.get_env(:holds_ms, @every_ms))
     }
 
     schedule(state)

@@ -73,8 +73,15 @@ config :swoosh, :api_client, false
 # of the suite (`mix test --partitions N`, which is how `bin/check` runs it) has a directory of its
 # own, as it has a database of its own above: they run side by side in one checkout, and two of
 # them writing one directory would each find the other's files.
+#
+# **`repos_dir` is the partition's too.** Left to its default (`tmp/repos`, the parent of the data
+# directory) all three partitions shared one directory of bare repositories, and two of them
+# running the Look setups removed and made `look-text.git` under each other: the
+# "a branch named 'ticket/1' already exists" that failed `Forge.Look.BrowserTest` once in a gate
+# (ticket 86).
 config :forge, Forge.Jobs,
   data_dir: "tmp/test#{System.get_env("MIX_TEST_PARTITION")}",
+  repos_dir: "tmp/repos#{System.get_env("MIX_TEST_PARTITION")}",
   run_jobs: false
 
 config :forge, Forge.Storage, dir: "tmp/test#{System.get_env("MIX_TEST_PARTITION")}/store"
@@ -90,6 +97,14 @@ config :forge, Forge.Provider,
 
 # Push goes to a test double; keys are set so the feature counts as enabled.
 config :forge, Forge.Push, sender: Forge.Push.TestSender
+
+# The kit's overlay answers `Forge.Config.get_env/2` first, so a test sets what it needs for its own
+# processes (`docs/design/testing.md` § No global state). Compiled in only where this says so.
+config :forge, :test_overlay, ForgeTest.Config
+
+# The in-memory git a test may use in place of the command line (`Forge.Git`, `docs/design/testing.md`
+# § Seams). Compiled in only here: a release's `Forge.Git` answers every question with `Forge.Git.Cli`.
+config :forge, :git_memory, Forge.Git.Memory
 
 config :web_push_elixir,
   vapid_public_key: "test-public",

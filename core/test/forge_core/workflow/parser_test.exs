@@ -1,5 +1,5 @@
 defmodule ForgeCore.Workflow.ParserTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Error
   alias ForgeCore.Workflow

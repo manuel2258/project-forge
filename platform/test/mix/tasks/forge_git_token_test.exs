@@ -6,9 +6,11 @@ defmodule Mix.Tasks.Forge.Git.TokenTest do
   in the same words — "Without `--ticket` the token may only read" — and in two separate pieces of
   code. Both are covered, because a rule duplicated in two places fails in whichever of them
   nobody is looking at.
+
+  **Why end to end.** A Mix task run as an operator runs it, minting a token real git can use.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
 
@@ -16,8 +18,7 @@ defmodule Mix.Tasks.Forge.Git.TokenTest do
   alias Mix.Tasks.Forge.Git.Token
 
   setup do
-    Mix.shell(Mix.Shell.Process)
-    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+    Process.put(:forge_shell, Mix.Shell.Process)
     :ok
   end
 

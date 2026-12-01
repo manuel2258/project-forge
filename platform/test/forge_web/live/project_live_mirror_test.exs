@@ -4,7 +4,7 @@ defmodule ForgeWeb.ProjectLiveMirrorTest do
   § What the mirrors say about themselves — a health surface nobody visits is not one.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.AccountsFixtures
@@ -20,9 +20,9 @@ defmodule ForgeWeb.ProjectLiveMirrorTest do
   # reuse and the leak, the way `test/forge/projects_mirror_test.exs` does.
   setup %{conn: conn} do
     owner = user_fixture()
-    jobs_config = Application.get_env(:forge, Forge.Jobs)
+    jobs_config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.put(jobs_config, :repos_dir, node_repos_dir())
@@ -33,7 +33,7 @@ defmodule ForgeWeb.ProjectLiveMirrorTest do
     credentials_dir = Forge.Git.Credentials.dir()
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, jobs_config)
+      ForgeTest.Config.put(:forge, Forge.Jobs, jobs_config)
       File.rm_rf(credentials_dir)
     end)
 
@@ -49,8 +49,7 @@ defmodule ForgeWeb.ProjectLiveMirrorTest do
   defp record(project, name, status) do
     repo = Projects.repo_path(project)
 
-    {:ok, _} =
-      Forge.Git.run(repo, ["config", "--local", "forge.mirror.#{name}.lastStatus", status])
+    :ok = Forge.Git.config_put(repo, "forge.mirror.#{name}.lastStatus", status)
   end
 
   # `html =~ "none"` alone is satisfied by the unrelated "worker seed" fact just below the

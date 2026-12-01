@@ -1,5 +1,5 @@
 defmodule ForgeCore.Job.ResultTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.{Document, Proposal}
   alias ForgeCore.Document.Question

@@ -31,11 +31,13 @@ defmodule Mix.Tasks.Forge.Worker.List do
     workers = Enum.filter(Workers.list(), &(all? or &1.status != :destroyed))
 
     if workers == [] do
-      Mix.shell().info("no workers")
+      Forge.CLI.shell().info("no workers")
     else
-      Mix.shell().info("ID                                    STATUS     MANAGED  LAST SEEN")
+      Forge.CLI.shell().info(
+        "ID                                    STATUS     MANAGED  LAST SEEN"
+      )
 
-      Enum.each(workers, &Mix.shell().info(row(&1)))
+      Enum.each(workers, &Forge.CLI.shell().info(row(&1)))
     end
   end
 

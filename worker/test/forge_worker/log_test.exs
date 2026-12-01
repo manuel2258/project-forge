@@ -5,9 +5,11 @@ defmodule ForgeWorker.LogTest do
   from a job's own process and reach the link by name.
 
   Not async: the test stands in for the link by taking its registered name.
+
+  **Why end to end.** The worker's log file is written on disk and read back.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -15,8 +17,9 @@ defmodule ForgeWorker.LogTest do
   alias ForgeWorker.Log
 
   defp standing_in_for_the_link(_context) do
-    # Released with the test's process, as the link's own name is with the link's.
-    Process.register(self(), ForgeWorker.Link)
+    # This test's process is the link for the processes it starts (`ForgeWorker.Log` asks the overlay),
+    # not the registered name, which `JobLinesTest` holds while it runs beside this module.
+    ForgeTest.Config.put(:forge_worker, :link, self())
     :ok
   end
 
@@ -55,7 +58,7 @@ defmodule ForgeWorker.LogTest do
   # With no link — a job's task outliving it, or code run outside the release — a line is the
   # journal's and nobody else's, rather than a crash.
   test "with no link to hand it to, a line is only the journal's" do
-    assert Process.whereis(ForgeWorker.Link) == nil
+    ForgeTest.Config.put(:forge_worker, :link, :no_link_registered_under_this_name)
 
     # At warning, because the test config's journal drops anything quieter.
     assert ExUnit.CaptureLog.capture_log(fn ->
@@ -111,11 +114,11 @@ defmodule ForgeWorker.LogTest do
     setup :standing_in_for_the_link
 
     setup do
-      Application.put_env(:forge_worker, :platform_url, "http://platform.test")
+      ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
 
       on_exit(fn ->
-        Application.delete_env(:forge_worker, :req_options)
-        Application.delete_env(:forge_worker, :platform_url)
+        ForgeTest.Config.delete(:forge_worker, :req_options)
+        ForgeTest.Config.delete(:forge_worker, :platform_url)
       end)
 
       %{root: tmp_dir("root"), job_id: uuid()}
@@ -131,7 +134,7 @@ defmodule ForgeWorker.LogTest do
       {_out, 0} = System.cmd("tar", ["-czf", tarball, "-C", dir, "."])
       body = File.read!(tarball)
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn -> Plug.Conn.send_resp(conn, 200, body) end
       )
 
@@ -143,7 +146,7 @@ defmodule ForgeWorker.LogTest do
     end
 
     test "missing is a warning, tied to the job that builds cold", %{root: root, job_id: job_id} do
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn -> Plug.Conn.send_resp(conn, 404, "no such key") end
       )
 

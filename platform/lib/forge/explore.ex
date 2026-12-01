@@ -198,7 +198,7 @@ defmodule Forge.Explore do
   end
 
   defp answer_ms,
-    do: Application.get_env(:forge, :explore_answer_ms, Shared.answer_ms())
+    do: Forge.Config.get_env(:explore_answer_ms, Shared.answer_ms())
 
   defp await(ref, monitor, on_progress) do
     receive do

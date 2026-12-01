@@ -7,7 +7,7 @@ defmodule Forge.ConversationsTest do
   behind it to check against.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 
@@ -176,10 +176,10 @@ defmodule Forge.ConversationsTest do
     # And it is the node's to set, so an operator whose chats do more than talk can raise it
     # without touching what a workflow job gets.
     test "the chat's memory is what the node configures", %{project: project} do
-      previous = Application.get_env(:forge, Forge.Workers, [])
-      on_exit(fn -> Application.put_env(:forge, Forge.Workers, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Workers, [])
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Workers, previous) end)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Workers,
         Keyword.put(previous, :chat_slice_bytes, 700 * 1024 * 1024)
@@ -990,9 +990,9 @@ defmodule Forge.ConversationsTest do
     } do
       user = Forge.AccountsFixtures.user_fixture()
       Forge.ForgeFixtures.join!(project, user)
-      store = Application.get_env(:forge, Forge.Storage, [])
-      Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-      on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+      store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+      ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
       {:ok, opened} = Conversations.open(project, "hello")
       {:ok, worker, _token} = Forge.Workers.create(%{provider: "fake"})
@@ -1275,9 +1275,9 @@ defmodule Forge.ConversationsTest do
   describe "words or files" do
     setup %{project: project} do
       user = member_fixture(project)
-      store = Application.get_env(:forge, Forge.Storage, [])
-      Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-      on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+      store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+      ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
       %{user: user}
     end
 
@@ -1565,6 +1565,8 @@ defmodule Forge.ConversationsTest do
     # Read, yes. Write, no: the token's scope is its own ref and nothing else, so fetching the
     # default branch is all that was added. The same guard as an integrating job's
     # (`Forge.IntegratingJobTest`), because this is where a wider token would have been handed out.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "its token reads the default branch and cannot write it", %{project: project} do
       {:ok, chat} = Conversations.open(project, "merge main for me")
       repo = Projects.repo_path(project)
@@ -2893,14 +2895,20 @@ defmodule Forge.ConversationsTest do
     test "a subagent's report wakes nothing", %{chat: chat} do
       text(chat, "found it in lib/lexer.ex", "task-1")
 
-      refute_receive {:chat_changed, _, _, _}, 50
+      # The topic is every conversation's: only this one's change would be a failure.
+      chat_id = chat.id
+      # to be converted: a refute_receive window, which the test does not drive
+      refute_receive {:chat_changed, ^chat_id, _, _}, 50
     end
 
     # Tool calls and usage arrive many times a turn and are on no row.
     test "a tool call wakes nothing", %{chat: chat} do
       tool_use(chat, "t1", "Read", %{})
 
-      refute_receive {:chat_changed, _, _, _}, 50
+      # The topic is every conversation's: only this one's change would be a failure.
+      chat_id = chat.id
+      # to be converted: a refute_receive window, which the test does not drive
+      refute_receive {:chat_changed, ^chat_id, _, _}, 50
     end
 
     test "a workflow job's text is no conversation's" do
@@ -2909,7 +2917,10 @@ defmodule Forge.ConversationsTest do
       :ok =
         Jobs.record_harness_event(job.id, %{type: "job.harness.text", payload: %{text: "hi"}})
 
-      refute_receive {:chat_changed, _, _, _}, 50
+      # The topic is every conversation's: only this one's change would be a failure.
+      job_id = job.id
+      # to be converted: a refute_receive window, which the test does not drive
+      refute_receive {:chat_changed, ^job_id, _, _}, 50
     end
 
     test "the person saying something wakes the lists", %{chat: chat} do

@@ -6,53 +6,30 @@ defmodule Forge.EventRetentionMigrationTest do
   kept. Checked against a database rolled back to before it and filled the way an old node's would
   be — the pattern `Forge.HoldsMilestonesBackfillTest` set, outside the sandbox for the reason
   `Forge.Migrations` gives.
+
+  **Why end to end.** A real migration run against a database of its own, which the SQL sandbox
+  cannot give it.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
-  alias Ecto.Adapters.SQL.Sandbox
-  alias Forge.{Migrations, Release, Repo}
+  # Each test migrates a database of its own, one migration run at a time in the VM (`Forge.Migrations`),
+  # so a gate on a busy machine queues them well past the default minute.
+  @moduletag timeout: 300_000
+
+  alias Forge.{Migrations, Repo}
 
   @version 20_261_120_120_000
   @compacted 20_261_120_120_100
 
+  # The database is this test's own (`Forge.Migrations.own_database/0`): nothing it writes or
+  # rolls back is seen by another test, and nothing is cleaned up afterwards.
   setup do
-    Sandbox.mode(Repo, :auto)
+    Migrations.own_database()
     Migrations.back_to(@version)
 
-    %{rows: [[start]]} = Repo.query!("SELECT coalesce(max(seq), 0) FROM events")
-    {:ok, written} = Agent.start(fn -> %{} end)
+    {:ok, written} = Agent.start_link(fn -> %{} end)
     Process.put(:written, written)
-
-    on_exit(fn ->
-      rows = Agent.get(written, & &1)
-      Agent.stop(written)
-
-      Migrations.forget(@version)
-      Release.migrate()
-
-      # The log is append-only, and the one thing that deletes from it is the sweep; a test that
-      # wrote events out of the sandbox takes the trigger off to clean up after itself.
-      Repo.transaction(fn ->
-        Repo.query!("ALTER TABLE events DISABLE TRIGGER events_append_only")
-
-        Repo.query!(
-          "DELETE FROM events WHERE job_id = ANY($1) OR seq > $2 AND type = 'events.swept'",
-          [
-            Map.get(rows, "jobs", []),
-            start
-          ]
-        )
-
-        Repo.query!("ALTER TABLE events ENABLE TRIGGER events_append_only")
-
-        for table <- ~w(jobs projects) do
-          Repo.query!("DELETE FROM #{table} WHERE id = ANY($1)", [Map.get(rows, table, [])])
-        end
-      end)
-
-      Sandbox.mode(Repo, :manual)
-    end)
 
     :ok
   end
@@ -184,9 +161,9 @@ defmodule Forge.EventRetentionMigrationTest do
   end
 
   test "the period is the one configured when it runs" do
-    previous = Application.get_env(:forge, Forge.Events.Retention)
-    on_exit(fn -> Application.put_env(:forge, Forge.Events.Retention, previous) end)
-    Application.put_env(:forge, Forge.Events.Retention, days: 5)
+    previous = ForgeTest.Config.get_env(:forge, Forge.Events.Retention)
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Events.Retention, previous) end)
+    ForgeTest.Config.put(:forge, Forge.Events.Retention, days: 5)
 
     project = project()
     week = job(project, "hibernated", 7)

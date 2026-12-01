@@ -8,7 +8,7 @@ defmodule Forge.ModelTest do
   that was paid for.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures

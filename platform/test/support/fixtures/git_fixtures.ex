@@ -4,6 +4,10 @@ defmodule Forge.GitFixtures do
   alias Forge.Git
 
   @workflow Path.expand("../../../../core/test/fixtures/workflow_example.yml", __DIR__)
+  # Read when this file is compiled and not by a test, so that a unit test that seeds a repository
+  # touches no file (`docs/design/testing.md` § The guard).
+  @external_resource @workflow
+  @workflow_text File.read!(@workflow)
 
   @doc """
   A fresh temporary directory, removed when the test process exits.
@@ -14,10 +18,16 @@ defmodule Forge.GitFixtures do
   """
   def tmp_dir(label) do
     dir =
-      Path.join(
-        System.tmp_dir!(),
-        "#{System.pid()}-forge-#{label}-#{System.unique_integer([:positive])}"
-      )
+      case ForgeTest.Owner.info(self()) do
+        # A test has a directory of its own, which the guard allows and the kit removes
+        # (`docs/design/testing.md` § The guard): this is a name inside it.
+        %{} ->
+          Path.join(ForgeTest.Case.tmp_dir(), "#{label}-#{System.unique_integer([:positive])}")
+
+        nil ->
+          name = "#{System.pid()}-forge-#{label}-#{System.unique_integer([:positive])}"
+          Path.join(System.tmp_dir!(), name)
+      end
 
     File.mkdir_p!(dir)
     ExUnit.Callbacks.on_exit(fn -> File.rm_rf!(dir) end)
@@ -94,15 +104,24 @@ defmodule Forge.GitFixtures do
   """
   def seeded_repo(files \\ %{}) do
     bare = Path.join(tmp_dir("bare"), "project.git")
-    File.cp_r!(seed_template(seed_files(files)), bare)
-    bare
+
+    # In memory for a test of the unit or integration tier (`Forge.Git.Memory`): the same files in
+    # one commit on `main`, and nothing on a disk.
+    case Git.creation_backend() do
+      Git.Cli ->
+        File.cp_r!(seed_template(seed_files(files)), bare)
+        bare
+
+      _memory ->
+        Forge.Git.Memory.seed(bare, seed_files(files))
+    end
   end
 
   defp seed_files(files) do
     Map.merge(
       %{
         "README.md" => "# Game\n",
-        ".forge/workflow.yml" => File.read!(@workflow),
+        ".forge/workflow.yml" => @workflow_text,
         ".forge/agents/refine.md" => "Refine the ticket into a crisp problem statement.\n",
         ".forge/agents/plan.md" => "Write a plan.\n",
         ".forge/agents/implement.md" => "Implement the plan.\n",
@@ -420,6 +439,23 @@ defmodule Forge.GitFixtures do
   the project's default, which `pre-receive` lets only the platform write.
   """
   def seed_commits(repo, branch, count) do
+    case Git.backend(repo) do
+      Git.Cli -> seed_commits_cli(repo, branch, count)
+      _memory -> seed_commits_memory(repo, branch, count)
+    end
+  end
+
+  defp seed_commits_memory(repo, branch, count) do
+    for n <- 1..count do
+      Forge.Git.Memory.commit_files(repo, branch, %{"n.txt" => "#{n}\n"},
+        message: "commit #{n}",
+        author: "t"
+      )
+    end
+    |> List.last()
+  end
+
+  defp seed_commits_cli(repo, branch, count) do
     work = Path.join(tmp_dir("history"), "work")
     {:ok, _out} = Git.run(tmp_dir("history-parent"), ["clone", "-q", "-b", branch, repo, work])
 
@@ -454,21 +490,18 @@ defmodule Forge.GitFixtures do
   without moving any ref: something for `race/2` to move the default branch to.
   """
   def commit_beside(bare, parent, path, content) do
-    dir = Path.join(tmp_dir("merge-beside"), "work")
-    {:ok, _out} = Git.run(tmp_dir("merge-beside-parent"), ["clone", "--quiet", bare, dir])
+    # On a scratch branch made at `parent`, which is then deleted: the commit stays in the object
+    # store, as a fetch of it would have left it, and no ref points at it.
+    scratch = "scratch/beside-#{System.unique_integer([:positive])}"
+    :ok = Git.create_branch(bare, scratch, parent)
 
-    for args <- [
-          ["checkout", "--quiet", "--detach", parent],
-          ["config", "user.name", "elsewhere"],
-          ["config", "user.email", "elsewhere@forge"]
-        ],
-        do: {:ok, _out} = Git.run(dir, args)
+    sha =
+      Forge.ProjectFixtures.commit_files!(bare, scratch, %{path => content <> "\n"},
+        message: content,
+        author: "elsewhere"
+      )
 
-    File.write!(Path.join(dir, path), content <> "\n")
-    {:ok, _out} = Git.run(dir, ["add", path])
-    {:ok, _out} = Git.run(dir, ["commit", "--quiet", "-m", content])
-    {:ok, sha} = Git.resolve(dir, "HEAD")
-    {:ok, _out} = Git.run(bare, ["fetch", "--quiet", dir, "HEAD"])
+    :ok = Git.delete_branch(bare, scratch)
     sha
   end
 
@@ -532,7 +565,17 @@ defmodule Forge.GitFixtures do
   def job_git(dir, args) do
     Forge.Git.spawn_cmd(
       "git",
-      ["-c", "user.name=job", "-c", "user.email=job@forge", "-c", "commit.gpgsign=false" | args],
+      [
+        "-c",
+        "user.name=job",
+        "-c",
+        "user.email=job@forge",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "http.extraHeader=" <> Forge.TestOwnerPlug.header()
+        | args
+      ],
       cd: dir,
       stderr_to_stdout: true,
       env: [{"GIT_TERMINAL_PROMPT", "0"}]

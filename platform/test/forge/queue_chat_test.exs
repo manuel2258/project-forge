@@ -7,7 +7,7 @@ defmodule Forge.QueueChatTest do
   distinction is the whole of what is tested here.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -232,6 +232,7 @@ defmodule Forge.QueueChatTest do
           }
         })
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}, 300
     end
 

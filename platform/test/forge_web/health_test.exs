@@ -8,7 +8,7 @@ defmodule ForgeWeb.HealthTest do
   found, would be handing a stranger the shape of the node one probe at a time.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   test "answers 200 to anyone, with no credential", %{conn: conn} do
     conn = get(conn, "/health")
@@ -53,7 +53,7 @@ defmodule ForgeWeb.HealthTest do
     parent = self()
     handler = "health-no-queries-#{System.unique_integer([:positive])}"
 
-    :telemetry.attach(
+    ForgeTest.Telemetry.attach(
       handler,
       [:forge, :repo, :query],
       # A telemetry handler is node-global and runs in whichever process emitted the event, so
@@ -66,11 +66,12 @@ defmodule ForgeWeb.HealthTest do
       nil
     )
 
-    on_exit(fn -> :telemetry.detach(handler) end)
+    on_exit(fn -> ForgeTest.Telemetry.detach(handler) end)
 
     assert get(conn, "/health").status == 200
 
-    refute_receive :queried, 100
+    # The request ran in this process, so a query it made has sent its message already.
+    refute_received :queried
   end
 end
 
@@ -81,11 +82,13 @@ defmodule ForgeWeb.HealthLogTest do
 
   **Its own module, and not async**, for the reason `Forge.CredentialsLogTest` gives: the suite
   runs at `:warning`, a request line is `:info`, and only the node-global `Logger.configure/1`
-  lowers the level far enough for a capture to see it.
+  lowers the level far enough for a capture to see it (`Logger.put_process_level/2` was tried in
+  ticket 86: the request line was not seen). It is on the list of modules that run alone.
+
+  **Why end to end.** The node's real logger, lowered to debug.
   """
 
-  use ForgeWeb.ConnCase, async: false
-
+  use ForgeWeb.ConnCase, tier: :e2e, async: false
   import ExUnit.CaptureLog
 
   setup do

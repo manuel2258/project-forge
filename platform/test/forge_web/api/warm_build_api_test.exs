@@ -5,7 +5,7 @@ defmodule ForgeWeb.Api.WarmBuildApiTest do
   is a member's, a write token's, and no job's.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.WarmFixtures, only: [kept!: 3, ticket_in_checking!: 0]

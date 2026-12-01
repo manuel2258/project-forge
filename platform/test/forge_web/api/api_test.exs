@@ -1,7 +1,7 @@
 defmodule ForgeWeb.ApiTest do
   @moduledoc "Drives the milestone 1 loop through the JSON API with a bearer token."
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.GitFixtures
@@ -24,15 +24,15 @@ defmodule ForgeWeb.ApiTest do
       )
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     Process.put(:worker, Forge.FakeWorker.connect())
@@ -455,7 +455,7 @@ defmodule ForgeWeb.ApiTest do
 
     project = Projects.by_name(name)
     assert Projects.repo_path(project) == Path.join(Projects.repos_dir(), name <> ".git")
-    assert File.dir?(Projects.repo_path(project))
+    assert {:ok, [_ | _]} = Forge.Git.branches(Projects.repo_path(project))
 
     assert %{"error" => %{"reason" => "invalid", "detail" => %{"name" => _}}} =
              conn |> post(~p"/api/v1/projects", %{name: "../escape"}) |> json_response(422)

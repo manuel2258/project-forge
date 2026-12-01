@@ -16,43 +16,63 @@ defmodule Forge.FakeExplore do
 
   @key :fake_explore
 
-  @doc "Routes the pages to this module, answering from `files`. The caller gets every question."
+  @doc """
+  Routes the pages to this module, answering from `files`. The caller gets every question.
+
+  Called from a test, it is set for that test's own processes (`ForgeTest.Config`) and goes with the
+  test. A look (`Forge.Look.Setups.Explore`, `on_exit: false`) is not a test, so no test owns it and
+  it is set in the application environment, which its database and node go with.
+  """
   @spec install(map(), keyword()) :: :ok
   def install(files, opts \\ []) do
-    Application.put_env(:forge, :explore_module, __MODULE__)
+    write(:explore_module, __MODULE__)
 
-    Application.put_env(:forge, @key, %{
+    write(@key, %{
       files: files,
       error: nil,
       gate: false,
       mtime: Keyword.get(opts, :mtime, 1_795_000_000),
       owner: self()
     })
-
-    # A test puts the platform back when it ends; a look (`Forge.Look.Setups.Explore`) is not a test
-    # and its database goes with it.
-    if Keyword.get(opts, :on_exit, true) do
-      ExUnit.Callbacks.on_exit(fn ->
-        Application.delete_env(:forge, :explore_module)
-        Application.delete_env(:forge, @key)
-      end)
-    end
-
-    :ok
   end
 
   @doc "Every question from now on is answered with `{:error, code}`."
   @spec fail(atom() | nil) :: :ok
   def fail(code), do: put(:error, code)
 
-  @doc "While the gate is shut, every question waits for it to open: a page that is still asking."
+  @doc """
+  While the gate is shut, every question waits for it to open: a page that is still asking. Opening
+  it lets go of every question waiting at it.
+  """
   @spec gate(boolean()) :: :ok
-  def gate(shut?), do: put(:gate, shut?)
+  def gate(true), do: put(:gate, true)
 
-  defp put(key, value),
-    do: Application.put_env(:forge, @key, Map.put(state(), key, value))
+  def gate(false) do
+    put(:gate, false)
+    open_waiting()
+  end
 
-  defp state, do: Application.fetch_env!(:forge, @key)
+  # A question that came to the gate said so to the test before it looked at it, so every one that
+  # saw it shut is in the test's mailbox by now, and one that comes later sees it open.
+  defp open_waiting do
+    receive do
+      {:fake_explore_waiting, pid} ->
+        send(pid, :fake_explore_open)
+        open_waiting()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp put(key, value), do: write(@key, Map.put(state(), key, value))
+
+  defp write(scope, value) do
+    if ForgeTest.Owner.info(self()),
+      do: ForgeTest.Config.put(:forge, scope, value),
+      else: Application.put_env(:forge, scope, value)
+  end
+
+  defp state, do: ForgeTest.Config.get_env(:forge, @key)
 
   defp asked(op, path) do
     send(state().owner, {:explored, op, path})
@@ -60,10 +80,17 @@ defmodule Forge.FakeExplore do
     state().error
   end
 
+  # Says it is waiting before it looks again, so that `gate(false)` either finds it in the test's
+  # mailbox or was called before the second look, which then sees the gate open.
   defp wait_for_gate do
     if state().gate do
-      Process.sleep(10)
-      wait_for_gate()
+      send(state().owner, {:fake_explore_waiting, self()})
+
+      if state().gate do
+        receive do
+          :fake_explore_open -> :ok
+        end
+      end
     end
   end
 

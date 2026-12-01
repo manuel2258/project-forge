@@ -7,13 +7,17 @@ defmodule Forge.CodexRenewalTest do
   same account. A refusal keeps the stored login and says why; neither touches the job.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
 
   alias Forge.{Conversations, Events, FakeWorker, Jobs, Repo}
   alias Forge.Credentials.Credential
+
+  @workflow_path Path.expand("../../../core/test/fixtures/workflow_example.yml", __DIR__)
+  @external_resource @workflow_path
+  @workflow_text File.read!(@workflow_path)
 
   @marker "MARKER-never-in-an-event"
 
@@ -34,15 +38,15 @@ defmodule Forge.CodexRenewalTest do
   end
 
   setup do
-    config = Application.get_env(:forge, Forge.Jobs)
+    config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.put(config, :data_dir, tmp_dir("codex-renewal"))
     )
 
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, config) end)
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, config) end)
 
     bare = seeded_repo()
     name = "renew#{System.unique_integer([:positive])}"
@@ -249,9 +253,7 @@ defmodule Forge.CodexRenewalTest do
   # A pending workflow job whose state names Codex, the chat having let go of the login first.
   defp codex_workflow_job(ctx) do
     yaml =
-      "../../../core/test/fixtures/workflow_example.yml"
-      |> Path.expand(__DIR__)
-      |> File.read!()
+      @workflow_text
       |> String.replace("    env: refine\n", "    env: refine\n    harness: codex\n",
         global: false
       )

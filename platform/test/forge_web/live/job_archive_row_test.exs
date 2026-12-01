@@ -4,7 +4,7 @@ defmodule ForgeWeb.JobArchiveRowTest do
   how many versions the job opened, as a count and nothing else.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures

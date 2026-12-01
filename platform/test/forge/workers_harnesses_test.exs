@@ -4,7 +4,7 @@ defmodule Forge.WorkersHarnessesTest do
   (`docs/design/worker-channel.md` § Protocol 11).
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   alias Forge.Workers
   alias Forge.Workers.Worker

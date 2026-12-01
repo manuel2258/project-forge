@@ -7,7 +7,7 @@ defmodule Forge.Provider.HetznerBuildTest do
   shape of a request can carry, and what the first-boot script contains.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :integration
 
   alias Forge.Provider
   alias Forge.Provider.Hetzner
@@ -22,15 +22,15 @@ defmodule Forge.Provider.HetznerBuildTest do
   }
 
   setup do
-    previous = Application.get_env(:forge, Provider, [])
-    on_exit(fn -> Application.put_env(:forge, Provider, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Provider, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Provider, previous) end)
     configure(location: "nbg1", token: nil)
     :ok
   end
 
   defp configure(opts) do
-    current = Application.get_env(:forge, Provider, [])
-    Application.put_env(:forge, Provider, Keyword.merge(current, opts))
+    current = ForgeTest.Config.get_env(:forge, Provider, [])
+    ForgeTest.Config.put(:forge, Provider, Keyword.merge(current, opts))
   end
 
   # Answers by method and path; the request is also sent to the test, in order.
@@ -128,7 +128,7 @@ defmodule Forge.Provider.HetznerBuildTest do
       assert_receive {:hetzner, :get, "/servers?" <> query, _, _}
       assert query =~ "name=forge-builder-" <> @source.build_id
       assert query =~ "label_selector=forge%3Dimage-builder"
-      refute_receive {:hetzner, :post, _, _, _}
+      refute_received {:hetzner, :post, _, _, _}
     end
 
     test "says so when no server type fits, rather than guessing" do
@@ -204,8 +204,8 @@ defmodule Forge.Provider.HetznerBuildTest do
       serving([{{:get, "/images/3"}, {:ok, 200, %{"image" => %{"status" => "creating"}}}}])
       handle = %{"server_id" => "9", "image_id" => "3", "current" => true}
       assert {:running, ^handle} = Hetzner.build_progress(@credential, handle)
-      refute_receive {:hetzner, :delete, _, _, _}
-      refute_receive {:hetzner, :put, _, _, _}
+      refute_received {:hetzner, :delete, _, _, _}
+      refute_received {:hetzner, :put, _, _, _}
     end
 
     @available {:ok, 200,
@@ -305,8 +305,8 @@ defmodule Forge.Provider.HetznerBuildTest do
       ])
 
       assert {:running, @handle} = Hetzner.build_progress(@credential, @handle)
-      refute_receive {:hetzner, :delete, _, _, _}
-      refute_receive {:hetzner, :put, _, _, _}
+      refute_received {:hetzner, :delete, _, _, _}
+      refute_received {:hetzner, :put, _, _, _}
     end
 
     # Another node on the same project may have marked a newer release's snapshot since this build
@@ -326,7 +326,7 @@ defmodule Forge.Provider.HetznerBuildTest do
       ])
 
       assert {:built, "3"} = Hetzner.build_progress(@credential, @handle)
-      refute_receive {:hetzner, :put, _, _, _}
+      refute_received {:hetzner, :put, _, _, _}
       assert_receive {:hetzner, :delete, "/servers/9", _, _}
     end
 
@@ -337,8 +337,8 @@ defmodule Forge.Provider.HetznerBuildTest do
       ])
 
       assert {:built, "3"} = Hetzner.build_progress(@credential, %{@handle | "current" => false})
-      refute_receive {:hetzner, :get, "/images?" <> _, _, _}
-      refute_receive {:hetzner, :put, _, _, _}
+      refute_received {:hetzner, :get, "/images?" <> _, _, _}
+      refute_received {:hetzner, :put, _, _, _}
       assert_receive {:hetzner, :delete, "/servers/9", _, _}
     end
 
@@ -351,7 +351,7 @@ defmodule Forge.Provider.HetznerBuildTest do
       ])
 
       assert {:running, @handle} = Hetzner.build_progress(@credential, @handle)
-      refute_receive {:hetzner, :delete, _, _, _}
+      refute_received {:hetzner, :delete, _, _, _}
     end
 
     test "a builder that could not be deleted keeps the build running" do
@@ -397,7 +397,7 @@ defmodule Forge.Provider.HetznerBuildTest do
       assert {:error, {:hetzner, "the builder is running"}} =
                Hetzner.snapshot_build(@credential, @seen, @labels)
 
-      refute_receive {:hetzner, :post, _, _, _}
+      refute_received {:hetzner, :post, _, _, _}
     end
 
     test "never snapshots a builder that was never seen running, though it is off" do
@@ -406,7 +406,7 @@ defmodule Forge.Provider.HetznerBuildTest do
       assert {:error, {:hetzner, "the builder was never seen running"}} =
                Hetzner.snapshot_build(@credential, %{"server_id" => "9"}, @labels)
 
-      refute_receive {:hetzner, :post, _, _, _}
+      refute_received {:hetzner, :post, _, _, _}
     end
   end
 
@@ -450,7 +450,7 @@ defmodule Forge.Provider.HetznerBuildTest do
       assert_receive {:hetzner, :get, "/servers?" <> query, _, _}
       assert query =~ "label_selector=forge%3Dimage-builder"
       assert_receive {:hetzner, :delete, "/servers/1", _, _}
-      refute_receive {:hetzner, :delete, _, _, _}
+      refute_received {:hetzner, :delete, _, _, _}
     end
   end
 

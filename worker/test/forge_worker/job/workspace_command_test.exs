@@ -5,9 +5,11 @@ defmodule ForgeWorker.Job.WorkspaceCommandTest do
   the project's seed, a clone — and never a copy for anyone else.
 
   Not async: the volume implementation is one application environment key for the node.
+
+  **Why end to end.** Real git for a command's checkout.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -30,11 +32,11 @@ defmodule ForgeWorker.Job.WorkspaceCommandTest do
     git!(work, ["push", "--quiet", "origin", "HEAD:refs/heads/ticket/1"])
     git!(work, ["push", "--quiet", "origin", "HEAD:refs/heads/chat/abc"])
 
-    Application.put_env(:forge_worker, :volume, RefusingVolume)
+    ForgeTest.Config.put(:forge_worker, :volume, RefusingVolume)
 
     on_exit(fn ->
-      Application.delete_env(:forge_worker, :volume)
-      Application.delete_env(:forge_worker, :refuse_snapshot)
+      ForgeTest.Config.delete(:forge_worker, :volume)
+      ForgeTest.Config.delete(:forge_worker, :refuse_snapshot)
     end)
 
     %{origin: origin, root: tmp_dir("root"), work: work}
@@ -172,7 +174,7 @@ defmodule ForgeWorker.Job.WorkspaceCommandTest do
   test "a copy that cannot be snapshotted is a colder start, not a failure",
        %{origin: origin, root: root} do
     leave_a_copy(origin, root)
-    Application.put_env(:forge_worker, :refuse_snapshot, "volumes/command")
+    ForgeTest.Config.put(:forge_worker, :refuse_snapshot, "volumes/command")
 
     assert {:ok, dir, %{source: "clone"}} =
              Workspace.prepare_command(command(origin), root, @direct)

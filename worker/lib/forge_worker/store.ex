@@ -21,7 +21,7 @@ defmodule ForgeWorker.Store do
         headers: [{"content-type", "application/octet-stream"} | bearer(token)],
         body: File.stream!(path, 1024 * 1024),
         retry: :transient,
-        max_retries: Application.get_env(:forge_worker, :upload_retries, 20),
+        max_retries: ForgeWorker.Config.get_env(:upload_retries, 20),
         retry_delay: &upload_delay/1
       )
     )
@@ -65,7 +65,7 @@ defmodule ForgeWorker.Store do
   # seven seconds gave up long before it was back — the result went without them. So a transient
   # failure is retried twenty times, backing off from a second to thirty: about eight minutes.
   defp upload_delay(attempt) do
-    base = Application.get_env(:forge_worker, :upload_retry_base_ms, 1_000)
+    base = ForgeWorker.Config.get_env(:upload_retry_base_ms, 1_000)
     min(base * Integer.pow(2, attempt), 30_000)
   end
 
@@ -75,7 +75,7 @@ defmodule ForgeWorker.Store do
 
   # Tests point Req at a plug instead of the network; nothing else sets this.
   defp options(opts),
-    do: Keyword.merge(opts, Application.get_env(:forge_worker, :req_options, []))
+    do: Keyword.merge(opts, ForgeWorker.Config.get_env(:req_options, []))
 
   @doc "Downloads `key` to `path`. Used for the seed at cold start."
   @spec fetch(String.t(), String.t(), String.t(), Path.t()) :: :ok | {:error, term()}

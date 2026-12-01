@@ -8,9 +8,11 @@ defmodule Forge.ImageBuilderScriptTest do
 
   The download, systemd's hand-over at power-off and the sysrq power-off are not run here: they ran
   on a real Hetzner builder and a local Debian 12 VM, and the note says what was seen.
+
+  **Why end to end.** The image builder's shell script, run.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   @script Path.expand("../../priv/hetzner/image-builder.sh", __DIR__)
 

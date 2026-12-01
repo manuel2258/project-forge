@@ -40,7 +40,7 @@ defmodule ForgeWeb.PageLive do
   hook (`:page_refresh_ms` in the application environment, which a test shortens).
   """
   @spec refresh_ms() :: pos_integer()
-  def refresh_ms, do: Application.get_env(:forge, :page_refresh_ms, @refresh_ms)
+  def refresh_ms, do: Forge.Config.get_env(:page_refresh_ms, @refresh_ms)
 
   @impl true
   def mount(%{"project" => name, "number" => number, "name" => page_name}, _session, socket) do

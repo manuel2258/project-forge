@@ -5,7 +5,7 @@ defmodule ForgeWorker.Update.StateTest do
   apart, a different build starting again, the owner's request lifting a stop.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Update.State
 

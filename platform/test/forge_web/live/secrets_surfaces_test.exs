@@ -9,7 +9,7 @@ defmodule ForgeWeb.SecretsSurfacesTest do
   keeps it out of every query — so such a refute could not fail.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest

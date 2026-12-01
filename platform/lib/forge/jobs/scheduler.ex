@@ -19,14 +19,16 @@ defmodule Forge.Jobs.Scheduler do
 
   require Logger
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  def start_link(opts), do: Forge.Server.start_link(__MODULE__, opts)
 
   @doc "Runs one scheduling pass now. Returns how many jobs were assigned."
   @spec tick() :: non_neg_integer()
-  def tick, do: GenServer.call(__MODULE__, :tick)
+  def tick, do: GenServer.call(Forge.Server.resolve(__MODULE__), :tick)
 
   @impl true
-  def init(_opts) do
+  def init(opts) do
+    Forge.Server.adopt(opts)
+
     # **Recovery is a boot, not a restart.** This used to run here, which meant any crash in a
     # scheduling pass took every *running* conversation with it: the supervisor restarts this
     # process, `recover/0` runs again, and a chat that was mid-reply on a healthy worker goes

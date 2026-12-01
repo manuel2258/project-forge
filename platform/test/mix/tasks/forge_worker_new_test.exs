@@ -5,25 +5,26 @@ defmodule Mix.Tasks.Forge.Worker.NewTest do
   This is tested rather than left to review because the failure is silent in every direction an
   operator can look: a machine minted with a piece missing joins the channel, reports `ready`,
   appears in `mix forge.worker.list`, is scheduled — and then fails every job it is given.
+
+  **Why end to end.** A Mix task run as an operator runs it.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   alias Forge.Jobs
   alias Mix.Tasks.Forge.Worker.New
 
   setup do
-    previous = Application.get_env(:forge, Jobs, [])
-    on_exit(fn -> Application.put_env(:forge, Jobs, previous) end)
-    Mix.shell(Mix.Shell.Process)
-    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+    previous = ForgeTest.Config.get_env(:forge, Jobs, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Jobs, previous) end)
+    Process.put(:forge_shell, Mix.Shell.Process)
     # The machine has to be somebody's, and with no `--owner` it is the node's only node admin.
     %{admin: Forge.AccountsFixtures.node_admin_fixture()}
   end
 
   defp configure(opts) do
-    current = Application.get_env(:forge, Jobs, [])
-    Application.put_env(:forge, Jobs, Keyword.merge(current, opts))
+    current = ForgeTest.Config.get_env(:forge, Jobs, [])
+    ForgeTest.Config.put(:forge, Jobs, Keyword.merge(current, opts))
   end
 
   defp mint(args \\ []) do
@@ -75,7 +76,7 @@ defmodule Mix.Tasks.Forge.Worker.NewTest do
   test "--out writes it at 0600 and keeps the worker token off stdout" do
     path =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-worker-#{System.unique_integer([:positive])}.env"
       )
 

@@ -7,9 +7,11 @@ defmodule Mix.Tasks.Forge.Worker.RetireTest do
   the jobs it *found*, not the ones it moved. So a retire that re-queued nothing would report
   "re-queued 1 job(s)", destroy the row, and strand the job in `running` on a machine that no
   longer exists — where nothing sweeps it, because the sweeps are about workers.
+
+  **Why end to end.** A Mix task run as an operator runs it.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
 
@@ -17,8 +19,7 @@ defmodule Mix.Tasks.Forge.Worker.RetireTest do
   alias Mix.Tasks.Forge.Worker.Retire
 
   setup do
-    Mix.shell(Mix.Shell.Process)
-    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+    Process.put(:forge_shell, Mix.Shell.Process)
     :ok
   end
 

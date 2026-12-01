@@ -1,5 +1,5 @@
 defmodule Forge.Look.StepsTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Look.Steps
 

@@ -25,6 +25,6 @@ defmodule Forge.Push.TestSender do
   end
 
   @doc "Tells the sender which process receives `{:push, endpoint, payload, opts}` messages."
-  def watch(pid \\ self()), do: :persistent_term.put({__MODULE__, :pid}, pid)
-  defp test_pid, do: :persistent_term.get({__MODULE__, :pid}, nil)
+  def watch(pid \\ self()), do: ForgeTest.Config.put(:forge, __MODULE__, pid)
+  defp test_pid, do: Forge.Config.get_env(__MODULE__, nil)
 end

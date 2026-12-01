@@ -7,9 +7,11 @@ defmodule ForgeWorker.Harness.CodexTest do
   its own reading and to forge's rules about it — usage is fresh input less what the cache read,
   a call is counted once, a message waits for the turn in flight — and say nothing about whether
   the reading is right.
+
+  **Why end to end.** A stand-in `codex app-server` driven over its pipes.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.Harness
   alias ForgeWorker.Harness.Codex

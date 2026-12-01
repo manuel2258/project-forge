@@ -9,7 +9,7 @@ defmodule ForgeWeb.OldPinTest do
   one the current code would build.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest

@@ -70,9 +70,11 @@ defmodule ForgeWorker.Job.WorkspaceVolumeTest do
   days because every cold clone's worktree was a plain directory.
 
   Not async: which implementation is in force is one application environment key for the node.
+
+  **Why end to end.** Real git with the ticket's volume on disk.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -96,8 +98,8 @@ defmodule ForgeWorker.Job.WorkspaceVolumeTest do
     git!(work, ["push", "--quiet", "origin", "HEAD:refs/heads/ticket/1"])
 
     {:ok, _register} = Fussy.start_link()
-    Application.put_env(:forge_worker, :volume, Fussy)
-    on_exit(fn -> Application.delete_env(:forge_worker, :volume) end)
+    ForgeTest.Config.put(:forge_worker, :volume, Fussy)
+    on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :volume) end)
 
     %{origin: origin, root: tmp_dir("root")}
   end

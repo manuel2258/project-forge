@@ -9,39 +9,40 @@ defmodule Forge.ReleaseMigrateTest do
 
   It lives in its own file because it cannot run inside the SQL sandbox. `Ecto.Migrator` runs each
   migration from a `Task` with its own connection, and a sandboxed test has exactly one; the
-  migration waits on a connection the test is holding and times out. So this file takes the repo
-  out of sandbox mode, does its work for real, and puts the schema and the mode back.
+  migration waits on a connection the test is holding and times out. So it runs in a database of
+  its own (`Forge.Migrations.own_database/0`), which the other tests never see.
+
+  **Why end to end.** A real migration run against a database of its own, which the SQL sandbox
+  cannot give it.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
-  alias Ecto.Adapters.SQL.Sandbox
-  alias Forge.{Release, Repo}
+  # Each test migrates a database of its own, one migration run at a time in the VM (`Forge.Migrations`),
+  # so a gate on a busy machine queues them well past the default minute.
+  @moduletag timeout: 300_000
+
+  alias Forge.{Migrations, Release, Repo}
 
   setup do
-    Sandbox.mode(Repo, :auto)
-
-    # Ordered so a failure part-way through still leaves the schema current for whatever runs
-    # next: `mix test` migrates before it starts, but nothing else in this run would.
-    on_exit(fn ->
-      Release.migrate()
-      Sandbox.mode(Repo, :manual)
-    end)
-
-    :ok
+    %{dynamic: Migrations.own_database()}
   end
 
-  test "migrate brings a database that is behind back up to date" do
+  test "migrate brings a database that is behind back up to date", %{dynamic: dynamic} do
     assert {:up, version, name} = List.last(Ecto.Migrator.migrations(Repo))
 
-    Ecto.Migrator.run(Repo, :down, step: 1)
-    assert {:down, ^version, _} = List.last(Ecto.Migrator.migrations(Repo))
+    # In the lock every migration test takes (`Migrations.locked/1`): the file is compiled here.
+    Migrations.locked(fn ->
+      Ecto.Migrator.run(Repo, :down, step: 1, dynamic_repo: dynamic)
+      assert {:down, ^version, _} = List.last(Ecto.Migrator.migrations(Repo))
 
-    # The migrator compiles the file again on the way up, and a module compiled twice in one VM
-    # warns. Forget the one the rollback loaded so the run under test is the only definition.
-    forget(name)
+      # The migrator compiles the file again on the way up, and a module compiled twice in one VM
+      # warns. Forget the one the rollback loaded so the run under test is the only definition.
+      forget(name)
 
-    assert :ok = Release.migrate()
+      assert :ok = Release.migrate()
+    end)
+
     assert {:up, ^version, _} = List.last(Ecto.Migrator.migrations(Repo))
   end
 

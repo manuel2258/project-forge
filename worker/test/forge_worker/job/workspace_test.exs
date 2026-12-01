@@ -2,9 +2,11 @@ defmodule ForgeWorker.Job.WorkspaceTest do
   @moduledoc """
   Real git against a real bare repository. Two of these behaviours used to be tested in the
   platform's flow test, when the platform owned the worktree; they belong here now.
+
+  **Why end to end.** Real git: clone, checkout, reset and push.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 

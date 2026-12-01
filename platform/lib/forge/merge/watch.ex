@@ -37,7 +37,7 @@ defmodule Forge.Merge.Watch do
   """
   @spec after_merge(String.t(), String.t(), cause()) :: :ok
   def after_merge(project_id, merged, cause) do
-    if Keyword.get(Application.get_env(:forge, __MODULE__, []), :inline, false) do
+    if Keyword.get(Forge.Config.get_env(__MODULE__, []), :inline, false) do
       check(project_id, merged, cause)
     else
       {:ok, _pid} =

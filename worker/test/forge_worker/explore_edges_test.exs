@@ -4,10 +4,14 @@ defmodule ForgeWorker.ExploreEdgesTest do
   folder nor a link, a folder the machine cannot read, a request that is malformed, and a download
   that cannot start, is refused by the platform, or ends badly.
 
-  Not async: the platform's address, the Req plug and `PATH` are the node's.
+  The platform's address, the Req plug and the `PATH` `tar` is looked for on are each test's own
+  (`ForgeTest.Config`, `:system_env`).
+
+  **Why end to end.** A FIFO, a folder closed to the machine and a `tar` that cannot start or fails
+  halfway are things of the real file system and real processes, which no stand-in reproduces.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures, only: [tmp_dir: 1, uuid: 0]
 
@@ -31,13 +35,6 @@ defmodule ForgeWorker.ExploreEdgesTest do
 
     {:ok, _size, _folders} =
       CommandCopy.keep(root, key, tree, %{"job_id" => job, "command" => "test", "commit" => "c"})
-
-    on_exit(fn ->
-      Application.delete_env(:forge_worker, :platform_url)
-      Application.delete_env(:forge_worker, :req_options)
-      Application.delete_env(:forge_worker, :explore_progress_ms)
-      Application.delete_env(:forge_worker, :explore_hold_renew_ms)
-    end)
 
     %{root: root, job: job, key: key, copy: CommandCopy.path(root, key)}
   end
@@ -154,10 +151,10 @@ defmodule ForgeWorker.ExploreEdgesTest do
 
   describe "a download" do
     setup do
-      Application.put_env(:forge_worker, :platform_url, "http://platform.test")
+      ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
       test = self()
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           {:ok, body, conn} = Plug.Conn.read_body(conn, length: 100_000_000)
           send(test, {:posted, Map.new(conn.req_headers), body})
@@ -172,8 +169,8 @@ defmodule ForgeWorker.ExploreEdgesTest do
 
     test "says how far it has got and how much it sent, and renews the hold as it goes",
          context do
-      Application.put_env(:forge_worker, :explore_progress_ms, 0)
-      Application.put_env(:forge_worker, :explore_hold_renew_ms, 0)
+      ForgeTest.Config.put(:forge_worker, :explore_progress_ms, 0)
+      ForgeTest.Config.put(:forge_worker, :explore_hold_renew_ms, 0)
 
       replies = ask(context, "download", "big.bin", stream())
 
@@ -195,15 +192,17 @@ defmodule ForgeWorker.ExploreEdgesTest do
     end
 
     test "is a failure when this machine does not know the platform's address", context do
-      Application.delete_env(:forge_worker, :platform_url)
+      # Unset for this test, the variable the address is read from when it is not configured too.
+      ForgeTest.Config.put(:forge_worker, :platform_url, nil)
+      ForgeTest.Config.put(:forge_worker, :system_env, %{})
 
       assert %{"error" => "failed"} = answer(context, "download", "empty.txt", stream())
       refute_received {:posted, _headers, _body}
     end
 
     test "is a failure when the platform cannot be reached", context do
-      Application.delete_env(:forge_worker, :req_options)
-      Application.put_env(:forge_worker, :platform_url, "http://127.0.0.1:1")
+      ForgeTest.Config.put(:forge_worker, :req_options, [])
+      ForgeTest.Config.put(:forge_worker, :platform_url, "http://127.0.0.1:1")
 
       assert %{"error" => "failed"} = answer(context, "download", "empty.txt", stream())
     end
@@ -215,9 +214,8 @@ defmodule ForgeWorker.ExploreEdgesTest do
       File.ln_s!(sh, Path.join(bin, "sh"))
       File.ln_s!(mkfifo, Path.join(bin, "mkfifo"))
 
-      path = System.get_env("PATH")
-      System.put_env("PATH", bin)
-      on_exit(fn -> System.put_env("PATH", path) end)
+      # `tar` is looked for on this `PATH`, which has the shell and `mkfifo` and not `tar`.
+      ForgeTest.Config.put(:forge_worker, :system_env, %{"PATH" => bin})
 
       assert %{"error" => "failed"} = answer(context, "download", "locked", stream())
       refute_received {:posted, _headers, _body}

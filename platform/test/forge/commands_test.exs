@@ -5,7 +5,7 @@ defmodule Forge.CommandsTest do
   that invokes, parks, and resumes with what came back.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -68,9 +68,9 @@ defmodule Forge.CommandsTest do
     user = member_fixture(project)
     funded!(project)
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     {:ok, ticket} = Tickets.admit(project, %{title: "Save scores", body: "."}, {:user, user.id})
     %{project: project, ticket: ticket, user: user, worker: FakeWorker.connect(), repo: repo}
@@ -197,6 +197,8 @@ defmodule Forge.CommandsTest do
 
     # The rule the pinned read exists for: an agent cannot change what the command it is judged
     # by does, by editing the script on its branch.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "runs the script from the pinned commit, not the one the agent edited", context do
       [job] = pending(context.ticket)
       assignment = FakeWorker.assign(job, context.worker)
@@ -666,6 +668,8 @@ defmodule Forge.CommandsTest do
 
     # The commit the worker pushed and reported, not whatever the branch says by the time the
     # platform reads it.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "runs its commands at the commit it reported", context do
       reported = head(context.repo, context.ticket)
       FakeWorker.commit(context.assignment, "later.txt", "moved on\n")
@@ -843,7 +847,7 @@ defmodule Forge.CommandsTest do
     test "the scheduler does not hand an agent to a protocol 2 release", context do
       [job] = pending(context.ticket)
       _old = FakeWorker.connect(protocol: 2, project: context.project)
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
       assert Jobs.get!(job.id).status == :pending
@@ -855,7 +859,7 @@ defmodule Forge.CommandsTest do
          context do
       [job] = pending(context.ticket)
       _old = FakeWorker.connect(protocol: 8, project: context.project)
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
       assert Jobs.get!(job.id).status == :pending
@@ -865,7 +869,7 @@ defmodule Forge.CommandsTest do
          context do
       [job] = pending(context.ticket)
       _old = FakeWorker.connect(protocol: 13, project: context.project)
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
       assert Jobs.get!(job.id).status == :pending
@@ -930,7 +934,7 @@ defmodule Forge.CommandsTest do
     test "the scheduler does not hand a command to an older release", context do
       ticket = implement(context)
       _old = FakeWorker.connect(protocol: 1, project: context.project)
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
       assert Enum.all?(Jobs.commands_for_ticket(ticket.id), &(&1.status == :pending))
@@ -959,7 +963,7 @@ defmodule Forge.CommandsTest do
         %{"command" => "test", "args" => ["b"]}
       ])
 
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
     assert Forge.Jobs.Scheduler.tick() == 1
 
     assert [waiting] = pending(context.ticket, :command)

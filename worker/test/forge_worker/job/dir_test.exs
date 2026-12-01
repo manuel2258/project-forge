@@ -1,5 +1,9 @@
 defmodule ForgeWorker.Job.DirTest do
-  use ExUnit.Case, async: true
+  @moduledoc """
+  **Why end to end.** Real job directories, with their modes and ownership.
+  """
+
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 

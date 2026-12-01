@@ -5,7 +5,7 @@ defmodule Forge.ExtendTest do
   wrote, and each decision is a record.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
@@ -54,9 +54,9 @@ defmodule Forge.ExtendTest do
     user = member_fixture(project)
     funded!(project)
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     {:ok, ticket} = Tickets.admit(project, %{title: "Save scores", body: "."}, {:user, user.id})
     worker = FakeWorker.connect()
@@ -919,8 +919,8 @@ defmodule Forge.ExtendTest do
 
   describe "the day" do
     setup do
-      original = Application.get_env(:forge, Spend, [])
-      on_exit(fn -> Application.put_env(:forge, Spend, original) end)
+      original = ForgeTest.Config.get_env(:forge, Spend, [])
+      on_exit(fn -> ForgeTest.Config.put(:forge, Spend, original) end)
       %{original: original}
     end
 
@@ -931,10 +931,10 @@ defmodule Forge.ExtendTest do
       {:ok, _} = extend(ticket, user, job)
 
       # The pending extended job reserves the 6M it was given, not the 12M it declared.
-      Application.put_env(:forge, Spend, Keyword.put(original, :daily_tokens, 10_000_000))
+      ForgeTest.Config.put(:forge, Spend, Keyword.put(original, :daily_tokens, 10_000_000))
       assert Spend.committed() == Spend.day_total() + 6_000_000
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Spend,
         Keyword.put(original, :daily_tokens, 1_000_000 + Spend.day_total() + 6_000_000)

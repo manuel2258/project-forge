@@ -21,7 +21,7 @@ defmodule ForgeWeb.StoreController do
 
     with {:ok, token} <- bearer(conn),
          :ok <- Token.verify(token, :get, key),
-         {:ok, path} <- Plug.Upload.random_file("forge-store") do
+         {:ok, path} <- Forge.TempFile.random_file("forge-store") do
       # Streamed from a file, as `ForgeWeb.ArtifactBytes` serves one: a seed or a person's upload is
       # hundreds of megabytes and never passes through a binary. The file is removed after it is
       # sent, and Plug removes it if the request dies first.
@@ -37,7 +37,7 @@ defmodule ForgeWeb.StoreController do
             fail(conn, reason)
         end
       after
-        Plug.Upload.delete(path)
+        Forge.TempFile.delete(path)
       end
     else
       {:error, reason} -> fail(conn, reason)

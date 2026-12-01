@@ -5,10 +5,11 @@ defmodule Forge.Push.Digest do
 
   alias Forge.Push
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  def start_link(opts), do: Forge.Server.start_link(__MODULE__, opts)
 
   @impl true
   def init(opts) do
+    Forge.Server.adopt(opts)
     hour = Keyword.get(opts, :hour_utc, 9)
     schedule(hour)
     {:ok, %{hour: hour, last_sent_on: nil}}

@@ -1,18 +1,20 @@
 defmodule Forge.Provider.Fake do
   @moduledoc """
-  A provider that creates nothing. It is what the platform's tests run against, and what the
-  operator runs against while developing on a machine that cannot boot a virtual machine —
-  which is every machine without KVM, including the one this milestone was written on.
+  A provider that creates nothing. It is what the platform's tests run against.
 
   Calls are recorded in the watching process's mailbox, the way `Forge.Push.TestSender` does
   it, so a test can assert on what the platform asked the provider for.
+
+  **It lives in `test/support`** (no release has it, and `config/dev.exs` never named it), and what
+  a test arranges is kept in the test's own overlay, never in `:persistent_term`
+  (`docs/design/testing.md` § No global state).
   """
 
   @behaviour Forge.Provider
 
   @impl Forge.Provider
   def create(opts) do
-    case :persistent_term.get({__MODULE__, :refuse}, nil) do
+    case state(:refuse, nil) do
       nil -> created(opts)
       reason -> {:error, reason}
     end
@@ -21,7 +23,7 @@ defmodule Forge.Provider.Fake do
   defp created(opts) do
     notify({:provider_create, opts})
 
-    case :persistent_term.get({__MODULE__, :during_create}, nil) do
+    case state(:during_create, nil) do
       nil -> :ok
       during -> during.(opts)
     end
@@ -35,7 +37,7 @@ defmodule Forge.Provider.Fake do
   Destroy during it does.
   """
   @spec during_create((map() -> any())) :: :ok
-  def during_create(fun), do: :persistent_term.put({__MODULE__, :during_create}, fun)
+  def during_create(fun), do: put_state(:during_create, fun)
 
   # **The credential is carried in the message**, because the defect this exists to catch is a
   # destroy sent without one: the Hetzner driver refused before reaching the API, the platform
@@ -45,7 +47,7 @@ defmodule Forge.Provider.Fake do
   def destroy(provider_id, credential \\ nil) do
     notify({:provider_destroy, provider_id, credential})
 
-    case :persistent_term.get({__MODULE__, :refuse_destroy}, nil) do
+    case state(:refuse_destroy, nil) do
       nil -> :ok
       reason -> {:error, reason}
     end
@@ -57,8 +59,8 @@ defmodule Forge.Provider.Fake do
   def find(worker_id, credential) do
     notify({:provider_find, worker_id, credential})
 
-    case :persistent_term.get({__MODULE__, :refuse_find}, nil) do
-      nil -> {:ok, Map.get(:persistent_term.get({__MODULE__, :made}, %{}), worker_id)}
+    case state(:refuse_find, nil) do
+      nil -> {:ok, Map.get(state(:made, %{}), worker_id)}
       reason -> {:error, reason}
     end
   end
@@ -69,13 +71,13 @@ defmodule Forge.Provider.Fake do
   """
   @spec holding_made(String.t(), String.t()) :: :ok
   def holding_made(worker_id, provider_id) do
-    made = :persistent_term.get({__MODULE__, :made}, %{})
-    :persistent_term.put({__MODULE__, :made}, Map.put(made, worker_id, provider_id))
+    made = state(:made, %{})
+    put_state(:made, Map.put(made, worker_id, provider_id))
   end
 
   @doc "Makes `find/2` fail with `reason`: a provider that will not answer."
   @spec refuse_find(term()) :: :ok
-  def refuse_find(reason), do: :persistent_term.put({__MODULE__, :refuse_find}, reason)
+  def refuse_find(reason), do: put_state(:refuse_find, reason)
 
   @impl Forge.Provider
   def status(provider_id, _credential \\ nil) do
@@ -89,7 +91,7 @@ defmodule Forge.Provider.Fake do
     notify({:provider_shapes, credential})
 
     {:ok,
-     :persistent_term.get({__MODULE__, :shapes}, [
+     state(:shapes, [
        %{size: "small", memory: 2 * 1024 * 1024 * 1024, cores: 2, price_hourly: nil},
        %{size: "large", memory: 8 * 1024 * 1024 * 1024, cores: 8, price_hourly: nil}
      ])}
@@ -100,7 +102,7 @@ defmodule Forge.Provider.Fake do
   of its choosing.
   """
   @spec offering([Forge.Provider.shape()]) :: :ok
-  def offering(shapes), do: :persistent_term.put({__MODULE__, :shapes}, shapes)
+  def offering(shapes), do: put_state(:shapes, shapes)
 
   @impl Forge.Provider
   def credential_fields, do: [%{key: "token", label: "API token"}]
@@ -108,35 +110,35 @@ defmodule Forge.Provider.Fake do
   # Nothing unless a test says otherwise with `requiring/1`, so a page test can draw the form
   # for a provider that needs an image without a network behind it.
   @impl Forge.Provider
-  def required_template_fields, do: :persistent_term.get({__MODULE__, :requires}, [])
+  def required_template_fields, do: state(:requires, [])
 
   # Nothing unless a test says otherwise with `billing/1`, so every idle machine in the suite goes
   # at its period as it did before providers could bill by the hour.
   @impl Forge.Provider
-  def billed_increment_ms, do: :persistent_term.get({__MODULE__, :billed_increment_ms}, nil)
+  def billed_increment_ms, do: state(:billed_increment_ms, nil)
 
   @doc "Makes `billed_increment_ms/0` answer `ms` until `allow/0`: a provider billing by the hour."
   @spec billing(pos_integer()) :: :ok
-  def billing(ms), do: :persistent_term.put({__MODULE__, :billed_increment_ms}, ms)
+  def billing(ms), do: put_state(:billed_increment_ms, ms)
 
   @doc "Makes `required_template_fields/0` answer `fields` until `allow/0`."
   @spec requiring([:size | :image]) :: :ok
-  def requiring(fields), do: :persistent_term.put({__MODULE__, :requires}, fields)
+  def requiring(fields), do: put_state(:requires, fields)
 
   @impl Forge.Provider
   def list(credential) do
     notify({:provider_list, credential})
-    {:ok, :persistent_term.get({__MODULE__, :instances}, [])}
+    {:ok, state(:instances, [])}
   end
 
   @impl Forge.Provider
   def images(credential) do
     notify({:provider_images, credential})
 
-    case :persistent_term.get({__MODULE__, :refuse_images}, nil) do
+    case state(:refuse_images, nil) do
       nil ->
         {:ok,
-         :persistent_term.get({__MODULE__, :images}, [
+         state(:images, [
            %{
              id: "snapshot-1",
              name: "forge-worker",
@@ -159,18 +161,18 @@ defmodule Forge.Provider.Fake do
   (`docs/design/provisioning.md` § Where a machine comes from).
   """
   @spec refuse_images(term()) :: :ok
-  def refuse_images(reason), do: :persistent_term.put({__MODULE__, :refuse_images}, reason)
+  def refuse_images(reason), do: put_state(:refuse_images, reason)
 
   @doc """
   What `images/1` will list until `allow/0`, so a page test can offer labelled and unlabelled
   snapshots.
   """
   @spec listing([map()]) :: :ok
-  def listing(images), do: :persistent_term.put({__MODULE__, :images}, images)
+  def listing(images), do: put_state(:images, images)
 
   @doc "What `list/1` will say the provider is holding, so reconciliation can be driven."
   @spec holding([map()]) :: :ok
-  def holding(instances), do: :persistent_term.put({__MODULE__, :instances}, instances)
+  def holding(instances), do: put_state(:instances, instances)
 
   @doc """
   Makes the next creates fail with `reason`, so a caller's handling of a refusal can be driven.
@@ -179,7 +181,7 @@ defmodule Forge.Provider.Fake do
   token revoked — and until this existed nothing in the suite could reach that path.
   """
   @spec refuse(term()) :: :ok
-  def refuse(reason), do: :persistent_term.put({__MODULE__, :refuse}, reason)
+  def refuse(reason), do: put_state(:refuse, reason)
 
   @doc """
   Makes the next destroys fail with `reason`.
@@ -188,7 +190,7 @@ defmodule Forge.Provider.Fake do
   and until this existed nothing in the suite could reach it.
   """
   @spec refuse_destroy(term()) :: :ok
-  def refuse_destroy(reason), do: :persistent_term.put({__MODULE__, :refuse_destroy}, reason)
+  def refuse_destroy(reason), do: put_state(:refuse_destroy, reason)
 
   # -- building an image ----------------------------------------------------------------------
 
@@ -196,7 +198,7 @@ defmodule Forge.Provider.Fake do
   def start_build(credential, source) do
     notify({:provider_start_build, credential, source})
 
-    case :persistent_term.get({__MODULE__, :refuse_build}, nil) do
+    case state(:refuse_build, nil) do
       nil -> {:ok, %{"builder" => "builder-" <> source.build_id}}
       reason -> {:error, reason}
     end
@@ -213,7 +215,7 @@ defmodule Forge.Provider.Fake do
         {:built, image_id}
 
       _unsnapshotted ->
-        case :persistent_term.get({__MODULE__, :build_progress}, :running) do
+        case state(:build_progress, :running) do
           :running -> {:running, handle}
           :ready -> {:ready, handle}
           {:failed, words} -> {:failed, words}
@@ -225,7 +227,7 @@ defmodule Forge.Provider.Fake do
   def snapshot_build(credential, handle, labels) do
     notify({:provider_snapshot_build, credential, handle, labels})
 
-    case :persistent_term.get({__MODULE__, :refuse_snapshot}, nil) do
+    case state(:refuse_snapshot, nil) do
       nil -> {:ok, Map.put(handle, "image_id", "built-" <> labels.build)}
       reason -> {:error, reason}
     end
@@ -235,7 +237,7 @@ defmodule Forge.Provider.Fake do
   def discard_build(credential, handle) do
     notify({:provider_discard_build, credential, handle})
 
-    case :persistent_term.get({__MODULE__, :refuse_discard}, nil) do
+    case state(:refuse_discard, nil) do
       nil -> :ok
       reason -> {:error, reason}
     end
@@ -249,19 +251,19 @@ defmodule Forge.Provider.Fake do
 
   @doc "Makes the next `start_build/2` fail with `reason`."
   @spec refuse_build(term()) :: :ok
-  def refuse_build(reason), do: :persistent_term.put({__MODULE__, :refuse_build}, reason)
+  def refuse_build(reason), do: put_state(:refuse_build, reason)
 
   @doc "Makes `discard_build/2` fail with `reason`: a builder that cannot be deleted."
   @spec refuse_discard(term()) :: :ok
-  def refuse_discard(reason), do: :persistent_term.put({__MODULE__, :refuse_discard}, reason)
+  def refuse_discard(reason), do: put_state(:refuse_discard, reason)
 
   @doc "Makes the next `snapshot_build/3` fail with `reason`."
   @spec refuse_snapshot(term()) :: :ok
-  def refuse_snapshot(reason), do: :persistent_term.put({__MODULE__, :refuse_snapshot}, reason)
+  def refuse_snapshot(reason), do: put_state(:refuse_snapshot, reason)
 
   @doc "What `build_progress/2` answers until `allow/0`: `:running`, `:ready` or `{:failed, words}`."
   @spec build_progress(:running | :ready | {:failed, String.t()}) :: :ok
-  def build_progress(answer), do: :persistent_term.put({__MODULE__, :build_progress}, answer)
+  def build_progress(answer), do: put_state(:build_progress, answer)
 
   @doc """
   Stops refusing — creates, destroys, finds, images, builds, snapshots and discards — stops
@@ -272,29 +274,34 @@ defmodule Forge.Provider.Fake do
   """
   @spec allow() :: :ok
   def allow do
-    :persistent_term.erase({__MODULE__, :refuse})
-    :persistent_term.erase({__MODULE__, :refuse_destroy})
-    :persistent_term.erase({__MODULE__, :refuse_find})
-    :persistent_term.erase({__MODULE__, :refuse_images})
-    :persistent_term.erase({__MODULE__, :made})
-    :persistent_term.erase({__MODULE__, :requires})
-    :persistent_term.erase({__MODULE__, :billed_increment_ms})
-    :persistent_term.erase({__MODULE__, :images})
-    :persistent_term.erase({__MODULE__, :shapes})
-    :persistent_term.erase({__MODULE__, :during_create})
-    :persistent_term.erase({__MODULE__, :refuse_build})
-    :persistent_term.erase({__MODULE__, :refuse_snapshot})
-    :persistent_term.erase({__MODULE__, :refuse_discard})
-    :persistent_term.erase({__MODULE__, :build_progress})
+    # The watcher stays: `allow/0` has never stopped the recording.
+    case Map.fetch(ForgeTest.Config.get_env(:forge, __MODULE__, %{}), :pid) do
+      {:ok, pid} -> ForgeTest.Config.put(:forge, __MODULE__, %{pid: pid})
+      :error -> ForgeTest.Config.delete(:forge, __MODULE__)
+    end
+
     :ok
   end
 
   @doc "Tells the fake which process receives `{:provider_*, ...}` messages."
   @spec watch(pid()) :: :ok
-  def watch(pid \\ self()), do: :persistent_term.put({__MODULE__, :pid}, pid)
+  def watch(pid \\ self()), do: put_state(:pid, pid)
+
+  # What a test arranged lives in the test's own overlay (`ForgeTest.Config`, scope
+  # `Forge.Provider.Fake`, a map), so that tests that run at once each have their own fake: a process
+  # a test started finds it through `$callers`, and no other test does.
+  defp state(key, default), do: Map.get(Forge.Config.get_env(__MODULE__, %{}), key, default)
+
+  defp put_state(key, value) do
+    ForgeTest.Config.put(
+      :forge,
+      __MODULE__,
+      Map.put(ForgeTest.Config.get_env(:forge, __MODULE__, %{}), key, value)
+    )
+  end
 
   defp notify(message) do
-    case :persistent_term.get({__MODULE__, :pid}, nil) do
+    case state(:pid, nil) do
       nil -> :ok
       pid -> send(pid, message)
     end

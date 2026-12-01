@@ -64,7 +64,7 @@ defmodule Forge.Provisioning.Vault do
   end
 
   defp secret_key_base do
-    Application.get_env(:forge, ForgeWeb.Endpoint, [])[:secret_key_base] ||
+    Forge.Config.get_env(ForgeWeb.Endpoint, [])[:secret_key_base] ||
       raise "no secret_key_base configured; provider credentials cannot be stored without one"
   end
 end

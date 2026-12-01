@@ -6,7 +6,7 @@ defmodule Forge.ReleaseTicketsTest do
   against a fixture repository a test made.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures
@@ -63,14 +63,19 @@ defmodule Forge.ReleaseTicketsTest do
 
   setup do
     data_dir = tmp_dir("release-data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("release-store")))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+
+    ForgeTest.Config.put(
+      :forge,
+      Forge.Storage,
+      Keyword.put(store, :dir, tmp_dir("release-store"))
+    )
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     %{worker: FakeWorker.connect()}
@@ -350,6 +355,8 @@ defmodule Forge.ReleaseTicketsTest do
   end
 
   describe "renaming" do
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a version in a document's front matter renames the release and says so", %{worker: w} do
       %{project: project, admin: admin} = project_with(%{})
       ticket = release_run(w, start!(project, admin), "0.17.0")
@@ -374,6 +381,8 @@ defmodule Forge.ReleaseTicketsTest do
                "renamed to 0.17.0, from release-notes.md"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a v prefix, a pre-release and build metadata are versions", %{worker: w} do
       %{project: project, admin: admin} = project_with(%{})
 
@@ -393,6 +402,8 @@ defmodule Forge.ReleaseTicketsTest do
       refute "ticket.renamed" in types(ticket)
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "what is not a version leaves the placeholder, and the job finishes as it would have",
          %{worker: w} do
       %{project: project, admin: admin} = project_with(%{})
@@ -419,6 +430,8 @@ defmodule Forge.ReleaseTicketsTest do
       end
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a document with no version, and no document at all, leave it", %{worker: w} do
       %{project: project, admin: admin} = project_with(%{})
       ticket = start!(project, admin)
@@ -432,6 +445,8 @@ defmodule Forge.ReleaseTicketsTest do
       assert ticket.title == "Release in progress"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "the first document by name wins, and a later one is not looked at", %{worker: w} do
       %{project: project, admin: admin} =
         project_with(%{
@@ -451,6 +466,8 @@ defmodule Forge.ReleaseTicketsTest do
       assert ticket.title == "1.0.0"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a version the title already is renames nothing and records nothing", %{
       worker: w
     } do
@@ -465,6 +482,8 @@ defmodule Forge.ReleaseTicketsTest do
   end
 
   describe "concluding is the workflow's" do
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a job into on_enter: merge with no approve ends done and merged, nobody taking a step",
          %{worker: w} do
       %{project: project, admin: admin, bare: bare} = project_with(%{})
@@ -504,6 +523,8 @@ defmodule Forge.ReleaseTicketsTest do
       assert ticket.title == "0.18.0"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "approve on the last edge still waits for a person", %{worker: w} do
       %{project: project, admin: admin} =
         project_with(%{
@@ -623,10 +644,13 @@ defmodule Forge.ReleaseTicketsTest do
 
       ticket = start!(project, admin)
 
-      assert_receive {:ticket_changed, id}
-      assert id == ticket.id
+      # The topic is every ticket's, so other tests' changes arrive here too: wait for this one's.
+      ticket_id = ticket.id
+      assert_receive {:ticket_changed, ^ticket_id}
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a version of exactly 64 bytes is a title, and 65 is not", %{worker: w} do
       %{project: project, admin: admin} = project_with(%{})
       exact = "1.2.3-" <> String.duplicate("a", 58)
@@ -635,6 +659,8 @@ defmodule Forge.ReleaseTicketsTest do
       assert release_run(w, start!(project, admin), exact).title == exact
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "the rename event names the job that wrote the document", %{worker: w} do
       %{project: project, admin: admin} = project_with(%{})
       ticket = release_run(w, start!(project, admin), "0.20.0")

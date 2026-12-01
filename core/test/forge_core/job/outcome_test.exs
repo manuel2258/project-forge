@@ -1,5 +1,5 @@
 defmodule ForgeCore.Job.OutcomeTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import ForgeCore.Fixtures
 

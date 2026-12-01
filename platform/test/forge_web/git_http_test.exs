@@ -6,9 +6,12 @@ defmodule ForgeWeb.GitHttpTest do
   authenticates and is refused by the repository's own hooks. The endpoint serves during test for
   this reason, and these run `async: false` so the sandbox connection is shared with the request
   process.
+
+  **Why end to end.** Stock git clients against the platform's smart-HTTP endpoint and its real
+  hooks.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e, async: false
 
   import Forge.ForgeFixtures
 
@@ -525,9 +528,9 @@ defmodule ForgeWeb.GitHttpTest do
       # unique so an interrupted run never leaves a stale `<name>.git` for the next run's
       # `File.rename!` to collide with) and the repository is moved to
       # `<repos_dir>/<project.name>.git`.
-      jobs_config = Application.get_env(:forge, Forge.Jobs)
+      jobs_config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.put(jobs_config, :repos_dir, node_repos_dir())
@@ -541,7 +544,7 @@ defmodule ForgeWeb.GitHttpTest do
       credentials_dir = Forge.Git.Credentials.dir()
 
       on_exit(fn ->
-        Application.put_env(:forge, Forge.Jobs, jobs_config)
+        ForgeTest.Config.put(:forge, Forge.Jobs, jobs_config)
         File.rm_rf(credentials_dir)
       end)
 
@@ -933,17 +936,32 @@ defmodule ForgeWeb.GitHttpTest do
     do: ticket.id |> Forge.Events.for_ticket() |> Enum.filter(&(&1.type == "branch.pushed"))
 
   defp curl(url) do
-    System.cmd("curl", ["-sS", "--fail-with-body", url], stderr_to_stdout: true)
+    System.cmd("curl", ["-sS", "--fail-with-body", "-H", Forge.TestOwnerPlug.header(), url],
+      stderr_to_stdout: true
+    )
   end
 
   # The status line alone, discarding the body: what a git client reads first.
   defp status(url) do
-    {code, 0} = System.cmd("curl", ["-sS", "-o", "/dev/null", "-w", "%{http_code}", url])
+    {code, 0} =
+      System.cmd("curl", [
+        "-sS",
+        "-H",
+        Forge.TestOwnerPlug.header(),
+        "-o",
+        "/dev/null",
+        "-w",
+        "%{http_code}",
+        url
+      ])
+
     String.to_integer(code)
   end
 
+  # Every request carries its test (`Forge.TestOwnerPlug`), so the endpoint's process sees this
+  # test's database connection and settings.
   defp git(dir, args, env \\ []) do
-    Forge.Git.spawn_cmd("git", args,
+    Forge.Git.spawn_cmd("git", ["-c", "http.extraHeader=" <> Forge.TestOwnerPlug.header() | args],
       cd: dir,
       stderr_to_stdout: true,
       env: [{"GIT_TERMINAL_PROMPT", "0"} | env]

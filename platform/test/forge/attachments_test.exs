@@ -4,7 +4,7 @@ defmodule Forge.AttachmentsTest do
   staging, the claim under limits, the pool as a run is handed it, and withdrawing.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -14,13 +14,13 @@ defmodule Forge.AttachmentsTest do
   alias Forge.Attachments.{Attachment, Batch, Upload}
 
   setup do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    limits = Application.get_env(:forge, Forge.Attachments, [])
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    limits = ForgeTest.Config.get_env(:forge, Forge.Attachments, [])
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, store)
-      Application.put_env(:forge, Forge.Attachments, limits)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Attachments, limits)
     end)
 
     project = project_fixture()
@@ -31,7 +31,7 @@ defmodule Forge.AttachmentsTest do
     %{project: project, ticket: ticket, pool: {:ticket, ticket.id}, user: user, admin: admin}
   end
 
-  defp limits!(overrides), do: Application.put_env(:forge, Forge.Attachments, overrides)
+  defp limits!(overrides), do: ForgeTest.Config.put(:forge, Forge.Attachments, overrides)
 
   # A staged file with these bytes, as the upload route would leave it.
   defp staged!(project, actor, original, bytes \\ "bytes") do
@@ -129,7 +129,7 @@ defmodule Forge.AttachmentsTest do
       assert Repo.aggregate(Upload, :count) == 0
 
       assert Storage.stat(Storage.Key.upload(Ecto.UUID.generate())) == {:error, :not_found}
-      dir = Path.join(Application.get_env(:forge, Forge.Storage)[:dir], "upload")
+      dir = Path.join(ForgeTest.Config.get_env(:forge, Forge.Storage)[:dir], "upload")
       assert not File.dir?(dir) or File.ls!(dir) == []
     end
 
@@ -432,6 +432,8 @@ defmodule Forge.AttachmentsTest do
       assert Enum.any?(Forge.Jobs.pending(100), &(&1.id == job.id))
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a lock taken by another connection of this database holds it, and goes with it", %{
       ticket: ticket
     } do
@@ -448,6 +450,7 @@ defmodule Forge.AttachmentsTest do
       GenServer.stop(conn)
       # The connection's end releases it, which the server notices a moment later.
       assert Enum.any?(1..50, fn _ ->
+               # to be converted: a sleep, which the test does not drive
                Process.sleep(20)
                Enum.any?(Forge.Jobs.pending(100), &(&1.id == job.id))
              end)

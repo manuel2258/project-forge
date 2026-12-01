@@ -19,7 +19,11 @@ defmodule Forge.Git.Reader do
   # How long it waits for the next piece of an answer, not for the whole of one.
   @timeout 30_000
 
-  @opaque t :: %__MODULE__{port: port()}
+  @typedoc """
+  A reader: the command line's, a `cat-file --batch` port; or `{module, repo}` for a repository an
+  in-memory backend holds (`Forge.Git`), which answers by the module's own `read/3` and `exists?/3`.
+  """
+  @opaque t :: %__MODULE__{port: port()} | {module(), Git.repo()}
   defstruct [:port]
 
   @doc """
@@ -30,6 +34,13 @@ defmodule Forge.Git.Reader do
   """
   @spec with_reader(Git.repo(), (t() | :unavailable -> result)) :: result when result: var
   def with_reader(repo, fun) do
+    case Git.backend(repo) do
+      Git.Cli -> with_port_reader(repo, fun)
+      memory -> fun.({memory, repo})
+    end
+  end
+
+  defp with_port_reader(repo, fun) do
     case open(repo) do
       {:ok, reader} ->
         try do
@@ -84,6 +95,7 @@ defmodule Forge.Git.Reader do
   @doc "The content of the blob at `path` in `sha`: `{:ok, text}`, or `:error`."
   @spec read(t() | :unavailable, Git.sha(), String.t()) :: {:ok, String.t()} | :error
   def read(:unavailable, _sha, _path), do: :error
+  def read({backend, repo}, sha, path), do: backend.read_blob(repo, sha, path)
 
   def read(%__MODULE__{} = reader, sha, path) do
     case object(reader, sha, path) do
@@ -95,6 +107,7 @@ defmodule Forge.Git.Reader do
   @doc "Whether `path` exists at `sha`, as a blob or a tree."
   @spec exists?(t() | :unavailable, Git.sha(), String.t()) :: boolean()
   def exists?(:unavailable, _sha, _path), do: false
+  def exists?({backend, repo}, sha, path), do: backend.exists?(repo, sha, path)
 
   def exists?(%__MODULE__{} = reader, sha, path),
     do: object(reader, sha, path) != :missing

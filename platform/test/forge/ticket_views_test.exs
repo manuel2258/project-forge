@@ -5,7 +5,7 @@ defmodule Forge.TicketViewsTest do
   that refused its reader records nothing.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures

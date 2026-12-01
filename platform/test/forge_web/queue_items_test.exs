@@ -4,7 +4,7 @@ defmodule ForgeWeb.QueueItemsTest do
   the rows of **On hold** and the project's Tickets list, which name what waits on a held ticket.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWeb.QueueItems
 

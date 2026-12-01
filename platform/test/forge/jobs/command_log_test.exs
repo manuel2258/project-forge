@@ -4,7 +4,7 @@ defmodule Forge.Jobs.CommandLogTest do
   the stored log and its times after, the tail a page shows and the lines before it on request.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.WarmFixtures, only: [ticket_in_checking!: 0]
 
@@ -36,8 +36,7 @@ defmodule Forge.Jobs.CommandLogTest do
     end
 
     test "leaves a times blob past the limit unread, and draws the lines without times", ctx do
-      Application.put_env(:forge, :command_times_limit, 8)
-      on_exit(fn -> Application.delete_env(:forge, :command_times_limit) end)
+      ForgeTest.Config.put(:forge, :command_times_limit, 8)
       job = finish(ctx, log: "one\ntwo\nthree\n", times: "5\n20\n61000\n")
 
       assert %{lines: [{nil, "one"}, {nil, "two"}, {nil, "three"}], total: 3} =
@@ -45,7 +44,7 @@ defmodule Forge.Jobs.CommandLogTest do
 
       assert {:ok, _bytes, nil} = CommandLog.raw(job)
 
-      Application.put_env(:forge, :command_times_limit, 11)
+      ForgeTest.Config.put(:forge, :command_times_limit, 11)
       assert %{lines: [{5, "one"} | _]} = CommandLog.read(job, [])
     end
 

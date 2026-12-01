@@ -8,46 +8,30 @@ defmodule Forge.QuestionOptionsBackfillTest do
   database rolled back to before it, filled the way an old node's would be, and migrated forward —
   the pattern `Forge.WorkersBackfillTest` set, with the same reason for running outside the
   sandbox (`Forge.Migrations`). And back, because `down/0` claims to restore the old columns.
+
+  **Why end to end.** A real migration run against a database of its own, which the SQL sandbox
+  cannot give it.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
-  alias Ecto.Adapters.SQL.Sandbox
+  # Each test migrates a database of its own, one migration run at a time in the VM (`Forge.Migrations`),
+  # so a gate on a busy machine queues them well past the default minute.
+  @moduletag timeout: 300_000
+
   alias Forge.Artifacts.Question
-  alias Forge.{Migrations, Release, Repo}
+  alias Forge.{Migrations, Repo}
 
   @version 20_260_928_100_000
 
+  # The database is this test's own (`Forge.Migrations.own_database/0`): nothing it writes or
+  # rolls back is seen by another test, and nothing is cleaned up afterwards.
   setup do
-    Sandbox.mode(Repo, :auto)
+    Migrations.own_database()
     Migrations.back_to(@version)
 
-    {:ok, written} = Agent.start(fn -> %{} end)
+    {:ok, written} = Agent.start_link(fn -> %{} end)
     Process.put(:written, written)
-
-    on_exit(fn ->
-      rows = Agent.get(written, & &1)
-      Agent.stop(written)
-
-      # Forward before anything is deleted, so a test that failed with the schema rolled back
-      # still leaves it current for the next file.
-      Migrations.forget(@version)
-      Release.migrate()
-
-      # A version is append-only by trigger, whatever role asks; the rows this test made are
-      # taken away with the trigger off, inside one transaction, so a failed delete puts it back.
-      Repo.transaction(fn ->
-        Repo.query!("ALTER TABLE artifact_versions DISABLE TRIGGER artifact_versions_append_only")
-
-        for table <- ~w(questions artifact_versions artifacts tickets projects) do
-          Repo.query!("DELETE FROM #{table} WHERE id = ANY($1)", [Map.get(rows, table, [])])
-        end
-
-        Repo.query!("ALTER TABLE artifact_versions ENABLE TRIGGER artifact_versions_append_only")
-      end)
-
-      Sandbox.mode(Repo, :manual)
-    end)
 
     :ok
   end

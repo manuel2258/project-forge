@@ -44,8 +44,10 @@ commands:
   #
   # `static` is everything the gate checks before a test (shell lint, compile with warnings as
   # errors, format, Credo, the assets) and fails in seconds, so it goes first and `check` goes
-  # last. `test <project> [mix test args]` is one project's suite or the named files of it, with
-  # no coverage floor (that is the gate's). Arguments are freeform (`workflow-grammar.md`).
+  # last. `test <project> [<tier>[+<tier>...]|all] [mix test args]` is one project's suite, or the named
+  # files of it, by tier (`unit`, `integration`, `e2e`: `docs/design/testing.md`): each tier in a
+  # BEAM of its own, cheapest first, stopping at the first that fails, with no coverage floor (that
+  # is the gate's). Arguments are freeform (`workflow-grammar.md`).
   static:
     run: .forge/commands/static.sh
     env: default
@@ -291,6 +293,7 @@ states:
     effort: high
     may_invoke:
       static: { max: 10 }
+      test: { max: 20 }
       check: { max: 10 }
     produces: [rebase.md, changeset]
     outcomes: [done, needs_review]

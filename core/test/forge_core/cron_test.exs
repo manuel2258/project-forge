@@ -5,7 +5,7 @@ defmodule ForgeCore.CronTest do
   off-by-one at the edge of a day, a month or a year.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Cron
 

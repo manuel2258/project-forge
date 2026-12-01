@@ -9,7 +9,7 @@ defmodule Forge.Push.DigestTest do
   moment simply arrives at the wrong time of day, which reads as the configuration being wrong.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -52,7 +52,7 @@ defmodule Forge.Push.DigestTest do
   # case, not the exotic one, and without the guard every one of them is a second notification on
   # someone's phone for the same day's queue.
   test "a second tick on the same day sends nothing" do
-    pid = start_supervised!({Digest, hour_utc: 9})
+    pid = start_server!(Digest, hour_utc: 9)
 
     assert tick(pid) == :sent
     assert tick(pid) == :silent

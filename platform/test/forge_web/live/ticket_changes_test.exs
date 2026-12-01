@@ -5,7 +5,7 @@ defmodule ForgeWeb.TicketChangesTest do
   what the platform knows about the change, and the approval that pins an exact commit.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.GitFixtures
@@ -20,9 +20,9 @@ defmodule ForgeWeb.TicketChangesTest do
 
   setup %{scope: scope, user: user} do
     data_dir = tmp_dir("review-data")
-    config = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(config, :data_dir, data_dir))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, config) end)
+    config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(config, :data_dir, data_dir))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, config) end)
 
     bare = seeded_repo()
     name = "review#{System.unique_integer([:positive])}"
@@ -615,6 +615,8 @@ defmodule ForgeWeb.TicketChangesTest do
   end
 
   describe "a Git LFS file" do
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "is a row with its sizes and no patch, and the totals leave it out", context do
       %{conn: conn, ticket: ticket, bare: bare} = context
       commit_sized_pointers_to(bare, ticket.branch, %{"mix.bin" => {"M1", 1_048_576}})
@@ -650,6 +652,8 @@ defmodule ForgeWeb.TicketChangesTest do
       refute has_element?(view, "#changes-files .diff-line--add", "git-lfs")
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "opened whole, says where it is stored and draws no pointer; quoted, it is not text",
          context do
       %{conn: conn, ticket: ticket, bare: bare} = context
@@ -691,6 +695,8 @@ defmodule ForgeWeb.TicketChangesTest do
   # Both caps on size, each at a boundary no line count catches: one minified line is a megabyte,
   # and a file quoted at its first line can still be any size at all. The second is refused
   # before the blob is read rather than after — the cap the `git show` used to be inside of.
+  # Why end to end: a file of the read budget's size, which the in-memory repository takes seconds to hold.
+  @tag tier: :e2e
   test "a quote is refused for its bytes as well as its lines", context do
     %{conn: conn, ticket: ticket} = context
     commit_on_branch(context, "min.js", String.duplicate("x", 17_000), "minified")
@@ -798,6 +804,8 @@ defmodule ForgeWeb.TicketChangesTest do
   # this order on purpose: the file one byte over the budget is refused with the whole budget
   # free, then the file of exactly the budget is read, and then there is nothing left for a third
   # file that would otherwise be trivial to draw.
+  # Why end to end: a file of the read budget's size, which the in-memory repository takes seconds to hold.
+  @tag tier: :e2e
   test "a file of exactly the read budget is read, one byte more is not", context do
     %{conn: conn, ticket: ticket} = context
     commit_on_branch(context, "score.ex", "one\ntwo", "small")
@@ -892,6 +900,8 @@ defmodule ForgeWeb.TicketChangesTest do
 
   # "Newest material last" is the comment's claim and every other test records one presentation,
   # which says nothing about the order of two.
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "presentations are drawn oldest first", context do
     %{conn: conn, ticket: ticket} = context
     sha = commit_on_branch(context, "score.ex", "def persist, do: :ok")
@@ -906,6 +916,7 @@ defmodule ForgeWeb.TicketChangesTest do
         content: "The earlier one.\n"
       })
 
+    # to be converted: a sleep, which the test does not drive
     Process.sleep(1_100)
 
     {:ok, _second} =
@@ -1318,6 +1329,8 @@ defmodule ForgeWeb.TicketChangesTest do
   describe "the whole file" do
     # Read out of the changeset's commit and nowhere else: a file the branch gained after it, a
     # path out of the tree and a path that never existed are all one miss.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "is the changeset's commit's, and a path outside it is a miss", context do
       %{conn: conn, ticket: ticket} = context
       sha = commit_on_branch(context, "score.txt", "one")

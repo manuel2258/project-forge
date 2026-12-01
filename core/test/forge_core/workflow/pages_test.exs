@@ -5,7 +5,7 @@ defmodule ForgeCore.Workflow.PagesTest do
   the validator refuses by name, and what each helper says about the marker.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Job.Outcome
   alias ForgeCore.Job.Spec

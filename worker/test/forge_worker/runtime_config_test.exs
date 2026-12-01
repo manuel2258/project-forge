@@ -14,9 +14,12 @@ defmodule ForgeWorker.RuntimeConfigTest do
   when the key is *absent*, which is what the filter in that file makes it. The platform's own
   `runtime_config_test.exs` cannot cover this: the platform spawns no harness and never forwards
   this key to a machine.
+
+  **Why end to end.** `config/runtime.exs` evaluated in a VM of its own with a real system
+  environment.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   @runtime Path.expand("../../config/runtime.exs", __DIR__)
 
@@ -28,31 +31,25 @@ defmodule ForgeWorker.RuntimeConfigTest do
               FORGE_NIX_ENV FORGE_SLICE FORGE_VOLUME
               ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN)
 
+  # The variables the next read has, for this test's process only: the file is read in a VM of its
+  # own that has exactly these (`ForgeWorker.RuntimeConfigRead`).
   setup do
-    previous = Map.new(@cleared, &{&1, System.get_env(&1)})
-    Enum.each(@cleared, &System.delete_env/1)
-
-    on_exit(fn ->
-      Enum.each(previous, fn
-        {name, nil} -> System.delete_env(name)
-        {name, value} -> System.put_env(name, value)
-      end)
-    end)
-
+    Process.put(:env, %{})
     :ok
   end
 
-  defp harness_opts do
-    @runtime
-    |> Config.Reader.read!(env: :prod)
-    |> get_in([:forge_worker, :harness_opts]) || []
-  end
+  defp set(name, value), do: Process.put(:env, Map.put(Process.get(:env), name, value))
+
+  defp config,
+    do: ForgeWorker.RuntimeConfigRead.read(@runtime, :prod, Process.get(:env), @cleared)
+
+  defp harness_opts, do: get_in(config(), [:forge_worker, :harness_opts]) || []
 
   test "a harness variable set to nothing configures nothing" do
-    System.put_env("FORGE_CLAUDE_EXECUTABLE", "")
-    System.put_env("FORGE_CODEX_EXECUTABLE", "")
-    System.put_env("FORGE_CLAUDE_MODEL", "")
-    System.put_env("FORGE_CLAUDE_EFFORT", "")
+    set("FORGE_CLAUDE_EXECUTABLE", "")
+    set("FORGE_CODEX_EXECUTABLE", "")
+    set("FORGE_CLAUDE_MODEL", "")
+    set("FORGE_CLAUDE_EFFORT", "")
 
     opts = harness_opts()
 
@@ -67,10 +64,10 @@ defmodule ForgeWorker.RuntimeConfigTest do
   end
 
   test "a harness variable that names something is configured" do
-    System.put_env("FORGE_CLAUDE_EXECUTABLE", "/bin/claude")
-    System.put_env("FORGE_CODEX_EXECUTABLE", "/bin/codex")
-    System.put_env("FORGE_CLAUDE_MODEL", "opus")
-    System.put_env("FORGE_CLAUDE_EFFORT", "high")
+    set("FORGE_CLAUDE_EXECUTABLE", "/bin/claude")
+    set("FORGE_CODEX_EXECUTABLE", "/bin/codex")
+    set("FORGE_CLAUDE_MODEL", "opus")
+    set("FORGE_CLAUDE_EFFORT", "high")
 
     opts = harness_opts()
 
@@ -85,12 +82,11 @@ defmodule ForgeWorker.RuntimeConfigTest do
   # gone): a job brings its own in the assignment. A machine upgraded with either variable still
   # set must not have it reach the harness.
   test "no machine-wide agent credential is read, whatever the environment says" do
-    # Both are in `@cleared`, so `setup` has snapshotted them and will put back whatever the
-    # operator's shell had — deleting them here would take an operator's own variables away.
-    System.put_env("ANTHROPIC_API_KEY", "sk-ant-api03-machine")
-    System.put_env("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-machine")
+    # Both are in `@cleared`, so the child starts without whatever the operator's shell had.
+    set("ANTHROPIC_API_KEY", "sk-ant-api03-machine")
+    set("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-machine")
 
-    config = Config.Reader.read!(@runtime, env: :prod)
+    config = config()
 
     refute Keyword.has_key?(get_in(config, [:forge_worker, :harness_opts]) || [], :credential)
     refute inspect(config, limit: :infinity) =~ "sk-ant-api03-machine"

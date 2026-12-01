@@ -4,7 +4,7 @@ defmodule ForgeCore.Workflow.MergingTest do
   (`docs/design/workflow-grammar-v1.md` § Merging, § Validation).
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.{Engine, Workflow}
   alias ForgeCore.Workflow.{Parser, Transition}

@@ -6,7 +6,7 @@ defmodule ForgeWeb.Api.BuildApiTest do
   worker's connection, receives the `explore` the platform sends, and answers it.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures, only: [ticket_fixture: 0]
@@ -190,14 +190,8 @@ defmodule ForgeWeb.Api.BuildApiTest do
 
   describe "when the machine cannot answer" do
     test "it did not answer in time: 504", ctx do
-      previous = Application.get_env(:forge, :explore_answer_ms)
-      Application.put_env(:forge, :explore_answer_ms, 30)
-
-      on_exit(fn ->
-        if previous,
-          do: Application.put_env(:forge, :explore_answer_ms, previous),
-          else: Application.delete_env(:forge, :explore_answer_ms)
-      end)
+      # The machine (this process) never answers, so no time need pass for that to be so.
+      ForgeTest.Config.put(:forge, :explore_answer_ms, 0)
 
       assert %{"error" => %{"reason" => "machine_not_answering"}} =
                ctx.conn |> get(ctx.url <> "/builds/#{ctx.kept.id}/folder") |> json_response(504)
@@ -420,6 +414,9 @@ defmodule ForgeWeb.Api.BuildApiTest do
 
       server =
         spawn_link(fn ->
+          # This test's, as a task would be: the request reads the database through the test's
+          # connection, which the sandbox finds through `$callers`.
+          Process.put(:"$callers", [me])
           send(me, {:served, get(ctx.conn, url)})
           receive do: (:stop -> :ok)
         end)
@@ -472,14 +469,8 @@ defmodule ForgeWeb.Api.BuildApiTest do
     end
 
     test "a download the machine never answers is 504, whatever the bytes did", ctx do
-      previous = Application.get_env(:forge, :explore_answer_ms)
-      Application.put_env(:forge, :explore_answer_ms, 30)
-
-      on_exit(fn ->
-        if previous,
-          do: Application.put_env(:forge, :explore_answer_ms, previous),
-          else: Application.delete_env(:forge, :explore_answer_ms)
-      end)
+      # The machine (this process) never answers, so no time need pass for that to be so.
+      ForgeTest.Config.put(:forge, :explore_answer_ms, 0)
 
       assert %{"error" => %{"reason" => "machine_not_answering"}} =
                ctx.conn |> get(ctx.url <> "/builds/#{ctx.kept.id}/download") |> json_response(504)

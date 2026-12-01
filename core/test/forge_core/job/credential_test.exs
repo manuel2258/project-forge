@@ -4,7 +4,7 @@ defmodule ForgeCore.Job.CredentialTest do
   machine). Each refusal below is a way the secret could otherwise reach the wrong process.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Job.Credential
 

@@ -4,7 +4,7 @@ defmodule Forge.Workers.UpdatesTest do
   the machine says back (`docs/design/worker-tier.md` § Updating a permanent machine).
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

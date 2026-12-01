@@ -6,7 +6,7 @@ defmodule Forge.SchedulesTest do
   nothing here depends on the date the suite runs on.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -18,6 +18,8 @@ defmodule Forge.SchedulesTest do
   alias ForgeCore.Cron
 
   @workflow Path.expand("../../../core/test/fixtures/workflow_example.yml", __DIR__)
+  @external_resource @workflow
+  @workflow_text File.read!(@workflow)
 
   # Mondays at 06:00 UTC.
   @weekly """
@@ -43,7 +45,7 @@ defmodule Forge.SchedulesTest do
   defp subscription(endpoint),
     do: %{"endpoint" => endpoint, "keys" => %{"p256dh" => key(65), "auth" => key(16)}}
 
-  defp workflow(schedules \\ @weekly), do: File.read!(@workflow) <> "\n" <> schedules
+  defp workflow(schedules \\ @weekly), do: @workflow_text <> "\n" <> schedules
 
   # A project in the single-file form, with `schedules` appended to its workflow, owned by an admin
   # and with a plain member beside them.
@@ -71,7 +73,7 @@ defmodule Forge.SchedulesTest do
         %{
           ".forge/workflow.yml" => nil,
           ".forge/workflows/chore.yml" => workflow(),
-          ".forge/workflows/plain.yml" => File.read!(@workflow)
+          ".forge/workflows/plain.yml" => @workflow_text
         },
         files
       )
@@ -1155,6 +1157,8 @@ defmodule Forge.SchedulesTest do
   end
 
   describe "the runner" do
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "fires what has come due, by itself" do
       ctx = single()
       row = on!(ctx)
@@ -1163,9 +1167,9 @@ defmodule Forge.SchedulesTest do
         set: [fires_after: DateTime.add(row.fires_after, -9 * 86_400)]
       )
 
-      Application.put_env(:forge, :schedule_poll_ms, 50)
-      on_exit(fn -> Application.delete_env(:forge, :schedule_poll_ms) end)
-      start_supervised!(Forge.Schedules.Runner)
+      ForgeTest.Config.put(:forge, :schedule_poll_ms, 50)
+      on_exit(fn -> ForgeTest.Config.delete(:forge, :schedule_poll_ms) end)
+      start_server!(Forge.Schedules.Runner)
 
       assert eventually(fn -> tickets(ctx.project) != [] end)
       assert [%{title: "Weekly cleanup · " <> _}] = tickets(ctx.project)
@@ -1202,6 +1206,7 @@ defmodule Forge.SchedulesTest do
     cond do
       fun.() -> true
       tries == 0 -> false
+      # to be converted: a sleep, which the test does not drive
       true -> Process.sleep(50) && eventually(fun, tries - 1)
     end
   end

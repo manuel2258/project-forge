@@ -6,7 +6,7 @@ defmodule ForgeWeb.JobStreamTest do
   `ForgeWeb.PagedStreamsTest`'s.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Events.Event
   alias ForgeWeb.JobStream

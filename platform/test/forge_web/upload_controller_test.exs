@@ -5,7 +5,7 @@ defmodule ForgeWeb.UploadControllerTest do
   else. What it keeps is staged and counts for nothing until an act claims it.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.GitFixtures
 
@@ -21,13 +21,13 @@ defmodule ForgeWeb.UploadControllerTest do
         user
       )
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    limits = Application.get_env(:forge, Forge.Attachments, [])
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    limits = ForgeTest.Config.get_env(:forge, Forge.Attachments, [])
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, store)
-      Application.put_env(:forge, Forge.Attachments, limits)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Attachments, limits)
     end)
 
     %{project: project}
@@ -62,7 +62,7 @@ defmodule ForgeWeb.UploadControllerTest do
 
   test "past the limit it is 413 and nothing is kept",
        %{conn: conn, project: project} do
-    Application.put_env(:forge, Forge.Attachments, file_bytes: 10)
+    ForgeTest.Config.put(:forge, Forge.Attachments, file_bytes: 10)
 
     conn = upload(conn, project, String.duplicate("x", 11))
 
@@ -70,12 +70,12 @@ defmodule ForgeWeb.UploadControllerTest do
     assert limit =~ "for one file"
     assert Repo.aggregate(Upload, :count) == 0
 
-    dir = Application.get_env(:forge, Forge.Storage)[:dir]
+    dir = ForgeTest.Config.get_env(:forge, Forge.Storage)[:dir]
     assert not File.dir?(Path.join(dir, "upload")) or File.ls!(Path.join(dir, "upload")) == []
   end
 
   test "exactly the limit is kept", %{conn: conn, project: project} do
-    Application.put_env(:forge, Forge.Attachments, file_bytes: 10)
+    ForgeTest.Config.put(:forge, Forge.Attachments, file_bytes: 10)
 
     assert %{"size" => 10} =
              conn |> upload(project, String.duplicate("x", 10)) |> json_response(200)

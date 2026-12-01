@@ -20,7 +20,7 @@ defmodule Forge.Look.Setups.ImageBuilds do
 
   @impl true
   def build do
-    Application.put_env(:forge, Forge.WorkerImage,
+    ForgeTest.Config.put(:forge, Forge.WorkerImage,
       release: %{
         "build" => "abcdef123456",
         "version" => "0.20.0",

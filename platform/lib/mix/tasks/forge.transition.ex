@@ -18,7 +18,9 @@ defmodule Mix.Tasks.Forge.Transition do
 
         case Operator.transition(ticket, user, to) do
           {:ok, ticket} ->
-            Mix.shell().info("#{CLI.label(ticket)} is now in #{ticket.state} (#{ticket.status})")
+            Forge.CLI.shell().info(
+              "#{CLI.label(ticket)} is now in #{ticket.state} (#{ticket.status})"
+            )
 
           {:error, reason} ->
             CLI.fail(Forge.Engine.refusal(reason) || inspect(reason))

@@ -5,7 +5,11 @@ defmodule ForgeWeb.DeviceControllerTest do
   that names the shortcuts.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
+
+  @tokens_path Path.expand("../../../assets/css/tokens.css", __DIR__)
+  @external_resource @tokens_path
+  @tokens_css File.read!(@tokens_path)
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -156,7 +160,7 @@ defmodule ForgeWeb.DeviceControllerTest do
     # The worker keeps these to draw the offline page, which uses the stylesheet and, through it,
     # the fonts: one that the stylesheet names and the list lacks is a page drawn in a fallback face.
     test "precaches every font the stylesheet names" do
-      css = File.read!("assets/css/tokens.css")
+      css = @tokens_css
 
       fonts =
         Regex.scan(~r/@font-face\s*\{[^}]*url\("(\/fonts\/[^"]+)"\)/s, css)

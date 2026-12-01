@@ -5,7 +5,8 @@ defmodule ForgeWorker.AttachmentsTest do
   """
 
   # The Req plug is configured through the application environment, which is global.
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :unit
 
   import ForgeWorker.Fixtures
 
@@ -17,10 +18,14 @@ defmodule ForgeWorker.AttachmentsTest do
     job_id = uuid()
     job_dir = Path.join(root, job_id)
     File.mkdir_p!(job_dir)
-    Application.put_env(:forge_worker, :platform_url, "http://platform.test")
+    ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
+
+    # A unit test reads no application environment, so the recording mount `test_helper.exs` installs
+    # for the whole run is named here for this test's own processes.
+    ForgeTest.Config.put(:forge_worker, :attachments_mount, RecordingBind)
     {:ok, served} = Agent.start_link(fn -> %{} end)
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         key = String.replace_prefix(conn.request_path, "/store/", "")
 
@@ -30,11 +35,6 @@ defmodule ForgeWorker.AttachmentsTest do
         end
       end
     )
-
-    on_exit(fn ->
-      Application.delete_env(:forge_worker, :req_options)
-      Application.delete_env(:forge_worker, :platform_url)
-    end)
 
     %{root: root, job_dir: job_dir, job_id: job_id, served: served}
   end

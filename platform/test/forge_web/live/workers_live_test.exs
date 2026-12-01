@@ -7,7 +7,7 @@ defmodule ForgeWeb.WorkersLiveTest do
   cannot take work. See `docs/design/ui.md` § The workers page.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
@@ -17,8 +17,8 @@ defmodule ForgeWeb.WorkersLiveTest do
   setup :register_and_log_in_user
 
   setup do
-    previous = Application.get_env(:forge, Workers, [])
-    on_exit(fn -> Application.put_env(:forge, Workers, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Workers, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Workers, previous) end)
     :ok
   end
 
@@ -250,9 +250,9 @@ defmodule ForgeWeb.WorkersLiveTest do
 
     # A node whose default provider is blank cannot make a row at all, and says so plainly.
     test "a row the node cannot make is said as that", %{conn: conn} do
-      previous = Application.get_env(:forge, Forge.Provider, [])
-      on_exit(fn -> Application.put_env(:forge, Forge.Provider, previous) end)
-      Application.put_env(:forge, Forge.Provider, Keyword.put(previous, :default, ""))
+      previous = ForgeTest.Config.get_env(:forge, Forge.Provider, [])
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Provider, previous) end)
+      ForgeTest.Config.put(:forge, Forge.Provider, Keyword.put(previous, :default, ""))
       {:ok, view, _html} = live(conn, ~p"/workers")
 
       assert render_submit(view, "mint", %{"project" => ""}) =~ "could not mint a machine"
@@ -710,9 +710,9 @@ defmodule ForgeWeb.WorkersLiveTest do
   test "capacity is shown in both dimensions the gate reads", %{conn: conn, user: user} do
     # Merged, not replaced: replacing drops every other key and silently changes what the page
     # reads the first time one of them stops having a call-site default.
-    current = Application.get_env(:forge, Workers, [])
+    current = ForgeTest.Config.get_env(:forge, Workers, [])
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Workers,
       Keyword.put(current, :slice_bytes, 2 * 1024 * 1024 * 1024)
@@ -1194,11 +1194,13 @@ defmodule ForgeWeb.WorkersLiveTest do
 
     # And the page sends itself that refresh: the setting is there only so this need not wait
     # five seconds to see it.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "the page asks again by itself", %{conn: conn, user: user} do
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Workers,
-        Keyword.put(Application.get_env(:forge, Workers, []), :page_refresh_ms, 20)
+        Keyword.put(ForgeTest.Config.get_env(:forge, Workers, []), :page_refresh_ms, 20)
       )
 
       w = worker(user)
@@ -1208,6 +1210,7 @@ defmodule ForgeWeb.WorkersLiveTest do
       :ok = Workers.put_stats(w.id, %{"cpu" => 77.0})
 
       assert Enum.any?(1..50, fn _ ->
+               # to be converted: a sleep, which the test does not drive
                Process.sleep(20)
                view |> element("#worker-#{w.id}") |> render() =~ "77%"
              end)
@@ -1235,6 +1238,7 @@ defmodule ForgeWeb.WorkersLiveTest do
         :ok = Workers.connected(worker.id)
         :ok = Workers.put_stats(worker.id, stats)
         send(test, {:registered, worker.id})
+        # to be converted: a sleep, which the test does not drive
         Process.sleep(:infinity)
       end)
 
@@ -1245,9 +1249,9 @@ defmodule ForgeWeb.WorkersLiveTest do
 
   describe "what a machine runs" do
     setup do
-      previous = Application.get_env(:forge, Workers, [])
+      previous = ForgeTest.Config.get_env(:forge, Workers, [])
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Workers,
         Keyword.put(previous, :current_build, "8rh57whmgk6m")
@@ -1299,10 +1303,10 @@ defmodule ForgeWeb.WorkersLiveTest do
 
     # A node built outside Nix knows no build of its own, and a hint there would be invented.
     test "a node that knows no build draws no hint", %{conn: conn, user: user} do
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Workers,
-        Keyword.delete(Application.get_env(:forge, Workers), :current_build)
+        Keyword.delete(ForgeTest.Config.get_env(:forge, Workers), :current_build)
       )
 
       w = worker(user)
@@ -1446,6 +1450,7 @@ defmodule ForgeWeb.WorkersLiveTest do
 
       render_click(button)
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_destroy, _id, _credential}
       assert Workers.get!(w.id).status == :destroyed
     end
@@ -1494,6 +1499,7 @@ defmodule ForgeWeb.WorkersLiveTest do
       html = render_click(view, "destroy", %{"id" => theirs.id})
 
       assert html =~ "that machine is not here"
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_destroy, _id, _credential}
       assert Workers.get!(theirs.id).status == :creating
     end

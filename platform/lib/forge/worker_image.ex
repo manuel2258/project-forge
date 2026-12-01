@@ -138,7 +138,7 @@ defmodule Forge.WorkerImage do
   def published? do
     now = System.monotonic_time(:millisecond)
 
-    case :persistent_term.get({__MODULE__, :published}, nil) do
+    case Forge.Config.remembered({__MODULE__, :published}) do
       {at, answer} when now - at < 60_000 -> answer
       _stale -> remember(now, ask())
     end
@@ -147,12 +147,11 @@ defmodule Forge.WorkerImage do
   @doc false
   @spec forget() :: :ok
   def forget do
-    :persistent_term.erase({__MODULE__, :published})
-    :ok
+    Forge.Config.forget({__MODULE__, :published})
   end
 
   defp remember(at, answer) do
-    :persistent_term.put({__MODULE__, :published}, {at, answer})
+    Forge.Config.remember({__MODULE__, :published}, {at, answer})
     answer
   end
 
@@ -199,5 +198,5 @@ defmodule Forge.WorkerImage do
 
   @doc false
   def config(key, default),
-    do: :forge |> Application.get_env(__MODULE__, []) |> Keyword.get(key, default)
+    do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(key, default)
 end

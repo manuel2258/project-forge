@@ -5,7 +5,7 @@ defmodule Forge.ChatStepTest do
   person's one way out.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -213,7 +213,7 @@ defmodule Forge.ChatStepTest do
       secret_ticket: ticket
     } do
       assert chat.secret_names == ["STRIPE_TEST_KEY"]
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
 
@@ -637,6 +637,7 @@ defmodule Forge.ChatStepTest do
 
       {:ok, _released} = Conversations.ended(Repo.get!(Job, chat.id), nil, "idle")
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}, 300
     end
 
@@ -656,6 +657,7 @@ defmodule Forge.ChatStepTest do
       {:ok, _released} = Conversations.ended(chat, nil, "idle")
 
       assert Forge.Push.Watch.changed(seen, ticket.id) == seen
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}, 300
     end
 
@@ -679,6 +681,7 @@ defmodule Forge.ChatStepTest do
     } do
       chat = running!(chat)
       {:ok, _event} = Conversations.send(chat, "go on")
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}, 100
 
       {:ok, lost} = Jobs.requeue(chat.id, :worker_lost)
@@ -719,6 +722,7 @@ defmodule Forge.ChatStepTest do
 
       {:ok, _lost} = Jobs.requeue(chat.id, :worker_lost)
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}, 300
     end
 
@@ -782,6 +786,7 @@ defmodule Forge.ChatStepTest do
       {:ok, _lost} = Jobs.requeue(plain.id, :worker_lost)
 
       assert Enum.filter(Queue.items(user), &(&1.detail[:chat_id] == plain.id)) == []
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}, 300
     end
   end

@@ -6,7 +6,7 @@ defmodule ForgeWeb.NotFoundTest do
   (`docs/design/identity.md` § Projects and members).
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

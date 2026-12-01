@@ -15,7 +15,8 @@ defmodule ForgeWorker.Job.Exec do
 
   @doc "The worker's variables a job's process may see: the allowlist, where they are set."
   @spec inherited_env() :: [{String.t(), String.t()}]
-  def inherited_env, do: for(key <- @inherited, value = System.get_env(key), do: {key, value})
+  def inherited_env,
+    do: for(key <- @inherited, value = ForgeWorker.Config.system_env(key), do: {key, value})
 
   # **Every `{:secret, _}` value reaches the process through a file, and only a file**: the
   # credential, the git token and the project's secrets alike (`docs/design/secrets.md`

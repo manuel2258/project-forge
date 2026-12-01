@@ -1,0 +1,14 @@
+# Test modules not yet held to the tier docs/design/testing.md says they belong in (ticket 86).
+# The list only gets shorter. Nothing refuses a name added to it: the review lens does (.claude/skills/review/SKILL.md).
+Forge.CredentialsLogTest
+Forge.DemoTest
+Forge.Look.BrowserTest
+Forge.Look.GuardTest
+Forge.Look.InstalledAppTest
+Forge.Look.SandboxPagesBrowserTest
+Forge.Look.WatchTest
+Forge.MergeTest
+ForgeWeb.GitHttpTest
+ForgeWeb.GitLfsHookTest
+ForgeWeb.GitLfsMirrorTest
+ForgeWeb.HealthLogTest

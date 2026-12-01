@@ -5,7 +5,7 @@ defmodule Forge.ChatStepGuardsTest do
   the step's edge approves that the step does not write, and a ticket that is not open.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures

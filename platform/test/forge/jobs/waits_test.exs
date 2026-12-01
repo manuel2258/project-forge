@@ -10,7 +10,7 @@ defmodule Forge.Jobs.WaitsTest do
   answering after the first one.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

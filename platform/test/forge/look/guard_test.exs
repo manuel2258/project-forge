@@ -1,6 +1,11 @@
 defmodule Forge.Look.GuardTest do
+  @moduledoc """
+  **Why end to end.** The look tool's refusals, made by the real HTTP server.
+  """
+
   # Sync: the token is application environment, which the whole endpoint reads.
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :e2e, async: false
 
   alias Forge.Look.Guard
 

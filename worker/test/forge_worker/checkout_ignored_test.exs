@@ -3,9 +3,11 @@ defmodule ForgeWorker.CheckoutIgnoredTest do
   What git ignores in a kept build, at the topmost level (`ForgeWorker.Checkout.ignored/2`,
   `docs/design/worker-tier.md` § Looking into a copy): listed the way the folder sizes need it, not
   the traditional way, which would name the folder that holds an ignored one.
+
+  **Why end to end.** What is ignored is what git itself says of a real repository's `.gitignore`.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures, only: [tmp_dir: 1]
 

@@ -34,13 +34,22 @@ defmodule ForgeWorker.Log do
       %{"at" => now(), "type" => type, "level" => Atom.to_string(level), "message" => message}
       |> put_job(job_id)
 
-    case Process.whereis(ForgeWorker.Link) do
+    case link() do
       nil ->
         :ok
 
       link ->
         send(link, {:log, entry})
         :ok
+    end
+  end
+
+  # The link is the registered name, or in a test the pid it names for its own processes
+  # (`ForgeTest.Config`, `:link`): two tests that stand in for the link cannot both hold the name.
+  defp link do
+    case ForgeWorker.Config.get_env(:link, ForgeWorker.Link) do
+      pid when is_pid(pid) -> pid
+      name -> Process.whereis(name)
     end
   end
 

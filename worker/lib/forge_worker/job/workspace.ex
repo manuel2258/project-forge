@@ -480,7 +480,7 @@ defmodule ForgeWorker.Job.Workspace do
         git,
         dir,
         as,
-        patience \\ Application.get_env(:forge_worker, :push_patience_ms, @push_patience_ms),
+        patience \\ ForgeWorker.Config.get_env(:push_patience_ms, @push_patience_ms),
         sleep \\ &Process.sleep/1
       ) do
     adopt = fn ->
@@ -510,7 +510,7 @@ defmodule ForgeWorker.Job.Workspace do
       )
     end
 
-    patiently(push, Application.get_env(:forge_worker, :push_patience_ms, @push_patience_ms))
+    patiently(push, ForgeWorker.Config.get_env(:push_patience_ms, @push_patience_ms))
   end
 
   @doc false

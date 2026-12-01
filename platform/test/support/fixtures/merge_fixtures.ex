@@ -69,14 +69,27 @@ defmodule Forge.MergeFixtures do
   The worker's side of this is `ForgeWorker.Job.WorkspaceTest`'s.
   """
   def integrate!(bare, ticket) do
-    work = Path.join(Forge.GitFixtures.tmp_dir("integrate"), "work")
-    {_out, 0} = git(Path.dirname(work), ["clone", "-q", "--branch", ticket.branch, bare, work])
-    {_out, 1} = git(work, ["merge", "-q", "origin/main"])
-    File.write!(Path.join(work, "README.md"), "both versions\n")
-    {_out, 0} = git(work, ["commit", "-qam", "merge main"])
-    {_out, 0} = git(work, ["push", "-q", "origin", "HEAD:refs/heads/" <> ticket.branch])
+    # Through the seam, so that it runs in memory as well as against git: the README both sides
+    # changed is given the same resolved text on a scratch branch of each, which makes the merge
+    # of the two clean (and still carries over what only one side changed), and the merge commit
+    # has the two heads as its parents, as `git merge` and a commit make it.
+    n = System.unique_integer([:positive])
+    {ours, theirs} = {"scratch/integrate-ours-#{n}", "scratch/integrate-theirs-#{n}"}
     {:ok, head} = Git.resolve(bare, "refs/heads/" <> ticket.branch)
-    head
+    {:ok, main} = Git.resolve(bare, "refs/heads/main")
+    :ok = Git.create_branch(bare, ours, head)
+    :ok = Git.create_branch(bare, theirs, main)
+    resolved = %{"README.md" => "both versions\n"}
+    Forge.ProjectFixtures.commit_files!(bare, ours, resolved, author: "job")
+    Forge.ProjectFixtures.commit_files!(bare, theirs, resolved, author: "job")
+    {:ok, ours_head} = Git.resolve(bare, "refs/heads/" <> ours)
+    {:ok, theirs_head} = Git.resolve(bare, "refs/heads/" <> theirs)
+    {:ok, tree} = Git.merge_tree(bare, ours_head, theirs_head)
+    {:ok, merge} = Git.commit_tree(bare, tree, [head, main], "merge main", {"job", "job@forge"})
+    :ok = Git.move_branch(bare, ticket.branch, merge, head)
+    :ok = Git.delete_branch(bare, ours)
+    :ok = Git.delete_branch(bare, theirs)
+    merge
   end
 
   @doc """

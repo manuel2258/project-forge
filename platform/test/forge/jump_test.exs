@@ -5,7 +5,7 @@ defmodule Forge.JumpTest do
   holds; the numbers are the acceptance criteria of ticket 56's refinement.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -28,9 +28,9 @@ defmodule Forge.JumpTest do
     user = member_fixture(project)
     funded!(project)
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     {:ok, ticket} = Tickets.admit(project, %{title: "Jump", body: "."}, {:user, user.id})
     %{project: project, bare: bare, user: user, ticket: ticket}
@@ -874,6 +874,8 @@ defmodule Forge.JumpTest do
 
     # An integrating job merges the default branch into the ticket's, which then holds the earlier
     # merge as an ancestor without a carry commit: nothing is unfinished, and the base stays.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a branch that merely contains the merge has nothing to carry", context do
       %{user: user, bare: bare} = context
       ticket = ready!(context)

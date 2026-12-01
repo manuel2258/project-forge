@@ -5,7 +5,7 @@ defmodule ForgeWeb.JobLiveTest do
   stands — its plan, its facts, the attempts at its state in this visit — beside it.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
@@ -24,15 +24,15 @@ defmodule ForgeWeb.JobLiveTest do
       )
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     Process.put(:worker, Forge.FakeWorker.connect())

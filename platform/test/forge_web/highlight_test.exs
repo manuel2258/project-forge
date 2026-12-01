@@ -6,7 +6,7 @@ defmodule ForgeWeb.HighlightTest do
   same lines so a caller's numbering never depends on which it got.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
 
   import ExUnit.CaptureLog
   import Phoenix.Component, only: [sigil_H: 2]

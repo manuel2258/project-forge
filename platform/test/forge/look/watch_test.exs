@@ -1,6 +1,11 @@
 defmodule Forge.Look.WatchTest do
+  @moduledoc """
+  **Why end to end.** The global telemetry and logger handlers the look tool attaches.
+  """
+
   # Sync: telemetry handlers and the logger are global.
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :e2e, async: false
 
   import ExUnit.CaptureLog
 

@@ -7,7 +7,7 @@ defmodule ForgeWeb.ProjectSettingsSecretsTest do
   could show it again would be a page that kept it.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
@@ -111,7 +111,7 @@ defmodule ForgeWeb.ProjectSettingsSecretsTest do
     project: project
   } do
     {:ok, view, _html} = settings(conn, project)
-    Ecto.Adapters.SQL.Sandbox.mode(Forge.Repo, :manual)
+    Forge.DataCase.drop_connection()
 
     log =
       capture_log(fn ->
@@ -120,7 +120,9 @@ defmodule ForgeWeb.ProjectSettingsSecretsTest do
 
     assert_received {:html, html}
     assert html =~ "That did not work, and nothing was saved."
-    assert log =~ "setting a project secret failed: DBConnection.OwnershipError"
+    # The page's query meets a connection that is gone: the ownership error, or the exit of the
+    # process that held it, whichever the sandbox says first. Either way: by kind, not the value.
+    assert log =~ ~r/setting a project secret failed: (DBConnection\.OwnershipError|exit)/
     refute log =~ @value
     assert Process.alive?(view.pid)
   end

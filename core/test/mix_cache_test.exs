@@ -12,9 +12,13 @@ defmodule MixCacheTest do
   Not under `ForgeCore.`: the subject is not core's code but the repository's own shell, and
   `core`'s suite is where the other test of a repository script already lives
   (`ForgeCore.WorkerProtocolTest` § one source).
+
+  **Why end to end.** The subject is a bash library that runs `mix` as a subprocess and writes a
+  checkout's cache directories; nothing in the BEAM stands in for a shell, a `PATH` and a file
+  system, and a model of them would test the model.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   @root Path.expand("../..", __DIR__)
   @lib Path.join(@root, "bin/lib/mix-cache.sh")

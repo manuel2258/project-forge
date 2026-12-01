@@ -14,20 +14,10 @@ defmodule ForgeWorker.Fixtures do
   The stand-in for `codex app-server` (`test/support/fake_codex.sh`), **in a directory of its own
   with a `codex-code-mode-host` beside it**: a `codex` with no host is one the worker does not offer
   (`ForgeWorker.Harness.Codex.probe/1`), so a stand-in standing alone in `test/support/` would not
-  be taken for Codex. Made once per test run and removed when it ends.
+  be taken for Codex. Made in the calling test's own directory, which goes when the test does: a
+  copy kept for the whole run was a `:persistent_term` every test shared.
   """
-  def fake_codex_executable do
-    case :persistent_term.get({__MODULE__, :fake_codex}, nil) do
-      nil ->
-        path = stage_fake_codex(System.tmp_dir!(), host: true)
-        System.at_exit(fn _status -> File.rm_rf(Path.dirname(Path.dirname(path))) end)
-        :persistent_term.put({__MODULE__, :fake_codex}, path)
-        path
-
-      path ->
-        path
-    end
-  end
+  def fake_codex_executable, do: stage_fake_codex(ForgeTest.Case.tmp_dir(), host: true)
 
   @doc """
   A copy of the stand-in under `parent`, in a directory of its own, and the path of the `codex` in
@@ -103,14 +93,14 @@ defmodule ForgeWorker.Fixtures do
 
   defp token_hash do
     token =
-      case Application.get_env(:forge_worker, :token) do
+      case ForgeTest.Config.get_env(:forge_worker, :token) do
         token when is_binary(token) ->
           token
 
         nil ->
           token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-          Application.put_env(:forge_worker, :token, token)
-          ExUnit.Callbacks.on_exit(fn -> Application.delete_env(:forge_worker, :token) end)
+          ForgeTest.Config.put(:forge_worker, :token, token)
+          ExUnit.Callbacks.on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :token) end)
           token
       end
 
@@ -136,11 +126,13 @@ defmodule ForgeWorker.Fixtures do
   of them made — and removed — each other's directories.
   """
   def tmp_dir(context) do
+    # A test the kit owns makes it under the directory the guard allows it (`ForgeTest.Case.tmp_dir/0`),
+    # which the kit removes; any other caller (a `setup_all`) gets one in the system's.
+    base =
+      if ForgeTest.Owner.info(self()), do: ForgeTest.Case.tmp_dir(), else: System.tmp_dir!()
+
     dir =
-      Path.join(
-        System.tmp_dir!(),
-        "#{System.pid()}-forge-#{context}-#{System.unique_integer([:positive])}"
-      )
+      Path.join(base, "#{System.pid()}-forge-#{context}-#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(dir)
 

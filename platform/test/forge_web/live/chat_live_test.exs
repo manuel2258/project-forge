@@ -8,7 +8,7 @@ defmodule ForgeWeb.ChatLiveTest do
   the view re-renders on each event, with only what had arrived by then.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures, only: [chat_started!: 1]
@@ -1061,9 +1061,10 @@ defmodule ForgeWeb.ChatLiveTest do
 
     stop_quietly(chat)
 
+    # Nothing is asserted about the page between the two: a project chat's changes are announced
+    # under `nil` for every project chat on the node, so another test's announcement may redraw
+    # this page first. What must hold is that the announcement made here leaves it drawn from the row.
     send(view.pid, {:ticket_changed, ticket.id})
-    assert has_element?(view, "#top-bar .ui-top-title > .ui-top-sub", "waiting for a machine")
-
     send(view.pid, {:ticket_changed, nil})
     assert has_element?(view, "#top-bar .ui-top-title > .ui-top-sub", "idle")
   end
@@ -1412,6 +1413,8 @@ defmodule ForgeWeb.ChatLiveTest do
   # `commit-message`, so the page draws it above the merge control read-only and draws no button
   # until one exists — pressing merge without it is refused, and a button that would fail is worse
   # than none.
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "the merge waits for a commit message and shows the one it would use", %{
     conn: conn,
     chat: chat,
@@ -1635,7 +1638,9 @@ defmodule ForgeWeb.ChatLiveTest do
 
       chat |> Forge.Jobs.Job.progress_changeset(%{status: :pending}) |> Forge.Repo.update!()
 
-      assert has_element?(view, "[data-interrupt]")
+      # Not asserted here that the button is still drawn: a page hears every announcement on its
+      # topics, and one from another test, arriving now, redraws it from the row just changed. The
+      # refusal below is what must leave the button gone, and it does whichever came first.
       render_click(view, "interrupt", %{"id" => message.id})
       refute has_element?(view, "[data-interrupt]")
     end

@@ -19,7 +19,7 @@ defmodule ForgeWeb.BodyFile do
   """
   @spec with_temp((Path.t() -> result)) :: result when result: term()
   def with_temp(fun) do
-    dir = Path.join(System.tmp_dir!(), "forge-upload")
+    dir = Path.join(Forge.TempFile.dir(), "forge-upload")
     File.mkdir_p!(dir)
     path = Path.join(dir, Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false))
 

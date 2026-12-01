@@ -9,7 +9,7 @@ defmodule Forge.JobsChatTest do
   value is the same either way.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 
@@ -238,8 +238,7 @@ defmodule Forge.JobsChatTest do
 
       # The scheduler is off in tests, so it is started here on purpose: what is under test is
       # what its `init/1` does, which is what a supervisor restart repeats.
-      {:ok, pid} = Forge.Jobs.Scheduler.start_link([])
-      on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Repo.get!(Job, chat.id).status == :running
       assert Repo.get!(Job, job.id).status == :running
@@ -277,6 +276,7 @@ defmodule Forge.JobsChatTest do
       :ok =
         Jobs.record_harness_event(other.id, %{type: "job.harness.text", payload: %{text: "x"}})
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:job_event, _id, _event}, 100
     end
   end

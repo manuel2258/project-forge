@@ -6,7 +6,7 @@ defmodule Forge.WarmCopiesTest do
   its own ticket.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures

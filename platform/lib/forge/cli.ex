@@ -10,10 +10,25 @@ defmodule Forge.CLI do
   @doc "Starts the application with the job scheduler off; tasks only write rows."
   def boot do
     Mix.Task.run("app.config")
-    config = Application.get_env(:forge, Forge.Jobs, [])
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(config, :run_jobs, false))
+
+    # Only a task that is starting the application says so: one that finds it running (a test calls
+    # a task in the suite's own VM) has nothing to switch off, and the environment is the whole
+    # VM's, not the caller's.
+    unless List.keymember?(Application.started_applications(), :forge, 0) do
+      config = Forge.Config.get_env(Forge.Jobs, [])
+      Application.put_env(:forge, Forge.Jobs, Keyword.put(config, :run_jobs, false))
+    end
+
     Mix.Task.run("app.start")
   end
+
+  @doc """
+  Where a task prints: `Mix.shell/0`, unless the calling process has a shell of its own
+  (`Process.put(:forge_shell, Mix.Shell.Process)`, which is how a test reads what a task said
+  without switching the whole VM's shell).
+  """
+  @spec shell() :: module()
+  def shell, do: Process.get(:forge_shell) || Mix.shell()
 
   @doc "Resolves `name#number`, or a bare number when exactly one project exists."
   @spec ticket(String.t()) :: Ticket.t()

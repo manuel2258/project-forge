@@ -4,9 +4,11 @@ defmodule Forge.ProjectsTest do
 
   The boot pass is the part worth testing: a rule that only ever reached repositories created
   after it was written would not be a guarantee, it would be a coincidence of timing.
+
+  **Why end to end.** Real repositories made, and made to fail, on disk.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
 
@@ -100,15 +102,13 @@ defmodule Forge.ProjectsTest do
   defp with_git_broken(fun) do
     config = Path.join(tmp_dir("gitconfig"), "config")
     File.write!(config, "[[[not a config\n")
-    previous = System.get_env("GIT_CONFIG_GLOBAL")
-    System.put_env("GIT_CONFIG_GLOBAL", config)
+    previous = ForgeTest.Config.get_env(:forge, :git_env, [])
+    ForgeTest.Config.put(:forge, :git_env, [{"GIT_CONFIG_GLOBAL", config} | previous])
 
     try do
       fun.()
     after
-      if previous,
-        do: System.put_env("GIT_CONFIG_GLOBAL", previous),
-        else: System.delete_env("GIT_CONFIG_GLOBAL")
+      ForgeTest.Config.put(:forge, :git_env, previous)
     end
   end
 

@@ -6,7 +6,8 @@ defmodule ForgeWeb.SignInTest do
   """
 
   # Not `async: true`: the provider list is application config (`Forge.FakeIssuer.install/1`).
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.FakeIssuer
   alias ForgeWeb.SignIn
@@ -28,7 +29,7 @@ defmodule ForgeWeb.SignInTest do
   test "a remembered provider counts only while the node has it" do
     assert SignIn.remembered("oidc:test") == {:oidc, "test"}
 
-    Application.put_env(:forge, Forge.Accounts.Oidc, [])
+    ForgeTest.Config.put(:forge, Forge.Accounts.Oidc, [])
 
     assert SignIn.remembered("oidc:test") == nil
   end

@@ -26,7 +26,10 @@ defmodule Forge.Accounts.UserNotifier do
   # `fetch_env!` and not `get_env/3` with the placeholder repeated as a default: `config.exs`
   # always sets the key, so a default here is a second copy of the address that can never be
   # reached and can silently disagree with the first.
-  defp from_address, do: Application.fetch_env!(:forge, :mail_from)
+  defp from_address do
+    Forge.Config.get_env(:mail_from) ||
+      raise ArgumentError, "the :forge application has no :mail_from"
+  end
 
   @doc """
   Deliver instructions to update a user email.

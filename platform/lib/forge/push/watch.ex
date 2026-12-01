@@ -43,17 +43,18 @@ defmodule Forge.Push.Watch do
   # How long to wait before reading the queue again when it could not be read.
   @retry :timer.seconds(5)
 
-  def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  def start_link(opts \\ []), do: Forge.Server.start_link(__MODULE__, opts)
 
   @doc "Waits until every announcement sent before this call has been handled. For tests."
   @spec sync() :: :ok
-  def sync, do: GenServer.call(__MODULE__, :sync)
+  def sync, do: GenServer.call(Forge.Server.resolve(__MODULE__), :sync)
 
   # The queue is read after `init/1`, so a database that is down delays the watch rather than
   # failing the tree it is started in. A change heard before the read is in what the read finds,
   # and taken as seen with the rest.
   @impl true
-  def init(_opts) do
+  def init(opts) do
+    Forge.Server.adopt(opts)
     :ok = Events.subscribe()
     {:ok, %{seen: nil}, {:continue, :seed}}
   end

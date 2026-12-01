@@ -1,5 +1,5 @@
 defmodule ForgeWeb.UserLive.ConfirmationTest do
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.AccountsFixtures

@@ -42,6 +42,13 @@ defmodule Forge.ProjectFixtures do
   branch to start `branch` at instead of its own head. A path mapped to `nil` is removed.
   """
   def commit_files!(repo, branch, files, opts \\ []) do
+    case Forge.Git.backend(repo) do
+      Forge.Git.Cli -> commit_files_cli!(repo, branch, files, opts)
+      _memory -> Forge.Git.Memory.commit_files(repo, branch, files, opts)
+    end
+  end
+
+  defp commit_files_cli!(repo, branch, files, opts) do
     work =
       Path.join(
         System.tmp_dir!(),

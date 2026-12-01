@@ -5,7 +5,7 @@ defmodule ForgeCore.Workflow.ReleaseKeysTest do
   reads. Each refusal is aimed at the clause that says it.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Workflow.Parser
 

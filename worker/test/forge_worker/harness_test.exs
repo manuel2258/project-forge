@@ -3,9 +3,11 @@ defmodule ForgeWorker.HarnessTest do
   What a runner calls a driver through: the stateful callbacks, which fall back to the stateless
   ones for a driver that keeps no conversation of its own (Claude Code), and which driver an
   assignment asks for.
+
+  **Why end to end.** A driver is probed by running a stand-in executable.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.Harness
   alias ForgeWorker.Harness.{ClaudeCode, Codex}

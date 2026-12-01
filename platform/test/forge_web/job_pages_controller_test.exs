@@ -8,7 +8,7 @@ defmodule ForgeWeb.JobPagesControllerTest do
   none, a write names the counter it expects, and a done ticket and an ended chat refuse writes.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import ExUnit.CaptureLog
   import Ecto.Query, only: [from: 2]
@@ -20,21 +20,21 @@ defmodule ForgeWeb.JobPagesControllerTest do
   alias Forge.Tickets.Ticket
 
   setup do
-    original = Application.get_env(:forge, Forge.Storage, [])
+    original = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
 
     dir =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-pages-door-#{System.unique_integer([:positive])}"
       )
 
-    Application.put_env(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
 
-    limits = Application.get_env(:forge, Forge.Pages, [])
+    limits = ForgeTest.Config.get_env(:forge, Forge.Pages, [])
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, original)
-      Application.put_env(:forge, Forge.Pages, limits)
+      ForgeTest.Config.put(:forge, Forge.Storage, original)
+      ForgeTest.Config.put(:forge, Forge.Pages, limits)
       File.rm_rf!(dir)
     end)
 
@@ -330,7 +330,7 @@ defmodule ForgeWeb.JobPagesControllerTest do
     end
 
     test "a limit is a 413 naming it and its number", %{conn: conn, secret: secret} do
-      Application.put_env(:forge, Forge.Pages, value_bytes: 10)
+      ForgeTest.Config.put(:forge, Forge.Pages, value_bytes: 10)
 
       assert %{"error" => %{"reason" => "limit", "limit" => limit, "max" => 10}} =
                put_key(conn, secret, "form", "k", %{

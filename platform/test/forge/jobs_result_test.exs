@@ -6,7 +6,7 @@ defmodule Forge.JobsResultTest do
   transcripts.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

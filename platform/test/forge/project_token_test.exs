@@ -5,7 +5,7 @@ defmodule Forge.ProjectTokenTest do
   `docs/design/git-hosting.md` § One project token, two doors.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

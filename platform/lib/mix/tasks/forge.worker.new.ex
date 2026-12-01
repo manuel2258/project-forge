@@ -98,12 +98,12 @@ defmodule Mix.Tasks.Forge.Worker.New do
 
   # 0600 before anything is written to it: the file carries the worker token, and a umask that
   # would have made it readable is not the operator's mistake to discover later.
-  defp emit(env, nil), do: Mix.shell().info(env)
+  defp emit(env, nil), do: Forge.CLI.shell().info(env)
 
   defp emit(env, path) do
     File.write!(path, env <> "\n")
     File.chmod!(path, 0o600)
 
-    Mix.shell().info("wrote #{path} (mode 0600); it holds this machine's token")
+    Forge.CLI.shell().info("wrote #{path} (mode 0600); it holds this machine's token")
   end
 end

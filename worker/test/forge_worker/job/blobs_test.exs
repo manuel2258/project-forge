@@ -1,6 +1,7 @@
 defmodule ForgeWorker.Job.BlobsTest do
   # The platform's address and the store's transport are application environment.
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :integration
 
   import ForgeWorker.Fixtures
 
@@ -12,9 +13,9 @@ defmodule ForgeWorker.Job.BlobsTest do
 
   setup do
     test = self()
-    Application.put_env(:forge_worker, :platform_url, "http://platform.test")
+    ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         send(test, {:put, conn.request_path})
         Plug.Conn.send_resp(conn, 200, "{}")
@@ -23,8 +24,8 @@ defmodule ForgeWorker.Job.BlobsTest do
     )
 
     on_exit(fn ->
-      Application.delete_env(:forge_worker, :req_options)
-      Application.delete_env(:forge_worker, :platform_url)
+      ForgeTest.Config.delete(:forge_worker, :req_options)
+      ForgeTest.Config.delete(:forge_worker, :platform_url)
     end)
 
     spec = spec(%{produces: ["form@"]})
@@ -84,6 +85,7 @@ defmodule ForgeWorker.Job.BlobsTest do
     assert result.blobs["form/index.html"] == %{"hash" => @html_hash, "size" => 5}
     assert %{"key" => _} = result.blobs["form/app.js"]
     assert_receive {:put, _once}
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:put, _twice}
   end
 
@@ -94,6 +96,7 @@ defmodule ForgeWorker.Job.BlobsTest do
     known = %{"form/index.html" => @html_hash}
     result = staged(context) |> Blobs.upload(context.assignment, context.staging, known: known)
     assert result.blobs["form/index.html"] == %{"hash" => @html_hash, "size" => 5}
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:put, _}
 
     other = %{"other/index.html" => @html_hash}
@@ -130,8 +133,8 @@ defmodule ForgeWorker.Job.BlobsTest do
     File.write!(Path.join(context.page, "app.js"), "js")
     File.write!(Path.join(context.page, "index.html"), String.duplicate("x", 20))
 
-    Application.put_env(:forge_worker, :max_blob_bytes, 10)
-    on_exit(fn -> Application.delete_env(:forge_worker, :max_blob_bytes) end)
+    ForgeTest.Config.put(:forge_worker, :max_blob_bytes, 10)
+    on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :max_blob_bytes) end)
 
     result = staged(context)
 

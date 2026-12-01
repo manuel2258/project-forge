@@ -6,20 +6,15 @@ defmodule ForgeWeb.BuildDownloadControllerTest do
   machine is `Forge.Explore`'s own test; the machine here is `Forge.FakeExplore`.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.BuildFixtures
-  import Forge.GitFixtures, only: [tmp_dir: 1]
 
   alias Forge.{FakeExplore, FakeWorker}
 
   setup :register_and_log_in_user
 
   setup %{user: user} do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
-
     worker = FakeWorker.connect()
     {project, ticket} = ticket_on(user)
     [command] = invoke_builds(ticket, worker, [[]])

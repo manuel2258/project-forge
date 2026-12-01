@@ -16,9 +16,12 @@ defmodule Forge.RuntimeConfigTest do
   `ip: {0, 0, 0, 0, 0, 0, 0, 0}` left there by the Phoenix generator won — quietly, on every
   release, in a file that reads as though the first one decided it. So this reads both files in
   order, merges them as `Config` does, and asserts the address that actually comes out.
+
+  **Why end to end.** `config/runtime.exs` evaluated in a VM of its own with a real system
+  environment.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   @prod Path.expand("../../config/prod.exs", __DIR__)
   @runtime Path.expand("../../config/runtime.exs", __DIR__)
@@ -43,27 +46,18 @@ defmodule Forge.RuntimeConfigTest do
               FORGE_OIDC_MY_IDP_ISSUER FORGE_OIDC_MY_IDP_CLIENT_ID
               FORGE_OIDC_MY_IDP_CLIENT_SECRET FORGE_OIDC_ACME_ID_TOKEN_ALG)
 
+  # The variables the next `release/0` has, kept for this test's process only: the files are read
+  # in a VM of their own that has exactly these (`Forge.RuntimeConfigRead`), and none is set in this
+  # one, which every other test shares.
   setup do
-    names = @cleared ++ Map.keys(@required)
-    previous = Map.new(names, &{&1, System.get_env(&1)})
-
-    Enum.each(@cleared, &System.delete_env/1)
-    System.put_env(@required)
-
-    on_exit(fn ->
-      Enum.each(previous, fn
-        {name, nil} -> System.delete_env(name)
-        {name, value} -> System.put_env(name, value)
-      end)
-    end)
-
+    Process.put(:env, @required)
     :ok
   end
 
+  defp set(name, value), do: Process.put(:env, Map.put(Process.get(:env), name, value))
+
   defp release do
-    @prod
-    |> Config.Reader.read!(env: :prod)
-    |> Config.Reader.merge(Config.Reader.read!(@runtime, env: :prod))
+    Forge.RuntimeConfigRead.read([@prod, @runtime], :prod, Process.get(:env), @cleared)
   end
 
   defp endpoint, do: get_in(release(), [:forge, ForgeWeb.Endpoint])
@@ -76,7 +70,7 @@ defmodule Forge.RuntimeConfigTest do
   end
 
   test "FORGE_HTTP_IP is what widens it, and it survives the prod block" do
-    System.put_env("FORGE_HTTP_IP", "10.0.2.2")
+    set("FORGE_HTTP_IP", "10.0.2.2")
 
     assert endpoint()[:http][:ip] == {10, 0, 2, 2}
 
@@ -85,7 +79,7 @@ defmodule Forge.RuntimeConfigTest do
   end
 
   test "an address that is not one is refused at boot rather than ignored" do
-    System.put_env("FORGE_HTTP_IP", "0.0.0.0/0")
+    set("FORGE_HTTP_IP", "0.0.0.0/0")
 
     assert_raise RuntimeError, ~r/FORGE_HTTP_IP must be an IP address/, &endpoint/0
   end
@@ -93,7 +87,7 @@ defmodule Forge.RuntimeConfigTest do
   # The host is what `check_origin` and every generated URL are built from, and it is the one
   # thing the proxy cannot supply for us.
   test "the public host comes from PHX_HOST" do
-    System.put_env("PHX_HOST", "forge.example.org")
+    set("PHX_HOST", "forge.example.org")
 
     assert endpoint()[:url][:host] == "forge.example.org"
     assert endpoint()[:url][:scheme] == "https"
@@ -114,8 +108,8 @@ defmodule Forge.RuntimeConfigTest do
   # node upgraded with either variable still set must not have it reach a machine or a job, so
   # what a release reads is asserted with both set.
   test "no node-wide agent credential is read, whatever the environment says" do
-    System.put_env("ANTHROPIC_API_KEY", "sk-ant-api03-node")
-    System.put_env("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-node")
+    set("ANTHROPIC_API_KEY", "sk-ant-api03-node")
+    set("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-node")
 
     harness_opts = get_in(release(), [:forge, Forge.Jobs, :harness_opts]) || []
 
@@ -135,9 +129,9 @@ defmodule Forge.RuntimeConfigTest do
   # three of this ticket's review found this comment claiming the behaviour for the file it is
   # not in.
   test "a harness variable set to nothing configures nothing" do
-    System.put_env("FORGE_CLAUDE_EXECUTABLE", "")
-    System.put_env("FORGE_CLAUDE_MODEL", "")
-    System.put_env("FORGE_CLAUDE_EFFORT", "")
+    set("FORGE_CLAUDE_EXECUTABLE", "")
+    set("FORGE_CLAUDE_MODEL", "")
+    set("FORGE_CLAUDE_EFFORT", "")
 
     harness_opts = get_in(release(), [:forge, Forge.Jobs, :harness_opts]) || []
 
@@ -148,9 +142,9 @@ defmodule Forge.RuntimeConfigTest do
 
   # The other half of the same rule: a variable that does say something is still read.
   test "a harness variable that names something is configured" do
-    System.put_env("FORGE_CLAUDE_EXECUTABLE", "/bin/claude")
-    System.put_env("FORGE_CLAUDE_MODEL", "opus")
-    System.put_env("FORGE_CLAUDE_EFFORT", "high")
+    set("FORGE_CLAUDE_EXECUTABLE", "/bin/claude")
+    set("FORGE_CLAUDE_MODEL", "opus")
+    set("FORGE_CLAUDE_EFFORT", "high")
 
     harness_opts = get_in(release(), [:forge, Forge.Jobs, :harness_opts]) || []
 
@@ -165,7 +159,7 @@ defmodule Forge.RuntimeConfigTest do
   # `nix/platform-image.nix` set it to 0 and documented it as the reason a container provisions
   # nothing. Putting the key back makes this fail, which is the whole point of it.
   test "no node-wide machine ceiling is configured, whatever the environment says" do
-    System.put_env("FORGE_MAX_WORKERS", "7")
+    set("FORGE_MAX_WORKERS", "7")
 
     refute Keyword.has_key?(get_in(release(), [:forge, Forge.Workers]) || [], :max_workers)
   end
@@ -175,7 +169,7 @@ defmodule Forge.RuntimeConfigTest do
   test "FORGE_LFS_MAX_OBJECT_BYTES sets the LFS object limit and unset sets nothing" do
     refute Keyword.has_key?(get_in(release(), [:forge, Forge.Jobs]) || [], :lfs_max_object_bytes)
 
-    System.put_env("FORGE_LFS_MAX_OBJECT_BYTES", "4096")
+    set("FORGE_LFS_MAX_OBJECT_BYTES", "4096")
     assert get_in(release(), [:forge, Forge.Jobs])[:lfs_max_object_bytes] == 4096
   end
 
@@ -187,10 +181,10 @@ defmodule Forge.RuntimeConfigTest do
     end
 
     test "FORGE_SMTP_HOST switches the release onto SMTP" do
-      System.put_env("FORGE_SMTP_HOST", "smtp.example.org")
-      System.put_env("FORGE_SMTP_USERNAME", "forge@example.org")
-      System.put_env("FORGE_SMTP_PASSWORD", "hunter2")
-      System.put_env("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
+      set("FORGE_SMTP_HOST", "smtp.example.org")
+      set("FORGE_SMTP_USERNAME", "forge@example.org")
+      set("FORGE_SMTP_PASSWORD", "hunter2")
+      set("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
 
       config = mailer()
 
@@ -206,8 +200,8 @@ defmodule Forge.RuntimeConfigTest do
     # gen_smtp's own default is `[{versions, [...]}]` and no verification at all, on the
     # connection that carries the relay password. Drop the options and this is what notices.
     test "STARTTLS is the default, and the certificate is actually checked" do
-      System.put_env("FORGE_SMTP_HOST", "smtp.example.org")
-      System.put_env("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
+      set("FORGE_SMTP_HOST", "smtp.example.org")
+      set("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
 
       config = mailer()
 
@@ -227,10 +221,10 @@ defmodule Forge.RuntimeConfigTest do
     # `sockopts` and never looks at `tls_options`, so verification set on the wrong one is
     # verification that does not happen.
     test "implicit TLS verifies through sockopts instead" do
-      System.put_env("FORGE_SMTP_HOST", "smtp.example.org")
-      System.put_env("FORGE_SMTP_TLS", "ssl")
-      System.put_env("FORGE_SMTP_PORT", "465")
-      System.put_env("FORGE_SMTP_CACERTFILE", "/srv/relay-ca.pem")
+      set("FORGE_SMTP_HOST", "smtp.example.org")
+      set("FORGE_SMTP_TLS", "ssl")
+      set("FORGE_SMTP_PORT", "465")
+      set("FORGE_SMTP_CACERTFILE", "/srv/relay-ca.pem")
 
       config = mailer()
 
@@ -244,9 +238,9 @@ defmodule Forge.RuntimeConfigTest do
     # The named file wins over the ambient one, because a relay with its own CA is exactly the
     # case where the system bundle is the wrong answer.
     test "FORGE_SMTP_CACERTFILE outranks SSL_CERT_FILE" do
-      System.put_env("FORGE_SMTP_HOST", "smtp.example.org")
-      System.put_env("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
-      System.put_env("FORGE_SMTP_CACERTFILE", "/srv/relay-ca.pem")
+      set("FORGE_SMTP_HOST", "smtp.example.org")
+      set("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
+      set("FORGE_SMTP_CACERTFILE", "/srv/relay-ca.pem")
 
       assert mailer()[:tls_options][:cacertfile] == ~c"/srv/relay-ca.pem"
     end
@@ -258,8 +252,8 @@ defmodule Forge.RuntimeConfigTest do
     # A relay that wants no credentials must not be offered `nil` as a username, which is what
     # gen_smtp's `:if_available` would do with the keys present and empty.
     test "no username means no authentication rather than an empty one" do
-      System.put_env("FORGE_SMTP_HOST", "smtp.example.org")
-      System.put_env("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
+      set("FORGE_SMTP_HOST", "smtp.example.org")
+      set("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
 
       config = mailer()
 
@@ -269,20 +263,20 @@ defmodule Forge.RuntimeConfigTest do
     end
 
     test "a TLS mode that is not one is refused at boot rather than ignored" do
-      System.put_env("FORGE_SMTP_HOST", "smtp.example.org")
-      System.put_env("FORGE_SMTP_TLS", "maybe")
-      System.put_env("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
+      set("FORGE_SMTP_HOST", "smtp.example.org")
+      set("FORGE_SMTP_TLS", "maybe")
+      set("SSL_CERT_FILE", "/etc/ssl/certs/ca-bundle.crt")
 
       assert_raise RuntimeError, ~r/FORGE_SMTP_TLS must be ssl, starttls or none/, &mailer/0
     end
 
     # The compiled default is `contact@example.com`, an address no node owns and a relay refuses.
     test "FORGE_MAIL_FROM replaces the placeholder sender" do
-      System.put_env("FORGE_MAIL_FROM", "forge@example.org")
+      set("FORGE_MAIL_FROM", "forge@example.org")
 
       assert get_in(release(), [:forge, :mail_from]) == {"Forge", "forge@example.org"}
 
-      System.put_env("FORGE_MAIL_FROM_NAME", "acme forge")
+      set("FORGE_MAIL_FROM_NAME", "acme forge")
       assert get_in(release(), [:forge, :mail_from]) == {"acme forge", "forge@example.org"}
     end
   end
@@ -295,10 +289,10 @@ defmodule Forge.RuntimeConfigTest do
     end
 
     test "a named provider is built from its own prefixed variables" do
-      System.put_env("FORGE_OIDC_PROVIDERS", "acme")
-      System.put_env("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_ID", "forge")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_SECRET", "sh!")
+      set("FORGE_OIDC_PROVIDERS", "acme")
+      set("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
+      set("FORGE_OIDC_ACME_CLIENT_ID", "forge")
+      set("FORGE_OIDC_ACME_CLIENT_SECRET", "sh!")
 
       assert [provider] = oidc()[:providers]
       assert provider.id == "acme"
@@ -319,23 +313,23 @@ defmodule Forge.RuntimeConfigTest do
     # the token's `alg` against one expected value, so the node refused every login and said only
     # what it says when an issuer is unreachable.
     test "an issuer that signs with something other than RS256 can be named" do
-      System.put_env("FORGE_OIDC_PROVIDERS", "acme")
-      System.put_env("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_ID", "forge")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_SECRET", "sh!")
-      System.put_env("FORGE_OIDC_ACME_ID_TOKEN_ALG", "ES256")
+      set("FORGE_OIDC_PROVIDERS", "acme")
+      set("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
+      set("FORGE_OIDC_ACME_CLIENT_ID", "forge")
+      set("FORGE_OIDC_ACME_CLIENT_SECRET", "sh!")
+      set("FORGE_OIDC_ACME_ID_TOKEN_ALG", "ES256")
 
       assert [provider] = oidc()[:providers]
       assert provider.id_token_alg == "ES256"
     end
 
     test "the display name and the scope can each be set" do
-      System.put_env("FORGE_OIDC_PROVIDERS", "acme")
-      System.put_env("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_ID", "forge")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_SECRET", "sh!")
-      System.put_env("FORGE_OIDC_ACME_NAME", "Acme SSO")
-      System.put_env("FORGE_OIDC_ACME_SCOPE", "email profile groups")
+      set("FORGE_OIDC_PROVIDERS", "acme")
+      set("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
+      set("FORGE_OIDC_ACME_CLIENT_ID", "forge")
+      set("FORGE_OIDC_ACME_CLIENT_SECRET", "sh!")
+      set("FORGE_OIDC_ACME_NAME", "Acme SSO")
+      set("FORGE_OIDC_ACME_SCOPE", "email profile groups")
 
       assert [provider] = oidc()[:providers]
       assert provider.name == "Acme SSO"
@@ -346,29 +340,29 @@ defmodule Forge.RuntimeConfigTest do
     # login with a crash, instead of refusing to start where an operator can see it. `@enforce_keys`
     # does not catch it: it wants the key present, not the value non-nil.
     test "a provider named but not configured stops the release booting" do
-      System.put_env("FORGE_OIDC_PROVIDERS", "acme")
-      System.put_env("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_ID", "forge")
+      set("FORGE_OIDC_PROVIDERS", "acme")
+      set("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
+      set("FORGE_OIDC_ACME_CLIENT_ID", "forge")
 
       assert_raise RuntimeError, ~r/FORGE_OIDC_ACME_CLIENT_SECRET is missing/, &oidc/0
     end
 
     test "each of the three required variables is required" do
-      System.put_env("FORGE_OIDC_PROVIDERS", "acme")
+      set("FORGE_OIDC_PROVIDERS", "acme")
 
       assert_raise RuntimeError, ~r/FORGE_OIDC_ACME_ISSUER is missing/, &oidc/0
 
-      System.put_env("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
+      set("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
       assert_raise RuntimeError, ~r/FORGE_OIDC_ACME_CLIENT_ID is missing/, &oidc/0
     end
 
     # An id is a URL segment and a variable-name fragment, and those disagree about punctuation.
     # Without the mangling, `my-idp` looks for `FORGE_OIDC_MY-IDP_ISSUER`, which no shell can set.
     test "an id with punctuation in it maps to a variable name a shell can export" do
-      System.put_env("FORGE_OIDC_PROVIDERS", "my-idp")
-      System.put_env("FORGE_OIDC_MY_IDP_ISSUER", "https://id.example.org")
-      System.put_env("FORGE_OIDC_MY_IDP_CLIENT_ID", "forge")
-      System.put_env("FORGE_OIDC_MY_IDP_CLIENT_SECRET", "sh!")
+      set("FORGE_OIDC_PROVIDERS", "my-idp")
+      set("FORGE_OIDC_MY_IDP_ISSUER", "https://id.example.org")
+      set("FORGE_OIDC_MY_IDP_CLIENT_ID", "forge")
+      set("FORGE_OIDC_MY_IDP_CLIENT_SECRET", "sh!")
 
       assert [provider] = oidc()[:providers]
       assert provider.id == "my-idp"
@@ -376,13 +370,13 @@ defmodule Forge.RuntimeConfigTest do
     end
 
     test "the list is split on commas and tolerates the spaces around them" do
-      System.put_env("FORGE_OIDC_PROVIDERS", " acme , my-idp ,")
-      System.put_env("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_ID", "forge")
-      System.put_env("FORGE_OIDC_ACME_CLIENT_SECRET", "sh!")
-      System.put_env("FORGE_OIDC_MY_IDP_ISSUER", "https://id.example.org")
-      System.put_env("FORGE_OIDC_MY_IDP_CLIENT_ID", "forge")
-      System.put_env("FORGE_OIDC_MY_IDP_CLIENT_SECRET", "sh!")
+      set("FORGE_OIDC_PROVIDERS", " acme , my-idp ,")
+      set("FORGE_OIDC_ACME_ISSUER", "https://id.acme.example")
+      set("FORGE_OIDC_ACME_CLIENT_ID", "forge")
+      set("FORGE_OIDC_ACME_CLIENT_SECRET", "sh!")
+      set("FORGE_OIDC_MY_IDP_ISSUER", "https://id.example.org")
+      set("FORGE_OIDC_MY_IDP_CLIENT_ID", "forge")
+      set("FORGE_OIDC_MY_IDP_CLIENT_SECRET", "sh!")
 
       assert ["acme", "my-idp"] = Enum.map(oidc()[:providers], & &1.id)
     end

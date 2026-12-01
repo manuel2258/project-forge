@@ -113,7 +113,12 @@ defmodule ForgeWorker.Job.RunnerTest.RefusingSlice do
 end
 
 defmodule ForgeWorker.Job.RunnerTest do
-  use ExUnit.Case, async: true
+  @moduledoc """
+  **Why end to end.** Stand-in harness processes run by the runner: their signals, exits and
+  environment.
+  """
+
+  use ForgeTest.Case, tier: :e2e, async: false
 
   alias ForgeWorker.Job.RunnerTest.{RecordingSlice, RefusingSlice, WrapReportingSlice}
   alias ForgeWorker.ScriptedSlice

@@ -6,7 +6,7 @@ defmodule Forge.UpdateFlowTest do
   race with someone pushing to the branch, and the places that must leave a running step alone.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures
@@ -161,6 +161,8 @@ defmodule Forge.UpdateFlowTest do
   end
 
   describe "its own commits, and a clean merge" do
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "the platform merges: two parents, its own author, a version, the base moved", context do
       %{bare: bare, ticket: ticket} = context
       own = own_commit!(context)
@@ -301,7 +303,7 @@ defmodule Forge.UpdateFlowTest do
       {:ok, merge} =
         Forge.Merge.commit_tree(bare, tree, [tip, side], "Merge ticket/7: Seven", nil)
 
-      {:ok, _} = Git.run(bare, ["update-ref", "refs/heads/main", merge])
+      :ok = Git.pin(bare, "refs/heads/main", merge)
 
       ticket = finish!(ticket)
 
@@ -317,7 +319,7 @@ defmodule Forge.UpdateFlowTest do
       main = commit_to(bare, "main", %{"other.txt" => "x\n"}, "Merge ticket/9: Other")
       {:ok, tree} = Forge.Merge.merge_tree(bare, own, main)
       {:ok, merged} = Forge.Merge.commit_tree(bare, tree, [own, main], "by hand", nil)
-      {:ok, _} = Git.run(bare, ["update-ref", "refs/heads/#{ticket.branch}", merged])
+      :ok = Git.pin(bare, "refs/heads/#{ticket.branch}", merged)
       refute ticket.base_commit == main
 
       ticket = finish!(ticket)
@@ -438,6 +440,8 @@ defmodule Forge.UpdateFlowTest do
                "bringing the branch up to date with main conflicted in README.md"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a long list of paths is cut when it is said", context do
       %{bare: bare, ticket: ticket} = context
       files = for n <- 1..5, into: %{}, do: {"f#{n}.txt", "main #{n}\n"}
@@ -795,6 +799,8 @@ defmodule Forge.UpdateFlowTest do
   end
 
   describe "someone pushing to the branch while the step runs" do
+    # Why end to end: the real git hooks, renamed on disk to let another push in between.
+    @tag tier: :e2e
     test "one move: it decides again from the new head", context do
       %{bare: bare, ticket: ticket} = context
       own = own_commit!(context)
@@ -811,6 +817,8 @@ defmodule Forge.UpdateFlowTest do
       assert %{"retried" => true, "result" => "merged", "from" => ^theirs} = visit(ticket)
     end
 
+    # Why end to end: the real git hooks, renamed on disk to let another push in between.
+    @tag tier: :e2e
     test "two moves: it sticks and says someone is pushing to the branch", context do
       %{bare: bare, ticket: ticket} = context
       own = own_commit!(context)
@@ -828,6 +836,8 @@ defmodule Forge.UpdateFlowTest do
       assert %{"result" => "failed"} = visit(ticket)
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a hook that refuses sticks the ticket and moves nothing", context do
       %{bare: bare, ticket: ticket} = context
       own = own_commit!(context)

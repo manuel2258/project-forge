@@ -6,7 +6,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
   press sends what the page showed.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures
@@ -397,7 +397,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
     test = self()
     handler = "chat-strip-#{System.unique_integer([:positive])}"
 
-    :telemetry.attach(
+    ForgeTest.Telemetry.attach(
       handler,
       [:forge, :repo, :query],
       fn _event, _measurements, meta, pid ->
@@ -406,7 +406,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
       view.pid
     )
 
-    on_exit(fn -> :telemetry.detach(handler) end)
+    on_exit(fn -> ForgeTest.Telemetry.detach(handler) end)
 
     for n <- 1..5 do
       :ok =
@@ -1012,7 +1012,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
     funded!(project)
     {:ok, ticket} = Tickets.admit(project, %{title: "Needs a key"}, {:user, user.id})
     [chat] = Jobs.step_chats_for_ticket(ticket.id)
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
     Forge.Jobs.Scheduler.tick()
 
     {:ok, steps, _html} =

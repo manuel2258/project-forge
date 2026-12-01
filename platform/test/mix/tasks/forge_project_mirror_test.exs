@@ -6,9 +6,12 @@ defmodule Mix.Tasks.Forge.Project.MirrorTest do
   in whichever of them nobody is looking at. `--none` is tested for the same reason the task was
   rewritten: the previous grammar's `NAME --none` removed a project's one mirror, and now that a
   project may have several, that same command must not silently do nothing.
+
+  **Why end to end.** A Mix task run as an operator runs it, with a real repository whose
+  configuration it writes.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Ecto.Query, only: [from: 2]
   import Forge.GitFixtures
@@ -25,13 +28,13 @@ defmodule Mix.Tasks.Forge.Project.MirrorTest do
   # `node_repos_dir/0` per test avoids both the name reuse and the leak, the way
   # `test/forge/projects_mirror_test.exs` does.
   setup do
-    Mix.shell(Mix.Shell.Process)
+    Process.put(:forge_shell, Mix.Shell.Process)
 
     admin = AccountsFixtures.node_admin_fixture()
     name = "task-mirror-#{System.unique_integer([:positive])}"
-    jobs_config = Application.get_env(:forge, Forge.Jobs)
+    jobs_config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.put(jobs_config, :repos_dir, node_repos_dir())
@@ -42,8 +45,7 @@ defmodule Mix.Tasks.Forge.Project.MirrorTest do
     credentials_dir = Forge.Git.Credentials.dir()
 
     on_exit(fn ->
-      Mix.shell(Mix.Shell.IO)
-      Application.put_env(:forge, Forge.Jobs, jobs_config)
+      ForgeTest.Config.put(:forge, Forge.Jobs, jobs_config)
       File.rm_rf(credentials_dir)
     end)
 

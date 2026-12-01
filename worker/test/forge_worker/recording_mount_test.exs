@@ -5,7 +5,7 @@ defmodule ForgeWorker.RecordingMountTest do
   whoever had last written the application environment.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
 
   import ForgeWorker.Fixtures
 

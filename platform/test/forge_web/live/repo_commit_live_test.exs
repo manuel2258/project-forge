@@ -9,7 +9,7 @@ defmodule ForgeWeb.RepoCommitLiveTest do
   parent it is read against, and the size of the change.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.GitFixtures
@@ -22,9 +22,9 @@ defmodule ForgeWeb.RepoCommitLiveTest do
 
   setup %{user: user} do
     repos = node_repos_dir()
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, original) end)
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, original) end)
 
     {:ok, project} =
       Projects.register(
@@ -119,6 +119,8 @@ defmodule ForgeWeb.RepoCommitLiveTest do
 
   # No parent to diff against, which is the case `sha^` cannot resolve. The empty tree stands
   # in, so the first commit in a repository opens like any other.
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "the repository's root commit opens against the empty tree", %{
     conn: conn,
     project: project,
@@ -232,6 +234,8 @@ defmodule ForgeWeb.RepoCommitLiveTest do
     assert has_element?(plain, ~s|a[href="#{top}"]|)
   end
 
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "a commit lists an LFS file as LFS with its sizes, added, modified and removed", %{
     conn: conn,
     project: project,

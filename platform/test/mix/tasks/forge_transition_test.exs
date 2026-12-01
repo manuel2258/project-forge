@@ -2,9 +2,11 @@ defmodule Mix.Tasks.Forge.TransitionTest do
   @moduledoc """
   `mix forge.transition` reaches a jump through the operation a click does, and says why it is
   refused in the sentence the page and the API use (`docs/design/workflow-grammar-v1.md` § Jumping).
+
+  **Why end to end.** A Mix task run as an operator runs it.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -14,8 +16,7 @@ defmodule Mix.Tasks.Forge.TransitionTest do
   alias Mix.Tasks.Forge.Transition
 
   setup do
-    Mix.shell(Mix.Shell.Process)
-    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+    Process.put(:forge_shell, Mix.Shell.Process)
 
     {:ok, project} =
       register_owned!(%{

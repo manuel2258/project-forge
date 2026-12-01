@@ -1,4 +1,8 @@
 defmodule Forge.Look.SandboxPagesBrowserTest do
+  @moduledoc """
+  **Why end to end.** Chromium enforcing a page's sandbox, which no other tier can show.
+  """
+
   # Criterion 30 of ticket 66 (`docs/design/pages.md` § What it does not defend): a page an agent
   # wrote runs sandboxed, and the only way to know is to load one whose script tries every way
   # out and see that each fails. Also criterion 39 (the bar is outside the frame), 31 (a nested
@@ -6,7 +10,8 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
   # in order, when it is back). The one place the platform's pages meet a real Chromium; it
   # drives the code `bin/look` runs, as `browser_test.exs` does, and needs `FORGE_CHROMIUM` and
   # `FORGE_CHROMEDRIVER` from the devshell.
-  use Forge.DataCase, async: false
+
+  use Forge.DataCase, tier: :e2e, async: false
 
   import ExUnit.CaptureIO
   import Forge.AccountsFixtures
@@ -170,7 +175,7 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
     Guard.put_token(token)
     on_exit(fn -> Guard.put_token(nil) end)
 
-    original = Application.get_env(:forge, Forge.Storage, [])
+    original = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
 
     dir =
       Path.join(
@@ -178,10 +183,10 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
         "#{System.pid()}-pages-browser-#{System.unique_integer([:positive])}"
       )
 
-    Application.put_env(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, original)
       File.rm_rf!(dir)
     end)
 

@@ -5,7 +5,7 @@ defmodule ForgeWeb.ToastTest do
   `<state>`* only where nothing starts (UX pass, A31).
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.GitFixtures

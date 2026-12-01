@@ -9,10 +9,13 @@ defmodule ForgeWorker.StoreTest do
   what arrived, `Conversation.fetch_transcript/3` writes a `.missing` note instead — so a
   module that called every status a success would have each of them record a blob that is
   not there.
+
+  **Why end to end.** A real HTTP exchange with a store endpoint over a socket.
   """
 
   # The Req plug is configured through the application environment, which is global.
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -23,13 +26,13 @@ defmodule ForgeWorker.StoreTest do
     path = Path.join(dir, "transcript.jsonl")
     File.write!(path, ~s({"type":"result"}\n))
 
-    on_exit(fn -> Application.delete_env(:forge_worker, :req_options) end)
+    on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :req_options) end)
 
     %{dir: dir, path: path}
   end
 
   defp answer(status, body) do
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn -> Plug.Conn.send_resp(conn, status, body) end
     )
   end
@@ -55,11 +58,11 @@ defmodule ForgeWorker.StoreTest do
   # to a platform that is not there for a minute or two, and three retries over seven seconds gave
   # up long before it was back. A transient failure is waited out; the delay is shortened here.
   test "an upload waits out a platform that is restarting", %{path: path} do
-    Application.put_env(:forge_worker, :upload_retry_base_ms, 1)
-    on_exit(fn -> Application.delete_env(:forge_worker, :upload_retry_base_ms) end)
+    ForgeTest.Config.put(:forge_worker, :upload_retry_base_ms, 1)
+    on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :upload_retry_base_ms) end)
     {:ok, attempts} = Agent.start_link(fn -> 0 end)
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         case Agent.get_and_update(attempts, &{&1 + 1, &1 + 1}) do
           n when n <= 6 -> Plug.Conn.send_resp(conn, 503, "restarting")
@@ -89,7 +92,7 @@ defmodule ForgeWorker.StoreTest do
   test "a stream is posted chunk by chunk with the secret as a bearer, and its status is returned" do
     test = self()
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn, length: 1_000_000)
 
@@ -118,7 +121,7 @@ defmodule ForgeWorker.StoreTest do
   test "a stream the platform refused is the status it refused with, and is not retried" do
     {:ok, attempts} = Agent.start_link(fn -> 0 end)
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         Agent.update(attempts, &(&1 + 1))
         Plug.Conn.send_resp(conn, 503, "busy")
@@ -130,7 +133,7 @@ defmodule ForgeWorker.StoreTest do
   end
 
   test "a stream that cannot reach the platform is an error, not a status" do
-    Application.delete_env(:forge_worker, :req_options)
+    ForgeTest.Config.put(:forge_worker, :req_options, [])
 
     assert {:error, _reason} =
              Store.stream_post("http://127.0.0.1:1/worker-streams/abc", "s", ["x"])

@@ -3,14 +3,16 @@ defmodule ForgeWorker.DiskTest do
   What fills the disk and what each cleanup freed (`docs/design/worker-tier.md` § The disk
   report): sized without following a link or leaving the filesystem, measured on a schedule and
   after a cleanup, the cleanups remembered across a restart of the worker.
+
+  **Why end to end.** The file system's own free-space figures.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.Disk
 
   setup do
-    base = Path.join(System.tmp_dir!(), "disk-test-#{System.unique_integer([:positive])}")
+    base = Path.join(ForgeTest.Case.tmp_dir(), "disk-test-#{System.unique_integer([:positive])}")
     File.mkdir_p!(base)
     on_exit(fn -> File.rm_rf!(base) end)
     %{base: base, path: Path.join(base, "cleanups.json")}

@@ -1,25 +1,15 @@
 defmodule Forge.StorageTest do
-  # Not async: every test here points the store at its own directory, and the store is
-  # chosen by application environment, which is global.
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :integration
 
   alias Forge.Storage
   alias Forge.Storage.Key
 
   setup do
-    dir =
-      Path.join(
-        System.tmp_dir!(),
-        "#{System.pid()}-forge-store-test-#{System.unique_integer([:positive])}"
-      )
+    # The test's own directory, which the guard allows it and which goes when the test does.
+    dir = Path.join(ForgeTest.Case.tmp_dir(), "store")
 
-    previous = Application.get_env(:forge, Storage, [])
-    Application.put_env(:forge, Storage, Keyword.put(previous, :dir, dir))
-
-    on_exit(fn ->
-      Application.put_env(:forge, Storage, previous)
-      File.rm_rf!(dir)
-    end)
+    previous = ForgeTest.Config.get_env(:forge, Storage, [])
+    ForgeTest.Config.put(:forge, Storage, Keyword.put(previous, :dir, dir))
 
     %{dir: dir}
   end
@@ -111,7 +101,7 @@ defmodule Forge.StorageTest do
       assert {:error, :not_found} =
                Storage.fetch(
                  "job/j1/missing.txt",
-                 Path.join(System.tmp_dir!(), "#{System.pid()}-nope")
+                 Path.join(ForgeTest.Case.tmp_dir(), "nope")
                )
     end
 

@@ -8,12 +8,11 @@ defmodule ForgeWeb.ExploreLiveTest do
   The copy is a finished command with its `warm_*` columns, as the platform holds one.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
   import Forge.BuildFixtures
-  import Forge.GitFixtures, only: [tmp_dir: 1]
 
   alias Forge.{FakeExplore, FakeWorker, Repo}
   alias Forge.Jobs.Job
@@ -28,13 +27,14 @@ defmodule ForgeWeb.ExploreLiveTest do
     "big.log" => {:file, "the first of it\n", 41_943_040}
   }
 
+  # Read when the file compiles: a test of this tier reads no file of the repository.
+  @explore_css_path Path.expand("../../../assets/css/areas/explore.css", __DIR__)
+  @external_resource @explore_css_path
+  @explore_css File.read!(@explore_css_path)
+
   setup :register_and_log_in_user
 
   setup %{user: user} do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
-
     worker = FakeWorker.connect()
     {project, ticket} = ticket_on(user)
     # The second is the command that will replace the copy, in the tests that say so.
@@ -206,7 +206,7 @@ defmodule ForgeWeb.ExploreLiveTest do
       # ellipsis (`.ui-fact-value`'s `nowrap`), which is what a phone showed.
       assert has_element?(view, "#explore-hash.break-all")
 
-      css = File.read!("assets/css/areas/explore.css")
+      css = @explore_css
       assert css =~ "#explore-file-facts .ui-fact-value"
       assert css =~ ~r/#explore-file-facts \.ui-fact-value \{[^}]*white-space: normal/
       refute css =~ ~r/#explore-file-facts \.ui-fact-value \{[^}]*(nowrap|ellipsis)/

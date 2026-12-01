@@ -3,10 +3,13 @@ defmodule ForgeWorker.Archive.ServerTest do
   The archive's 9P server, spoken to over its socket as the kernel's client would
   (`docs/design/archive.md` § The worker's side): the criteria about what costs a request, what
   fails and how, and what cannot be written.
+
+  **Why end to end.** The 9P protocol spoken over a real unix socket.
   """
 
   # The Req plug and the intervals are the application's environment, which is global.
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :e2e
 
   import ExUnit.CaptureLog
   import ForgeWorker.Fixtures
@@ -36,13 +39,13 @@ defmodule ForgeWorker.Archive.ServerTest do
     content = start_supervised!({Agent, fn -> :ok end}, id: :content)
     extra = start_supervised!({Agent, fn -> [] end}, id: :extra)
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn -> platform(conn, requests, content, extra) end
     )
 
     on_exit(fn ->
       for key <- [:req_options, :archive_listing_ttl_ms, :archive_retry],
-          do: Application.delete_env(:forge_worker, key)
+          do: ForgeTest.Config.delete(:forge_worker, key)
     end)
 
     %{dir: dir, requests: requests, content: content, extra: extra}
@@ -320,7 +323,7 @@ defmodule ForgeWorker.Archive.ServerTest do
   # A bound of 40 ms, so that the read waits for real and still ends within the test.
   test "a read that gave up waiting is a timeout, and one line says which file and what status",
        context do
-    Application.put_env(:forge_worker, :archive_retry, bound_ms: 40)
+    ForgeTest.Config.put(:forge_worker, :archive_retry, bound_ms: 40)
     {_pid, socket, _path, cache} = start_server(context)
     attach(socket)
     Agent.update(context.content, fn _ -> {:status, 429} end)
@@ -350,12 +353,12 @@ defmodule ForgeWorker.Archive.ServerTest do
   end
 
   test "a wait that ends well writes nothing", context do
-    Application.put_env(:forge_worker, :archive_retry, bound_ms: 10_000, jitter: fn _ -> 0 end)
+    ForgeTest.Config.put(:forge_worker, :archive_retry, bound_ms: 10_000, jitter: fn _ -> 0 end)
     {:ok, left} = Agent.start_link(fn -> 1 end)
     {_pid, socket, _path, _cache} = start_server(context)
     attach(socket)
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         if conn.request_path =~ ~r"/archive/tickets/1/" and
              Agent.get_and_update(left, &{&1, max(&1 - 1, 0)}) > 0 do
@@ -372,15 +375,18 @@ defmodule ForgeWorker.Archive.ServerTest do
         assert read_all(socket, 2) == @plan
       end)
 
-    refute log =~ "ticket 1"
-    refute log =~ "busy"
+    # A capture hears every process's log, and tests run beside this one: what this server wrote
+    # is what its lines say, `job j` (`start_server/2`).
+    mine = log |> String.split("\n") |> Enum.filter(&(&1 =~ "job j:")) |> Enum.join("\n")
+    refute mine =~ "ticket 1"
+    refute mine =~ "busy"
   end
 
   test "a listing that stays busy is a timeout on the walk, logged once", context do
-    Application.put_env(:forge_worker, :archive_retry, bound_ms: 40)
+    ForgeTest.Config.put(:forge_worker, :archive_retry, bound_ms: 40)
 
     # The root is listed; it is the ticket's own listing that the platform is too busy for.
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         if conn.request_path == "/archive/tickets/1",
           do: Plug.Conn.send_resp(conn, 503, ""),
@@ -402,7 +408,7 @@ defmodule ForgeWorker.Archive.ServerTest do
   end
 
   test "a listing that cannot be fetched is an error on the walk, not a hang", context do
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn -> Plug.Conn.send_resp(conn, 401, "") end
     )
 
@@ -591,7 +597,7 @@ defmodule ForgeWorker.Archive.ServerTest do
 
   test "a ticket in flight shows a new version after the interval, and an open folder keeps what it listed",
        context do
-    Application.put_env(:forge_worker, :archive_listing_ttl_ms, 150)
+    ForgeTest.Config.put(:forge_worker, :archive_listing_ttl_ms, 150)
     {:ok, clock} = Agent.start_link(fn -> 0 end)
     {_pid, socket, _path, _cache} = start_server(context, clock)
     attach(socket)
@@ -620,7 +626,7 @@ defmodule ForgeWorker.Archive.ServerTest do
   end
 
   test "a refresh that fails keeps what was listed", context do
-    Application.put_env(:forge_worker, :archive_listing_ttl_ms, 100)
+    ForgeTest.Config.put(:forge_worker, :archive_listing_ttl_ms, 100)
     {:ok, clock} = Agent.start_link(fn -> 0 end)
     {_pid, socket, _path, _cache} = start_server(context, clock)
     attach(socket)
@@ -628,7 +634,7 @@ defmodule ForgeWorker.Archive.ServerTest do
 
     test = self()
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         send(test, :asked)
         Plug.Conn.send_resp(conn, 500, "")
@@ -643,8 +649,8 @@ defmodule ForgeWorker.Archive.ServerTest do
   end
 
   test "a refresh the platform is too busy for keeps what was listed", context do
-    Application.put_env(:forge_worker, :archive_listing_ttl_ms, 100)
-    Application.put_env(:forge_worker, :archive_retry, bound_ms: 40)
+    ForgeTest.Config.put(:forge_worker, :archive_listing_ttl_ms, 100)
+    ForgeTest.Config.put(:forge_worker, :archive_retry, bound_ms: 40)
     {:ok, clock} = Agent.start_link(fn -> 0 end)
     {_pid, socket, _path, _cache} = start_server(context, clock)
     attach(socket)
@@ -652,7 +658,7 @@ defmodule ForgeWorker.Archive.ServerTest do
 
     {:ok, asked} = Agent.start_link(fn -> 0 end)
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         Agent.update(asked, &(&1 + 1))
         Plug.Conn.send_resp(conn, 429, "")

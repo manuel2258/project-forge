@@ -5,7 +5,7 @@ defmodule Forge.ArchiveTest do
   the question is asked in.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 
@@ -13,18 +13,18 @@ defmodule Forge.ArchiveTest do
   alias Forge.Artifacts.Version
 
   setup do
-    original = Application.get_env(:forge, Forge.Storage, [])
+    original = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
 
     dir =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-archive-#{System.unique_integer([:positive])}"
       )
 
-    Application.put_env(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, original)
       File.rm_rf!(dir)
     end)
 
@@ -57,7 +57,9 @@ defmodule Forge.ArchiveTest do
 
   # A person's file, attached as `Forge.Attachments` does: staged, then claimed by an act.
   defp attach!(project, ticket, user, original, bytes) do
-    path = Path.join(System.tmp_dir!(), "#{System.pid()}-#{System.unique_integer([:positive])}")
+    path =
+      Path.join(ForgeTest.Case.tmp_dir(), "#{System.pid()}-#{System.unique_integer([:positive])}")
+
     File.write!(path, bytes)
     {:ok, upload} = Forge.Attachments.stage(project, user, {:file, path}, original)
     File.rm!(path)

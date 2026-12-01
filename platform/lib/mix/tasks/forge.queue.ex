@@ -9,6 +9,6 @@ defmodule Mix.Tasks.Forge.Queue do
   @impl true
   def run(_args) do
     CLI.boot()
-    Mix.shell().info(CLI.queue())
+    Forge.CLI.shell().info(CLI.queue())
   end
 end

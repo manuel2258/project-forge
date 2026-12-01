@@ -6,7 +6,7 @@ defmodule Forge.Credentials.KeyCheckTest do
   under another key.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -173,13 +173,13 @@ defmodule Forge.Credentials.KeyCheckTest do
 
   test "the rotation is accepted from the node's config", %{user: user} do
     unreadable_inference(user)
-    configured = Application.get_env(:forge, KeyCheck, [])
-    on_exit(fn -> Application.put_env(:forge, KeyCheck, configured) end)
+    configured = ForgeTest.Config.get_env(:forge, KeyCheck, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, KeyCheck, configured) end)
 
-    Application.put_env(:forge, KeyCheck, accept: true)
+    ForgeTest.Config.put(:forge, KeyCheck, accept: true)
     assert KeyCheck.check() == :ok
 
-    Application.put_env(:forge, KeyCheck, accept: false)
+    ForgeTest.Config.put(:forge, KeyCheck, accept: false)
     assert {:error, _message} = KeyCheck.check()
   end
 

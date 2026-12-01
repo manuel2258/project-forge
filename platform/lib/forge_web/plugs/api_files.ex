@@ -349,7 +349,7 @@ defmodule ForgeWeb.Plugs.ApiFiles do
   end
 
   defp temp_path do
-    dir = Path.join(System.tmp_dir!(), "forge-upload")
+    dir = Path.join(Forge.TempFile.dir(), "forge-upload")
     File.mkdir_p!(dir)
     Path.join(dir, Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false))
   end

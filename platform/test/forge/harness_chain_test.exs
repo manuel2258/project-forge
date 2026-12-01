@@ -7,7 +7,7 @@ defmodule Forge.HarnessChainTest do
   for each harness, so setting Codex's never moves a Claude job and the other way round.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -16,17 +16,19 @@ defmodule Forge.HarnessChainTest do
   alias Forge.{Conversations, Jobs, Operator, Projects, Tickets}
 
   @workflow Path.expand("../../../core/test/fixtures/workflow_example.yml", __DIR__)
+  @external_resource @workflow
+  @workflow_text File.read!(@workflow)
 
   setup do
-    config = Application.get_env(:forge, Forge.Jobs)
+    config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.put(config, :data_dir, tmp_dir("harness-chain-data"))
     )
 
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, config) end)
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, config) end)
 
     # A repository behind it, which opening a conversation (and admitting a ticket) needs.
     bare = seeded_repo()
@@ -68,8 +70,7 @@ defmodule Forge.HarnessChainTest do
 
     test "a workflow state's harness is the job's", %{project: project, member: member} do
       yaml =
-        @workflow
-        |> File.read!()
+        @workflow_text
         |> String.replace("    env: refine\n", "    env: refine\n    harness: codex\n",
           global: false
         )
@@ -79,11 +80,11 @@ defmodule Forge.HarnessChainTest do
 
     test "a state that names none takes the project's", %{project: project, member: member} do
       {:ok, project} = Projects.set_harness(project, "codex")
-      assert admit(project, member, File.read!(@workflow)).harness == "codex"
+      assert admit(project, member, @workflow_text).harness == "codex"
     end
 
     test "and Claude Code when neither says", %{project: project, member: member} do
-      assert admit(project, member, File.read!(@workflow)).harness == "claude_code"
+      assert admit(project, member, @workflow_text).harness == "claude_code"
     end
 
     test "a conversation is opened on the one picked, else the project's", %{project: project} do

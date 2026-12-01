@@ -5,7 +5,7 @@ defmodule ForgeWeb.ActionsTest do
   without being asked. The page tests draw these in place; here each rule is aimed at directly.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import Phoenix.LiveViewTest
 

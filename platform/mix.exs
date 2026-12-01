@@ -47,7 +47,11 @@ defmodule Forge.MixProject do
           Forge.GitFixtures,
           Forge.Push.TestSender,
           ForgeWeb.ChannelCase,
-          ForgeWeb.ConnCase
+          ForgeWeb.ConnCase,
+          Forge.Case,
+          Forge.TestDirs,
+          Forge.RepoGuard,
+          ~r/^ForgeTest\./
         ]
       ]
     ]
@@ -75,7 +79,11 @@ defmodule Forge.MixProject do
   end
 
   # Specifies which paths to compile per environment.
-  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  # `test/shared` is a symlink to `../core/test/shared`, the kit all three projects' tests use
+  # (`ForgeTest.*`, docs/design/testing.md). Core compiles it for its own tests; a dependency is
+  # built in `:prod`, and Mix will not compile a path outside the project, so these two compile it
+  # through the link, in `:test` only: no release has it.
+  defp elixirc_paths(:test), do: ["lib", "test/support", "test/shared"]
   defp elixirc_paths(_), do: ["lib"]
 
   # Specifies your project dependencies.

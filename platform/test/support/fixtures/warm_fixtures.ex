@@ -65,9 +65,9 @@ defmodule Forge.WarmFixtures do
     user = member_fixture(project)
     funded!(project)
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    ExUnit.Callbacks.on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    ExUnit.Callbacks.on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     {:ok, ticket} = Tickets.admit(project, %{title: "Save scores", body: "."}, {:user, user.id})
     [agent] = Jobs.for_ticket(ticket.id)
@@ -75,7 +75,12 @@ defmodule Forge.WarmFixtures do
     {:ok, _job} = FakeWorker.run(agent, FakeWorker.connect(), "success", written: written)
 
     ticket = Tickets.get!(ticket.id)
-    commands = ticket.id |> Jobs.commands_for_ticket() |> Enum.sort_by(& &1.inserted_at)
+    # In the order they were made. Rows made in one step may carry one timestamp, and the workflow
+    # puts `build` first, so a tie is broken by that.
+    commands =
+      ticket.id
+      |> Jobs.commands_for_ticket()
+      |> Enum.sort_by(&{&1.inserted_at, get_in(&1.spec, ["command", "name"]) != "build"})
 
     for command <- commands do
       command |> Ecto.Changeset.change(memory_max: 4_000, cores: 1) |> Repo.update!()

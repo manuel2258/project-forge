@@ -8,7 +8,7 @@ defmodule Forge.ProvisioningTest do
   copied at creation, and editing it afterwards changes nothing that exists.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -49,11 +49,15 @@ defmodule Forge.ProvisioningTest do
                Provisioning.create_credential(user, %{
                  name: "hetzner",
                  provider: "fake",
-                 secret: %{"token" => "abc"}
+                 secret: %{"token" => "a-token-no-random-string-holds"}
                })
 
-      refute credential.secret =~ "abc"
-      assert Credential.secret(credential) == {:ok, %{"token" => "abc"}}
+      # A sealed value is random base64, which holds a three-letter word one time in thousands: the
+      # sentinel is long enough that it never does.
+      refute credential.secret =~ "a-token-no-random-string-holds"
+
+      assert Credential.secret(credential) ==
+               {:ok, %{"token" => "a-token-no-random-string-holds"}}
     end
 
     # A credential naming a provider this node cannot speak to can never be used, and the error
@@ -905,7 +909,7 @@ defmodule Forge.ProvisioningTest do
 
     %{
       name: "proj-#{n}",
-      repo_path: Path.join(System.tmp_dir!(), "#{System.pid()}-forge-prov-#{n}.git")
+      repo_path: Path.join(ForgeTest.Case.tmp_dir(), "#{System.pid()}-forge-prov-#{n}.git")
     }
   end
 
@@ -981,7 +985,7 @@ defmodule Forge.ProvisioningTest do
             name: "p-#{System.unique_integer([:positive])}",
             repo_path:
               Path.join(
-                System.tmp_dir!(),
+                ForgeTest.Case.tmp_dir(),
                 "#{System.pid()}-forge-pt-#{System.unique_integer([:positive])}.git"
               )
           },

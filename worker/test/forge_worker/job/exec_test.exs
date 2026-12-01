@@ -6,9 +6,11 @@ defmodule ForgeWorker.Job.ExecTest do
 
   And the one route a secret takes into a process: a file only root can read, loaded by the
   process itself (`docs/design/secrets.md` § Delivery).
+
+  **Why end to end.** Real processes started, and a signal reaching their whole process group.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.Job.Exec
 
@@ -20,7 +22,7 @@ defmodule ForgeWorker.Job.ExecTest do
 
   describe "the secrets file" do
     setup do
-      dir = Path.join(System.tmp_dir!(), "exec-#{System.unique_integer([:positive])}")
+      dir = Path.join(ForgeTest.Case.tmp_dir(), "exec-#{System.unique_integer([:positive])}")
       job_dir = Path.join(dir, "job")
       File.mkdir_p!(job_dir)
       on_exit(fn -> File.rm_rf!(dir) end)

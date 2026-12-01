@@ -5,10 +5,13 @@ defmodule ForgeWorker.ExploreTest do
   refinement's security criteria (34 and 35) name aimed at: the ticket's own copy only, no path out
   of it, and a link never followed.
 
-  Not async: the platform's address and the Req plug are the node's.
+  The platform's address and the Req plug are each test's own (`ForgeTest.Config`).
+
+  **Why end to end.** The copy is a real folder on disk kept by `CommandCopy`, its links are real
+  links the guards must not follow, and a folder is sent as what GNU `tar` writes.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures, only: [tmp_dir: 1, uuid: 0]
 
@@ -292,8 +295,7 @@ defmodule ForgeWorker.ExploreTest do
     end
 
     test "says how far it has got while it reads", context do
-      Application.put_env(:forge_worker, :explore_progress_ms, 0)
-      on_exit(fn -> Application.delete_env(:forge_worker, :explore_progress_ms) end)
+      ForgeTest.Config.put(:forge_worker, :explore_progress_ms, 0)
 
       replies = ask(context, "hash", "big.txt")
 
@@ -307,10 +309,10 @@ defmodule ForgeWorker.ExploreTest do
 
   describe "download" do
     setup do
-      Application.put_env(:forge_worker, :platform_url, "http://platform.test")
+      ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
       test = self()
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           {:ok, body, conn} = Plug.Conn.read_body(conn, length: 100_000_000)
 
@@ -325,11 +327,6 @@ defmodule ForgeWorker.ExploreTest do
           Plug.Conn.send_resp(conn, 200, "")
         end
       )
-
-      on_exit(fn ->
-        Application.delete_env(:forge_worker, :platform_url)
-        Application.delete_env(:forge_worker, :req_options)
-      end)
     end
 
     defp download(context, path) do
@@ -414,7 +411,7 @@ defmodule ForgeWorker.ExploreTest do
     end
 
     test "is an error when the platform refuses the stream", context do
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn -> Plug.Conn.send_resp(conn, 403, "no") end
       )
 

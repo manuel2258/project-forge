@@ -5,7 +5,7 @@ defmodule ForgeWeb.IndicatorsTest do
   and a terminal one muted with `○`, never `✓`, which would say *done* of a state that need not be.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import Phoenix.LiveViewTest
 

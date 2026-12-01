@@ -845,7 +845,8 @@ The platform asks git by running it, and **a process is the unit of cost**: abou
 a trivial command (`rev-parse`, `show`, `config`) has done anything, and 1.3 to 1.9 ms more in the
 BEAM when it is found by name. At 1cec7c8 a gate run started 89,516 git processes and a third of its
 CPU went on them: 448 CPU-seconds of git and 64 of the `sh` that wraps some calls, of the 1659 the
-diagnosis's run took. The platform suite's three partitions with coverage, on the
+diagnosis's run took (ticket 86 has since split the gate by tier, and its platform e2e tier is the one that
+still runs as three partitions; these figures are of the whole suite as partitions, before that). The platform suite's three partitions with coverage, on the
 same two-core machine, took 1724 CPU-seconds in 883 s at 1cec7c8 and 1300 in 674 s after ticket 68's
 changes (the busy-wait flag of `bin/check` among them); one partition alone, without coverage, went
 from 42,335 git processes, 574 CPU-seconds and 444 s to 29,750, 436 and 397 (git's trace2 `start`

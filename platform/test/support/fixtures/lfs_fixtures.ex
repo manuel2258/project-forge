@@ -94,7 +94,7 @@ defmodule Forge.LfsFixtures do
 
   @doc "A stock git, under `home`, with prompting off."
   def git(dir, home, args, env \\ []) do
-    Forge.Git.spawn_cmd("git", args,
+    Forge.Git.spawn_cmd("git", ["-c", "http.extraHeader=" <> Forge.TestOwnerPlug.header() | args],
       cd: dir,
       stderr_to_stdout: true,
       env: [{"HOME", home}, {"GIT_TERMINAL_PROMPT", "0"}, {"GIT_CONFIG_NOSYSTEM", "1"} | env]

@@ -1,5 +1,9 @@
 defmodule Forge.GitTest do
-  use ExUnit.Case, async: true
+  @moduledoc """
+  **Why end to end.** Git's own behaviour on a real repository, which `Forge.Git` wraps.
+  """
+
+  use ForgeTest.Case, tier: :e2e
 
   import Forge.GitFixtures
 

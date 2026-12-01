@@ -9,9 +9,11 @@ defmodule ForgeWorker.SystemUpdateScriptTest do
   **Nothing here boots anything.** What a real kernel does with the boot entries, a real loop
   device and a real registry are `docs/design/worker-tier.md` § Updating a permanent machine,
   *Not verified here*.
+
+  **Why end to end.** The update script run by `sh` with a stand-in `nix`.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   @script Path.expand("../../../nix/system-update.sh", __DIR__)
   @menu Path.expand("../../../nix/boot-menu.sh", __DIR__)
@@ -21,7 +23,9 @@ defmodule ForgeWorker.SystemUpdateScriptTest do
   @build "wwwwwwwwwwww"
 
   setup do
-    base = Path.join(System.tmp_dir!(), "system-update-#{System.unique_integer([:positive])}")
+    base =
+      Path.join(ForgeTest.Case.tmp_dir(), "system-update-#{System.unique_integer([:positive])}")
+
     File.mkdir_p!(base)
     on_exit(fn -> File.rm_rf!(base) end)
 

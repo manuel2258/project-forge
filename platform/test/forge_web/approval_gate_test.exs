@@ -7,7 +7,7 @@ defmodule ForgeWeb.ApprovalGateTest do
   `User.active?/1` says nothing about whether any route consults it.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Phoenix.LiveViewTest

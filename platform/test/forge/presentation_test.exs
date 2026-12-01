@@ -10,7 +10,7 @@ defmodule Forge.PresentationTest do
   rendered as part of the chain the change was built from.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -19,13 +19,14 @@ defmodule Forge.PresentationTest do
   alias Forge.{Artifacts, FakeWorker, Jobs, Tickets}
 
   @example Path.expand("../../../core/test/fixtures/workflow_example.yml", __DIR__)
+  @external_resource @example
+  @example_text File.read!(@example)
 
   setup :register_and_log_in_user
 
   setup %{user: user} do
     workflow =
-      @example
-      |> File.read!()
+      @example_text
       |> String.replace(
         "produces: [refinement.md]",
         "produces: [refinement.md, deck.md!]\n    optional: [deck.md]"
@@ -44,15 +45,15 @@ defmodule Forge.PresentationTest do
     funded!(project)
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     {:ok, ticket} =

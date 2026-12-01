@@ -5,16 +5,16 @@ defmodule Forge.ArtifactsExcerptTest do
   directory is application configuration.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.GitFixtures, only: [tmp_dir: 1]
 
   alias Forge.{Artifacts, Storage}
 
   setup do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
     :ok
   end
 

@@ -58,8 +58,11 @@ defmodule Mix.Tasks.Forge.Chat do
 
     case Conversations.open(project, text, ticket: ticket) do
       {:ok, chat} ->
-        Mix.shell().info("opened #{chat.id} on #{project.name}#{about(ticket)}")
-        Mix.shell().info("branch chat/#{chat.id}; it is queued and will start on a free worker")
+        Forge.CLI.shell().info("opened #{chat.id} on #{project.name}#{about(ticket)}")
+
+        Forge.CLI.shell().info(
+          "branch chat/#{chat.id}; it is queued and will start on a free worker"
+        )
 
       {:error, reason} ->
         Mix.raise("could not open: #{inspect(reason)}")
@@ -70,7 +73,7 @@ defmodule Mix.Tasks.Forge.Chat do
     text = said(words)
 
     case on_node(opts, Conversations, :send, [Conversations.get!(id), text]) do
-      {:ok, _event} -> Mix.shell().info("sent")
+      {:ok, _event} -> Forge.CLI.shell().info("sent")
       {:error, reason} -> Mix.raise("could not send: #{inspect(reason)}")
     end
   end
@@ -78,7 +81,7 @@ defmodule Mix.Tasks.Forge.Chat do
   defp dispatch(["close", id], opts) do
     case on_node(opts, Conversations, :close, [Conversations.get!(id)]) do
       :ok ->
-        Mix.shell().info(
+        Forge.CLI.shell().info(
           "closing #{id}; the last turn finishes first, then its branch is deleted unless it " <>
             "would not merge cleanly"
         )
@@ -92,14 +95,14 @@ defmodule Mix.Tasks.Forge.Chat do
     chat = Conversations.get!(id)
     %{project: project, ticket: ticket} = Conversations.context(chat)
 
-    Mix.shell().info("#{chat.id} — #{project.name}#{about(ticket)} — #{chat.status}")
+    Forge.CLI.shell().info("#{chat.id} — #{project.name}#{about(ticket)} — #{chat.status}")
 
-    Mix.shell().info(
+    Forge.CLI.shell().info(
       "#{chat.turns} turn(s), #{ForgeCore.Usage.format(chat.usage)} weighted tokens\n"
     )
 
     Enum.each(Conversations.messages(chat.id), fn message ->
-      Mix.shell().info("#{marker(message)} #{message.text}\n")
+      Forge.CLI.shell().info("#{marker(message)} #{message.text}\n")
     end)
   end
 

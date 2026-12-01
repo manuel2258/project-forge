@@ -29,7 +29,7 @@ defmodule Forge.Look.Setups.SigninProvider do
       client_secret: "look-not-a-secret"
     }
 
-    Application.put_env(:forge, Oidc, providers: [provider], http_adapter: __MODULE__.Issuer)
+    ForgeTest.Config.put(:forge, Oidc, providers: [provider], http_adapter: __MODULE__.Issuer)
 
     member = user_fixture()
 

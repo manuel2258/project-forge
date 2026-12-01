@@ -4,7 +4,7 @@ defmodule ForgeWorker.Archive.TreeTest do
   first, and that a name finds a file by exact key or nothing.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Archive.Tree
 

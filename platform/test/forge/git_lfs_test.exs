@@ -2,9 +2,11 @@ defmodule Forge.GitLfsTest do
   @moduledoc """
   The object store beside a repository, and the pointer reader the pages use
   (`docs/design/git-hosting.md` § Git LFS).
+
+  **Why end to end.** Real git-lfs in a real repository.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   import Forge.LfsFixtures
 

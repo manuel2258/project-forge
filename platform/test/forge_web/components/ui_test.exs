@@ -6,7 +6,7 @@ defmodule ForgeWeb.UITest do
   submits, an error under its own field.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import Phoenix.Component, only: [sigil_H: 2]
   import Phoenix.LiveViewTest

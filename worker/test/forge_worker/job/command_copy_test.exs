@@ -4,9 +4,11 @@ defmodule ForgeWorker.Job.CommandCopyTest do
   used, under one lock per ticket, and swept like a ticket volume.
 
   Not async: the volume implementation is one application environment key for the node.
+
+  **Why end to end.** A command run in a real copy of a checkout on disk.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -16,12 +18,12 @@ defmodule ForgeWorker.Job.CommandCopyTest do
   @ticket "5f0a6d1e-0000-4000-8000-000000000001"
 
   setup do
-    Application.put_env(:forge_worker, :volume, RefusingVolume)
+    ForgeTest.Config.put(:forge_worker, :volume, RefusingVolume)
 
     on_exit(fn ->
-      Application.delete_env(:forge_worker, :volume)
-      Application.delete_env(:forge_worker, :refuse_snapshot)
-      Application.delete_env(:forge_worker, :refuse_delete)
+      ForgeTest.Config.delete(:forge_worker, :volume)
+      ForgeTest.Config.delete(:forge_worker, :refuse_snapshot)
+      ForgeTest.Config.delete(:forge_worker, :refuse_delete)
     end)
 
     root = tmp_dir("copy-root")
@@ -171,7 +173,7 @@ defmodule ForgeWorker.Job.CommandCopyTest do
       {:ok, _size, _folders} = CommandCopy.keep(root, key, worktree, facts("j1"))
       marker = File.read!(CommandCopy.marker_path(root, key))
 
-      Application.put_env(:forge_worker, :refuse_snapshot, "copy-worktree")
+      ForgeTest.Config.put(:forge_worker, :refuse_snapshot, "copy-worktree")
       assert {:error, :refused} = CommandCopy.keep(root, key, worktree, facts("j2"))
 
       assert File.read!(CommandCopy.marker_path(root, key)) == marker
@@ -196,7 +198,7 @@ defmodule ForgeWorker.Job.CommandCopyTest do
          %{root: root, worktree: worktree, key: key} do
       {:ok, _size, _folders} = CommandCopy.keep(root, key, worktree, facts("j1"))
 
-      Application.put_env(:forge_worker, :refuse_delete, CommandCopy.path(root, key))
+      ForgeTest.Config.put(:forge_worker, :refuse_delete, CommandCopy.path(root, key))
       assert {:error, :refused} = CommandCopy.keep(root, key, worktree, facts("j2"))
 
       assert [] = Path.wildcard(Path.join([root, "volumes", "command", "*.keeping.*"]))
@@ -428,15 +430,13 @@ defmodule ForgeWorker.Job.CommandCopyTest do
 
       test = self()
 
-      Application.put_env(:forge_worker, :copy_sizer, fn _tree, _ignored ->
+      ForgeTest.Config.put(:forge_worker, :copy_sizer, fn _tree, _ignored ->
         send(test, {:sizing, self()})
 
         receive do
           :go -> {7, nil}
         end
       end)
-
-      on_exit(fn -> Application.delete_env(:forge_worker, :copy_sizer) end)
 
       keeper = Task.async(fn -> CommandCopy.keep(root, key, worktree, facts(@second)) end)
       assert_receive {:sizing, sizer}
@@ -491,13 +491,13 @@ defmodule ForgeWorker.Job.CommandCopyTest do
       aside = CommandCopy.held_path(root, @ticket, @first)
 
       File.touch!(CommandCopy.hold_path(root, @ticket, @first), System.os_time(:second) - 700)
-      Application.put_env(:forge_worker, :refuse_delete, aside)
+      ForgeTest.Config.put(:forge_worker, :refuse_delete, aside)
 
       assert CommandCopy.release_holds(root) == 0
       assert File.dir?(aside)
       assert File.dir?(junk)
 
-      Application.delete_env(:forge_worker, :refuse_delete)
+      ForgeTest.Config.delete(:forge_worker, :refuse_delete)
       assert CommandCopy.release_holds(root) > 0
       refute File.exists?(aside)
       assert File.dir?(junk)

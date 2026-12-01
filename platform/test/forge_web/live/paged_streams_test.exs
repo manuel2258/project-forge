@@ -7,7 +7,7 @@ defmodule ForgeWeb.PagedStreamsTest do
   they fall on, and a dropped socket reads back only as far as it had been, only in its own job.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.ForgeFixtures, only: [job_fixture: 1, chat_fixture: 1]
   import Forge.GitFixtures

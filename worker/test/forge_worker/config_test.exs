@@ -7,21 +7,23 @@ defmodule ForgeWorker.ConfigTest do
   header and never a query parameter — a URL is written down by every proxy, access log and
   tracing span between the worker and the platform, and this token grants the channel for the
   life of the machine. Nothing asserted that until this file existed.
+
+  **Why end to end.** The machine's real memory and core figures (`/proc/meminfo`).
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.Config
 
   @token "a-long-lived-machine-secret"
 
   setup do
-    Application.put_env(:forge_worker, :worker_id, "w-1")
-    Application.put_env(:forge_worker, :token, @token)
-    Application.put_env(:forge_worker, :platform_url, "https://forge.example:8443")
+    ForgeTest.Config.put(:forge_worker, :worker_id, "w-1")
+    ForgeTest.Config.put(:forge_worker, :token, @token)
+    ForgeTest.Config.put(:forge_worker, :platform_url, "https://forge.example:8443")
 
     on_exit(fn ->
-      Enum.each([:worker_id, :token, :platform_url], &Application.delete_env(:forge_worker, &1))
+      Enum.each([:worker_id, :token, :platform_url], &ForgeTest.Config.delete(:forge_worker, &1))
     end)
   end
 
@@ -46,7 +48,7 @@ defmodule ForgeWorker.ConfigTest do
   test "a platform reached over TLS is dialled over TLS, and a plain one is not" do
     assert Config.socket_uri() =~ ~r{^wss://}
 
-    Application.put_env(:forge_worker, :platform_url, "http://platform.test:4000")
+    ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test:4000")
     assert Config.socket_uri() == "ws://platform.test:4000/worker/websocket?worker_id=w-1"
   end
 
@@ -77,41 +79,41 @@ defmodule ForgeWorker.ConfigTest do
     # there rather than deleting it: a test that leaves the key gone changes what every test
     # after it reads, which is a failure that depends on the seed and looks like a flake.
     setup do
-      previous = Application.get_env(:forge_worker, :memory_budget)
-      reserve = Application.get_env(:forge_worker, :memory_reserve)
+      previous = ForgeTest.Config.get_env(:forge_worker, :memory_budget)
+      reserve = ForgeTest.Config.get_env(:forge_worker, :memory_reserve)
 
       on_exit(fn ->
         restore(:memory_budget, previous)
         restore(:memory_reserve, reserve)
-        System.delete_env("FORGE_MEMORY_BUDGET")
+        delete_system_env("FORGE_MEMORY_BUDGET")
       end)
 
       # Each test here is about one source speaking; the others are silenced first so that what
       # answers is the one the test named.
-      Application.delete_env(:forge_worker, :memory_budget)
-      Application.delete_env(:forge_worker, :memory_reserve)
-      System.delete_env("FORGE_MEMORY_BUDGET")
+      ForgeTest.Config.put(:forge_worker, :memory_budget, nil)
+      ForgeTest.Config.delete(:forge_worker, :memory_reserve)
+      delete_system_env("FORGE_MEMORY_BUDGET")
       :ok
     end
 
-    defp restore(key, nil), do: Application.delete_env(:forge_worker, key)
-    defp restore(key, value), do: Application.put_env(:forge_worker, key, value)
+    defp restore(key, nil), do: ForgeTest.Config.put(:forge_worker, key, nil)
+    defp restore(key, value), do: ForgeTest.Config.put(:forge_worker, key, value)
 
     test "is what the operator configured, in bytes" do
-      Application.put_env(:forge_worker, :memory_budget, 3_221_225_472)
+      ForgeTest.Config.put(:forge_worker, :memory_budget, 3_221_225_472)
       assert Config.memory_budget() == 3_221_225_472
     end
 
     # The environment carries strings and the scheduler compares numbers, so a machine
     # configured this way would otherwise offer "2048" and be compared against an integer.
     test "read from the environment is a number, not the string it arrived as" do
-      System.put_env("FORGE_MEMORY_BUDGET", "2048")
+      put_system_env("FORGE_MEMORY_BUDGET", "2048")
 
       assert Config.memory_budget() == 2048
     end
 
     test "with nobody saying, it is what the machine has less the reserve" do
-      Application.put_env(:forge_worker, :memory_reserve, 1_000_000)
+      ForgeTest.Config.put(:forge_worker, :memory_reserve, 1_000_000)
 
       assert Config.memory_budget() == total_memory() - 1_000_000
     end
@@ -120,7 +122,7 @@ defmodule ForgeWorker.ConfigTest do
     # reads as "assign it nothing". Without the floor it would offer a negative figure, and
     # `slice_bytes <= budget` is a comparison that a negative number passes on the wrong side.
     test "never offers less than nothing" do
-      Application.put_env(:forge_worker, :memory_reserve, 1_000_000_000_000_000)
+      ForgeTest.Config.put(:forge_worker, :memory_reserve, 1_000_000_000_000_000)
 
       assert Config.memory_budget() == 0
     end
@@ -146,27 +148,27 @@ defmodule ForgeWorker.ConfigTest do
   # The environment is the fallback, so a key has to be gone from both places to be gone. The
   describe "cores" do
     setup do
-      previous = Application.get_env(:forge_worker, :cores)
+      previous = ForgeTest.Config.get_env(:forge_worker, :cores)
 
       on_exit(fn ->
         restore(:cores, previous)
-        System.delete_env("FORGE_CORES")
+        delete_system_env("FORGE_CORES")
       end)
 
-      Application.delete_env(:forge_worker, :cores)
-      System.delete_env("FORGE_CORES")
+      ForgeTest.Config.put(:forge_worker, :cores, nil)
+      delete_system_env("FORGE_CORES")
       :ok
     end
 
     test "is what the operator configured" do
-      Application.put_env(:forge_worker, :cores, 4)
+      ForgeTest.Config.put(:forge_worker, :cores, 4)
       assert Config.cores() == 4
     end
 
     # Same trap as the budget: the environment carries strings and the gate compares numbers,
     # so a machine configured this way would offer "4" and be compared against an integer.
     test "read from the environment is a number, not the string it arrived as" do
-      System.put_env("FORGE_CORES", "4")
+      put_system_env("FORGE_CORES", "4")
       assert Config.cores() == 4
     end
 
@@ -181,21 +183,21 @@ defmodule ForgeWorker.ConfigTest do
   # (`docs/design/worker-tier.md` § What happens then).
   describe "whether a driver made this machine" do
     setup do
-      Application.delete_env(:forge_worker, :managed)
-      on_exit(fn -> System.delete_env("FORGE_MANAGED") end)
+      ForgeTest.Config.put(:forge_worker, :managed, nil)
+      on_exit(fn -> delete_system_env("FORGE_MANAGED") end)
     end
 
     test "is yes only when the environment says so" do
-      System.delete_env("FORGE_MANAGED")
+      delete_system_env("FORGE_MANAGED")
       refute Config.managed?()
 
       for yes <- ["1", "true"] do
-        System.put_env("FORGE_MANAGED", yes)
+        put_system_env("FORGE_MANAGED", yes)
         assert Config.managed?(), yes
       end
 
       for no <- ["0", "false", "", "yes please", "TRUE "] do
-        System.put_env("FORGE_MANAGED", no)
+        put_system_env("FORGE_MANAGED", no)
         refute Config.managed?(), no
       end
     end
@@ -203,15 +205,15 @@ defmodule ForgeWorker.ConfigTest do
 
   describe "the kinds a worker accepts" do
     setup do
-      previous = Application.get_env(:forge_worker, :accepts)
+      previous = ForgeTest.Config.get_env(:forge_worker, :accepts)
 
       on_exit(fn ->
         restore(:accepts, previous)
-        System.delete_env("FORGE_ACCEPTS")
+        delete_system_env("FORGE_ACCEPTS")
       end)
 
-      Application.delete_env(:forge_worker, :accepts)
-      System.delete_env("FORGE_ACCEPTS")
+      ForgeTest.Config.put(:forge_worker, :accepts, nil)
+      delete_system_env("FORGE_ACCEPTS")
       :ok
     end
 
@@ -223,15 +225,15 @@ defmodule ForgeWorker.ConfigTest do
     end
 
     test "is a comma-separated list, because the config disk has no room for structure" do
-      System.put_env("FORGE_ACCEPTS", "command")
+      put_system_env("FORGE_ACCEPTS", "command")
       assert Config.accepts() == ["command"]
 
-      System.put_env("FORGE_ACCEPTS", "workflow,chat")
+      put_system_env("FORGE_ACCEPTS", "workflow,chat")
       assert Config.accepts() == ["workflow", "chat"]
     end
 
     test "tolerates the spacing a person types" do
-      System.put_env("FORGE_ACCEPTS", " workflow , chat ")
+      put_system_env("FORGE_ACCEPTS", " workflow , chat ")
       assert Config.accepts() == ["workflow", "chat"]
     end
 
@@ -240,7 +242,7 @@ defmodule ForgeWorker.ConfigTest do
     # machine that was misconfigured.
     test "a value with nothing in it is nobody saying" do
       for written <- ["", "   ", ",", " , , "] do
-        System.put_env("FORGE_ACCEPTS", written)
+        put_system_env("FORGE_ACCEPTS", written)
         assert Config.accepts() == nil, "#{inspect(written)} should be nobody saying"
       end
     end
@@ -248,16 +250,29 @@ defmodule ForgeWorker.ConfigTest do
 
   # suite runs this module synchronously, which is what makes touching the OS environment safe.
   defp without(key, env, fun) do
-    app_value = Application.get_env(:forge_worker, key)
-    env_value = System.get_env(env)
-    Application.delete_env(:forge_worker, key)
-    System.delete_env(env)
+    app_value = ForgeTest.Config.get_env(:forge_worker, key)
+    env_value = get_system_env(env)
+    ForgeTest.Config.delete(:forge_worker, key)
+    delete_system_env(env)
 
     try do
       fun.()
     after
-      if app_value, do: Application.put_env(:forge_worker, key, app_value)
-      if env_value, do: System.put_env(env, env_value)
+      if app_value, do: ForgeTest.Config.put(:forge_worker, key, app_value)
+      if env_value, do: put_system_env(env, env_value)
     end
   end
+
+  # The worker's system environment as this test says it is (`:system_env`, read by
+  # `ForgeWorker.Config` before the VM's own), so no variable is set in the one VM every other test
+  # runs in.
+  defp system_env, do: ForgeTest.Config.get_env(:forge_worker, :system_env, %{})
+
+  defp put_system_env(name, value),
+    do: ForgeTest.Config.put(:forge_worker, :system_env, Map.put(system_env(), name, value))
+
+  defp delete_system_env(name),
+    do: ForgeTest.Config.put(:forge_worker, :system_env, Map.delete(system_env(), name))
+
+  defp get_system_env(name), do: Map.get(system_env(), name)
 end

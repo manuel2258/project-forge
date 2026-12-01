@@ -2,9 +2,11 @@ defmodule Forge.GitHooksMirrorTest do
   @moduledoc """
   Named mirrors in a repository's own config, and the migration off the single `forge.mirror`
   that came before them. `docs/design/git-hosting.md` § Hooks.
+
+  **Why end to end.** The real git configuration a hook reads.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -145,8 +147,7 @@ defmodule Forge.GitHooksMirrorTest do
     # ExUnit runs with nothing else beside it.
     test "a mirror in the global config is not listed as this repository's", %{repo: repo} do
       global = ghost_global_config()
-      System.put_env("GIT_CONFIG_GLOBAL", global)
-      on_exit(fn -> System.delete_env("GIT_CONFIG_GLOBAL") end)
+      ForgeTest.Config.put(:forge, :git_env, [{"GIT_CONFIG_GLOBAL", global}])
 
       # git sees it perfectly well without `--local`, so this fails for the reason it claims.
       assert {:ok, seen} = Git.run(repo, ["config", "--get", "forge.mirror.ghost.url"])

@@ -7,11 +7,14 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
   What is held here is forge's side of the arrangement: the conversation with the process runs
   inside a job, usage is counted per call and the run stopped past its budget, the login reaches
   the process as a file and never as argv or a variable, and a job is one turn.
+
+  **Why end to end.** The stand-in Codex process run by the runner.
   """
 
   # Not async: a returned login is sealed with the machine's token, which is application
   # environment, and other tests set and delete it (`ForgeWorker.Fixtures.worker_token_hash/0`).
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 

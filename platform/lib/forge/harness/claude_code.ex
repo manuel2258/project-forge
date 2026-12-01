@@ -82,5 +82,5 @@ defmodule Forge.Harness.ClaudeCode do
   # Where the tests put a provider of their own. Set once in `config/test.exs` to a `Req.Test`
   # stub, whose ownership is per process — so a test answers the request itself without touching
   # node-global configuration, which is how this suite has broken twice.
-  defp req_options, do: Application.get_env(:forge, __MODULE__, [])[:req_options] || []
+  defp req_options, do: Forge.Config.get_env(__MODULE__, [])[:req_options] || []
 end

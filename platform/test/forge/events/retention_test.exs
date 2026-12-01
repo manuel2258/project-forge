@@ -4,7 +4,7 @@ defmodule Forge.Events.RetentionTest do
   database. Not async: the retention period is configuration, which every test shares.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 
@@ -20,8 +20,8 @@ defmodule Forge.Events.RetentionTest do
                 ticket.noted merge_queue.queued chat.message chat.turn step.accepted)
 
   setup do
-    previous = Application.get_env(:forge, Retention)
-    on_exit(fn -> Application.put_env(:forge, Retention, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Retention)
+    on_exit(fn -> ForgeTest.Config.put(:forge, Retention, previous) end)
     :ok
   end
 
@@ -103,7 +103,7 @@ defmodule Forge.Events.RetentionTest do
     end
 
     test "the period is configuration" do
-      Application.put_env(:forge, Retention, days: 7)
+      ForgeTest.Config.put(:forge, Retention, days: 7)
       week = ended(8)
       fresh = ended(6)
       fill(week)

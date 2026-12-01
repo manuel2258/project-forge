@@ -5,7 +5,7 @@ defmodule ForgeWorker.Job.SessionTest do
   and never carrying `auth.json`.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :integration
 
   alias ForgeCore.Job.Credential
   alias ForgeWorker.Harness.Codex
@@ -18,14 +18,14 @@ defmodule ForgeWorker.Job.SessionTest do
 
     previous =
       for key <- [:token, :platform_url, :req_options],
-          do: {key, Application.get_env(:forge_worker, key)}
+          do: {key, ForgeTest.Config.get_env(:forge_worker, key)}
 
-    Application.put_env(:forge_worker, :token, token)
-    Application.put_env(:forge_worker, :platform_url, "http://platform.test")
+    ForgeTest.Config.put(:forge_worker, :token, token)
+    ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
 
     test = self()
 
-    Application.put_env(:forge_worker, :req_options,
+    ForgeTest.Config.put(:forge_worker, :req_options,
       plug: fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn, length: 1_000_000)
         send(test, {:uploaded, conn.request_path, body})
@@ -36,12 +36,12 @@ defmodule ForgeWorker.Job.SessionTest do
     on_exit(fn ->
       for {key, value} <- previous do
         if value,
-          do: Application.put_env(:forge_worker, key, value),
-          else: Application.delete_env(:forge_worker, key)
+          do: ForgeTest.Config.put(:forge_worker, key, value),
+          else: ForgeTest.Config.delete(:forge_worker, key)
       end
     end)
 
-    job_dir = Path.join(System.tmp_dir!(), "session-#{System.unique_integer([:positive])}")
+    job_dir = Path.join(ForgeTest.Case.tmp_dir(), "session-#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm_rf!(job_dir) end)
     codex = Path.join([Dir.home_dir(job_dir), ".codex"])
     day = Path.join([codex, "sessions", "2026", "11", "12"])

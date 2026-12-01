@@ -61,8 +61,8 @@ defmodule Mix.Tasks.Forge.Project.Mirror do
 
   defp list(project) do
     case Projects.list_mirrors(project) do
-      [] -> Mix.shell().info("no mirrors")
-      mirrors -> Enum.each(mirrors, &Mix.shell().info("#{&1.name} #{&1.url}"))
+      [] -> Forge.CLI.shell().info("no mirrors")
+      mirrors -> Enum.each(mirrors, &Forge.CLI.shell().info("#{&1.name} #{&1.url}"))
     end
   end
 
@@ -91,14 +91,14 @@ defmodule Mix.Tasks.Forge.Project.Mirror do
            user: Keyword.get(opts, :user),
            token: Keyword.get(opts, :token)
          ) do
-      :ok -> Mix.shell().info(url)
+      :ok -> Forge.CLI.shell().info(url)
       {:error, reason} -> CLI.fail(inspect(reason))
     end
   end
 
   defp remove(project, owner, mirror) do
     case Projects.delete_mirror(project, owner, mirror) do
-      :ok -> Mix.shell().info("mirror removed")
+      :ok -> Forge.CLI.shell().info("mirror removed")
       {:error, reason} -> CLI.fail(inspect(reason))
     end
   end

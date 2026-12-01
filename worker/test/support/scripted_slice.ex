@@ -20,7 +20,9 @@ defmodule ForgeWorker.ScriptedSlice do
 
   @impl ForgeWorker.Slice
   def memory(context) do
-    readings = context[:readings] || Application.fetch_env!(:forge_worker, :scripted_readings)
+    readings =
+      context[:readings] || ForgeWorker.Config.get_env(:scripted_readings) ||
+        raise("no :scripted_readings set")
 
     Agent.get_and_update(readings, fn
       [last] -> {last, [last]}
@@ -34,7 +36,7 @@ defmodule ForgeWorker.ScriptedSlice do
     do:
       Map.merge(
         ForgeWorker.Slice.Direct.ended(context, output),
-        context[:ending] || Application.get_env(:forge_worker, :scripted_ending, %{})
+        context[:ending] || ForgeTest.Config.get_env(:forge_worker, :scripted_ending, %{})
       )
 
   @impl ForgeWorker.Slice

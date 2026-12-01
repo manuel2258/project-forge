@@ -51,6 +51,9 @@ defmodule ForgeWeb.Frame do
        menu: nil,
        throttled: false,
        dirty: false,
+       # The second the throttle keeps; `{:frame_interval, ms}` changes it, for a test that sends
+       # `:frame_recount` itself and must not have the page's own timer send it too.
+       interval: @recount,
        follow: nil
      })
      |> attach_hook(:frame, :handle_info, &info/2)
@@ -71,12 +74,15 @@ defmodule ForgeWeb.Frame do
     frame = socket.assigns.frame
 
     if frame.dirty do
-      Process.send_after(self(), :frame_recount, @recount)
+      Process.send_after(self(), :frame_recount, frame.interval)
       {:halt, socket |> put(dirty: false) |> recount()}
     else
       {:halt, put(socket, throttled: false)}
     end
   end
+
+  defp info({:frame_interval, ms}, socket) when is_integer(ms) and ms > 0,
+    do: {:halt, put(socket, interval: ms)}
 
   defp info(:capacity_tick, socket) do
     Process.send_after(self(), :capacity_tick, @refresh)
@@ -96,7 +102,7 @@ defmodule ForgeWeb.Frame do
   defp changed(%{assigns: %{frame: %{throttled: true}}} = socket), do: put(socket, dirty: true)
 
   defp changed(socket) do
-    Process.send_after(self(), :frame_recount, @recount)
+    Process.send_after(self(), :frame_recount, socket.assigns.frame.interval)
     socket |> put(throttled: true) |> recount()
   end
 

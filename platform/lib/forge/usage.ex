@@ -290,7 +290,7 @@ defmodule Forge.Usage do
   @doc "The configured weighted tokens of one five-hour window (`docs/design/capacity.md`)."
   @spec window_tokens() :: number()
   def window_tokens do
-    :forge |> Application.get_env(:capacity, []) |> Keyword.get(:window_tokens, 0)
+    Forge.Config.get_env(:capacity, []) |> Keyword.get(:window_tokens, 0)
   end
 
   @doc """

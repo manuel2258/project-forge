@@ -31,8 +31,8 @@ defmodule ForgeWorker.Job.Blobs do
   def stage(%Result{} = result, job_dir, groups, pages \\ []) do
     %{staged: staged, invalid: invalid} =
       Dir.stage_groups(job_dir, groups ++ pages, Dir.blobs_dir(job_dir),
-        max_bytes: Application.get_env(:forge_worker, :max_blob_bytes, @max_bytes),
-        max_files: Application.get_env(:forge_worker, :max_blob_files, @max_files),
+        max_bytes: ForgeWorker.Config.get_env(:max_blob_bytes, @max_bytes),
+        max_files: ForgeWorker.Config.get_env(:max_blob_files, @max_files),
         pages: pages
       )
 

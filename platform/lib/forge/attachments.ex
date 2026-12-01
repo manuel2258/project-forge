@@ -54,7 +54,7 @@ defmodule Forge.Attachments do
           pool_bytes: pos_integer()
         }
   def limits do
-    config = Application.get_env(:forge, __MODULE__, [])
+    config = Forge.Config.get_env(__MODULE__, [])
 
     %{
       file_bytes: Keyword.get(config, :file_bytes, 500 * @mebibyte),
@@ -67,8 +67,7 @@ defmodule Forge.Attachments do
   @doc "How long a staged upload that nobody sent is kept, in milliseconds."
   @spec stage_ttl_ms() :: pos_integer()
   def stage_ttl_ms,
-    do:
-      :forge |> Application.get_env(__MODULE__, []) |> Keyword.get(:stage_ttl_ms, 24 * 3_600_000)
+    do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(:stage_ttl_ms, 24 * 3_600_000)
 
   @doc "A limit in words, as a refusal says it."
   @spec limit_text(atom()) :: String.t()

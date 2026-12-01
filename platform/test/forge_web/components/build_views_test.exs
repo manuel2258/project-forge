@@ -4,7 +4,7 @@ defmodule ForgeWeb.BuildViewsTest do
   (`docs/design/ui.md` § The job page, § The explorer): the rules that need no page to be seen.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWeb.BuildViews
 

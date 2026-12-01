@@ -3,9 +3,11 @@ defmodule ForgeWorker.JobUserTest do
   **A hook the job wrote runs as the job's user, never as the worker** — the property
   `docs/design/worker-tier.md` § The job slice exists for, with `Slice.Systemd`'s real users.
 
-  It makes and removes Unix users, so it needs root, and it is excluded unless asked for:
+  It makes and removes Unix users, so it needs root, and it is skipped unless the run is root's
+  (decided when the file compiles, from the process's own uid: an `--include tier:e2e` would
+  re-include a test excluded by a tag, since an include beats an exclude in ExUnit's filters):
 
-      sudo mix test --include root test/forge_worker/job_user_test.exs
+      sudo mix test test/forge_worker/job_user_test.exs
 
   `ForgeWorker.Job.WorkspaceUserTest` checks the order everywhere else, with a slice that only
   records; this is the one place the order is shown to mean what it says. Before it, the worker
@@ -13,7 +15,7 @@ defmodule ForgeWorker.JobUserTest do
   it, as root.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :integration
 
   import ForgeWorker.Fixtures, only: [uuid: 0]
 
@@ -21,6 +23,11 @@ defmodule ForgeWorker.JobUserTest do
   alias ForgeWorker.Slice.Systemd
 
   @moduletag :root
+  @moduletag skip:
+               if(File.read!("/proc/self/status") =~ ~r/^Uid:\s+0\s/m,
+                 do: false,
+                 else: "needs root"
+               )
 
   setup do
     # Not `tmp_dir/1`: a job's user has to get through every directory above its tree, and a

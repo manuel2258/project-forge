@@ -59,9 +59,11 @@ defmodule ForgeWorker.JobLinesTest do
   The ones only a running link can reach are in `ForgeWorker.LinkTest` § the machine's log.
 
   Not async: the test stands in for the link by taking its registered name.
+
+  **Why end to end.** A real harness process's output through the line reader.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -140,7 +142,7 @@ defmodule ForgeWorker.JobLinesTest do
       git!(work, ["commit", "--quiet", "-m", "seed"])
       git!(work, ["push", "--quiet", "origin", "HEAD:refs/heads/ticket/1"])
 
-      on_exit(fn -> Application.delete_env(:forge_worker, :volume) end)
+      on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :volume) end)
       %{origin: origin}
     end
 
@@ -179,7 +181,7 @@ defmodule ForgeWorker.JobLinesTest do
     # correctness — and the line is the only thing that says why the next job starts cold.
     test "a worktree that cannot be made a volume says so, and the job runs anyway", context do
       job = assignment(context.origin, context.job_id)
-      Application.put_env(:forge_worker, :volume, UnmakeableVolume)
+      ForgeTest.Config.put(:forge_worker, :volume, UnmakeableVolume)
 
       assert {:ok, dir} = Workspace.prepare(job, context.root, @direct)
       assert File.read!(Path.join(dir, "README.md")) == "# Game\n"
@@ -192,7 +194,7 @@ defmodule ForgeWorker.JobLinesTest do
 
     test "a worktree that will not go says so", context do
       job = assignment(context.origin, context.job_id)
-      Application.put_env(:forge_worker, :volume, StuckVolume)
+      ForgeTest.Config.put(:forge_worker, :volume, StuckVolume)
 
       assert :ok = Workspace.discard(job, context.root)
 
@@ -295,8 +297,8 @@ defmodule ForgeWorker.JobLinesTest do
 
     test "a credential that will not open is an error line, and no secret", context do
       token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-      Application.put_env(:forge_worker, :token, token)
-      on_exit(fn -> Application.delete_env(:forge_worker, :token) end)
+      ForgeTest.Config.put(:forge_worker, :token, token)
+      on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :token) end)
       {:ok, hash} = ForgeCore.Job.Credential.token_hash(token)
 
       # Sealed for another job, which is what a credential replayed into this one looks like.
@@ -339,16 +341,16 @@ defmodule ForgeWorker.JobLinesTest do
 
   describe "the store" do
     setup do
-      Application.put_env(:forge_worker, :platform_url, "http://platform.test")
+      ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn -> Plug.Conn.send_resp(conn, 507, "the store is full") end,
         retry: false
       )
 
       on_exit(fn ->
-        Application.delete_env(:forge_worker, :req_options)
-        Application.delete_env(:forge_worker, :platform_url)
+        ForgeTest.Config.delete(:forge_worker, :req_options)
+        ForgeTest.Config.delete(:forge_worker, :platform_url)
       end)
     end
 

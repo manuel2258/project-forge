@@ -5,7 +5,7 @@ defmodule ForgeCore.SecretTest do
   code into its harness.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Secret
 

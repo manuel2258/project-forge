@@ -8,7 +8,7 @@ defmodule Forge.ProposalsTest do
   nothing it writes creates work — so the cap refuses loudly rather than dropping.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

@@ -19,7 +19,18 @@ defmodule ForgeWeb.ReconnectTest do
   reads to decide whether to replay.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
+
+  # The sources the scan reads, read when this module compiles: a test may read no file of the
+  # repository when it runs, and the compiler is not a test.
+  @lib_root Path.expand("../../../lib/forge_web", __DIR__)
+  for path <- Path.wildcard(Path.join(@lib_root, "**/*.{ex,heex}")),
+      do: @external_resource(path)
+
+  @lib_sources Map.new(
+                 Path.wildcard(Path.join(@lib_root, "**/*.{ex,heex}")),
+                 &{Path.join("lib/forge_web", Path.relative_to(&1, @lib_root)), File.read!(&1)}
+               )
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
@@ -37,15 +48,15 @@ defmodule ForgeWeb.ReconnectTest do
       )
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     Process.put(:worker, Forge.FakeWorker.connect())
@@ -541,14 +552,20 @@ defmodule ForgeWeb.ReconnectTest do
         at: DateTime.utc_now()
       }
 
-      render_component(&ForgeWeb.ProposalsView.reader/1,
-        item: item,
-        group: %{job_id: "j1", chat: false, source: "ticket #7", at: item.at, items: [item]},
-        position: {1, 1},
-        types: [%{name: "bug", parses: true}, %{name: "chore", parses: true}],
-        drafts: drafts,
-        now: DateTime.utc_now()
-      )
+      assigns =
+        Keyword.put(
+          [
+            item: item,
+            position: {1, 1},
+            types: [%{name: "bug", parses: true}, %{name: "chore", parses: true}],
+            drafts: drafts,
+            now: DateTime.utc_now()
+          ],
+          :group,
+          %{job_id: "j1", chat: false, source: "ticket #7", at: item.at, items: [item]}
+        )
+
+      render_component(&ForgeWeb.ProposalsView.reader/1, assigns)
     end
 
     defp selected(html) do
@@ -576,8 +593,7 @@ defmodule ForgeWeb.ReconnectTest do
   describe "a human state's document" do
     setup %{user: user} do
       workflow =
-        Path.expand("../../../../core/test/fixtures/workflow_example.yml", __DIR__)
-        |> File.read!()
+        Forge.ForgeFixtures.workflow_yaml()
         |> String.replace(
           "  review_ready: {}",
           "  review_ready:\n    produces: [test-report.md]"
@@ -887,7 +903,7 @@ defmodule ForgeWeb.ReconnectTest do
     # replay it}`. A rejoin replays a form carrying both an `id` and a `phx-change`, and nothing
     # else (this file's moduledoc).
     defp forms_with_boxes do
-      sources = Map.new(Path.wildcard("lib/forge_web/**/*.{ex,heex}"), &{&1, File.read!(&1)})
+      sources = @lib_sources
       drawn = box_components(sources)
 
       Enum.flat_map(sources, fn {path, source} ->

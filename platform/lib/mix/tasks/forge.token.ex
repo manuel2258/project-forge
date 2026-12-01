@@ -15,7 +15,7 @@ defmodule Mix.Tasks.Forge.Token do
         CLI.boot()
         user = Accounts.get_user_by_email(email) || CLI.fail("unknown user #{email}")
         token = Accounts.create_api_token(user, Keyword.get(opts, :name, "cli"))
-        Mix.shell().info(token)
+        Forge.CLI.shell().info(token)
 
       _ ->
         CLI.fail("usage: mix forge.token EMAIL --name NAME")

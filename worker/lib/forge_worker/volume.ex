@@ -28,7 +28,7 @@ defmodule ForgeWorker.Volume do
 
   @doc "The implementation in force. `Copy` unless something says otherwise."
   @spec impl() :: module()
-  def impl, do: Application.get_env(:forge_worker, :volume, ForgeWorker.Volume.Copy)
+  def impl, do: ForgeWorker.Config.get_env(:volume, ForgeWorker.Volume.Copy)
 
   @doc "A fresh, empty volume at `path`, whatever is there now."
   @spec recreate(module(), Path.t()) :: :ok | {:error, term()}

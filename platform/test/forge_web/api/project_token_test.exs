@@ -5,7 +5,7 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
   token, two doors.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.GitFixtures
@@ -14,9 +14,9 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
   alias Forge.Git.{Token, Tokens}
 
   setup %{conn: conn} do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     owner = user_fixture()
     {:ok, project} = Projects.register(%{name: "tok-#{n()}", repo_path: seeded_repo()}, owner)
@@ -300,7 +300,7 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
       %{conn: conn, project: project, ticket: ticket, owner: owner} = ctx
       author = {:user, owner.id}
       {secret, _} = token!(project)
-      leftovers = Path.wildcard(Path.join(System.tmp_dir!(), "plug-*/forge-download-*"))
+      leftovers = Path.wildcard(Path.join(Forge.TempFile.dir(), "forge-download-*"))
 
       big = String.duplicate("a", ForgeCore.Document.max_bytes() + 1)
       small_bin = <<137, 80, 78, 71, 0, 1, 2>>
@@ -364,14 +364,14 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
         end
       end
 
-      assert Path.wildcard(Path.join(System.tmp_dir!(), "plug-*/forge-download-*")) -- leftovers ==
+      assert Path.wildcard(Path.join(Forge.TempFile.dir(), "forge-download-*")) -- leftovers ==
                []
     end
 
     test "a blob whose bytes are gone is a 404 and leaves no temporary file behind", ctx do
       %{conn: conn, project: project, ticket: ticket, owner: owner} = ctx
       {secret, _} = token!(project)
-      leftovers = Path.wildcard(Path.join(System.tmp_dir!(), "plug-*/forge-download-*"))
+      leftovers = Path.wildcard(Path.join(Forge.TempFile.dir(), "forge-download-*"))
 
       {:ok, _} =
         Artifacts.record_version(ticket.id, "lost", :blob, {:user, owner.id}, %{
@@ -383,7 +383,7 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
              |> get(ticket_path(project, ticket, "/artifacts/lost/1/raw"))
              |> json_response(404)
 
-      assert Path.wildcard(Path.join(System.tmp_dir!(), "plug-*/forge-download-*")) -- leftovers ==
+      assert Path.wildcard(Path.join(Forge.TempFile.dir(), "forge-download-*")) -- leftovers ==
                []
     end
 

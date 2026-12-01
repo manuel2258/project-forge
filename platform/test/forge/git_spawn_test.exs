@@ -6,9 +6,11 @@ defmodule Forge.GitSpawnTest do
   question takes does not move with the machine. Each limit is what the operation takes after the
   change, with the figure it took at the base commit beside it. `Forge.Git.spawn_cmd/3` and
   `Forge.Git.Reader` announce every spawn as `[:forge, :git, :spawn]`.
+
+  **Why end to end.** It counts the real processes the platform starts for git.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -23,7 +25,7 @@ defmodule Forge.GitSpawnTest do
     test = self()
     id = {__MODULE__, System.unique_integer()}
 
-    :telemetry.attach(
+    ForgeTest.Telemetry.attach(
       id,
       @event,
       fn _event, _measurements, meta, _config ->
@@ -37,7 +39,7 @@ defmodule Forge.GitSpawnTest do
       result = fun.()
       {result, drain([])}
     after
-      :telemetry.detach(id)
+      ForgeTest.Telemetry.detach(id)
     end
   end
 
@@ -145,7 +147,7 @@ defmodule Forge.GitSpawnTest do
     git = Git.executable("git")
 
     assert Path.type(git) == :absolute
-    assert :persistent_term.get({Git, :executable, "git"}, nil) == git
+    assert :persistent_term.get({Forge.Git.Cli, :executable, "git"}, nil) == git
     assert Git.executable("git") == git
   end
 

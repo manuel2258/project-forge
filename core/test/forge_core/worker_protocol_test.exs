@@ -7,16 +7,20 @@ defmodule ForgeCore.WorkerProtocolTest do
   and nowhere else, and a test that said `1` would be the second place.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.WorkerProtocol
 
+  # Read when the module compiles: a unit test reads no file (`docs/design/testing.md` § The guard).
   @root Path.expand("../../..", __DIR__)
   @file_path Path.join(@root, "core/priv/worker_protocol")
+  @external_resource @file_path
+  @number @file_path |> File.read!() |> String.trim() |> String.to_integer()
+  @flake File.read!(Path.join(@root, "flake.nix"))
+  @script File.read!(Path.join(@root, "bin/hetzner-image"))
 
   test "the number is the file's" do
-    assert WorkerProtocol.current() ==
-             @file_path |> File.read!() |> String.trim() |> String.to_integer()
+    assert WorkerProtocol.current() == @number
   end
 
   describe "what the platform accepts" do
@@ -68,14 +72,14 @@ defmodule ForgeCore.WorkerProtocolTest do
   # two refuse.
   describe "one source" do
     test "flake.nix reads the file rather than stating the number" do
-      flake = File.read!(Path.join(@root, "flake.nix"))
+      flake = @flake
 
       assert flake =~ ~r/builtins\.readFile \.\/core\/priv\/worker_protocol/
       refute flake =~ ~r/protocol\s*=\s*"?\d+"?\s*;/i
     end
 
     test "bin/hetzner-image labels a snapshot from the flake, not from a number of its own" do
-      script = File.read!(Path.join(@root, "bin/hetzner-image"))
+      script = @script
 
       assert script =~ "forge-worker-protocol="
       refute script =~ ~r/forge-worker-protocol=\d/

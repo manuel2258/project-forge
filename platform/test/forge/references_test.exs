@@ -6,7 +6,7 @@ defmodule Forge.ReferencesTest do
   moved after the fact.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.GitFixtures
 
@@ -358,7 +358,9 @@ defmodule Forge.ReferencesTest do
 
   # A person's file, attached as `Forge.Attachments` does (`docs/design/attachments.md`).
   defp attach!(ctx, pool, original, bytes \\ "bytes") do
-    path = Path.join(System.tmp_dir!(), "#{System.pid()}-#{System.unique_integer([:positive])}")
+    path =
+      Path.join(ForgeTest.Case.tmp_dir(), "#{System.pid()}-#{System.unique_integer([:positive])}")
+
     File.write!(path, bytes)
     {:ok, upload} = Forge.Attachments.stage(ctx.project, ctx.user, {:file, path}, original)
     File.rm!(path)
@@ -369,15 +371,18 @@ defmodule Forge.ReferencesTest do
 
   describe "a person's files" do
     setup do
-      store = Application.get_env(:forge, Forge.Storage, [])
+      store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
 
       dir =
-        Path.join(System.tmp_dir!(), "#{System.pid()}-refs-#{System.unique_integer([:positive])}")
+        Path.join(
+          ForgeTest.Case.tmp_dir(),
+          "#{System.pid()}-refs-#{System.unique_integer([:positive])}"
+        )
 
-      Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, dir))
+      ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, dir))
 
       on_exit(fn ->
-        Application.put_env(:forge, Forge.Storage, store)
+        ForgeTest.Config.put(:forge, Forge.Storage, store)
         File.rm_rf!(dir)
       end)
     end
@@ -418,7 +423,12 @@ defmodule Forge.ReferencesTest do
       text = Forge.Artifacts.latest(ctx.two.id, "ticket")
       later = version(Repo.get!(Artifact, text.artifact_id), 2, at(0))
 
-      path = Path.join(System.tmp_dir!(), "#{System.pid()}-#{System.unique_integer([:positive])}")
+      path =
+        Path.join(
+          ForgeTest.Case.tmp_dir(),
+          "#{System.pid()}-#{System.unique_integer([:positive])}"
+        )
+
       File.write!(path, "bytes")
       {:ok, upload} = Forge.Attachments.stage(ctx.project, ctx.user, {:file, path}, "shot.png")
       File.rm!(path)

@@ -75,7 +75,9 @@ defmodule Forge.Jobs.Lines do
 
   @doc "Drops a command's lines five minutes from now: it has finished, and its log is in the store."
   @spec drop_later(String.t()) :: :ok
-  def drop_later(job_id), do: GenServer.cast(__MODULE__, {:drop_later, job_id})
+  # The delay is read here, in the caller, and not in the table's process: a test sets it for its
+  # own processes (`ForgeTest.Config`), and the table's process belongs to no test.
+  def drop_later(job_id), do: GenServer.cast(__MODULE__, {:drop_later, job_id, drop_after_ms()})
 
   @doc "Drops a command's lines at once."
   @spec drop(String.t()) :: :ok
@@ -140,8 +142,8 @@ defmodule Forge.Jobs.Lines do
   end
 
   @impl true
-  def handle_cast({:drop_later, job_id}, state) do
-    Process.send_after(self(), {:drop, job_id}, drop_after_ms())
+  def handle_cast({:drop_later, job_id, after_ms}, state) do
+    Process.send_after(self(), {:drop, job_id}, after_ms)
     {:noreply, state}
   end
 
@@ -153,7 +155,7 @@ defmodule Forge.Jobs.Lines do
 
   def handle_info(_other, state), do: {:noreply, state}
 
-  defp drop_after_ms, do: Application.get_env(:forge, :command_lines_drop_ms, @drop_after_ms)
+  defp drop_after_ms, do: Forge.Config.get_env(:command_lines_drop_ms, @drop_after_ms)
 
   defp delete(job_id) do
     :ets.match_delete(@table, {{job_id, :_}, :_, :_})

@@ -3,9 +3,11 @@ defmodule Forge.ChangelogAddTest do
   `bin/changelog-add`, which `publishing` and the `release` skill use to file a release's section
   (`docs/design/changelog.md` § Writing a section). It is shell, so it is run as the release runs
   it, over files of its own.
+
+  **Why end to end.** `bin/changelog-add`, a shell script, run.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   import Forge.GitFixtures, only: [tmp_dir: 1]
 

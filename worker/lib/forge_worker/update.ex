@@ -74,7 +74,7 @@ defmodule ForgeWorker.Update do
 
   @doc "What the join payload says of the update: a map of known keys, empty when there is nothing."
   @spec snapshot() :: map()
-  def snapshot, do: :persistent_term.get(@snapshot, %{})
+  def snapshot, do: ForgeWorker.Config.remembered(@snapshot, %{})
 
   # -- the process ------------------------------------------------------------------------------
 
@@ -112,7 +112,7 @@ defmodule ForgeWorker.Update do
     {:ok, state, {:continue, :settle}}
   end
 
-  defp setting(key, default), do: Application.get_env(:forge_worker, key, default)
+  defp setting(key, default), do: ForgeWorker.Config.get_env(key, default)
 
   # What the previous boot left: the result of a fallback, a trial this very system is on, or an
   # attempt that was cut off.
@@ -663,7 +663,7 @@ defmodule ForgeWorker.Update do
   defp target_version(_state, _fields), do: nil
 
   defp publish(state, snapshot) do
-    :persistent_term.put(@snapshot, Map.merge(state.base, snapshot))
+    ForgeWorker.Config.remember(@snapshot, Map.merge(state.base, snapshot))
     state
   end
 

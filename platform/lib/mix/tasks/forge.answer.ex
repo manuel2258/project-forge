@@ -20,7 +20,7 @@ defmodule Mix.Tasks.Forge.Answer do
                choice: opts[:choice],
                text: opts[:text]
              }) do
-          {:ok, _ticket} -> Mix.shell().info("answered #{key} on #{CLI.label(ticket)}")
+          {:ok, _ticket} -> Forge.CLI.shell().info("answered #{key} on #{CLI.label(ticket)}")
           {:error, reason} -> CLI.fail(inspect(reason))
         end
 

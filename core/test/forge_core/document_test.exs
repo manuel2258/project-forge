@@ -1,16 +1,19 @@
 defmodule ForgeCore.DocumentTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Document
   alias ForgeCore.Document.Question
   alias ForgeCore.Document.Question.Option
   alias ForgeCore.Error
 
+  # Read when the module compiles: a unit test reads no file (`docs/design/testing.md` § The guard).
   @fixture Path.expand("../fixtures/document_example.md", __DIR__)
+  @external_resource @fixture
+  @example File.read!(@fixture)
 
   describe "parse/1 on the example document" do
     setup do
-      {:ok, document} = Document.parse(File.read!(@fixture))
+      {:ok, document} = Document.parse(@example)
       %{document: document}
     end
 

@@ -6,7 +6,7 @@ defmodule ForgeWeb.SchedulesLiveTest do
   queue item and its dismissal, and what a ticket a schedule admitted says of itself.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -18,8 +18,6 @@ defmodule ForgeWeb.SchedulesLiveTest do
 
   # The id a row is drawn with: a hash of its type and name (`SchedulesView.anchor/2`).
   @weekly ForgeWeb.SchedulesView.anchor(nil, "weekly-cleanup")
-
-  @workflow Path.expand("../../../../core/test/fixtures/workflow_example.yml", __DIR__)
 
   # A title and a body that hold markup, and a name and a cron line long enough to need to wrap.
   @hostile """
@@ -38,16 +36,18 @@ defmodule ForgeWeb.SchedulesLiveTest do
 
   setup %{user: user} do
     repos = node_repos_dir()
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, original) end)
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, original) end)
 
     {:ok, project} =
       Projects.register(
         %{
           name: "sch-#{System.unique_integer([:positive])}",
           repo_path:
-            seeded_repo(%{".forge/workflow.yml" => File.read!(@workflow) <> "\n" <> @hostile})
+            seeded_repo(%{
+              ".forge/workflow.yml" => Forge.ForgeFixtures.workflow_yaml() <> "\n" <> @hostile
+            })
         },
         user
       )
@@ -166,7 +166,7 @@ defmodule ForgeWeb.SchedulesLiveTest do
 
   describe "a type with no schedule" do
     test "says how one is added, and the release says nothing of it", %{user: user, conn: conn} do
-      plain = File.read!(@workflow)
+      plain = Forge.ForgeFixtures.workflow_yaml()
 
       {:ok, project} =
         Projects.register(
@@ -271,7 +271,7 @@ defmodule ForgeWeb.SchedulesLiveTest do
       project: project
     } do
       {:ok, view, _html} = open(conn, project)
-      commit_to_default(project, %{".forge/workflow.yml" => File.read!(@workflow)})
+      commit_to_default(project, %{".forge/workflow.yml" => Forge.ForgeFixtures.workflow_yaml()})
 
       view |> element("##{@weekly}-on") |> render_click()
 
@@ -403,7 +403,9 @@ defmodule ForgeWeb.SchedulesLiveTest do
           %{
             name: "dot-#{System.unique_integer([:positive])}",
             repo_path:
-              seeded_repo(%{".forge/workflow.yml" => File.read!(@workflow) <> "\n" <> dotted})
+              seeded_repo(%{
+                ".forge/workflow.yml" => Forge.ForgeFixtures.workflow_yaml() <> "\n" <> dotted
+              })
           },
           user
         )
@@ -429,7 +431,7 @@ defmodule ForgeWeb.SchedulesLiveTest do
       {:ok, _} = Schedules.switch_on(project, user, nil, "weekly-cleanup")
 
       commit_to_default(project, %{
-        ".forge/workflows/chore.yml" => File.read!(@workflow)
+        ".forge/workflows/chore.yml" => Forge.ForgeFixtures.workflow_yaml()
       })
 
       {:ok, view, html} = open(conn, project)
@@ -446,7 +448,11 @@ defmodule ForgeWeb.SchedulesLiveTest do
 
     test "a member sees the listing and no switch", %{project: project, user: user} do
       {:ok, _} = Schedules.switch_on(project, user, nil, "weekly-cleanup")
-      commit_to_default(project, %{".forge/workflows/chore.yml" => File.read!(@workflow)})
+
+      commit_to_default(project, %{
+        ".forge/workflows/chore.yml" => Forge.ForgeFixtures.workflow_yaml()
+      })
+
       {conn, _member} = member_conn(project)
 
       {:ok, view, _html} = open(conn, project)
@@ -467,7 +473,10 @@ defmodule ForgeWeb.SchedulesLiveTest do
       {:ok, _} = Projects.put_member(project, user, :member, other)
       assert row(project).alerted_at != nil
 
-      commit_to_default(project, %{".forge/workflows/chore.yml" => File.read!(@workflow)})
+      commit_to_default(project, %{
+        ".forge/workflows/chore.yml" => Forge.ForgeFixtures.workflow_yaml()
+      })
+
       other_conn = log_in_user(Phoenix.ConnTest.build_conn(), other)
       {:ok, view, html} = open(other_conn, project)
 

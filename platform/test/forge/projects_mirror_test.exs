@@ -13,7 +13,8 @@ defmodule Forge.ProjectsMirrorTest do
   # whichever directory the other last wrote, not its own. Serializing the file is the same
   # choice `test/forge_web/git_http_test.exs`, `test/forge/merge_test.exs` and
   # `test/forge/demo_test.exs` already made for the same reason.
-  use Forge.DataCase, async: false
+
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures
@@ -31,9 +32,9 @@ defmodule Forge.ProjectsMirrorTest do
   # per call and removes itself in its own `on_exit`.
   setup do
     owner = user_fixture()
-    jobs_config = Application.get_env(:forge, Forge.Jobs)
+    jobs_config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.put(jobs_config, :repos_dir, node_repos_dir())
@@ -47,7 +48,7 @@ defmodule Forge.ProjectsMirrorTest do
     credentials_dir = Forge.Git.Credentials.dir()
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, jobs_config)
+      ForgeTest.Config.put(:forge, Forge.Jobs, jobs_config)
       File.rm_rf(credentials_dir)
     end)
 
@@ -120,6 +121,8 @@ defmodule Forge.ProjectsMirrorTest do
   end
 
   # The token is the reason this function exists rather than a Hooks call from the LiveView.
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "the token goes to the credential file and not into the config", %{
     project: project,
     owner: owner

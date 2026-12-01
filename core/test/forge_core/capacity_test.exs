@@ -9,7 +9,7 @@ defmodule ForgeCore.CapacityTest do
   operator surface rested on them.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Capacity
 

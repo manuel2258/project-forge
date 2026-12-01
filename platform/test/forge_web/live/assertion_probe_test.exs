@@ -16,7 +16,9 @@ defmodule ForgeWeb.AssertionProbeTest do
   trusting it.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
+
+  require Forge.SourceTree
 
   # What each string matches on *every* rendered page, whatever the test thought it was checking.
   @layout_vocabulary %{
@@ -46,9 +48,9 @@ defmodule ForgeWeb.AssertionProbeTest do
 
   test "no page test probes for a string the layout supplies anyway" do
     offenders =
-      for path <- Path.wildcard("test/forge_web/live/**/*_test.exs"),
+      for {path, text} <- Forge.SourceTree.sources(["test/forge_web/live/**/*_test.exs"]),
           Path.basename(path) != "assertion_probe_test.exs",
-          {line, number} <- Enum.with_index(String.split(File.read!(path), "\n"), 1),
+          {line, number} <- Enum.with_index(String.split(text, "\n"), 1),
           not comment?(line),
           [_whole, literal] <- Regex.scan(@probe, line),
           reason = @layout_vocabulary[literal] do

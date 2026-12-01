@@ -8,39 +8,29 @@ defmodule Forge.HoldsMilestonesBackfillTest do
   forward — the pattern `Forge.QuestionOptionsBackfillTest` set, with the same reason for running
   outside the sandbox (`Forge.Migrations`). The indexes are asserted too, because the "at most one
   current milestone" and "a current milestone is open" rules are the database's.
+
+  **Why end to end.** A real migration run against a database of its own, which the SQL sandbox
+  cannot give it.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
-  alias Ecto.Adapters.SQL.Sandbox
-  alias Forge.{Migrations, Release, Repo}
+  # Each test migrates a database of its own, one migration run at a time in the VM (`Forge.Migrations`),
+  # so a gate on a busy machine queues them well past the default minute.
+  @moduletag timeout: 300_000
+
+  alias Forge.{Migrations, Repo}
 
   @version 20_261_115_100_000
 
+  # The database is this test's own (`Forge.Migrations.own_database/0`): nothing it writes or
+  # rolls back is seen by another test, and nothing is cleaned up afterwards.
   setup do
-    Sandbox.mode(Repo, :auto)
+    Migrations.own_database()
     Migrations.back_to(@version)
 
-    {:ok, written} = Agent.start(fn -> %{} end)
+    {:ok, written} = Agent.start_link(fn -> %{} end)
     Process.put(:written, written)
-
-    on_exit(fn ->
-      rows = Agent.get(written, & &1)
-      Agent.stop(written)
-
-      # Forward before anything is deleted, so a test that failed with the schema rolled back
-      # still leaves it current for the next file.
-      Migrations.forget(@version)
-      Release.migrate()
-
-      Repo.transaction(fn ->
-        for table <- ~w(tickets projects) do
-          Repo.query!("DELETE FROM #{table} WHERE id = ANY($1)", [Map.get(rows, table, [])])
-        end
-      end)
-
-      Sandbox.mode(Repo, :manual)
-    end)
 
     :ok
   end

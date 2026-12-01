@@ -3,9 +3,11 @@ defmodule ForgeWorker.SliceTest do
   The unit the worker image runs jobs in, as far as a machine without systemd can check it:
   the command it builds. That the ceiling actually binds is what `measure/`'s M3 measures and
   what milestone 3's demo has to show.
+
+  **Why end to end.** A process confined by a slice, and its real exit statuses.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.Slice
   alias ForgeWorker.Slice.{Direct, Systemd}

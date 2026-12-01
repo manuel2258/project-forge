@@ -3,9 +3,12 @@ defmodule Forge.ReleaseRecordsTest do
   The record a release leaves when it ends `done` (`docs/design/ticket-types.md` § The record, the
   tag, the history): when it is written, what it holds, and that the tag outcome never changes the
   release. Real repositories and real hooks, the fake worker for the jobs.
+
+  **Why end to end.** A worker's real git pushes over the platform's HTTP endpoint, and the
+  release records written from them.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Ecto.Query
   import Forge.ForgeFixtures
@@ -93,14 +96,14 @@ defmodule Forge.ReleaseRecordsTest do
 
   setup do
     data_dir = tmp_dir("rr-data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("rr-store")))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("rr-store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     %{worker: FakeWorker.connect()}

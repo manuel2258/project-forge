@@ -11,7 +11,7 @@ defmodule ForgeWeb.AccountsLiveTest do
   believed.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.AccountsFixtures

@@ -66,7 +66,7 @@ defmodule Forge.Git.Url do
   # The configuration is the same source the endpoint would read, so a started one gets the same
   # answer it always did.
   defp endpoint_url do
-    config = Application.get_env(:forge, ForgeWeb.Endpoint, [])
+    config = Forge.Config.get_env(ForgeWeb.Endpoint, [])
     url = Keyword.get(config, :url, [])
 
     scheme = url[:scheme] || "http"

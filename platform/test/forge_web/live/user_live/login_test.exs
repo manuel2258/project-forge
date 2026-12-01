@@ -4,7 +4,7 @@ defmodule ForgeWeb.UserLive.LoginTest do
   the password or the link. `ForgeWeb.UserLive.LoginOidcTest` covers a node with one.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.AccountsFixtures

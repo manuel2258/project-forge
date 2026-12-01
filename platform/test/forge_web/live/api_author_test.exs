@@ -5,7 +5,7 @@ defmodule ForgeWeb.ApiAuthorTest do
   § JSON API.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures

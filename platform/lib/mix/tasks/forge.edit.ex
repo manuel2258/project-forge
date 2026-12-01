@@ -18,7 +18,7 @@ defmodule Mix.Tasks.Forge.Edit do
 
         case Operator.edit(ticket, user, name, File.read!(file)) do
           {:ok, _ticket} ->
-            Mix.shell().info("wrote a new version of #{name}")
+            Forge.CLI.shell().info("wrote a new version of #{name}")
 
           {:error, {:invalid_document, errors}} ->
             CLI.fail("document invalid:\n" <> ForgeCore.Error.format(errors))

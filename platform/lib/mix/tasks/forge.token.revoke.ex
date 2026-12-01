@@ -12,7 +12,7 @@ defmodule Mix.Tasks.Forge.Token.Revoke do
       [email, name] ->
         CLI.boot()
         user = Accounts.get_user_by_email(email) || CLI.fail("unknown user #{email}")
-        Mix.shell().info("revoked #{Accounts.revoke_api_tokens(user, name)} token(s)")
+        Forge.CLI.shell().info("revoked #{Accounts.revoke_api_tokens(user, name)} token(s)")
 
       _ ->
         CLI.fail("usage: mix forge.token.revoke EMAIL NAME")

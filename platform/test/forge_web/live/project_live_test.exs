@@ -9,7 +9,7 @@ defmodule ForgeWeb.ProjectLiveTest do
   page that conflated them would be wrong exactly when it mattered.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
@@ -34,9 +34,9 @@ defmodule ForgeWeb.ProjectLiveTest do
 
   setup %{user: user} do
     repos = node_repos_dir()
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, original) end)
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, original) end)
 
     {:ok, project} =
       Projects.register(
@@ -139,12 +139,7 @@ defmodule ForgeWeb.ProjectLiveTest do
     conn: conn,
     project: project
   } do
-    {:ok, _out} =
-      Forge.Git.run(Projects.repo_path(project), [
-        "update-ref",
-        "-d",
-        "refs/heads/#{project.default_branch}"
-      ])
+    :ok = Forge.Git.delete_branch(Projects.repo_path(project), project.default_branch)
 
     {:ok, _view, html} = live(conn, ~p"/projects/#{project.name}")
 

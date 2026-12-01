@@ -11,7 +11,8 @@ defmodule ForgeWeb.UserLive.LoginOidcTest do
 
   # Not `async: true`: `Forge.FakeIssuer.install/1` writes application config, which every other
   # test shares. See `Forge.OidcTest`.
-  use ForgeWeb.ConnCase, async: false
+
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
 
@@ -53,7 +54,7 @@ defmodule ForgeWeb.UserLive.LoginOidcTest do
   # screens carry the word "Continue" nowhere, but a looser assertion would pass whatever the
   # provider block did.
   test "a node with no issuer configured shows no provider button", %{conn: conn} do
-    Application.put_env(:forge, Oidc, [])
+    ForgeTest.Config.put(:forge, Oidc, [])
 
     {:ok, _lv, html} = live(conn, ~p"/users/log-in")
 
@@ -98,10 +99,10 @@ defmodule ForgeWeb.UserLive.LoginOidcTest do
       [test] = Oidc.providers()
       other = %{test | id: "other", name: "Other Provider", issuer: "https://other.example.test"}
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Oidc,
-        Keyword.put(Application.get_env(:forge, Oidc), :providers, [test, other])
+        Keyword.put(ForgeTest.Config.get_env(:forge, Oidc), :providers, [test, other])
       )
 
       {:ok, _lv, html} = live(remembering(conn, "oidc:other"), ~p"/users/log-in")

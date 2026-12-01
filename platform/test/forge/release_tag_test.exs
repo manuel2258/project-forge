@@ -3,9 +3,11 @@ defmodule Forge.ReleaseTagTest do
   The tag of a release and the hooks that admit it (`docs/design/ticket-types.md` § The record, the
   tag, the history; `docs/design/git-hosting.md` § `pre-receive`, § `post-receive`): real bare
   repositories, the real hooks, nothing stubbed.
+
+  **Why end to end.** A real annotated tag object made by git and pushed through `pre-receive`.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures

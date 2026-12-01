@@ -6,7 +6,7 @@ defmodule ForgeWeb.Api.OutsideWorkApiTest do
   ticket answers as one that is not there, and every act says through which door it came.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.GitFixtures
@@ -16,9 +16,9 @@ defmodule ForgeWeb.Api.OutsideWorkApiTest do
   alias Forge.Tickets.Takeover
 
   setup %{conn: conn} do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     user = user_fixture()
     token = Accounts.create_api_token(user, "test")
@@ -127,6 +127,8 @@ defmodule ForgeWeb.Api.OutsideWorkApiTest do
       assert {:ok, ^head} = Git.resolve(repo, "refs/heads/" <> project.default_branch)
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "starts from a commit on another ticket's unmerged branch, measured from where it meets the default branch",
          %{conn: conn, project: project} do
       repo = Projects.repo_path(project)

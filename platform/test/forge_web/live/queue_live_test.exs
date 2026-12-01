@@ -12,7 +12,7 @@ defmodule ForgeWeb.QueueLiveTest do
   `docs/design/ui.md` § The affordance rule and `ForgeWeb.QueueLive`'s moduledoc are the standard.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.GitFixtures
@@ -1406,9 +1406,9 @@ defmodule ForgeWeb.QueueLiveTest do
     end
 
     defp pause_spend! do
-      previous = Application.get_env(:forge, Forge.Spend, [])
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 0)
-      on_exit(fn -> Application.put_env(:forge, Forge.Spend, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Spend, [])
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 0)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Spend, previous) end)
     end
 
     test "a running ticket and a waiting one each get a row, drawn as the Tickets list does", %{
@@ -2090,7 +2090,7 @@ defmodule ForgeWeb.QueueLiveTest do
     test = self()
     handler = "queue-reads-#{System.unique_integer([:positive])}"
 
-    :telemetry.attach(
+    ForgeTest.Telemetry.attach(
       handler,
       [:forge, :repo, :query],
       fn _event, _measurements, meta, pid ->
@@ -2099,7 +2099,7 @@ defmodule ForgeWeb.QueueLiveTest do
       view.pid
     )
 
-    on_exit(fn -> :telemetry.detach(handler) end)
+    on_exit(fn -> ForgeTest.Telemetry.detach(handler) end)
 
     Forge.Events.notify(ticket.id)
     assert subline(view) =~ "1 decision"

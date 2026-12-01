@@ -9,7 +9,9 @@ defmodule ForgeWeb.FrameTest do
   depends on.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
+
+  require Forge.SourceTree
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
@@ -40,6 +42,7 @@ defmodule ForgeWeb.FrameTest do
         flunk("the count stayed #{count(view)}, not #{expected}")
 
       true ->
+        # to be converted: a wait for the page's own one-second timer, which the test does not drive
         Process.sleep(50)
         await_count(view, expected, tries - 1)
     end
@@ -86,9 +89,9 @@ defmodule ForgeWeb.FrameTest do
   describe "every signed-in page" do
     setup %{conn: conn} do
       repos = node_repos_dir()
-      original = Application.get_env(:forge, Forge.Jobs)
-      Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
-      on_exit(fn -> Application.put_env(:forge, Forge.Jobs, original) end)
+      original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+      ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, original) end)
 
       # A node admin, so `/accounts` is one of the pages, and a member of the project the rest
       # are about.
@@ -339,25 +342,34 @@ defmodule ForgeWeb.FrameTest do
     end
 
     # The view's own queries, and nobody else's: the handler runs in the process that queried.
+    # **On a page that reads nothing of its own on a change**: `/projects/new` hears no ticket's
+    # announcement, where the projects table reloads on every ticket of the viewer's (a fixture's
+    # announcement reached it at a time the test did not choose, and was a read the frame did not make).
     defp watch_queries(view) do
+      # The page's own second never fires within the test: it sends `:frame_recount` when it means
+      # the second's end, and a timer of the page's that fired on a slow machine would be a read.
+      send(view.pid, {:frame_interval, :timer.hours(1)})
+      _ = render(view)
+
       test = self()
       handler = "frame-test-#{System.unique_integer([:positive])}"
 
-      :telemetry.attach(
+      ForgeTest.Telemetry.attach(
         handler,
         [:forge, :repo, :query],
-        fn _event, _measurements, _metadata, pid ->
-          if self() == pid, do: send(test, :queried)
+        fn _event, _measurements, metadata, pid ->
+          # The table is carried, so a failure says which read it was.
+          if self() == pid, do: send(test, {:queried, metadata[:source]})
         end,
         view.pid
       )
 
-      on_exit(fn -> :telemetry.detach(handler) end)
+      on_exit(fn -> ForgeTest.Telemetry.detach(handler) end)
     end
 
     defp flush_queries do
       receive do
-        :queried -> flush_queries()
+        {:queried, _} -> flush_queries()
       after
         0 -> :ok
       end
@@ -370,47 +382,52 @@ defmodule ForgeWeb.FrameTest do
       project: project,
       other: other
     } do
-      {:ok, view, _html} = live(conn, ~p"/projects")
+      {:ok, view, _html} = live(conn, ~p"/projects/new")
       watch_queries(view)
+
+      # What the page was still doing after it connected (a tick, a late load) is not the change
+      # under test: settled first, so only the announcement below can have made a read.
+      _ = render(view)
+      flush_queries()
 
       send(view.pid, {:queue_changed, other.id})
       _ = render(view)
-      refute_received :queried
+      refute_received {:queried, _}
 
       stuck!(ticket_fixture(%{project: project}))
       send(view.pid, {:queue_changed, project.id})
       _ = render(view)
-      assert_received :queried
+      assert_received {:queried, _}
       assert count(view) == 1
     end
 
     # At most once a second: the first change is counted at once, the rest of that second are one
     # recount at its end.
     test "recounts at most once a second", %{conn: conn, project: project} do
-      {:ok, view, _html} = live(conn, ~p"/projects")
+      {:ok, view, _html} = live(conn, ~p"/projects/new")
       watch_queries(view)
 
       send(view.pid, {:queue_changed, project.id})
       _ = render(view)
-      assert_received :queried
+      assert_received {:queried, _}
       flush_queries()
 
       stuck!(ticket_fixture(%{project: project}))
       send(view.pid, {:queue_changed, project.id})
       _ = render(view)
-      refute_received :queried
+      refute_received {:queried, _}
       assert count(view) == 0
 
       # The second's end, which the throttle scheduled for itself.
       send(view.pid, :frame_recount)
       _ = render(view)
-      assert_received :queried
+      assert_received {:queried, _}
       assert count(view) == 1
     end
 
     # The second's end leaves the frame open again: a change after it is counted at once.
     test "counts at once again after a quiet second", %{conn: conn, project: project} do
-      {:ok, view, _html} = live(conn, ~p"/projects")
+      {:ok, view, _html} = live(conn, ~p"/projects/new")
       watch_queries(view)
 
       send(view.pid, {:queue_changed, project.id})
@@ -421,12 +438,14 @@ defmodule ForgeWeb.FrameTest do
       stuck!(ticket_fixture(%{project: project}))
       send(view.pid, {:queue_changed, project.id})
       _ = render(view)
-      assert_received :queried
+      assert_received {:queried, _}
       assert count(view) == 1
     end
 
     # A busy second's end recounts and keeps the throttle on for one more second, at whose end
     # what changed meanwhile is counted too. Real time: the second's end is the page's own timer.
+    # Why end to end: the page's own one-second timer, waited for; to be converted to a clock the test drives.
+    @tag tier: :e2e
     test "a busy second's end schedules the next one", %{conn: conn, project: project} do
       {:ok, view, _html} = live(conn, ~p"/projects")
 
@@ -461,8 +480,9 @@ defmodule ForgeWeb.FrameTest do
       Events.subscribe_queue()
 
       Events.notify(ticket.id)
-      assert_received {:queue_changed, project_id}
-      assert project_id == project.id
+      # The topic is every test's: this project's announcement is the one asked for.
+      project_id = project.id
+      assert_received {:queue_changed, ^project_id}
     end
 
     test "a conversation's change is announced with its project", %{project: project} do
@@ -470,8 +490,8 @@ defmodule ForgeWeb.FrameTest do
       Events.subscribe_queue()
 
       Events.notify_chat(chat)
-      assert_received {:queue_changed, project_id}
-      assert project_id == project.id
+      project_id = project.id
+      assert_received {:queue_changed, ^project_id}
     end
 
     # A reply streams one content block at a time, and every open page hears every announcement.
@@ -491,18 +511,22 @@ defmodule ForgeWeb.FrameTest do
         })
       end
 
+      # Both topics are every test's: only this chat's and this project's announcements count.
+      chat_id = chat.id
+      project_id = project.id
+
       say.("First words.", nil)
-      assert_received {:chat_changed, _, _, _}
-      refute_received {:queue_changed, _}
+      assert_received {:chat_changed, ^chat_id, _, _}
+      refute_received {:queue_changed, ^project_id}
 
       say.("More of the same reply.", nil)
-      assert_received {:chat_changed, _, _, _}
-      refute_received {:queue_changed, _}
+      assert_received {:chat_changed, ^chat_id, _, _}
+      refute_received {:queue_changed, ^project_id}
 
       # A subagent's words are no part of the reply and announce nothing to anyone.
       say.("report", "t1")
-      refute_received {:chat_changed, _, _, _}
-      refute_received {:queue_changed, _}
+      refute_received {:chat_changed, ^chat_id, _, _}
+      refute_received {:queue_changed, ^project_id}
 
       {:ok, _} =
         Forge.Conversations.record_turn(chat, %{
@@ -515,8 +539,7 @@ defmodule ForgeWeb.FrameTest do
           }
         })
 
-      assert_received {:queue_changed, project_id}
-      assert project_id == project.id
+      assert_received {:queue_changed, ^project_id}
     end
   end
 
@@ -683,7 +706,7 @@ defmodule ForgeWeb.FrameTest do
 
     test "is beside the wordmark and outside its link", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
-      version = String.trim(File.read!(Path.expand("../../../../VERSION", __DIR__)))
+      version = String.trim(Forge.SourceTree.file("../VERSION"))
 
       assert ForgeWeb.Layouts.version() == version
       assert text(view, "#desktop-header #forge-version") == version

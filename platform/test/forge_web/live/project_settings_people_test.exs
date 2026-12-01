@@ -6,7 +6,7 @@ defmodule ForgeWeb.ProjectSettingsPeopleTest do
   Adding someone is `MembershipScopingTest`'s.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.AccountsFixtures

@@ -25,7 +25,7 @@ defmodule Mix.Tasks.Forge.Approve do
 
         case Operator.decide(ticket, user, decision, opts[:comment]) do
           {:ok, ticket} ->
-            Mix.shell().info("#{decision}; #{CLI.label(ticket)} is now in #{ticket.state}")
+            Forge.CLI.shell().info("#{decision}; #{CLI.label(ticket)} is now in #{ticket.state}")
 
           {:error, reason} ->
             CLI.fail(inspect(reason))

@@ -32,12 +32,12 @@ defmodule Forge.Look.Guard do
 
   @doc "Require `token` from now on, or nothing at all with `nil`."
   @spec put_token(String.t() | nil) :: :ok
-  def put_token(token), do: Application.put_env(:forge, __MODULE__, token: token)
+  def put_token(token), do: ForgeTest.Config.put(:forge, __MODULE__, token: token)
 
   @doc "Whether `conn` may be served."
   @spec allowed?(Plug.Conn.t()) :: boolean
   def allowed?(conn) do
-    case Application.get_env(:forge, __MODULE__, [])[:token] do
+    case ForgeTest.Config.get_env(:forge, __MODULE__, [])[:token] do
       nil ->
         true
 

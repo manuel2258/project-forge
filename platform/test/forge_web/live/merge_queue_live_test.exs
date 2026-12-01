@@ -6,7 +6,7 @@ defmodule ForgeWeb.MergeQueueLiveTest do
   queue, nor to anyone who is not a member.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

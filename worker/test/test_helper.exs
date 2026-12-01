@@ -9,8 +9,9 @@ Application.put_env(:forge_worker, :archive_mount, ForgeWorker.RecordingMount)
 ForgeWorker.RecordingBind.start()
 Application.put_env(:forge_worker, :attachments_mount, ForgeWorker.RecordingBind)
 
-# `:root` tests make and remove Unix users, so they run only when asked for, as root:
-# `mix test --include root` (`ForgeWorker.JobUserTest`).
+# `:root` tests make and remove Unix users, so they run only as root, which the module decides
+# when it compiles (`ForgeWorker.JobUserTest`): a tag excluded here would be run again by
+# `--include tier:e2e`, an include beating an exclude.
 #
 # `assert_receive_timeout` is the limit of every `assert_receive` and `assert_push` that names none,
 # which is about 210 of the ~270 in this suite, and it was ExUnit's 100 ms: a second job, or the
@@ -21,4 +22,4 @@ Application.put_env(:forge_worker, :attachments_mount, ForgeWorker.RecordingBind
 # Slipstream's `assert_push` and `connect_and_assert_join` read the same setting when a test file
 # compiles, which is after this file has run. Waits that name their own limit, and every
 # `refute_receive`, are left as they are: the latter's limit is how long nothing may happen.
-ExUnit.start(exclude: [:root], assert_receive_timeout: 3_000)
+ForgeTest.start(assert_receive_timeout: 3_000)

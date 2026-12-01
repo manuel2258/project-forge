@@ -5,7 +5,7 @@ defmodule ForgeWeb.UserLive.YouTest do
   The forms and the credentials are `SettingsTest` and `SettingsCredentialsTest`.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.AccountsFixtures

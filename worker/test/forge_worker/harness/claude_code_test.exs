@@ -1,5 +1,9 @@
 defmodule ForgeWorker.Harness.ClaudeCodeTest do
-  use ExUnit.Case, async: true
+  @moduledoc """
+  **Why end to end.** The stand-in Claude Code process, run.
+  """
+
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 

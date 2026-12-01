@@ -58,32 +58,38 @@ defmodule ForgeWorker.Link do
 
   # Twenty seconds against `worker_timeout_ms` on the platform, and far too long for a test to
   # wait out. Overridable only so that the suite can watch one arrive; nothing configures it.
-  defp heartbeat_ms, do: Application.get_env(:forge_worker, :heartbeat_ms, @heartbeat_ms)
+  defp heartbeat_ms, do: ForgeWorker.Config.get_env(:heartbeat_ms, @heartbeat_ms)
 
   # The workers page refreshes every five seconds, so a reading more often than that is one
   # nobody sees (`docs/design/worker-channel.md` § Live figures). Configurable like the heartbeat;
   # the test config sets it long, because a push in `Slipstream.SocketTest` is a call the test
   # has to answer, and one arriving unasked stalls the link for the call's timeout.
-  defp stats_ms, do: Application.get_env(:forge_worker, :stats_ms, @stats_ms)
+  defp stats_ms, do: ForgeWorker.Config.get_env(:stats_ms, @stats_ms)
 
   # How long a machine the platform refused waits before asking again. Minutes, because only a
   # deploy on one side or the other changes the answer, and Slipstream's own rejoin backoff
   # settles at ten seconds — a log line and a refused join three hundred and sixty times an hour
   # (`docs/design/worker-channel.md` § Versions).
   defp refused_retry_ms,
-    do: Application.get_env(:forge_worker, :refused_retry_ms, @refused_retry_ms)
+    do: ForgeWorker.Config.get_env(:refused_retry_ms, @refused_retry_ms)
 
   # Whether this machine's lines go to the platform at all (`docs/design/worker-log.md`). On,
   # except in the test config, for the reason `stats_ms` is long there: a push nobody asked for
   # stalls a `Slipstream.SocketTest` link. The tests about the log turn it on.
-  defp log_stream?, do: Application.get_env(:forge_worker, :log_stream, true)
+  defp log_stream?, do: ForgeWorker.Config.get_env(:log_stream, true)
 
   # Whether a command's live lines go to the platform at all. On, except in the test config, for the
   # reason `log_stream?/0` is off there: a push nobody asked for stalls a `Slipstream.SocketTest`
   # link. The tests about the lines turn it on.
-  defp lines_stream?, do: Application.get_env(:forge_worker, :lines_stream, true)
+  defp lines_stream?, do: ForgeWorker.Config.get_env(:lines_stream, true)
 
-  def start_link(opts), do: Slipstream.start_link(__MODULE__, opts, name: __MODULE__)
+  # Registered under the module's name, which is how the rest of the worker finds it; a test starts
+  # its own under a name of its own, so that two tests can each have one (`ForgeWorker.Log` finds it
+  # through `:link`).
+  def start_link(opts) do
+    {name, opts} = Keyword.pop(opts, :name, __MODULE__)
+    Slipstream.start_link(__MODULE__, opts, name: name)
+  end
 
   @doc "What this worker is running, as the join payload reports it."
   @spec running(GenServer.server()) :: [map()]
@@ -1487,7 +1493,7 @@ defmodule ForgeWorker.Link do
       worktree: worktree,
       slice_opts: %{memory_max: slice["memory_max"], cpu_weight: slice["cpu_weight"]},
       secrets: Secrets.from_assignment(assignment),
-      nix_env: Application.get_env(:forge_worker, :nix_env, true)
+      nix_env: ForgeWorker.Config.get_env(:nix_env, true)
     )
   end
 
@@ -1572,7 +1578,7 @@ defmodule ForgeWorker.Link do
     harness = harness(assignment)
 
     harness_opts =
-      Application.get_env(:forge_worker, :harness_opts, [])
+      ForgeWorker.Config.get_env(:harness_opts, [])
       |> ForgeWorker.Harness.machine_opts(harness)
       |> Keyword.merge(resume_opts(assignment))
       |> put_model(spec)
@@ -1608,10 +1614,10 @@ defmodule ForgeWorker.Link do
       # (`docs/design/job-prompt.md` § The continuation prompt).
       head: head(worktree, user),
       wall_clock_ms: assignment["wall_clock_ms"] || :timer.hours(1),
-      nix_env: Application.get_env(:forge_worker, :nix_env, true),
+      nix_env: ForgeWorker.Config.get_env(:nix_env, true),
       archive: ForgeWorker.Archive.grant(assignment),
       attachments: assignment["attachments"],
-      extra_env: Application.get_env(:forge_worker, :extra_env, []) ++ git_env(assignment)
+      extra_env: ForgeWorker.Config.get_env(:extra_env, []) ++ git_env(assignment)
     )
   end
 
@@ -1667,13 +1673,13 @@ defmodule ForgeWorker.Link do
   # Long enough that a job an operator is still thinking about survives, short enough that a
   # machine running for months does not keep every run it ever made. A week.
   defp job_retention_ms,
-    do: Application.get_env(:forge_worker, :job_retention_ms, 7 * 24 * 60 * 60 * 1000)
+    do: ForgeWorker.Config.get_env(:job_retention_ms, 7 * 24 * 60 * 60 * 1000)
 
   # Shorter than a job directory's, because a ticket volume is a warm build directory rather than
   # a few files: two days covers a ticket blocked on a question overnight and does not keep one
   # per ticket this machine ever touched.
   defp ticket_volume_retention_ms,
-    do: Application.get_env(:forge_worker, :ticket_volume_retention_ms, 2 * 24 * 60 * 60 * 1000)
+    do: ForgeWorker.Config.get_env(:ticket_volume_retention_ms, 2 * 24 * 60 * 60 * 1000)
 
   defp commit_message(assignment) do
     spec = assignment["spec"]
@@ -1787,7 +1793,7 @@ defmodule ForgeWorker.Link do
     offer =
       module.probe(
         ForgeWorker.Harness.machine_opts(
-          Application.get_env(:forge_worker, :harness_opts, []),
+          ForgeWorker.Config.get_env(:harness_opts, []),
           module
         )
       )
@@ -1830,7 +1836,7 @@ defmodule ForgeWorker.Link do
 
     opts =
       ForgeWorker.Harness.machine_opts(
-        Application.get_env(:forge_worker, :harness_opts, []),
+        ForgeWorker.Config.get_env(:harness_opts, []),
         harness
       )
 
@@ -1848,7 +1854,7 @@ defmodule ForgeWorker.Link do
 
   @doc "The harness this machine runs jobs with: `ForgeWorker.Harness.ClaudeCode` unless configured."
   @spec harness() :: module()
-  def harness, do: Application.get_env(:forge_worker, :harness, ForgeWorker.Harness.ClaudeCode)
+  def harness, do: ForgeWorker.Config.get_env(:harness, ForgeWorker.Harness.ClaudeCode)
 
   @doc """
   The driver an assignment asks for (`ForgeWorker.Harness.for_assignment/2`): the harness it names,

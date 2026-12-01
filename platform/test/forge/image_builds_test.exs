@@ -5,7 +5,7 @@ defmodule Forge.ImageBuildsTest do
   account). The driver is the fake; what the Hetzner driver sends is `provider_hetzner_test.exs`.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ImageBuildsFixtures
@@ -437,6 +437,7 @@ defmodule Forge.ImageBuildsTest do
       put_release(%{"build" => "999999999999"})
       ImageBuilds.advance_all()
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_start_build, _, _}
       assert %{status: :failed, message: message} = only_build(c.credential)
       assert message =~ "was upgraded to worker build 999999999999"

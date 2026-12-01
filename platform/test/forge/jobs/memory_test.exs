@@ -5,7 +5,7 @@ defmodule Forge.Jobs.MemoryTest do
   a figure the worker sent that is not one does to the line — nothing.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Events.Event
   alias Forge.Jobs.Memory

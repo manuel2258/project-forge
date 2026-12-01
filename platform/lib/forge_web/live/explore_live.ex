@@ -17,7 +17,7 @@ defmodule ForgeWeb.ExploreLive do
   Names, paths and link targets are somebody's: they are drawn as text, break at any character,
   and a link is shown as its target and never followed.
 
-  The machine is asked by `Application.get_env(:forge, :explore_module, Forge.Explore)`, which the
+  The machine is asked by `Forge.Config.get_env(:explore_module, Forge.Explore)`, which the
   tests and the looks replace with a stand-in; nothing else reads that key.
   """
 
@@ -89,7 +89,7 @@ defmodule ForgeWeb.ExploreLive do
 
   defp entries_shown(_params), do: @page
 
-  defp explore_module, do: Application.get_env(:forge, :explore_module, Forge.Explore)
+  defp explore_module, do: Forge.Config.get_env(:explore_module, Forge.Explore)
 
   # -- asking the machine -------------------------------------------------------------------
 

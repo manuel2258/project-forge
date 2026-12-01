@@ -2032,18 +2032,17 @@ defmodule Forge.Workers do
   `last_seen_at` alone, as it did before there was a boot to measure from.
   """
   @spec booted() :: DateTime.t() | nil
-  def booted, do: :persistent_term.get({__MODULE__, :booted_at}, nil)
+  def booted, do: Forge.Config.remembered({__MODULE__, :booted_at})
 
   @doc "Records `at` as this node's boot; `nil` forgets it."
   @spec booted!(DateTime.t() | nil) :: :ok
   def booted!(at \\ now())
 
   def booted!(nil) do
-    :persistent_term.erase({__MODULE__, :booted_at})
-    :ok
+    Forge.Config.forget({__MODULE__, :booted_at})
   end
 
-  def booted!(%DateTime{} = at), do: :persistent_term.put({__MODULE__, :booted_at}, at)
+  def booted!(%DateTime{} = at), do: Forge.Config.remember({__MODULE__, :booted_at}, at)
 
   # The later of when the machine was last heard from and when this node started listening.
   defp waited_since(worker) do
@@ -2541,7 +2540,7 @@ defmodule Forge.Workers do
 
   @doc false
   def config(key, default),
-    do: :forge |> Application.get_env(__MODULE__, []) |> Keyword.get(key, default)
+    do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(key, default)
 
   defp hash(token), do: Base.encode16(:crypto.hash(@hash_algorithm, token), case: :lower)
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)

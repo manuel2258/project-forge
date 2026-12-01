@@ -4,7 +4,7 @@ defmodule ForgeWeb.UsagePanelTest do
   a clock time and a countdown a sentence carries.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import Phoenix.LiveViewTest
 

@@ -191,7 +191,7 @@ defmodule ForgeWeb.PageFileController do
 
   # The path `Artifacts.served/2` downloads a large blob to, which is removed once it is sent.
   defp whole(conn, stored) do
-    {:ok, path} = Plug.Upload.random_file("forge-page")
+    {:ok, path} = Forge.TempFile.random_file("forge-page")
 
     case Artifacts.served(stored, path) do
       {kind, bytes} when kind in [:text, :bytes] ->

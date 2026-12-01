@@ -1,5 +1,5 @@
 defmodule ForgeWeb.UserAuthTest do
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   alias Forge.Accounts
   alias Forge.Accounts.Scope

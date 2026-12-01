@@ -9,7 +9,7 @@ defmodule Mix.Tasks.Forge.Show do
   @impl true
   def run([ref]) do
     CLI.boot()
-    Mix.shell().info(CLI.show(CLI.ticket(ref)))
+    Forge.CLI.shell().info(CLI.show(CLI.ticket(ref)))
   end
 
   def run(_), do: CLI.fail("usage: mix forge.show PROJECT#N")

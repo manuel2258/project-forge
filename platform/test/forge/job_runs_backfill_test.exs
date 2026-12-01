@@ -7,40 +7,30 @@ defmodule Forge.JobRunsBackfillTest do
   exactly that. Checked here against a database rolled back to before it, filled the way an old
   node's would be, and migrated forward — the pattern `Forge.WorkersBackfillTest` set, with the
   same reason for running outside the sandbox (`Forge.Migrations`).
+
+  **Why end to end.** A real migration run against a database of its own, which the SQL sandbox
+  cannot give it.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
-  alias Ecto.Adapters.SQL.Sandbox
-  alias Forge.{Migrations, Release, Repo}
+  # Each test migrates a database of its own, one migration run at a time in the VM (`Forge.Migrations`),
+  # so a gate on a busy machine queues them well past the default minute.
+  @moduletag timeout: 300_000
+
+  alias Forge.{Migrations, Repo}
 
   @version 20_260_925_100_000
   @monday ~U[2026-03-02 10:00:00Z]
 
+  # The database is this test's own (`Forge.Migrations.own_database/0`): nothing it writes or
+  # rolls back is seen by another test, and nothing is cleaned up afterwards.
   setup do
-    Sandbox.mode(Repo, :auto)
+    Migrations.own_database()
     Migrations.back_to(@version)
 
-    # In an agent rather than the test's own process: `on_exit/1` runs after that process is gone.
-    {:ok, agent} = Agent.start(fn -> %{} end)
-    Process.put(:written, agent)
-
-    on_exit(fn ->
-      written = Agent.get(agent, & &1)
-      Agent.stop(agent)
-
-      # Forward before anything is deleted, so a test that failed with the schema rolled back
-      # still leaves it current for the next file.
-      Migrations.forget(@version)
-      Release.migrate()
-
-      # Children first: a run goes with its job, a job holds its credential and its project.
-      for table <- ~w(jobs credentials projects users) do
-        Repo.query!("DELETE FROM #{table} WHERE id = ANY($1)", [Map.get(written, table, [])])
-      end
-
-      Sandbox.mode(Repo, :manual)
-    end)
+    {:ok, written} = Agent.start_link(fn -> %{} end)
+    Process.put(:written, written)
 
     :ok
   end

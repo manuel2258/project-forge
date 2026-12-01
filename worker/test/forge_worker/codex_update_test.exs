@@ -8,14 +8,18 @@ defmodule ForgeWorker.CodexUpdateTest do
 
   Inline in the image it was the one thing in the unit no test could run, and it installed the lone
   `codex` binary, whose tool calls all failed closed for want of `codex-code-mode-host`.
+
+  **Why end to end.** A stand-in `npm` and `codex` run as processes.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   @script Path.expand("../../../nix/codex-update.sh", __DIR__)
 
   setup do
-    base = Path.join(System.tmp_dir!(), "codex-update-#{System.unique_integer([:positive])}")
+    base =
+      Path.join(ForgeTest.Case.tmp_dir(), "codex-update-#{System.unique_integer([:positive])}")
+
     home = Path.join(base, "home")
     bin = Path.join(base, "fake-bin")
     File.mkdir_p!(home)

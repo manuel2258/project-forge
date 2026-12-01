@@ -5,7 +5,7 @@ defmodule Forge.AttachmentsActsTest do
   job as the assignment and the manifest say.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -38,16 +38,16 @@ defmodule Forge.AttachmentsActsTest do
     funded!(project)
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    limits = Application.get_env(:forge, Forge.Attachments, [])
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    limits = ForgeTest.Config.get_env(:forge, Forge.Attachments, [])
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
-      Application.put_env(:forge, Forge.Attachments, limits)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Attachments, limits)
     end)
 
     %{project: project, user: user, worker: FakeWorker.connect()}
@@ -105,7 +105,7 @@ defmodule Forge.AttachmentsActsTest do
 
     test "a refusal is whole: no ticket, no file, and the staged file is still there",
          %{project: project, user: user} do
-      Application.put_env(:forge, Forge.Attachments, per_act: 1)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 1)
       files = [staged!(project, user, "a.png"), staged!(project, user, "b.png")]
       before = Repo.aggregate(Forge.Tickets.Ticket, :count)
 
@@ -271,7 +271,7 @@ defmodule Forge.AttachmentsActsTest do
       parent = self()
       id = "queries-#{System.unique_integer([:positive])}"
 
-      :telemetry.attach(
+      ForgeTest.Telemetry.attach(
         id,
         [:forge, :repo, :query],
         fn _event, _measurements, %{query: query, params: params}, _config ->
@@ -280,7 +280,7 @@ defmodule Forge.AttachmentsActsTest do
         nil
       )
 
-      on_exit(fn -> :telemetry.detach(id) end)
+      on_exit(fn -> ForgeTest.Telemetry.detach(id) end)
 
       assert {:ok, _} =
                Operator.retry(ticket, user, attachments: batch([staged!(project, user, "a.png")]))
@@ -326,14 +326,14 @@ defmodule Forge.AttachmentsActsTest do
       parent = self()
       id = "admit-#{System.unique_integer([:positive])}"
 
-      :telemetry.attach(
+      ForgeTest.Telemetry.attach(
         id,
         [:forge, :repo, :query],
         fn _event, _measurements, %{query: query}, _config -> send(parent, {:query, query}) end,
         nil
       )
 
-      on_exit(fn -> :telemetry.detach(id) end)
+      on_exit(fn -> ForgeTest.Telemetry.detach(id) end)
 
       assert {:ok, _} = admitted(project, user, [staged!(project, user, "a.png")])
 
@@ -377,7 +377,7 @@ defmodule Forge.AttachmentsActsTest do
       user: user,
       ticket: ticket
     } do
-      Application.put_env(:forge, Forge.Attachments, per_act: 1)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 1)
       files = [staged!(project, user, "a.png"), staged!(project, user, "b.png")]
 
       assert {:ok, _} = Operator.retry(ticket, user, attachments: batch(files))
@@ -392,7 +392,7 @@ defmodule Forge.AttachmentsActsTest do
       user: user,
       ticket: ticket
     } do
-      Application.put_env(:forge, Forge.Attachments, per_act: 0)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 0)
       before = length(Forge.Events.for_ticket(ticket.id))
 
       assert {:error, {:attachments_refused, _}} =

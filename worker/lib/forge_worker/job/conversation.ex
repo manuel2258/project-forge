@@ -67,6 +67,9 @@ defmodule ForgeWorker.Job.Conversation do
   @impl true
   def init(opts) do
     assignment = Keyword.fetch!(opts, :assignment)
+    # Told who started it, as a `Task` is, though a supervisor did: what the conversation reads of
+    # the configuration (a test's own settings) is found through its callers.
+    Process.put(:"$callers", [Keyword.fetch!(opts, :link) | Process.get(:"$callers", [])])
     # The runner is linked, and its ending is the conversation's ending rather than a crash.
     Process.flag(:trap_exit, true)
     hold = holds?(assignment)
@@ -276,7 +279,7 @@ defmodule ForgeWorker.Job.Conversation do
     # A reopened conversation resumes its session as a fork, when one was carried and passes its
     # check, and starts cold with the replay otherwise (`docs/design/conversations.md` § Lifetime).
     {harness_opts, session} =
-      Application.get_env(:forge_worker, :harness_opts, [])
+      ForgeWorker.Config.get_env(:harness_opts, [])
       |> ForgeWorker.Harness.machine_opts(harness)
       |> Keyword.put(:mode, :streaming)
       |> Keyword.merge(ForgeWorker.Link.resume_opts(assignment))
@@ -308,10 +311,10 @@ defmodule ForgeWorker.Job.Conversation do
       # A conversation is bounded by going idle, not by the clock: a chat someone is still in
       # is not a runaway. The wall clock stays as a backstop, far out.
       wall_clock_ms: assignment["wall_clock_ms"] || :timer.hours(24),
-      nix_env: Application.get_env(:forge_worker, :nix_env, true),
+      nix_env: ForgeWorker.Config.get_env(:nix_env, true),
       archive: ForgeWorker.Archive.grant(assignment),
       attachments: assignment["attachments"],
-      extra_env: Application.get_env(:forge_worker, :extra_env, []) ++ git_env(assignment)
+      extra_env: ForgeWorker.Config.get_env(:extra_env, []) ++ git_env(assignment)
     ]
   end
 
@@ -854,5 +857,5 @@ defmodule ForgeWorker.Job.Conversation do
   end
 
   defp job_retention_ms,
-    do: Application.get_env(:forge_worker, :job_retention_ms, 7 * 24 * 60 * 60 * 1000)
+    do: ForgeWorker.Config.get_env(:job_retention_ms, 7 * 24 * 60 * 60 * 1000)
 end

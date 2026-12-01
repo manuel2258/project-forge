@@ -17,7 +17,7 @@ defmodule Forge.GitTokensTest do
   which `ForgeWeb.GitHttpTest` drives, is the other.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

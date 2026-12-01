@@ -131,7 +131,7 @@ defmodule ForgeWorker.Slice do
 
   @doc "The implementation in force. `Direct` unless something says otherwise."
   @spec impl() :: module()
-  def impl, do: Application.get_env(:forge_worker, :slice, ForgeWorker.Slice.Direct)
+  def impl, do: ForgeWorker.Config.get_env(:slice, ForgeWorker.Slice.Direct)
 
   @doc "Makes the job's user with the implementation in force."
   @spec enter(String.t()) :: {:ok, user()} | {:error, term()}
@@ -373,7 +373,7 @@ defmodule ForgeWorker.Slice.Systemd do
   defp at_exit_reading(context), do: Path.join(Dir.worker_dir(context.job_dir), "at-exit.reading")
 
   defp cgroup(context) do
-    root = context[:cgroup_root] || Application.get_env(:forge_worker, :cgroup_root, @cgroup_root)
+    root = context[:cgroup_root] || ForgeWorker.Config.get_env(:cgroup_root, @cgroup_root)
     Path.join(root, unit_name(context.job_id) <> ".service")
   end
 

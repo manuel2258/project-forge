@@ -13,7 +13,12 @@ defmodule ForgeWeb.DiffTest do
   either page: `docs/design/ui.md` § Semantics that must not be lost.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
+
+  # The repositories this module makes are in memory, in its own directory (`Forge.TestDirs`).
+  setup do
+    Forge.TestDirs.own()
+  end
 
   import Forge.GitFixtures
   import Phoenix.LiveViewTest, only: [render_component: 2]
@@ -24,29 +29,12 @@ defmodule ForgeWeb.DiffTest do
   # A repository with one commit of `files` on top of a one-file root, and the two shas between
   # which that is the whole change.
   defp change(files) do
-    work = tmp_dir("diff-work")
-
-    git!(work, ["init", "-q", "-b", "main"])
-    commit!(work, %{"README.md" => "# Base\n"})
-    {:ok, base} = Git.run(work, ["rev-parse", "HEAD"])
-
-    commit!(work, files)
-    {:ok, head} = Git.run(work, ["rev-parse", "HEAD"])
-
-    {work, String.trim(base), String.trim(head)}
+    repo = seeded_repo()
+    {:ok, base} = Git.resolve(repo, "main")
+    {repo, base, commit!(repo, files)}
   end
 
-  defp commit!(work, files) do
-    Enum.each(files, fn {path, content} ->
-      File.mkdir_p!(Path.dirname(Path.join(work, path)))
-      File.write!(Path.join(work, path), content)
-    end)
-
-    git!(work, ["add", "."])
-    git!(work, ["-c", "user.name=t", "-c", "user.email=t@forge", "commit", "-q", "-m", "change"])
-  end
-
-  defp git!(dir, args), do: {:ok, _out} = Git.run(dir, args)
+  defp commit!(repo, files), do: commit_to(repo, "main", files)
 
   test "an ordinary change is rendered inline" do
     {repo, base, head} = change(%{"score.ex" => "def persist, do: :ok\n"})
@@ -127,6 +115,8 @@ defmodule ForgeWeb.DiffTest do
   # perfectly good text. This is what makes the printable form load-bearing in two places at
   # once: `--numstat` names the row and the `+++` line keys the patch, and if only one of them
   # is made printable the row stops finding its own patch and silently never expands.
+  # Why end to end: git's own quoting of a path, which the in-memory diff refuses.
+  @tag tier: :e2e
   test "a row whose name git quotes still finds its own patch" do
     {repo, base, head} = change(%{"nl\nhere.ex" => "def ok, do: :ok\n"})
 
@@ -159,6 +149,8 @@ defmodule ForgeWeb.DiffTest do
   # `diff --git` header has more than one reading, and keying by it put `a b/c`'s patch under
   # `c b/a b/c` — on the tab that carries the changeset approval. A path git has to quote, and
   # one outside ASCII, are read back to the name `--numstat` gives the row.
+  # Why end to end: git's own quoting of a path, which the in-memory diff refuses.
+  @tag tier: :e2e
   test "every file's row carries its own patch, whatever its path" do
     {repo, base, head} =
       change(%{
@@ -182,15 +174,11 @@ defmodule ForgeWeb.DiffTest do
 
   # A file the change deletes has no new side; its row is keyed by the old one.
   test "a deleted file's row carries its patch" do
-    work = tmp_dir("diff-delete")
-    git!(work, ["init", "-q", "-b", "main"])
-    commit!(work, %{"gone.ex" => "bye\n"})
-    {:ok, base} = Git.run(work, ["rev-parse", "HEAD"])
-    git!(work, ["rm", "-q", "gone.ex"])
-    git!(work, ["-c", "user.name=t", "-c", "user.email=t@forge", "commit", "-q", "-m", "rm"])
-    {:ok, head} = Git.run(work, ["rev-parse", "HEAD"])
+    work = seeded_repo(%{"gone.ex" => "bye\n"})
+    {:ok, base} = Git.resolve(work, "main")
+    head = commit_to(work, "main", %{"gone.ex" => nil}, "rm")
 
-    [row] = work |> Diff.build(String.trim(base), String.trim(head)) |> Diff.files()
+    [row] = work |> Diff.build(base, head) |> Diff.files()
 
     assert row.path == "gone.ex"
     assert {:line, "-bye"} in row.lines
@@ -242,10 +230,9 @@ defmodule ForgeWeb.DiffTest do
     assert Diff.added_lines(first)["a.ex"] == MapSet.new([1, 2])
     refute Map.has_key?(Diff.added_lines(first), "logo.png")
 
-    commit!(repo, %{"a.ex" => "one\nnew\ntwo\n"})
-    {:ok, next} = Git.run(repo, ["rev-parse", "HEAD"])
+    next = commit!(repo, %{"a.ex" => "one\nnew\ntwo\n"})
 
-    assert Diff.added_lines(Diff.build(repo, head, String.trim(next))) == %{
+    assert Diff.added_lines(Diff.build(repo, head, next)) == %{
              "a.ex" => MapSet.new([2])
            }
   end
@@ -257,7 +244,7 @@ defmodule ForgeWeb.DiffTest do
     doc = render_component(&Diff.file_table/1, diff: Diff.build(repo, base, head))
     html = Floki.parse_fragment!(doc)
 
-    assert html |> Floki.find(".diff-line--del .diff-text") |> Floki.text() == "# Base"
+    assert html |> Floki.find(".diff-line--del .diff-text") |> Floki.text() == "# Game"
     assert html |> Floki.find(".diff-line--add .diff-text") |> Floki.text() == "# Changed"
     assert html |> Floki.find(".diff-line--add .diff-sign") |> Floki.text() == "+"
   end

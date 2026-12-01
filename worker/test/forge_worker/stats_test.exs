@@ -4,9 +4,11 @@ defmodule ForgeWorker.StatsTest do
   suite's own machine, because what these assert is arithmetic about that text, and the machine
   running the suite could make any figure plausible (`docs/design/worker-channel.md` § Live
   figures).
+
+  **Why end to end.** The machine's own `/proc` and disk figures.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.Stats
 
@@ -150,6 +152,7 @@ defmodule ForgeWorker.StatsTest do
       {first, cpu} = Stats.sample(root, nil)
       refute Map.has_key?(first, "cpu")
 
+      # outside: the machine's own CPU counters, which only move as real time passes.
       Process.sleep(50)
       {second, _cpu} = Stats.sample(root, cpu)
 

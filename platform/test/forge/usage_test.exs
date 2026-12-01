@@ -5,7 +5,7 @@ defmodule Forge.UsageTest do
   with spend in a project the viewer is not in counted and never named.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -304,9 +304,9 @@ defmodule Forge.UsageTest do
     end
 
     test "has no share when the window's size is not configured" do
-      previous = Application.get_env(:forge, :capacity)
-      Application.put_env(:forge, :capacity, window_tokens: 0)
-      on_exit(fn -> Application.put_env(:forge, :capacity, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, :capacity)
+      ForgeTest.Config.put(:forge, :capacity, window_tokens: 0)
+      on_exit(fn -> ForgeTest.Config.put(:forge, :capacity, previous) end)
 
       assert Usage.share(220_000) == nil
     end

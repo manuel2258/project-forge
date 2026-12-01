@@ -5,20 +5,25 @@ defmodule ForgeWeb.ChannelCase do
   the database on every message.
   """
 
-  use ExUnit.CaseTemplate
+  defmacro __using__(opts) do
+    ForgeTest.Tier.using(
+      opts,
+      __CALLER__,
+      [:integration, :e2e],
+      quote do
+        import Phoenix.ChannelTest
 
-  using do
-    quote do
-      import Phoenix.ChannelTest
+        @endpoint ForgeWeb.Endpoint
 
-      @endpoint ForgeWeb.Endpoint
+        import ForgeWeb.ChannelCase
+        import Forge.TestServers
 
-      import ForgeWeb.ChannelCase
-    end
-  end
-
-  setup tags do
-    Forge.DataCase.setup_sandbox(tags)
-    :ok
+        setup tags do
+          Forge.TestDirs.own()
+          Forge.DataCase.setup_sandbox(tags)
+          :ok
+        end
+      end
+    )
   end
 end

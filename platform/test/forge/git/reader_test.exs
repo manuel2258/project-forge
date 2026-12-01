@@ -2,9 +2,11 @@ defmodule Forge.Git.ReaderTest do
   @moduledoc """
   `Forge.Git.Reader`: many reads through one `git cat-file --batch`, where `Git.show/3` starts a
   process for each (ticket 68).
+
+  **Why end to end.** One real `git cat-file --batch` process answering many reads.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   import Forge.GitFixtures
 
@@ -45,7 +47,7 @@ defmodule Forge.Git.ReaderTest do
     test = self()
     id = {__MODULE__, System.unique_integer()}
 
-    :telemetry.attach(
+    ForgeTest.Telemetry.attach(
       id,
       [:forge, :git, :spawn],
       fn _event, _measurements, meta, _config ->
@@ -60,7 +62,7 @@ defmodule Forge.Git.ReaderTest do
         Reader.exists?(reader, sha, "nope")
       end)
     after
-      :telemetry.detach(id)
+      ForgeTest.Telemetry.detach(id)
     end
 
     assert_received {:spawned, ["cat-file", "--batch"]}

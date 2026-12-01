@@ -5,7 +5,7 @@ defmodule Forge.SpendTest do
   of usable asks for — a cap stopping a runaway job.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 
@@ -16,17 +16,21 @@ defmodule Forge.SpendTest do
   alias Forge.Jobs.Job
 
   @workflow Path.expand("../../../core/test/fixtures/workflow_example.yml", __DIR__)
+  @external_resource @workflow
+  @workflow_text File.read!(@workflow)
   @grammar Path.expand("../../../docs/design/workflow-grammar-v1.md", __DIR__)
+  @external_resource @grammar
+  @grammar_text File.read!(@grammar)
 
   setup do
     data_dir = tmp_dir("spend-data")
-    config = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(config, :data_dir, data_dir))
-    spend = Application.get_env(:forge, Forge.Spend)
+    config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(config, :data_dir, data_dir))
+    spend = ForgeTest.Config.get_env(:forge, Forge.Spend)
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, config)
-      Application.put_env(:forge, Forge.Spend, spend)
+      ForgeTest.Config.put(:forge, Forge.Jobs, config)
+      ForgeTest.Config.put(:forge, Forge.Spend, spend)
     end)
 
     # A worker with room for anything: what is under test is the spend gate, which runs
@@ -162,8 +166,7 @@ defmodule Forge.SpendTest do
     # using both. A test that passes against the defect it names is worse than none.
     test "the budget grammar says the allowance is not a conversation's" do
       budget =
-        @grammar
-        |> File.read!()
+        @grammar_text
         |> String.split("**Budget.**")
         |> Enum.at(1)
         |> String.split("**Environment.**")
@@ -185,7 +188,7 @@ defmodule Forge.SpendTest do
       # nothing, so only the daily cap can refuse it.
       spend!(admit(user, ticket_tokens: 5_000_000), 400_000, started: true)
       ticket = admit(user, ticket_tokens: 5_000_000)
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 200_000)
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 200_000)
 
       job = only_pending(ticket)
       assert {:error, {:spend_paused, :day}} = Jobs.assign(job, worker)
@@ -206,7 +209,7 @@ defmodule Forge.SpendTest do
     } do
       spend!(admit(user, ticket_tokens: 5_000_000), 160_000, started: true)
       ticket = admit(user, ticket_tokens: 5_000_000)
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 300_000)
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 300_000)
 
       assignment = ticket |> only_pending() |> FakeWorker.assign(worker)
 
@@ -229,8 +232,8 @@ defmodule Forge.SpendTest do
       serve!(worker, project)
       funded!(project)
       {:ok, chat} = Forge.Conversations.open(project, "hello")
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 200_000)
-      start_supervised!(Forge.Jobs.Scheduler)
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 200_000)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
       logged = Repo.aggregate(Forge.Events.Event, :count)
@@ -258,10 +261,10 @@ defmodule Forge.SpendTest do
       funded!(project)
       {:ok, chat} = Forge.Conversations.open(project, "hello")
       {:ok, _released} = Forge.Conversations.ended(chat, nil, "idle")
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 200_000)
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 200_000)
 
       assert {:ok, _event} = Forge.Conversations.send(chat, "carry on")
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
       assert Forge.Jobs.Scheduler.tick() == 0
 
       assert %{status: :pending} = Repo.get!(Job, chat.id)
@@ -275,7 +278,7 @@ defmodule Forge.SpendTest do
 
     test "counts what live jobs are budgeted to spend, not only what is recorded", %{user: user} do
       ticket = admit(user, ticket_tokens: 5_000_000)
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 200_000)
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 200_000)
 
       # Nothing has been billed yet, but a live job is budgeted at 100,000 and a second would take
       # the day past the cap. Counting only recorded cost would let both through.
@@ -311,7 +314,7 @@ defmodule Forge.SpendTest do
     test "no cap configured means nothing is ever paused", %{user: user} do
       ticket = admit(user, ticket_tokens: 5_000_000)
       spend!(ticket, 200_000_000, started: true)
-      Application.put_env(:forge, Forge.Spend, daily_tokens: nil)
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: nil)
 
       assert Spend.day_remaining() == :unlimited
       refute Spend.paused?()
@@ -342,8 +345,7 @@ defmodule Forge.SpendTest do
   describe "the dollar keys" do
     setup %{user: user} do
       workflow =
-        @workflow
-        |> File.read!()
+        @workflow_text
         |> String.replace("ticket_tokens: 5M", "ticket_cost: 25.00")
         |> String.replace("tokens: 100k", "cost: 0.50")
 
@@ -389,57 +391,11 @@ defmodule Forge.SpendTest do
     end
   end
 
-  # Counted in weighted tokens since protocol 11; the dollar variable is refused rather than
-  # converted, as a malformed value always was (`config/runtime.exs`).
-  describe "the node's daily cap, from the environment" do
-    defp runtime(env) do
-      keys = Map.keys(env)
-      before = Map.new(keys, &{&1, System.get_env(&1)})
-      Enum.each(env, fn {k, v} -> System.put_env(k, v) end)
-
-      try do
-        Config.Reader.read!(Path.expand("../../config/runtime.exs", __DIR__), env: :test)
-      after
-        Enum.each(before, fn
-          {k, nil} -> System.delete_env(k)
-          {k, v} -> System.put_env(k, v)
-        end)
-      end
-    end
-
-    test "FORGE_DAILY_TOKENS takes the notation of a budget" do
-      for {text, tokens} <- [
-            {"4M", 4_000_000},
-            {"800k", 800_000},
-            {"84.2M", 84_200_000},
-            {"5000", 5000}
-          ] do
-        assert runtime(%{"FORGE_DAILY_TOKENS" => text})[:forge][Forge.Spend][:daily_tokens] ==
-                 tokens
-      end
-    end
-
-    test "a value that is not a positive number of tokens stops the node starting" do
-      for bad <- ["0", "-4M", "four", "4G", "", "1e308M", "1e20"] do
-        assert_raise RuntimeError, ~r/FORGE_DAILY_TOKENS must be a positive number/, fn ->
-          runtime(%{"FORGE_DAILY_TOKENS" => bad})
-        end
-      end
-    end
-
-    test "the dollar variable stops the node starting, and names its replacement" do
-      assert_raise RuntimeError, ~r/FORGE_DAILY_TOKENS/, fn ->
-        runtime(%{"FORGE_DAILY_COST_USD" => "5"})
-      end
-    end
-  end
-
   # -- helpers ---------------------------------------------------------------------------------
 
   defp admit(user, ticket_tokens: cap) do
     workflow =
-      @workflow
-      |> File.read!()
+      @workflow_text
       |> String.replace("ticket_tokens: 5M", "ticket_tokens: #{cap}")
 
     bare = seeded_repo(%{".forge/workflow.yml" => workflow})

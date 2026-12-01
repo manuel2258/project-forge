@@ -8,7 +8,7 @@ defmodule Forge.CliOwnershipTest do
   (`README.md`, `docs/design/../deploy.md`), so this is the deploy path.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

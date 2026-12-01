@@ -260,23 +260,8 @@ defmodule Forge.Merge do
       {:ok, tree} ->
         message = "Carry #{String.slice(merged, 0, 12)} onto the branch it merged"
 
-        with {:ok, out} <-
-               Git.run(
-                 repo,
-                 [
-                   "commit-tree",
-                   {:data, tree},
-                   "-p",
-                   {:data, head},
-                   "-p",
-                   {:data, merged},
-                   "-m",
-                   message
-                 ],
-                 env: author(nil),
-                 stderr: :separate
-               ) do
-          {:ok, %{head: head, carry: String.trim(out), merged: merged}}
+        with {:ok, carry} <- Git.commit_tree(repo, tree, [head, merged], message <> "\n", nil) do
+          {:ok, %{head: head, carry: carry, merged: merged}}
         end
 
       {:conflict, paths} ->
@@ -548,54 +533,14 @@ defmodule Forge.Merge do
     end
   end
 
-  # `merge-tree --write-tree` prints the merged tree, then — on a conflict, exit 1 — a block of
-  # `<mode> <oid> <stage>\t<path>` lines, then its messages.
   @doc """
   Merges `approved` into `head` in memory and writes no ref: `{:ok, tree}`, or `{:conflict, paths}`
-  with the paths as `conflicted_paths/1` reads them. What a merge, its check, and an update step
+  with the paths as `Forge.Git.merge_tree/3` reads them. What a merge, its check, and an update step
   (`Forge.Update`) all ask git.
   """
   @spec merge_tree(String.t(), String.t(), String.t()) ::
           {:ok, String.t()} | {:conflict, [String.t()]} | {:error, term()}
-  def merge_tree(repo, head, approved) do
-    case Git.run(
-           repo,
-           ["merge-tree", "--write-tree", "--messages", {:data, head}, {:data, approved}],
-           stderr: :separate
-         ) do
-      {:ok, out} ->
-        {:ok, out |> String.split("\n", parts: 2) |> hd() |> String.trim()}
-
-      {:error, {1, out}} ->
-        {:conflict, conflicted_paths(out)}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  # The third producer of paths in this product, after `Forge.Git`'s `--numstat` and `ls-tree`:
-  # these go into an event payload and into a ticket's stuck reason, so JSON and Postgres carry
-  # them. Unlike those two, **this one is about reading and not about safety**: `merge_tree/3`
-  # does not pass `core.quotePath=false`, so git has already quoted anything it cannot print and
-  # what arrives is ASCII either way. What the pair does is put the name back in the form the
-  # rest of the product uses — `résumé.md` rather than `"r\303\251sum\303\251.md"`, and the
-  # escaped form kept only where there is no readable one.
-  #
-  # Unquoting first is what makes it a normalisation rather than a second encoding: without it
-  # a name git had already quoted came out as `"\"caf\\351.md\""`, which is safe and is not
-  # the file's.
-  defp conflicted_paths(out) do
-    out
-    |> String.split("\n")
-    |> Enum.flat_map(fn line ->
-      case String.split(line, "\t", parts: 2) do
-        [_info, path] -> [path |> Git.unquote_path() |> Git.printable_path()]
-        _other -> []
-      end
-    end)
-    |> Enum.uniq()
-  end
+  def merge_tree(repo, head, approved), do: Git.merge_tree(repo, head, approved)
 
   # **One parent, on purpose.** A ticket condenses into a single plain commit on the default
   # branch, so `git log --merges` shows nothing for it and the ticket's own run-by-run commits
@@ -604,60 +549,20 @@ defmodule Forge.Merge do
   # a conversation — which `attempt/2` writes before it merges (`docs/design/git-hosting.md`
   # § The merge).
   #
-  # **The message goes in a file, not in `argv`.** `-m` makes it one argument, and Linux caps a
-  # single argument at `MAX_ARG_STRLEN`, 128 KiB — an eighth of the 1 MiB `ForgeCore.Document`
-  # allows — so a long message failed with "Argument list too long", which reached the operator
-  # as the stuck reason `could not merge: {7, ""}`. Guarding it would have meant a second bound
-  # beside the document's, disagreeing with it (`CLAUDE.md` § Rules); `-F` has no bound to
-  # disagree with. It also ends the `-m` hazard the old comment here described: nothing about the
-  # message reaches `argv` at all, so a message beginning with a dash is no longer a special case.
-  #
-  # The file is `Forge.Git.with_scratch_file/3`'s and not this module's own: the first version
-  # here named it with `System.unique_integer/1` alone, which is unique within one BEAM, so a
-  # second platform node or a second `bin/check` in a sibling worktree could remove this file —
-  # or write its own message into it — between the write and the commit. That helper is where
-  # both git scratch files are made, and where the pid and the exclusive create live.
-  #
   # **`parents` is a list** because an update step's merge has two (`Forge.Update`): the ticket's
-  # head, then the default branch's. The merge into the default branch passes one.
+  # head, then the default branch's. The merge into the default branch passes one. The message goes
+  # in a file and not in `argv` (`Forge.Git.Cli.commit_tree/5` says why).
   @doc false
   @spec commit_tree(String.t(), String.t(), [String.t()], String.t(), User.t() | nil) ::
           {:ok, String.t()} | {:error, term()}
-  def commit_tree(repo, tree, parents, message, user) do
-    parent_args = Enum.flat_map(parents, &["-p", {:data, &1}])
+  def commit_tree(repo, tree, parents, message, user),
+    do: Git.commit_tree(repo, tree, parents, message, author(user))
 
-    Git.with_scratch_file("merge-message", message, fn file ->
-      with {:ok, sha} <-
-             Git.run(
-               repo,
-               ["commit-tree", {:data, tree}] ++ parent_args ++ ["-F", {:data, file}],
-               env: author(user),
-               stderr: :separate
-             ) do
-        {:ok, String.trim(sha)}
-      end
-    end)
-  end
-
-  # Who approved is recorded in git itself, so it survives the platform. The *committer* is
-  # always the platform, and always stated: `commit-tree` with no committer falls back to the
-  # host's passwd entry and its hostname, which is a different commit on every host and no
-  # commit at all somewhere that has neither — a container image, where `git` then fails with
-  # "unable to auto-detect email address". `Git.create_root_commit/2` already states all four;
-  # this is the same rule at the other site that makes commits.
-  # Nobody approved it, so the engine is the author as well as the committer. Stating the
-  # committer alone left the *author* to the same passwd-entry fallback the rule above exists to
-  # avoid, so the engine's own merge was the one merge that failed wherever there is no global
-  # identity — a container, or a worker machine with a private HOME
-  # (`docs/design/git-hosting.md` § The per-job token).
-  defp author(nil) do
-    {name, email} = Git.identity()
-    [{"GIT_AUTHOR_NAME", name}, {"GIT_AUTHOR_EMAIL", email}] ++ Git.committer_env()
-  end
-
-  defp author(%User{email: email}) do
-    [{"GIT_AUTHOR_NAME", email}, {"GIT_AUTHOR_EMAIL", email}] ++ Git.committer_env()
-  end
+  # Who approved is recorded in git itself, so it survives the platform: the approver's email is the
+  # author's name and email. Nobody approved a merge the engine makes (`nil`), so the engine is the
+  # author as well as the committer (`Forge.Git.Cli.commit_tree/5` says why both are stated).
+  defp author(nil), do: nil
+  defp author(%User{email: email}), do: {email, email}
 
   # The version the transition named, not the latest: a conversation that rewrote `commit-message`
   # between the approval and the entry action does not get to change what the commit says. Asked

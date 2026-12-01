@@ -5,7 +5,7 @@ defmodule ForgeWeb.WorkerChannelTest do
   the socket.
   """
 
-  use ForgeWeb.ChannelCase, async: false
+  use ForgeWeb.ChannelCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.ImageBuildsFixtures, only: [put_release: 0, put_release: 1, release_build: 0]
@@ -25,9 +25,9 @@ defmodule ForgeWeb.WorkerChannelTest do
   setup do
     {:ok, worker, token} = Workers.create(%{provider: "local"})
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     %{worker: worker, token: token}
   end
@@ -76,6 +76,8 @@ defmodule ForgeWeb.WorkerChannelTest do
       assert Jobs.get!(job.id).status == :running
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "an event for another worker's job is not recorded", %{socket: socket, victim_job: job} do
       # Unacked and best-effort, so the assertion is on the log rather than the reply: a forged
       # `type` lands in the victim's project timeline, attributed to their job.
@@ -84,6 +86,7 @@ defmodule ForgeWeb.WorkerChannelTest do
         "event" => %{"type" => "job.finished", "payload" => %{"forged" => true}}
       })
 
+      # to be converted: a sleep, which the test does not drive
       Process.sleep(200)
 
       refute Enum.any?(Events.for_job(job.id), &(&1.payload["forged"] == true))
@@ -190,6 +193,7 @@ defmodule ForgeWeb.WorkerChannelTest do
     cond do
       fun.() -> :ok
       attempts == 0 -> flunk("condition not met in time")
+      # to be converted: a sleep, which the test does not drive
       true -> Process.sleep(20) && wait_until(fun, attempts - 1)
     end
   end
@@ -435,6 +439,7 @@ defmodule ForgeWeb.WorkerChannelTest do
       assert {kept.protocol, kept.release, kept.status} ==
                {ForgeCore.WorkerProtocol.current(), "real", :creating}
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:DOWN, ^ref, :process, _pid, _reason}
     end
 
@@ -455,6 +460,8 @@ defmodule ForgeWeb.WorkerChannelTest do
   # becomes destroyed, the machine's channel goes with it, and the machine cannot come back —
   # neither on a new connection nor on the socket it still holds.
   describe "a machine that is gone" do
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "has its channel closed, and cannot join or connect again", %{
       worker: worker,
       token: token
@@ -568,6 +575,8 @@ defmodule ForgeWeb.WorkerChannelTest do
 
     # Kept as the channel's registry value and nowhere else: not a heartbeat, so the row is not
     # touched (`docs/design/worker-channel.md` § Live figures).
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "stats are kept for the page and written nowhere", %{worker: worker, token: token} do
       {:ok, _reply, socket} = join_worker(worker, token)
       {:ok, _worker} = Workers.update(Workers.get!(worker.id), %{last_seen_at: nil})
@@ -643,9 +652,9 @@ defmodule ForgeWeb.WorkerChannelTest do
     # clock after this token was minted. With the store's own lifetime at zero, only those two
     # keep it.
     test "the transcript token lasts as long as the job may", %{worker: worker, job: job} do
-      previous = Application.get_env(:forge, Forge.Storage, [])
-      Application.put_env(:forge, Forge.Storage, Keyword.put(previous, :token_max_age, 0))
-      on_exit(fn -> Application.put_env(:forge, Forge.Storage, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+      ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(previous, :token_max_age, 0))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, previous) end)
 
       :ok = Workers.connected(worker.id)
       {:ok, worker} = Workers.ready(worker, %{"memory_budget" => 8_000_000_000})
@@ -712,7 +721,10 @@ defmodule ForgeWeb.WorkerChannelTest do
         "event" => %{"type" => "job.harness.text", "payload" => %{"text" => "thinking"}}
       })
 
-      Process.sleep(200)
+      # The channel handles its messages in order: its answer to this one is after the events above.
+      ref = push(socket, "heartbeat", %{})
+      assert_reply ref, :ok
+
       events = Events.for_job(job.id)
       refute Enum.any?(events, &(&1.payload["forged"] == true))
       assert Enum.any?(events, &(&1.type == "job.harness.text"))
@@ -1209,12 +1221,12 @@ defmodule ForgeWeb.WorkerChannelTest do
       :ok = Workers.connected(worker.id)
       {:ok, worker} = Workers.ready(worker, %{"memory_budget" => 8_000_000_000})
 
-      jobs = Application.get_env(:forge, Jobs, [])
-      store = Application.get_env(:forge, Forge.Storage, [])
+      jobs = ForgeTest.Config.get_env(:forge, Jobs, [])
+      store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
 
       on_exit(fn ->
-        Application.put_env(:forge, Jobs, jobs)
-        Application.put_env(:forge, Forge.Storage, store)
+        ForgeTest.Config.put(:forge, Jobs, jobs)
+        ForgeTest.Config.put(:forge, Forge.Storage, store)
       end)
 
       %{worker: worker}
@@ -1222,10 +1234,10 @@ defmodule ForgeWeb.WorkerChannelTest do
 
     defp configure(app, opts),
       do:
-        Application.put_env(
+        ForgeTest.Config.put(
           :forge,
           app,
-          Keyword.merge(Application.get_env(:forge, app, []), opts)
+          Keyword.merge(ForgeTest.Config.get_env(:forge, app, []), opts)
         )
 
     defp token_row(job_id), do: Forge.Repo.get_by!(Forge.Git.Token, job_id: job_id)
@@ -1300,6 +1312,8 @@ defmodule ForgeWeb.WorkerChannelTest do
     # And no longer: a second of clock, no preparation and no ordinary lifetime is a token dead
     # after a second. The margin is set to nothing here, so a margin read from anywhere but its
     # configuration would keep the token alive.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "the transcript token dies with the job's clock", %{worker: worker, job: job} do
       job = with_timeout(job, 1_000)
       configure(Jobs, preparation_margin_ms: 0)
@@ -1309,6 +1323,7 @@ defmodule ForgeWeb.WorkerChannelTest do
       assert_receive {:assign, %{"store" => %{"transcript_key" => key, "transcript_token" => t}}}
 
       assert :ok = Forge.Storage.Token.verify(t, :put, key)
+      # to be converted: a sleep, which the test does not drive
       Process.sleep(1_100)
       assert {:error, :expired} = Forge.Storage.Token.verify(t, :put, key)
     end
@@ -1323,6 +1338,8 @@ defmodule ForgeWeb.WorkerChannelTest do
       line
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a line the machine sends is kept as its own, whatever it names", %{
       worker: worker,
       token: token
@@ -1382,6 +1399,8 @@ defmodule ForgeWeb.WorkerChannelTest do
                "release unknown, build unknown, protocol #{ForgeCore.WorkerProtocol.current()}"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "leaving is a line, and not a warning", %{worker: worker, token: token} do
       {:ok, _reply, socket} = join_worker(worker, token)
       Process.unlink(socket.channel_pid)
@@ -1501,6 +1520,8 @@ defmodule ForgeWeb.WorkerChannelTest do
 
     # A refused join ends in `terminate/2` too. Its refusal is the line; a `disconnected` after
     # it would be a connection that never was.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a refused join is its refusal, not a join and a parting", %{
       worker: worker,
       token: token
@@ -1509,6 +1530,7 @@ defmodule ForgeWeb.WorkerChannelTest do
       too_new = ForgeCore.WorkerProtocol.current() + 1
 
       assert {:error, _reply} = join_worker(worker, token, %{"protocol" => too_new})
+      # to be converted: a sleep, which the test does not drive
       Process.sleep(100)
 
       assert log_types(worker) == ["join.refused"]
@@ -1620,6 +1642,8 @@ defmodule ForgeWeb.WorkerChannelTest do
     # **A join that does not say so is what clears the mark**, and nothing else does: the
     # worker's own belief is what refuses work, so the platform keeps its mark while the machine
     # still says it.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "keeps its mark across a join that says so, and loses it on one that does not", %{
       worker: worker,
       token: token
@@ -1646,6 +1670,8 @@ defmodule ForgeWeb.WorkerChannelTest do
   describe "rejoining" do
     setup :ticket_with_job
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a job the worker no longer has goes back in the queue", context do
       %{worker: worker, token: token, job: job} = context
       {:ok, _reply, first} = join_worker(worker, token)

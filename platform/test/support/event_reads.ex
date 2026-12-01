@@ -11,8 +11,8 @@ defmodule Forge.EventReads do
   @doc "Starts counting for the calling test, and stops when it ends."
   def watch do
     id = {__MODULE__, make_ref()}
-    :telemetry.attach(id, [:forge, :repo, :query], &__MODULE__.handle/4, self())
-    ExUnit.Callbacks.on_exit(fn -> :telemetry.detach(id) end)
+    ForgeTest.Telemetry.attach(id, [:forge, :repo, :query], &__MODULE__.handle/4, self())
+    ExUnit.Callbacks.on_exit(fn -> ForgeTest.Telemetry.detach(id) end)
     :ok
   end
 

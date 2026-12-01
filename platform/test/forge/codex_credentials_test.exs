@@ -5,7 +5,7 @@ defmodule Forge.CodexCredentialsTest do
   `docs/design/credentials.md` § Holding a login, § A login comes back).
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -214,15 +214,15 @@ defmodule Forge.CodexCredentialsTest do
 
   describe "a login is held by one run at a time" do
     setup do
-      config = Application.get_env(:forge, Forge.Jobs)
+      config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.put(config, :data_dir, tmp_dir("codex-credentials-data"))
       )
 
-      on_exit(fn -> Application.put_env(:forge, Forge.Jobs, config) end)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, config) end)
 
       bare = seeded_repo()
       name = "codex#{System.unique_integer([:positive])}"
@@ -276,7 +276,7 @@ defmodule Forge.CodexCredentialsTest do
       first = chat(ctx)
       second = chat(ctx)
       {:ok, _} = Jobs.assign(first, ctx.worker)
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       Forge.Jobs.Scheduler.tick()
       Forge.Jobs.Scheduler.tick()

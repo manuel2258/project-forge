@@ -5,7 +5,7 @@ defmodule ForgeWeb.HoldWordsTest do
   *on hold*, *hold* and *release*, never *paused*, which is the spend and capacity pauses' word.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   alias ForgeWeb.Api.FallbackController
   alias ForgeWeb.Operator.Actions

@@ -407,15 +407,15 @@ defmodule Mix.Tasks.Forge.E2e.Chat do
 
   defp report(results) do
     Enum.each(results, fn
-      {what, {:failed, reason}} -> Mix.shell().error("  ✗ #{what}\n      #{reason}")
-      {what, detail} -> Mix.shell().info("  ✓ #{what} — #{detail}")
+      {what, {:failed, reason}} -> Forge.CLI.shell().error("  ✗ #{what}\n      #{reason}")
+      {what, detail} -> Forge.CLI.shell().info("  ✓ #{what} — #{detail}")
     end)
 
     failed = Enum.filter(results, &match?({_what, {:failed, _}}, &1))
-    Mix.shell().info("")
+    Forge.CLI.shell().info("")
 
     if failed == [] do
-      Mix.shell().info("all #{length(results)} assertions hold")
+      Forge.CLI.shell().info("all #{length(results)} assertions hold")
     else
       Mix.raise("#{length(failed)} of #{length(results)} assertions failed")
     end

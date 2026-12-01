@@ -4,7 +4,7 @@ defmodule Forge.ArtifactsTest do
   be approved. Both have wrong answers that are invisible until a person is staring at them.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures
@@ -88,7 +88,7 @@ defmodule Forge.ArtifactsTest do
 
       secret =
         Path.join(
-          System.tmp_dir!(),
+          ForgeTest.Case.tmp_dir(),
           "#{System.pid()}-forge-outside-#{System.unique_integer([:positive])}"
         )
 
@@ -115,7 +115,7 @@ defmodule Forge.ArtifactsTest do
     test "a file:// path outside the data directory is refused, not read" do
       outside =
         Path.join(
-          System.tmp_dir!(),
+          ForgeTest.Case.tmp_dir(),
           "#{System.pid()}-forge-artifacts-test-#{System.unique_integer()}"
         )
 

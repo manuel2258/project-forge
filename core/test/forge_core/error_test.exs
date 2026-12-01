@@ -5,7 +5,7 @@ defmodule ForgeCore.ErrorTest do
   same rule at the two ends of the same path.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Error
 

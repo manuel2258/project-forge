@@ -8,7 +8,7 @@ defmodule Forge.PrivilegeTest do
   § Where the guard lives.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

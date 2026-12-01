@@ -5,7 +5,7 @@ defmodule ForgeWeb.TicketJumpLiveTest do
   a reconnect, and read back in Steps (ticket 56, criteria 14 to 18, 22, 23).
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures

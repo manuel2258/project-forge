@@ -3,9 +3,11 @@ defmodule ForgeWeb.GitLfsMirrorTest do
   A mirror receives the LFS objects with the refs, to the mirror's own LFS endpoint and no other
   (`docs/design/git-hosting.md` § `post-receive` — the mirrors, § What a mirror URL may be). The
   destination is a second forge project on the same endpoint, as in `GitHttpTest`.
+
+  **Why end to end.** A real mirror push of git and git-lfs objects over HTTP.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e, async: false
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -16,9 +18,9 @@ defmodule ForgeWeb.GitLfsMirrorTest do
 
   setup do
     owner = Forge.AccountsFixtures.user_fixture()
-    jobs_config = Application.get_env(:forge, Forge.Jobs)
+    jobs_config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.put(jobs_config, :repos_dir, node_repos_dir())
@@ -27,7 +29,7 @@ defmodule ForgeWeb.GitLfsMirrorTest do
     credentials_dir = Forge.Git.Credentials.dir()
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, jobs_config)
+      ForgeTest.Config.put(:forge, Forge.Jobs, jobs_config)
       File.rm_rf(credentials_dir)
     end)
 
@@ -82,9 +84,9 @@ defmodule ForgeWeb.GitLfsMirrorTest do
     # The destination's own guard is wrapped permissive, so that its refs can land without objects,
     # and its limit is small, so that the object is refused.
     File.write!(Path.join([c.destination_bare, "hooks", "pre-receive"]), "#!/bin/sh\nexit 0\n")
-    config = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(config, :lfs_max_object_bytes, 10))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, config) end)
+    config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(config, :lfs_max_object_bytes, 10))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, config) end)
 
     sha = push_pointers_to(c.bare, "main", %{"sound.bin" => "THE REAL SOUND, TOO BIG"})
 

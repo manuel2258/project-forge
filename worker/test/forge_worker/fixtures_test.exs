@@ -2,9 +2,12 @@ defmodule ForgeWorker.FixturesTest do
   @moduledoc """
   `ForgeWorker.Fixtures.reap/1`: a test's directory is not removed under a harness that still
   writes to it.
+
+  **Why end to end.** The kit's real-process fixtures (stand-in harness scripts) do what the e2e
+  tests rely on.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 

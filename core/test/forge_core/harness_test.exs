@@ -1,5 +1,5 @@
 defmodule ForgeCore.HarnessTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Harness
 

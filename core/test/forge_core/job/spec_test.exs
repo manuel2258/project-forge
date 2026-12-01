@@ -1,5 +1,5 @@
 defmodule ForgeCore.Job.SpecTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Job.Spec
 

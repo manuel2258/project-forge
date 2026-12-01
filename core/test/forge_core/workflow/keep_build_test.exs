@@ -5,7 +5,7 @@ defmodule ForgeCore.Workflow.KeepBuildTest do
   command starts from that tree. Commands only, and a wrong value is refused naming the command.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Workflow.Parser
 

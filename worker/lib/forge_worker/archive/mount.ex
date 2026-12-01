@@ -44,7 +44,7 @@ defmodule ForgeWorker.Archive.Mount do
 
   @doc "The module in use on this machine."
   @spec impl() :: module()
-  def impl, do: Application.get_env(:forge_worker, :archive_mount, ForgeWorker.Archive.Mount.None)
+  def impl, do: ForgeWorker.Config.get_env(:archive_mount, ForgeWorker.Archive.Mount.None)
 
   @doc """
   The module the attached files' folder is made by. **Its own setting**, `FORGE_ATTACHMENTS=bind` on
@@ -53,7 +53,7 @@ defmodule ForgeWorker.Archive.Mount do
   """
   @spec attachments_impl() :: module()
   def attachments_impl,
-    do: Application.get_env(:forge_worker, :attachments_mount, ForgeWorker.Archive.Mount.None)
+    do: ForgeWorker.Config.get_env(:attachments_mount, ForgeWorker.Archive.Mount.None)
 
   @doc "The options the kernel's client is given, in the order they are passed."
   @spec options() :: [String.t()]

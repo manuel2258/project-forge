@@ -11,7 +11,7 @@ defmodule ForgeWeb.TicketStepsOrderLiveTest do
   and would sort last whatever the code does.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -42,9 +42,9 @@ defmodule ForgeWeb.TicketStepsOrderLiveTest do
 
     funded!(project)
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
     project
   end
 

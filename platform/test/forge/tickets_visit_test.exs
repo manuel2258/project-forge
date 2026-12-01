@@ -4,7 +4,7 @@ defmodule Forge.TicketsVisitTest do
   *review · visit 2*.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

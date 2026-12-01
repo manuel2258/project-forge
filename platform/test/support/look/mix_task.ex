@@ -79,13 +79,13 @@ defmodule Mix.Tasks.Forge.Look do
   # The data directory and the store are this run's own; the endpoint takes any free port on the
   # loopback and the URL host the browser uses, or LiveView's origin check refuses the socket.
   defp configure(tmp, token) do
-    jobs = Application.get_env(:forge, Forge.Jobs, [])
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(jobs, :data_dir, Path.join(tmp, "jobs")))
-    Application.put_env(:forge, Forge.Storage, dir: Path.join(tmp, "store"))
+    jobs = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(jobs, :data_dir, Path.join(tmp, "jobs")))
+    ForgeTest.Config.put(:forge, Forge.Storage, dir: Path.join(tmp, "store"))
 
-    endpoint = Application.get_env(:forge, ForgeWeb.Endpoint, [])
+    endpoint = ForgeTest.Config.get_env(:forge, ForgeWeb.Endpoint, [])
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       ForgeWeb.Endpoint,
       endpoint

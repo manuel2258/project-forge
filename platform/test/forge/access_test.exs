@@ -7,7 +7,7 @@ defmodule Forge.AccessTest do
   See `docs/design/identity.md` § Projects and members.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

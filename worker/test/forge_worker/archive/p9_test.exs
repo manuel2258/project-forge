@@ -5,7 +5,7 @@ defmodule ForgeWorker.Archive.P9Test do
   what a read is.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Archive.P9
 

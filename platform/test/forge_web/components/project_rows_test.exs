@@ -5,7 +5,7 @@ defmodule ForgeWeb.ProjectRowsTest do
   stage, so their words are checked here, on the queue item's shape.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWeb.ProjectRows
 

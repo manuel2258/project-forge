@@ -27,12 +27,12 @@ defmodule Forge.ImageBuildsFixtures do
   and puts everything back when the test ends. Pass `nil` for a node with no release.
   """
   def put_release(overrides \\ %{}, published \\ true) do
-    previous = Application.get_env(:forge, WorkerImage)
+    previous = ForgeTest.Config.get_env(:forge, WorkerImage)
     WorkerImage.forget()
 
     release = if overrides == nil, do: nil, else: Map.merge(@release, overrides)
 
-    Application.put_env(:forge, WorkerImage,
+    ForgeTest.Config.put(:forge, WorkerImage,
       release: release,
       request: fn
         :get, _url, _token ->
@@ -47,8 +47,8 @@ defmodule Forge.ImageBuildsFixtures do
       WorkerImage.forget()
 
       if previous,
-        do: Application.put_env(:forge, WorkerImage, previous),
-        else: Application.delete_env(:forge, WorkerImage)
+        do: ForgeTest.Config.put(:forge, WorkerImage, previous),
+        else: ForgeTest.Config.delete(:forge, WorkerImage)
     end)
 
     :ok

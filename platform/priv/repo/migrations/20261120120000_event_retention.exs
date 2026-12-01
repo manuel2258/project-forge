@@ -78,7 +78,9 @@ defmodule Forge.Repo.Migrations.EventRetention do
 
     flush()
 
-    days = Application.get_env(:forge, Forge.Events.Retention, [])[:days] || 30
+    # Through `Forge.Events.Retention`, as the sweep reads it, so a test that configures its own
+    # period for the migration (it runs from a task of that test) is heard.
+    days = Forge.Events.Retention.days()
     cutoff = DateTime.utc_now() |> DateTime.add(-days * 86_400) |> DateTime.to_naive()
 
     %{rows: [[thinking]]} =

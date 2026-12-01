@@ -3,9 +3,11 @@ defmodule Forge.GitLfsSweepTest do
   The daily deletion of LFS objects nothing uses (`docs/design/git-hosting.md` § Git LFS, *Deleting
   an object nothing uses*). The clock is injected, and an object's own clock is set with
   `File.touch/2`, so no test waits.
+
+  **Why end to end.** Real git-lfs objects on disk and the sweep that deletes them.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures

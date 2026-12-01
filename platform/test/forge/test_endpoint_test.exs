@@ -5,15 +5,15 @@ defmodule Forge.TestEndpointTest do
   the number, and the number has to be one something answers on.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   alias Forge.Git.Url
   alias Forge.TestEndpoint
 
   setup do
-    previous = Application.get_env(:forge, Forge.Jobs, [])
-    Application.put_env(:forge, Forge.Jobs, Keyword.merge(previous, git_base_url: nil))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.merge(previous, git_base_url: nil))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, previous) end)
     :ok
   end
 
@@ -23,7 +23,7 @@ defmodule Forge.TestEndpointTest do
     assert port > 0
     # Not a number written down anywhere: that is what the suite was changed from.
     refute port == 4002
-    assert Application.get_env(:forge, ForgeWeb.Endpoint)[:http][:port] == port
+    assert ForgeTest.Config.get_env(:forge, ForgeWeb.Endpoint)[:http][:port] == port
   end
 
   test "every reader of the address says the bound port" do

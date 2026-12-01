@@ -5,7 +5,7 @@ defmodule ForgeWeb.TicketTypesLiveTest do
   beside the title (`docs/design/ticket-types.md` § Admission, § The project page).
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures
@@ -37,9 +37,9 @@ defmodule ForgeWeb.TicketTypesLiveTest do
 
   setup %{user: user} do
     repos = node_repos_dir()
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, original) end)
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, original) end)
 
     register = fn files ->
       {:ok, project} =
@@ -516,9 +516,9 @@ defmodule ForgeWeb.TicketTypesLiveTest do
   describe "re-pinning from the ticket page" do
     defp stuck_bug(project) do
       Forge.ForgeFixtures.funded!(project)
-      store = Application.get_env(:forge, Forge.Storage, [])
-      Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-      on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+      store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+      ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
       {:ok, ticket} = Tickets.admit(project, %{title: "Lost slot", ticket_type: "bug"})
       [job] = Forge.Jobs.for_ticket(ticket.id)

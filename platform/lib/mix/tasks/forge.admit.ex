@@ -53,7 +53,7 @@ defmodule Mix.Tasks.Forge.Admit do
 
     case Tickets.admit(project, attrs, {:user, user.id}) do
       {:ok, ticket} ->
-        Mix.shell().info(
+        Forge.CLI.shell().info(
           "admitted #{CLI.label(ticket)} in state #{ticket.state}" <>
             if(on_hold, do: ", on hold", else: "")
         )

@@ -12,7 +12,7 @@ defmodule ForgeWeb.RepoLiveTest do
   is seen, chosen by `#repo[data-shown]`, and that attribute is what these tests read for it.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.GitFixtures
@@ -27,9 +27,9 @@ defmodule ForgeWeb.RepoLiveTest do
 
   setup %{user: user} do
     repos = node_repos_dir()
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, original) end)
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, original) end)
 
     {:ok, project} =
       Projects.register(
@@ -792,6 +792,8 @@ defmodule ForgeWeb.RepoLiveTest do
       refute html =~ "This file is binary"
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a path the commit does not hold opens nothing and raises nothing", %{
       conn: conn,
       project: project

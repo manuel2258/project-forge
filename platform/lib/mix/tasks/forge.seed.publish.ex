@@ -52,17 +52,17 @@ defmodule Mix.Tasks.Forge.Seed.Publish do
 
   defp upload(project, seed_id, tarball) do
     key = Storage.Key.seed(project.name, seed_id)
-    Mix.shell().info("publishing #{key}")
+    Forge.CLI.shell().info("publishing #{key}")
 
     case Storage.put(key, {:file, tarball}, []) do
-      {:ok, %{size: size}} -> Mix.shell().info("uploaded #{size} bytes")
+      {:ok, %{size: size}} -> Forge.CLI.shell().info("uploaded #{size} bytes")
       # The id is the bytes' own hash, so this is the store saying nothing changed.
-      {:error, :exists} -> Mix.shell().info("already in the store; the bytes are unchanged")
+      {:error, :exists} -> Forge.CLI.shell().info("already in the store; the bytes are unchanged")
       {:error, reason} -> CLI.fail("could not upload the seed: #{inspect(reason)}")
     end
 
     case Projects.update(project, %{seed_id: seed_id}) do
-      {:ok, _project} -> Mix.shell().info("#{project.name} now seeds from #{key}")
+      {:ok, _project} -> Forge.CLI.shell().info("#{project.name} now seeds from #{key}")
       {:error, changeset} -> CLI.fail(inspect(changeset.errors))
     end
   end

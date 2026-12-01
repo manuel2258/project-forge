@@ -26,16 +26,20 @@ defmodule ForgeWorker.MixProject do
       # lifts the percentage without anything being better tested.
       test_coverage: [
         summary: [threshold: 93],
-        ignore_modules: [ForgeWorker.Fixtures, ForgeWorker.ScriptedSlice]
+        ignore_modules: [ForgeWorker.Fixtures, ForgeWorker.ScriptedSlice, ~r/^ForgeTest\./]
       ]
     ]
   end
 
-  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  # `test/shared` is a symlink to `../core/test/shared`, the kit all three projects' tests use
+  # (`ForgeTest.*`, docs/design/testing.md). Core compiles it for its own tests; a dependency is
+  # built in `:prod`, and Mix will not compile a path outside the project, so these two compile it
+  # through the link, in `:test` only: no release has it.
+  defp elixirc_paths(:test), do: ["lib", "test/support", "test/shared"]
   defp elixirc_paths(_), do: ["lib"]
 
   def cli do
-    [preferred_envs: [check: :test]]
+    [preferred_envs: [check: :test, "check.static": :test]]
   end
 
   # Run "mix help compile.app" to learn about applications.
@@ -68,12 +72,15 @@ defmodule ForgeWorker.MixProject do
   # about which way it may move.
   defp aliases do
     [
-      check: [
+      # `check.static` is everything before the tests, a name of its own because `bin/check` runs
+      # the tests tier by tier (unit, integration, e2e: `docs/design/testing.md`) and not as the one
+      # process `check` runs here, which is what a person at a terminal gets.
+      "check.static": [
         "compile --warnings-as-errors",
         "format --check-formatted",
-        "credo --strict",
-        "test --cover"
-      ]
+        "credo --strict"
+      ],
+      check: ["check.static", "test --cover"]
     ]
   end
 end

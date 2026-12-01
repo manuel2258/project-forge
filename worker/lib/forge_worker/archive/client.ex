@@ -96,7 +96,7 @@ defmodule ForgeWorker.Archive.Client do
   # One read: asked again while the answer is busy, until the bound. `{:busy, status}` is the
   # last busy answer, given up on.
   defp get(config, path, opts) do
-    retry = Application.get_env(:forge_worker, :archive_retry, [])
+    retry = ForgeWorker.Config.get_env(:archive_retry, [])
     clock = Keyword.get(retry, :clock, fn -> System.monotonic_time(:millisecond) end)
     bound = Keyword.get(retry, :bound_ms, @bound_ms)
     attempt(config, path, opts, %{retry: retry, clock: clock, bound: bound, started: clock.()}, 0)
@@ -175,12 +175,12 @@ defmodule ForgeWorker.Archive.Client do
         # would need a route that swallows packets. Removing it or setting it to 1 ms fails nothing.
         # The transfer bound below is tested against a socket that accepts and says nothing.
         connect_options: [
-          timeout: Application.get_env(:forge_worker, :archive_connect_ms, 10_000)
+          timeout: ForgeWorker.Config.get_env(:archive_connect_ms, 10_000)
         ],
-        receive_timeout: Application.get_env(:forge_worker, :archive_receive_ms, 30_000)
+        receive_timeout: ForgeWorker.Config.get_env(:archive_receive_ms, 30_000)
       ] ++ opts
 
-    Req.get(Keyword.merge(options, Application.get_env(:forge_worker, :req_options, [])))
+    Req.get(Keyword.merge(options, ForgeWorker.Config.get_env(:req_options, [])))
   end
 
   defp errno(%{status: status}) when status in [401, 403], do: :eacces

@@ -4,7 +4,7 @@ defmodule Forge.ChangelogTest do
   release's to write, and the second test is the gate that no release reaches `main` without it.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Changelog
 

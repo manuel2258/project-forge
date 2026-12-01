@@ -300,6 +300,6 @@ defmodule ForgeWeb.UserLive.Login do
   end
 
   defp local_mail_adapter? do
-    Application.get_env(:forge, Forge.Mailer)[:adapter] == Swoosh.Adapters.Local
+    Forge.Config.get_env(Forge.Mailer)[:adapter] == Swoosh.Adapters.Local
   end
 end

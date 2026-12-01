@@ -5,7 +5,7 @@ defmodule ForgeWeb.MilestonesLiveTest do
   said, and that what a person wrote is shown as text.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
@@ -16,9 +16,9 @@ defmodule ForgeWeb.MilestonesLiveTest do
   setup :register_and_log_in_user
 
   setup %{user: user} do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     {:ok, project} =
       Projects.register(

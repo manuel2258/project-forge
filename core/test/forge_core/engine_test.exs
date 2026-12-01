@@ -1,5 +1,5 @@
 defmodule ForgeCore.EngineTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Engine
   alias ForgeCore.Workflow.{Parser, Transition}

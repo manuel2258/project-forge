@@ -7,7 +7,7 @@ defmodule Forge.IntegratingJobTest do
   job's own git).
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures
@@ -86,6 +86,8 @@ defmodule Forge.IntegratingJobTest do
 
   # Twenty by name and the rest counted: a ticket that sat for a busy month is not handed a
   # manifest that is mostly a log.
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "is told twenty of the merges that landed, and how many more", context do
     %{project: project, bare: bare, ticket: ticket, job: job} = context
     work = Path.join(tmp_dir("landed"), "work")
@@ -113,6 +115,8 @@ defmodule Forge.IntegratingJobTest do
   end
 
   # The default branch's own line — one entry a merge — and not each commit a merge brought in.
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "is told the default branch's merges, not what each brought in", context do
     %{project: project, bare: bare, ticket: ticket, job: job, main: main} = context
     work = Path.join(tmp_dir("first-parent"), "work")
@@ -176,6 +180,8 @@ defmodule Forge.IntegratingJobTest do
 
   # Read, yes — a job's token has always read the whole project. Write, still only its own branch:
   # `pre-receive` refuses the default branch from it as from any job.
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "its token reads the default branch and cannot write it", context do
     %{project: project, bare: bare, ticket: ticket, job: job, main: main} = context
     {:ok, token, _row} = Tokens.issue_for_job(job, ticket, project)

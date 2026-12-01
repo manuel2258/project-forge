@@ -16,15 +16,10 @@ defmodule ForgeWeb.SourceGuardTest do
     so a class that names one draws nothing.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
 
-  @root Path.expand("../..", __DIR__)
-
-  defp sources(globs) do
-    globs
-    |> Enum.flat_map(&Path.wildcard(Path.join(@root, &1)))
-    |> Enum.map(&{Path.relative_to(&1, @root), File.read!(&1)})
-  end
+  # `sources/1` reads the files when this module compiles (`Forge.SourceTree`).
+  import Forge.SourceTree, only: [sources: 1]
 
   # Every `put_flash` the source makes, read as Elixir reads it rather than matched as text: by
   # its key, whatever the receiver — `socket`, `assigns.socket`, a pipe — and whether it is

@@ -1,5 +1,5 @@
 defmodule ForgeCore.ExploreTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Explore
 

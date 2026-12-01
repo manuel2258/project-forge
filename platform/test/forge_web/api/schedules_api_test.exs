@@ -6,7 +6,7 @@ defmodule ForgeWeb.Api.SchedulesApiTest do
   write. Each refusal is checked to have changed nothing.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures
@@ -16,8 +16,6 @@ defmodule ForgeWeb.Api.SchedulesApiTest do
   alias Forge.{Accounts, Projects, Schedules}
   alias Forge.Git.Tokens
   alias Forge.Schedules.Schedule
-
-  @workflow Path.expand("../../../../core/test/fixtures/workflow_example.yml", __DIR__)
 
   @schedules """
   schedules:
@@ -32,7 +30,10 @@ defmodule ForgeWeb.Api.SchedulesApiTest do
     member = user_fixture()
     stranger = user_fixture()
 
-    repo = seeded_repo(%{".forge/workflow.yml" => File.read!(@workflow) <> "\n" <> @schedules})
+    repo =
+      seeded_repo(%{
+        ".forge/workflow.yml" => Forge.ForgeFixtures.workflow_yaml() <> "\n" <> @schedules
+      })
 
     {:ok, project} =
       Projects.register(
@@ -108,7 +109,10 @@ defmodule ForgeWeb.Api.SchedulesApiTest do
     test "with no workflow to read, what is on is still listed, by name, with why", ctx do
       %{conn: conn, project: project, admin: admin, member_token: token} = ctx
       {:ok, _} = Schedules.switch_on(project, admin, nil, "weekly-cleanup")
-      commit_to_default(project, %{".forge/workflows/chore.yml" => File.read!(@workflow)})
+
+      commit_to_default(project, %{
+        ".forge/workflows/chore.yml" => Forge.ForgeFixtures.workflow_yaml()
+      })
 
       body = conn |> as(token) |> get(sched_path(project, "")) |> json_response(200)
       assert %{"schedules" => [schedule]} = body

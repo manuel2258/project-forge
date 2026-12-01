@@ -17,7 +17,8 @@ defmodule Forge.OidcTest do
   # restore each other's state on exit, and a provider configured here leaks into any async
   # test that renders the login page. That was a real flake — two of five full-suite runs
   # failed, and `ForgeWeb.UserLive.LoginTest`, which predates OIDC, failed with it.
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Accounts.Oidc
   alias Forge.FakeIssuer
@@ -48,7 +49,7 @@ defmodule Forge.OidcTest do
     end
 
     test "a node with none configured offers none" do
-      Application.put_env(:forge, Forge.Accounts.Oidc, [])
+      ForgeTest.Config.put(:forge, Forge.Accounts.Oidc, [])
       assert Oidc.providers() == []
       assert Oidc.provider("test") == nil
     end

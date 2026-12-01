@@ -11,7 +11,8 @@ defmodule ForgeWeb.DigestedStaticTest do
 
   # Writes to `priv/static`, which the partitions share, under names no other test module writes
   # (`installed_app_test.exs` digests a manifest of other bytes: see `Forge.DigestedStatic`).
-  use ForgeWeb.ConnCase, async: false
+
+  use ForgeWeb.ConnCase, tier: :integration
 
   @static Application.app_dir(:forge, "priv/static")
 

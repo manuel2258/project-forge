@@ -39,7 +39,7 @@ defmodule Forge.Events.Retention do
   def first_after_ms, do: config(:first_after_ms, :timer.minutes(10))
 
   defp config(key, default),
-    do: Application.get_env(:forge, __MODULE__, []) |> Keyword.get(key, default)
+    do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(key, default)
 
   @doc """
   Sweeps every job that ended more than `days/0` before `now`. Returns `{rows, jobs}`: the rows

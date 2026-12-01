@@ -144,6 +144,7 @@ defmodule Forge.Git.Http do
         {"SERVER_SOFTWARE", "forge"}
       ] ++
         Forge.Git.committer_env() ++
+        Forge.Config.get_env(:git_env, []) ++
         [
           {"FORGE_ALLOWED_REFS", token |> Forge.Git.Tokens.allowed_refs(project) |> allowed()},
           {"FORGE_NO_REWRITE", if(token.git_access in [:developer, :admin], do: "1")},

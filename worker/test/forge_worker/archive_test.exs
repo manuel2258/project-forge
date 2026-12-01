@@ -33,11 +33,15 @@ defmodule ForgeWorker.ArchiveTest do
   @moduledoc """
   The archive as a job directory has it (`docs/design/archive.md` § The worker's side): made once
   the directory is prepared, gone with the job, and gone before the files are handed back.
+
+  **Why end to end.** The archive door's real socket directory and the worker's own system
+  environment.
   """
 
   # Not async, as before: `:platform_url` below is application-wide. The mount is not: it is told
   # the root of this test's own directory (`ForgeWorker.RecordingMount`).
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :e2e, async: false
 
   import ForgeWorker.Fixtures
 
@@ -192,7 +196,7 @@ defmodule ForgeWorker.ArchiveTest do
   end
 
   test "the grant is the platform and the job's own token, and nothing without both" do
-    Application.put_env(:forge_worker, :platform_url, "http://p.test")
+    ForgeTest.Config.put(:forge_worker, :platform_url, "http://p.test")
 
     assert Archive.grant(%{"git" => %{"url" => "u", "token" => "t"}}) ==
              %{url: "http://p.test", token: "t"}
@@ -201,7 +205,7 @@ defmodule ForgeWorker.ArchiveTest do
     assert Archive.grant(%{"git" => %{"url" => "u", "token" => nil}}) == nil
     assert Archive.grant(%{}) == nil
 
-    Application.delete_env(:forge_worker, :platform_url)
+    ForgeTest.Config.delete(:forge_worker, :platform_url)
     System.delete_env("FORGE_PLATFORM_URL")
     assert Archive.grant(%{"git" => %{"token" => "t"}}) == nil
   end

@@ -4,7 +4,7 @@ defmodule Forge.FlowTest do
   approve, answer a blocking question, take a backward edge, get stuck, unstick.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -24,15 +24,15 @@ defmodule Forge.FlowTest do
     funded!(project)
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     # The worker is a machine on the far end of a channel now. This one is this process:
@@ -145,7 +145,7 @@ defmodule Forge.FlowTest do
     # planning: blocks on a question, which is pushed to subscribed browsers — by the watch,
     # which hears the ticket change and pushes what started waiting on it.
     Forge.Push.TestSender.watch()
-    start_supervised!(Forge.Push.Watch)
+    start_server!(Forge.Push.Watch)
     Forge.Push.Watch.sync()
 
     {:ok, _} =
@@ -412,7 +412,7 @@ defmodule Forge.FlowTest do
     worker = FakeWorker.connect(memory_budget: Forge.Workers.slice_bytes(), project: project)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
     {:ok, ticket2} = Tickets.admit(project, %{title: "y"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     # One slice, two jobs: one goes out and the other waits. Which one is not the point —
     # both were admitted in the same second, and `pending/1` orders by `inserted_at`.
@@ -449,10 +449,10 @@ defmodule Forge.FlowTest do
     # not fit the small machine *wait* rather than stick, because it could hold it once back.
     Registry.unregister(Forge.Workers.Registry, worker.id)
     Forge.ForgeFixtures.serve!(worker, project)
-    previous = Application.get_env(:forge, Forge.Workers, [])
-    on_exit(fn -> Application.put_env(:forge, Forge.Workers, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Forge.Workers, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Workers, previous) end)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Workers,
       Keyword.merge(previous, slice_bytes: 1024 ** 3)
@@ -460,7 +460,7 @@ defmodule Forge.FlowTest do
 
     FakeWorker.connect(memory_budget: 4 * 1024 ** 3, cores: 4, project: project)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     job = only_job(ticket)
 
@@ -519,7 +519,7 @@ defmodule Forge.FlowTest do
 
       {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
       {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       # Nothing marked, so there is no snapshot to make a machine from while the build runs.
       Forge.Provider.Fake.listing([%{id: "snap", name: "snap", build: nil, protocol: nil}])
@@ -589,7 +589,7 @@ defmodule Forge.FlowTest do
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
 
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
     job = only_job(ticket)
 
     # A job holding a secret needs a protocol above the minimum (`Jobs.protocol/1`).
@@ -622,8 +622,8 @@ defmodule Forge.FlowTest do
 
     # The operator builds an image. It takes the mark; nobody touches the template.
     marking.("snap-new", current)
-    Application.put_env(:forge, Forge.Provisioning, resolve_after_ms: 0)
-    on_exit(fn -> Application.delete_env(:forge, Forge.Provisioning) end)
+    ForgeTest.Config.put(:forge, Forge.Provisioning, resolve_after_ms: 0)
+    on_exit(fn -> ForgeTest.Config.delete(:forge, Forge.Provisioning) end)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert_receive {:provider_create, %{image: "snap-new"}}
@@ -657,7 +657,7 @@ defmodule Forge.FlowTest do
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
 
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
     job = only_job(ticket)
 
     {:ok, _} =
@@ -693,7 +693,7 @@ defmodule Forge.FlowTest do
   } do
     Registry.unregister(Forge.Workers.Registry, worker.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Tickets.get!(ticket.id).status == :stuck
@@ -728,7 +728,7 @@ defmodule Forge.FlowTest do
   } do
     Registry.unregister(Forge.Workers.Registry, worker.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Tickets.get!(ticket.id).status == :stuck
@@ -751,7 +751,7 @@ defmodule Forge.FlowTest do
   } do
     Registry.unregister(Forge.Workers.Registry, worker.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Tickets.get!(ticket.id).status == :stuck
@@ -789,9 +789,10 @@ defmodule Forge.FlowTest do
 
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:provider_create, _opts}
 
     assert Tickets.get!(ticket.id).status == :stuck
@@ -963,7 +964,7 @@ defmodule Forge.FlowTest do
     Registry.unregister(Forge.Workers.Registry, worker.id)
     mine = permanent_machine(user, project)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Tickets.get!(ticket.id).status == :stuck
@@ -1099,7 +1100,7 @@ defmodule Forge.FlowTest do
       })
 
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Tickets.get!(ticket.id).status == :stuck
@@ -1147,11 +1148,12 @@ defmodule Forge.FlowTest do
 
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     chat = chat_fixture(%{project: project})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     for _pass <- 1..3, do: assert(Forge.Jobs.Scheduler.tick() == 0)
 
     assert_receive {:provider_create, _opts}
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:provider_create, _opts}
     assert Forge.Provisioning.live_count(template) == 1
     assert waits_and_starts(chat) == ["creating"]
@@ -1179,7 +1181,7 @@ defmodule Forge.FlowTest do
 
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     for _chat <- 1..3, do: chat_fixture(%{project: project})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Forge.Provisioning.live_count(template) == 2
@@ -1224,9 +1226,10 @@ defmodule Forge.FlowTest do
       })
 
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:provider_create, _opts}
 
     assert Tickets.get!(ticket.id).status == :active
@@ -1251,7 +1254,7 @@ defmodule Forge.FlowTest do
     )
 
     {:ok, chat} = Forge.Conversations.open(project, "hello")
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Jobs.get!(chat.id).status == :pending
@@ -1303,7 +1306,7 @@ defmodule Forge.FlowTest do
     serve!(old, project)
 
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Jobs.get!(only_job(ticket).id).worker_id == nil
@@ -1530,7 +1533,7 @@ defmodule Forge.FlowTest do
 
     assignment = FakeWorker.assign(job, worker)
     {:ok, _} = FakeWorker.finish(assignment, "rate_limited", doc: "refinement.md")
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Jobs.get!(job.id).status == :pending
@@ -1559,9 +1562,9 @@ defmodule Forge.FlowTest do
     user: user,
     worker: worker
   } do
-    previous = Application.get_env(:forge, Forge.Workers, [])
-    on_exit(fn -> Application.put_env(:forge, Forge.Workers, previous) end)
-    Application.put_env(:forge, Forge.Workers, Keyword.merge(previous, idle_period_ms: 60_000))
+    previous = ForgeTest.Config.get_env(:forge, Forge.Workers, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Workers, previous) end)
+    ForgeTest.Config.put(:forge, Forge.Workers, Keyword.merge(previous, idle_period_ms: 60_000))
 
     serve!(worker, project)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
@@ -1583,7 +1586,7 @@ defmodule Forge.FlowTest do
       |> Ecto.Changeset.change(updated_at: DateTime.add(two_minutes_ago, 0, :microsecond))
       |> Forge.Repo.update()
 
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Forge.Workers.get!(worker.id).status == :destroyed
   end
@@ -1698,7 +1701,7 @@ defmodule Forge.FlowTest do
 
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     {:ok, chat} = Forge.Conversations.open(project, "hello")
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Jobs.get!(chat.id).status == :pending
@@ -1741,7 +1744,7 @@ defmodule Forge.FlowTest do
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
     job = only_pending(ticket)
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     # The template makes a machine, and while it boots the job waits for that one.
     assert Forge.Jobs.Scheduler.tick() == 0
@@ -1801,7 +1804,7 @@ defmodule Forge.FlowTest do
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
     job = only_pending(ticket)
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert waits_and_starts(job) == ["create_failed"]
@@ -1826,7 +1829,7 @@ defmodule Forge.FlowTest do
     {:ok, _over} =
       ticket |> Ecto.Changeset.change(usage: 5_000_000) |> Forge.Repo.update()
 
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Tickets.get!(ticket.id).status == :stuck
@@ -1870,7 +1873,7 @@ defmodule Forge.FlowTest do
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
     job = only_pending(ticket)
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert waits_and_starts(job) == ["credential_refused"]
@@ -1907,7 +1910,7 @@ defmodule Forge.FlowTest do
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
     job = only_pending(ticket)
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert waits_and_starts(job) == ["image_refused"]
@@ -1943,7 +1946,7 @@ defmodule Forge.FlowTest do
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
     {:ok, chat} = Forge.Conversations.open(project, "what is this about?", ticket: ticket)
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 0
     assert Forge.Jobs.Scheduler.tick() == 0
@@ -1977,7 +1980,7 @@ defmodule Forge.FlowTest do
     refute first.id == second.id
 
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
     job = only_job(ticket)
 
     # It ran on the second machine and came back to the queue still naming it — which is what
@@ -2006,10 +2009,10 @@ defmodule Forge.FlowTest do
     worker: worker
   } do
     Forge.Provider.Fake.watch()
-    previous = Application.get_env(:forge, Forge.Workers, [])
-    on_exit(fn -> Application.put_env(:forge, Forge.Workers, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Forge.Workers, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Workers, previous) end)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Workers,
       Keyword.merge(previous, idle_period_ms: 60_000)
@@ -2045,10 +2048,11 @@ defmodule Forge.FlowTest do
       })
 
     {:ok, ticket} = Tickets.admit(project, %{title: "Persist scores"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     assert Forge.Jobs.Scheduler.tick() == 1
 
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:provider_destroy, _id, _credential}
     assert Forge.Workers.get!(worker.id).status != :destroyed
     assert Jobs.get!(only_job(ticket).id).worker_id == worker.id
@@ -2157,7 +2161,7 @@ defmodule Forge.FlowTest do
 
     {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
     {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
-    start_supervised!(Forge.Jobs.Scheduler)
+    start_server!(Forge.Jobs.Scheduler)
 
     for _pass <- 0..Forge.Provisioning.failure_limit(),
         do: assert(Forge.Jobs.Scheduler.tick() == 0)
@@ -2245,6 +2249,7 @@ defmodule Forge.FlowTest do
 
     # A four-tuple does not match this, which is the point.
     assert {:error, _reason} = Jobs.assign(Jobs.get!(job.id), worker)
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:assign, _assignment}, 100
   end
 

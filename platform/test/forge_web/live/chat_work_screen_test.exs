@@ -10,7 +10,7 @@ defmodule ForgeWeb.ChatWorkScreenTest do
   contain a word.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
@@ -724,6 +724,8 @@ defmodule ForgeWeb.ChatWorkScreenTest do
 
     # A commit arrives mid-turn with a call's result; the tab catches up with the branch shortly
     # after, without the page reading everything again for every event.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "catches up with a commit made mid-turn", %{conn: conn, chat: chat, project: project} do
       running!(chat)
       {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?tab=changes")
@@ -1148,6 +1150,7 @@ defmodule ForgeWeb.ChatWorkScreenTest do
     cond do
       check.() -> true
       tries == 0 -> false
+      # to be converted: a sleep, which the test does not drive
       true -> Process.sleep(100) && eventually(check, tries - 1)
     end
   end
@@ -1155,18 +1158,12 @@ defmodule ForgeWeb.ChatWorkScreenTest do
   # The default branch moved on under the conversation — pushed the way the platform's own merge
   # pushes, since nothing else may write it.
   defp diverge_main(project, path, content) do
-    dir = Path.join(tmp_dir("trunk"), "trunk")
-    bare = Projects.repo_path(project)
-    {:ok, _out} = Forge.Git.run(Path.dirname(dir), ["clone", "--quiet", bare, dir])
-    File.write!(Path.join(dir, path), content <> "\n")
-
-    {:ok, _out} =
-      Forge.Git.run(dir, ["-c", "user.name=t", "-c", "user.email=t@f", "commit", "-qam", content])
-
-    {:ok, _out} =
-      Forge.Git.run(dir, ["push", "--quiet", bare, "HEAD:refs/heads/main"],
-        env: [{"FORGE_INTERNAL", "1"}]
-      )
+    Forge.GitFixtures.commit_to(
+      Projects.repo_path(project),
+      "main",
+      %{path => content <> "\n"},
+      content
+    )
   end
 
   defp split_at(html, marker) do

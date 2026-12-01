@@ -8,9 +8,11 @@ defmodule ForgeWorker.Job.WorkspaceSeedTest do
   from the platform reads: set by a test in an async module they were read by whatever other
   async test happened to be fetching from a platform meanwhile, and a test that is given another's
   store fails for a reason that has nothing to do with it. A module that is not async runs alone.
+
+  **Why end to end.** Real git seeding of a checkout.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -67,18 +69,18 @@ defmodule ForgeWorker.Job.WorkspaceSeedTest do
 
       test = self()
 
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn ->
           send(test, {:seed_fetched, conn.request_path})
           Plug.Conn.send_resp(conn, 200, body)
         end
       )
 
-      Application.put_env(:forge_worker, :platform_url, "http://platform.test")
+      ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test")
 
       on_exit(fn ->
-        Application.delete_env(:forge_worker, :req_options)
-        Application.delete_env(:forge_worker, :platform_url)
+        ForgeTest.Config.delete(:forge_worker, :req_options)
+        ForgeTest.Config.delete(:forge_worker, :platform_url)
       end)
 
       :ok
@@ -159,7 +161,7 @@ defmodule ForgeWorker.Job.WorkspaceSeedTest do
     end
 
     test "a seed that will not fetch is slow, not fatal", %{origin: origin, root: root} do
-      Application.put_env(:forge_worker, :req_options,
+      ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn -> Plug.Conn.send_resp(conn, 404, "no such key") end
       )
 

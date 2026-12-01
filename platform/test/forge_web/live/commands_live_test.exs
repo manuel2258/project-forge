@@ -5,7 +5,7 @@ defmodule ForgeWeb.CommandsLiveTest do
   and a page of its own with the script, the argument vector, the commit and the log.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures
@@ -57,9 +57,9 @@ defmodule ForgeWeb.CommandsLiveTest do
 
     funded!(project)
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     {:ok, ticket} = Tickets.admit(project, %{title: "Build it"}, {:user, user.id})
     %{project: project, ticket: ticket, worker: FakeWorker.connect()}

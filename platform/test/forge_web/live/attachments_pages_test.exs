@@ -5,7 +5,7 @@ defmodule ForgeWeb.AttachmentsPagesTest do
   bytes and the guards are `Forge.AttachmentsTest`'s; this is the pages.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
@@ -22,9 +22,9 @@ defmodule ForgeWeb.AttachmentsPagesTest do
         user
       )
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     %{project: project}
   end

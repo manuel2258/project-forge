@@ -29,17 +29,19 @@ defmodule Forge.MergeQueue.Runner do
   @poll_ms 5_000
   @retry_ms 2_000
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  def start_link(opts), do: Forge.Server.start_link(__MODULE__, opts)
 
   @doc "Asks for the project's line to be worked; a no-op where the runner is not running."
   @spec kick(String.t()) :: :ok
   def kick(project_id) do
-    if Process.whereis(__MODULE__), do: GenServer.cast(__MODULE__, {:kick, project_id})
+    server = Forge.Server.resolve(__MODULE__)
+    if is_pid(server) or Process.whereis(server), do: GenServer.cast(server, {:kick, project_id})
     :ok
   end
 
   @impl true
-  def init(_opts) do
+  def init(opts) do
+    Forge.Server.adopt(opts)
     {:ok, %{running: %{}, again: MapSet.new()}, {:continue, :poll}}
   end
 
@@ -69,7 +71,7 @@ defmodule Forge.MergeQueue.Runner do
     {project_id, running} = Map.pop(state.running, ref)
 
     if project_id do
-      retry = Application.get_env(:forge, :merge_queue_retry_ms, @retry_ms)
+      retry = Forge.Config.get_env(:merge_queue_retry_ms, @retry_ms)
       Process.send_after(self(), {:retry, project_id}, retry)
     end
 
@@ -85,7 +87,7 @@ defmodule Forge.MergeQueue.Runner do
       Process.send_after(
         self(),
         :poll,
-        Application.get_env(:forge, :merge_queue_poll_ms, @poll_ms)
+        Forge.Config.get_env(:merge_queue_poll_ms, @poll_ms)
       )
 
   # One task per project; a kick while it runs asks for another pass when it is done, because what
@@ -118,7 +120,7 @@ defmodule Forge.MergeQueue.Runner do
   # task leaves it to the one holding it and to the next poll. **No test** makes two real tasks
   # meet here — the registry settles it and the tests hold the name with a stand-in — so the
   # waiting is unobserved.
-  defp work(project_id, tries \\ Application.get_env(:forge, :merge_queue_name_tries, 20)) do
+  defp work(project_id, tries \\ Forge.Config.get_env(:merge_queue_name_tries, 20)) do
     case Registry.register(Forge.MergeQueue.Registry, project_id, nil) do
       {:ok, _owner} ->
         Forge.Engine.recover_queue(project_id)

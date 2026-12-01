@@ -1,30 +1,37 @@
 defmodule Forge.Look.SetupsTest do
-  use Forge.DataCase, async: false
+  @moduledoc """
+  **Why end to end.** The look setups built against real git and a real database.
+  """
+
+  use Forge.DataCase, tier: :e2e
+
+  # Builds every setup against real git: a busy machine takes well past the default minute.
+  @moduletag timeout: 300_000
 
   alias Forge.Look.Setups
 
-  test "every registered setup builds, so one that rots fails the gate and not the next ticket" do
-    # A setup may configure the app as a look's own VM needs it (`signin_provider` installs an
-    # OIDC provider); here that VM is the suite's, so what it changed is put back.
-    oidc = Application.get_env(:forge, Forge.Accounts.Oidc)
-    on_exit(fn -> Application.put_env(:forge, Forge.Accounts.Oidc, oidc || []) end)
+  # One test per setup, so that each has its own database connection and its own time: all of them
+  # in one test outran the sandbox's connection on a busy machine.
+  for {name, module} <- Setups.all() do
+    @setup_name name
+    @setup_module module
 
-    # `image_builds` gives the node a made-up worker image release, so its switch is drawn.
-    image = Application.get_env(:forge, Forge.WorkerImage)
-    on_exit(fn -> Application.put_env(:forge, Forge.WorkerImage, image || []) end)
+    test "the setup #{name} builds, so one that rots fails the gate and not the next ticket" do
+      image = ForgeTest.Config.get_env(:forge, Forge.WorkerImage)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.WorkerImage, image || []) end)
 
-    # A setup may stand the fake provider in for a priced one; no other test should inherit it.
-    on_exit(&Forge.Provider.Fake.allow/0)
+      # A setup may stand the fake provider in for a priced one; no other test should inherit it.
+      on_exit(&Forge.Provider.Fake.allow/0)
 
-    # A look builds one setup into a database of its own, so two setups may name the same
-    # person: each is built here and rolled back before the next.
-    for {name, module} <- Setups.all() do
+      # A look builds one setup into a database of its own, so two setups may name the same
+      # person: it is built here and rolled back.
       Forge.Repo.transaction(fn ->
-        assert %{users: users, paths: paths} = module.build()
-        assert map_size(users) > 0, "#{name} has no user to log in as"
+        assert %{users: users, paths: paths} = @setup_module.build()
+        assert map_size(users) > 0, "#{@setup_name} has no user to log in as"
 
         for {path_name, path} <- paths do
-          assert :ok == Forge.Look.Steps.check_path(path), "#{name}: #{path_name} is not a path"
+          assert :ok == Forge.Look.Steps.check_path(path),
+                 "#{@setup_name}: #{path_name} is not a path"
         end
 
         Forge.Repo.rollback(:built)

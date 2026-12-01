@@ -2,9 +2,11 @@ defmodule Mix.Tasks.Forge.AdmitTest do
   @moduledoc """
   `mix forge.admit` takes the ticket type with `--type`, and says why it refuses in the sentence
   the ticket form uses (`docs/design/ticket-types.md` § Admission).
+
+  **Why end to end.** A Mix task run as an operator runs it, with real repositories behind it.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -29,8 +31,7 @@ defmodule Mix.Tasks.Forge.AdmitTest do
   """
 
   setup do
-    Mix.shell(Mix.Shell.Process)
-    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+    Process.put(:forge_shell, Mix.Shell.Process)
 
     repo =
       seeded_repo(%{

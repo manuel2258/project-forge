@@ -1,5 +1,5 @@
 defmodule ForgeWorker.Job.MeterTest do
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Job.Meter
 

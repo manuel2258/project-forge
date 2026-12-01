@@ -1,7 +1,7 @@
 defmodule ForgeWeb.OperatorLiveTest do
   @moduledoc "The operator pages, driven the way a phone would drive them."
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
@@ -29,15 +29,15 @@ defmodule ForgeWeb.OperatorLiveTest do
       )
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     Process.put(:worker, Forge.FakeWorker.connect())
@@ -59,6 +59,7 @@ defmodule ForgeWeb.OperatorLiveTest do
     cond do
       has_element?(view, selector) -> :ok
       attempts == 0 -> flunk("the queue page never drew #{selector}")
+      # to be converted: a wait for the frame's one-second window, which the test does not drive
       true -> Process.sleep(20) && heard(view, selector, attempts - 1)
     end
   end
@@ -71,6 +72,7 @@ defmodule ForgeWeb.OperatorLiveTest do
     cond do
       html =~ text -> html
       attempts == 0 -> flunk("the queue page never said #{inspect(text)}")
+      # to be converted: a wait for the frame's one-second window, which the test does not drive
       true -> Process.sleep(20) && heard_text(view, text, attempts - 1)
     end
   end
@@ -200,6 +202,8 @@ defmodule ForgeWeb.OperatorLiveTest do
     assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, ~p"/")
   end
 
+  # Why end to end: the frame's one-second window, which the test does not drive; to be converted.
+  @tag tier: :e2e
   test "the queue shows an approval and takes it, then a question and answers it", %{
     conn: conn,
     user: user,

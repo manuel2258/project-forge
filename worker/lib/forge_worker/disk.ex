@@ -275,7 +275,7 @@ defmodule ForgeWorker.Disk do
     {:ok, state}
   end
 
-  defp setting(key, default), do: Application.get_env(:forge_worker, key, default)
+  defp setting(key, default), do: ForgeWorker.Config.get_env(key, default)
 
   @impl true
   def handle_call(:report, _from, state), do: {:reply, state.report, state}

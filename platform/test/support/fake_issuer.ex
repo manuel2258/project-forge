@@ -38,7 +38,7 @@ defmodule Forge.FakeIssuer do
   @doc "Points `Forge.Accounts.Oidc` at this module, and hands back the provider to drive."
   @spec install(keyword()) :: %{provider: Provider.t(), issuer: String.t()}
   def install(opts \\ []) do
-    previous = Application.get_env(:forge, Forge.Accounts.Oidc, [])
+    previous = ForgeTest.Config.get_env(:forge, Forge.Accounts.Oidc, [])
 
     provider = %Provider{
       id: Keyword.get(opts, :id, "test"),
@@ -48,14 +48,14 @@ defmodule Forge.FakeIssuer do
       client_secret: "shh"
     }
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Accounts.Oidc,
       Keyword.merge(previous, providers: [provider], http_adapter: __MODULE__)
     )
 
     ExUnit.Callbacks.on_exit(fn ->
-      Application.put_env(:forge, Forge.Accounts.Oidc, previous)
+      ForgeTest.Config.put(:forge, Forge.Accounts.Oidc, previous)
     end)
 
     Process.put(__MODULE__, %{})

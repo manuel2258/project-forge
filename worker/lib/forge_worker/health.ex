@@ -38,7 +38,7 @@ defmodule ForgeWorker.Health do
   is how a test stands one of its own in, with a probe and a reboot it controls.
   """
   @spec server() :: GenServer.server()
-  def server, do: Application.get_env(:forge_worker, :health, __MODULE__)
+  def server, do: ForgeWorker.Config.get_env(:health, __MODULE__)
 
   @doc """
   A run's `systemd-run` could not reach PID 1: the machine is unhealthy now. Synchronous, so the
@@ -93,7 +93,7 @@ defmodule ForgeWorker.Health do
     {:ok, schedule(state)}
   end
 
-  defp setting(key, default), do: Application.get_env(:forge_worker, key, default)
+  defp setting(key, default), do: ForgeWorker.Config.get_env(key, default)
 
   @impl true
   def handle_call({:unhealthy, reason}, _from, state), do: {:reply, :ok, mark(state, reason)}

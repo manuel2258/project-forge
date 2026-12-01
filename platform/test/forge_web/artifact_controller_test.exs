@@ -8,7 +8,7 @@ defmodule ForgeWeb.ArtifactControllerTest do
   milestone 1 form, still on old rows — confined to the platform's own data directory.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.GitFixtures
 
@@ -27,15 +27,15 @@ defmodule ForgeWeb.ArtifactControllerTest do
       )
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     %{project: project, data_dir: data_dir}
@@ -165,7 +165,7 @@ defmodule ForgeWeb.ArtifactControllerTest do
       assert response(conn, 200) == big
       assert get_resp_header(conn, "content-type") == ["application/octet-stream"]
       assert [~s(attachment; filename="pkg-v1")] = get_resp_header(conn, "content-disposition")
-      assert Path.wildcard(Path.join(System.tmp_dir!(), "plug-*/forge-download-*")) == []
+      assert Path.wildcard(Path.join(Forge.TempFile.dir(), "forge-download-*")) == []
     end
 
     # `docs/design/ui.md` § Artifact types: an Android app keeps its own type, which a phone's
@@ -259,7 +259,7 @@ defmodule ForgeWeb.ArtifactControllerTest do
       assert response(conn2, 200) == big
       assert get_resp_header(conn2, "content-type") == ["image/png"]
       assert get_resp_header(conn2, "content-disposition") == [~s(inline; filename="big-v1.png")]
-      assert Path.wildcard(Path.join(System.tmp_dir!(), "plug-*/forge-download-*")) == []
+      assert Path.wildcard(Path.join(Forge.TempFile.dir(), "forge-download-*")) == []
     end
 
     # An SVG is not an image to this route: it can carry script, so it is a download whatever it
@@ -566,7 +566,12 @@ defmodule ForgeWeb.ArtifactControllerTest do
     end
 
     defp attach!(project, pool, user, original, bytes) do
-      path = Path.join(System.tmp_dir!(), "#{System.pid()}-#{System.unique_integer([:positive])}")
+      path =
+        Path.join(
+          ForgeTest.Case.tmp_dir(),
+          "#{System.pid()}-#{System.unique_integer([:positive])}"
+        )
+
       File.write!(path, bytes)
       {:ok, upload} = Forge.Attachments.stage(project, user, {:file, path}, original)
       File.rm!(path)

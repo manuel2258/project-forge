@@ -1,5 +1,5 @@
 defmodule Forge.CLITest do
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures

@@ -7,7 +7,7 @@ defmodule ForgeWeb.MembershipScopingTest do
   contexts, since a context guard says nothing about whether a page consults it.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

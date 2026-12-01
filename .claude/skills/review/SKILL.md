@@ -39,7 +39,15 @@ claims.
      have moved somewhere new; shell quoting; config that changes what a release binds or reads.
    - **Test correctness.** Whether the new tests can fail. This lens **mutation-tests**: it
      breaks the production code, re-runs, and reports which tests noticed. A finding here is
-     worthless without that evidence.
+     worthless without that evidence. It also holds each new or moved test to
+     `docs/design/testing.md`: **in the lowest tier that can hold it** (a unit test that needs
+     nothing outside the BEAM is not an integration test, an integration test that needs git is
+     e2e), the tier declared on its `use` line, **no global state it writes** (a test configures what
+     it needs for its own processes, not the application or system environment), no sleep or
+     `refute_receive`, **a contract suite for every new fake** (a fake of git's command line is
+     refused outright), and a `**Why end to end.**` paragraph on a new e2e module saying what no
+     lower tier can. A module added to `test/legacy_modules.txt` is a finding: the list only
+     shrinks.
    - **DRY, KISS and design-note fidelity.** How many copies of a thing exist now versus before;
      whether an extraction removed duplication or merely rehoused it; and every new or changed
      claim in `docs/design/` checked against the code. In this repository the notes are the

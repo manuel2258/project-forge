@@ -4,7 +4,7 @@ defmodule ForgeWeb.Operator.AdmissionReleaseTest do
   tests assert the reason tuples; a person reads these.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWeb.Operator.Admission
 

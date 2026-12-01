@@ -2,10 +2,13 @@ defmodule ForgeWorker.Archive.MountTest do
   @moduledoc """
   What the kernel is asked to mount, and how a mount left behind is found
   (`docs/design/archive.md` § The worker's side).
+
+  **Why end to end.** The mount helper run as a process, found on the real `PATH`.
   """
 
   # `PATH` is the process's, shared: the kernel's `mount` is a script of the test's own.
-  use ExUnit.Case, async: false
+
+  use ForgeTest.Case, tier: :e2e, async: false
 
   alias ForgeWorker.Archive.Mount
 
@@ -31,7 +34,7 @@ defmodule ForgeWorker.Archive.MountTest do
   end
 
   test "a machine with no mount says so in one file" do
-    dir = Path.join(System.tmp_dir!(), "forge-none-#{System.unique_integer([:positive])}")
+    dir = Path.join(ForgeTest.Case.tmp_dir(), "forge-none-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(dir) end)
 
@@ -50,7 +53,9 @@ defmodule ForgeWorker.Archive.MountTest do
   end
 
   test "a copy shows its source when it holds the same names" do
-    base = Path.join(System.tmp_dir!(), "forge-shows-#{System.unique_integer([:positive])}")
+    base =
+      Path.join(ForgeTest.Case.tmp_dir(), "forge-shows-#{System.unique_integer([:positive])}")
+
     source = Path.join(base, "source")
     dir = Path.join(base, "dir")
     File.mkdir_p!(source)
@@ -78,7 +83,12 @@ defmodule ForgeWorker.Archive.MountTest do
 
   describe "the kernel's mount" do
     setup do
-      bin = Path.join(System.tmp_dir!(), "forge-mount-bin-#{System.unique_integer([:positive])}")
+      bin =
+        Path.join(
+          ForgeTest.Case.tmp_dir(),
+          "forge-mount-bin-#{System.unique_integer([:positive])}"
+        )
+
       File.mkdir_p!(bin)
       path = System.get_env("PATH")
       System.put_env("PATH", bin <> ":" <> path)

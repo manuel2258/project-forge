@@ -6,7 +6,7 @@ defmodule ForgeWeb.Api.HoldMilestonesApiTest do
   token, and another project's milestone answers as one that does not exist.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.GitFixtures
@@ -15,9 +15,9 @@ defmodule ForgeWeb.Api.HoldMilestonesApiTest do
   alias Forge.Git.Tokens
 
   setup %{conn: conn} do
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     user = user_fixture()
     token = Accounts.create_api_token(user, "test")

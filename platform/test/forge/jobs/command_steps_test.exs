@@ -6,7 +6,7 @@ defmodule Forge.Jobs.CommandStepsTest do
   predates them; the times blob only when it is the job's own; and the folder sizes on the row.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.WarmFixtures, only: [ticket_in_checking!: 0]
@@ -103,22 +103,20 @@ defmodule Forge.Jobs.CommandStepsTest do
   end
 
   describe "a command that is cancelled or goes back to the queue" do
-    setup do
-      on_exit(fn -> Application.delete_env(:forge, :command_lines_drop_ms) end)
-      :ok
-    end
-
     defp wait_until(fun, tries \\ 200) do
       cond do
         fun.() -> :ok
         tries == 0 -> flunk("never became true")
+        # to be converted: the drop's timer, which the test does not drive
         true -> Process.sleep(10) && wait_until(fun, tries - 1)
       end
     end
 
+    # Why end to end: the drop is a timer in the lines' process, which the test does not drive yet.
+    @tag tier: :e2e
     test "keeps the steps its late result reports, once, and drops its live lines", ctx do
       %{build: build, worker: worker, ticket: ticket, user: user} = ctx
-      Application.put_env(:forge, :command_lines_drop_ms, 0)
+      ForgeTest.Config.put(:forge, :command_lines_drop_ms, 0)
       assignment = FakeWorker.assign(build, worker)
       Lines.put(build.id, 0, [[1, "compiling"]])
 
@@ -143,9 +141,11 @@ defmodule Forge.Jobs.CommandStepsTest do
       wait_until(fn -> Lines.all(build.id) == nil end)
     end
 
+    # Why end to end: the drop is a timer in the lines' process, which the test does not drive yet.
+    @tag tier: :e2e
     test "a cancelled command's late result drops its lines when the cancel did not", ctx do
       %{build: build, worker: worker} = ctx
-      Application.put_env(:forge, :command_lines_drop_ms, 0)
+      ForgeTest.Config.put(:forge, :command_lines_drop_ms, 0)
       FakeWorker.assign(build, worker)
       Lines.put(build.id, 0, [[1, "compiling"]])
 

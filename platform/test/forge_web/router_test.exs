@@ -8,7 +8,7 @@ defmodule ForgeWeb.RouterTest do
   that gate — remove the `if` around the `/dev` scope and these stop being 404.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   test "the developer tools are not mounted unless dev_routes is enabled", %{conn: conn} do
     for path <- ["/dev/dashboard", "/dev/mailbox"] do

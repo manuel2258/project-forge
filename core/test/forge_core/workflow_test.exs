@@ -9,10 +9,18 @@ defmodule ForgeCore.WorkflowTest do
   itself.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Workflow
   alias ForgeCore.Workflow.{Defaults, Limits, Resources, State}
+
+  # Read when the module compiles: a unit test reads no file (`docs/design/testing.md` § The guard).
+  @grammar_file Path.expand("../../../docs/design/workflow-grammar-v1.md", __DIR__)
+  @external_resource @grammar_file
+  @grammar File.read!(@grammar_file)
+  @example_file Path.expand("../fixtures/workflow_example.yml", __DIR__)
+  @external_resource @example_file
+  @example File.read!(@example_file)
 
   describe "the names ticket proposals reserve" do
     # The prefix is the discriminator: a job-scoped artifact is a proposal because its name
@@ -142,8 +150,7 @@ defmodule ForgeCore.WorkflowTest do
 
       # Byte-for-byte the file on disk. A copy that had drifted would still start with the same
       # heading, so the heading alone is not the check.
-      path = Path.join(__DIR__, "../../../docs/design/workflow-grammar-v1.md")
-      assert grammar == File.read!(path)
+      assert grammar == @grammar
     end
 
     test "the grammar is not the platform overview, and neither is the other" do
@@ -228,7 +235,7 @@ defmodule ForgeCore.WorkflowTest do
 
     test "names every state of the example once" do
       workflow =
-        ForgeCore.Workflow.Parser.parse!(File.read!("test/fixtures/workflow_example.yml"))
+        ForgeCore.Workflow.Parser.parse!(@example)
 
       names = ForgeCore.Workflow.state_names(workflow)
 

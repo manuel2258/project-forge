@@ -4,7 +4,7 @@ defmodule ForgeCore.Workflow.UpdateStepTest do
   (`docs/design/workflow-grammar-v1.md` § Bringing the branch up to date, § Validation).
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.{Engine, Workflow}
   alias ForgeCore.Workflow.{Parser, State, Transition}

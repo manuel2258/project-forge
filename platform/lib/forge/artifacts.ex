@@ -381,7 +381,7 @@ defmodule Forge.Artifacts do
   versions): `{:text, bytes}` for a document, or a blob that is text no larger than a document
   may be; `{:bytes, bytes}` for a small blob that is not text; and `{:file, path}` for a larger
   blob, fetched from the store into `path` rather than read into memory — a build, a package. The
-  caller chooses `path` (a `Plug.Upload.random_file/1`, which Plug deletes when the request dies)
+  caller chooses `path` (a `Forge.TempFile.random_file/1`, which is deleted when the request dies)
   and removes the file once it is sent.
   """
   @spec served(Version.t(), Path.t()) ::

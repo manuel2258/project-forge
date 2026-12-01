@@ -150,7 +150,7 @@ defmodule Forge.Workers.Log do
     )
   end
 
-  defp keep, do: :forge |> Application.get_env(__MODULE__, []) |> Keyword.get(:keep, 500)
+  defp keep, do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(:keep, 500)
 
   # Lower-case words joined by dots, as every type in the note is; anything else is kept as
   # `unknown` rather than refused, so a newer release's line is still a line.

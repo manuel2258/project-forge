@@ -14,7 +14,7 @@ defmodule ForgeWorker.RefusingVolume do
 
   @impl ForgeWorker.Volume
   def snapshot(source, dest) do
-    fragment = Application.get_env(:forge_worker, :refuse_snapshot)
+    fragment = ForgeTest.Config.get_env(:forge_worker, :refuse_snapshot)
 
     if fragment && (String.contains?(source, fragment) or String.contains?(dest, fragment)),
       do: {:error, :refused},
@@ -24,7 +24,7 @@ defmodule ForgeWorker.RefusingVolume do
   # `:refuse_delete` names one whole path whose deletion is refused.
   @impl ForgeWorker.Volume
   def delete(path) do
-    if path == Application.get_env(:forge_worker, :refuse_delete),
+    if path == ForgeTest.Config.get_env(:forge_worker, :refuse_delete),
       do: {:error, :refused},
       else: Copy.delete(path)
   end

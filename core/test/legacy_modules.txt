@@ -1,0 +1,2 @@
+# Test modules not yet held to the tier docs/design/testing.md says they belong in (ticket 86).
+# The list only gets shorter. Nothing refuses a name added to it: the review lens does (.claude/skills/review/SKILL.md).

@@ -9,7 +9,7 @@ defmodule Forge.Provider.HetznerTest do
   asserted is only what the shape of a request can carry.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Provider
   alias Forge.Provider.Hetzner
@@ -24,8 +24,8 @@ defmodule Forge.Provider.HetznerTest do
   }
 
   setup do
-    previous = Application.get_env(:forge, Provider, [])
-    on_exit(fn -> Application.put_env(:forge, Provider, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Provider, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Provider, previous) end)
     :ok
   end
 
@@ -42,8 +42,8 @@ defmodule Forge.Provider.HetznerTest do
   end
 
   defp configure(opts) do
-    current = Application.get_env(:forge, Provider, [])
-    Application.put_env(:forge, Provider, Keyword.merge(current, opts))
+    current = ForgeTest.Config.get_env(:forge, Provider, [])
+    ForgeTest.Config.put(:forge, Provider, Keyword.merge(current, opts))
   end
 
   describe "creating a machine" do

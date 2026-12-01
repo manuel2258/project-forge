@@ -6,15 +6,12 @@ defmodule ForgeWorker.ClaudeUpdateTest do
   make sense of reads as *no report* rather than as a crash at `ready`.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.ClaudeUpdate
 
   setup do
-    root = Path.join(System.tmp_dir!(), "claude-update-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(root)
-    on_exit(fn -> File.rm_rf!(root) end)
-    %{root: root}
+    %{root: ForgeTest.Case.tmp_dir()}
   end
 
   defp write(root, body), do: File.write!(Path.join(root, "claude-code-update.json"), body)

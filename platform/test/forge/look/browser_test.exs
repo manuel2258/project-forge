@@ -1,9 +1,14 @@
 defmodule Forge.Look.BrowserTest do
+  @moduledoc """
+  **Why end to end.** A real Chromium and chromedriver driven through the look tool.
+  """
+
   # The one place the gate drives a real Chromium (`docs/design/look.md` § What a look costs). It goes
   # through the code `bin/look` runs, over the shipped setup, so a broken browser setup fails here
   # and not on the next UI ticket. Needs `FORGE_CHROMIUM` and `FORGE_CHROMEDRIVER`, which the
   # devshell sets; without them it fails and says so, rather than skipping.
-  use Forge.DataCase, async: false
+
+  use Forge.DataCase, tier: :e2e, async: false
 
   import ExUnit.CaptureIO
 

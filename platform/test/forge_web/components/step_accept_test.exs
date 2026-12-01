@@ -5,7 +5,7 @@ defmodule ForgeWeb.Components.StepAcceptTest do
   is *the step is over* and *Waiting for the reply to finish*.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import Phoenix.LiveViewTest
 

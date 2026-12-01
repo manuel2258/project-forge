@@ -55,7 +55,7 @@ defmodule Forge.Pages do
 
   @doc "The limits, from `config :forge, Forge.Pages` over the defaults, so the suite can test them small."
   @spec limits() :: keyword()
-  def limits, do: Keyword.merge(@defaults, Application.get_env(:forge, __MODULE__, []))
+  def limits, do: Keyword.merge(@defaults, Forge.Config.get_env(__MODULE__, []))
 
   @doc "The one file name a page may not have: the library forge serves in its place."
   @spec reserved_file() :: String.t()

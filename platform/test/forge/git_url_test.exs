@@ -8,19 +8,19 @@ defmodule Forge.Git.UrlTest do
   machine hung until it timed out.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   alias Forge.Git.Url
 
   setup do
-    previous = Application.get_env(:forge, Forge.Jobs, [])
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, previous) end)
     :ok
   end
 
   defp configure(opts) do
-    current = Application.get_env(:forge, Forge.Jobs, [])
-    Application.put_env(:forge, Forge.Jobs, Keyword.merge(current, opts))
+    current = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.merge(current, opts))
   end
 
   defp project, do: %Forge.Projects.Project{name: "game"}
@@ -44,11 +44,11 @@ defmodule Forge.Git.UrlTest do
   # host and this fails.
   test "the URL comes from configuration, not from a started endpoint" do
     configure(platform_url: nil, git_base_url: nil)
-    previous = Application.get_env(:forge, ForgeWeb.Endpoint, [])
+    previous = ForgeTest.Config.get_env(:forge, ForgeWeb.Endpoint, [])
 
-    on_exit(fn -> Application.put_env(:forge, ForgeWeb.Endpoint, previous) end)
+    on_exit(fn -> ForgeTest.Config.put(:forge, ForgeWeb.Endpoint, previous) end)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       ForgeWeb.Endpoint,
       Keyword.put(previous, :url, host: "forge.example.org", scheme: "https", port: 443)

@@ -8,7 +8,7 @@ defmodule Forge.HoldTest do
   at release, stop now, the merge queue's skip and the refresh of a ticket that never started.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -30,14 +30,14 @@ defmodule Forge.HoldTest do
     funded!(project)
 
     data_dir = tmp_dir("data")
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, data_dir))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
     end)
 
     %{project: project, user: user, repo: repo, worker: FakeWorker.connect()}
@@ -635,7 +635,7 @@ defmodule Forge.HoldTest do
 
       # The state is renamed.
       renamed =
-        File.read!(Path.join(File.cwd!(), "../core/test/fixtures/workflow_example.yml"))
+        workflow_yaml()
         |> String.replace("refining", "scoping")
 
       commit_to_default(project, %{
@@ -647,8 +647,7 @@ defmodule Forge.HoldTest do
 
       # The branch was moved since admission.
       commit_to_default(project, %{
-        ".forge/workflow.yml" =>
-          File.read!(Path.join(File.cwd!(), "../core/test/fixtures/workflow_example.yml"))
+        ".forge/workflow.yml" => workflow_yaml()
       })
 
       moved = commit_to(repo, "ticket/1", %{"x.txt" => "someone's work\n"})
@@ -706,6 +705,7 @@ defmodule Forge.HoldTest do
 
       Forge.Push.Watch.changed(%{}, ticket.id)
       Forge.Push.flush()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}, 200
     end
 

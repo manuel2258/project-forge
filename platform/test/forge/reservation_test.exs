@@ -5,7 +5,7 @@ defmodule Forge.ReservationTest do
   and not to the younger, smaller jobs that used to jump it for ever.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -23,8 +23,8 @@ defmodule Forge.ReservationTest do
     user = member_fixture(project)
     funded!(project)
 
-    previous = Application.get_env(:forge, Forge.Jobs)
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, previous) end)
 
     # One machine of ten, holding five already: room for a small job, not for a big one.
     worker = FakeWorker.connect(memory_budget: 10_000, cores: 8, project: project)
@@ -58,7 +58,7 @@ defmodule Forge.ReservationTest do
 
   defp reserve_after(context, ms),
     do:
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.put(context.previous, :reservation_after_ms, ms)
@@ -69,7 +69,7 @@ defmodule Forge.ReservationTest do
     occupy(context)
     big = admit(context, "big", 8_000)
     small = admit(context, "small", 3_000)
-    start_supervised!(Scheduler)
+    start_server!(Scheduler)
 
     assert Scheduler.tick() == 1
     assert Jobs.get!(small.id).status == :running
@@ -81,7 +81,7 @@ defmodule Forge.ReservationTest do
     running = occupy(context)
     big = context |> admit("big", 8_000) |> age(:timer.minutes(11))
     small = admit(context, "small", 3_000)
-    start_supervised!(Scheduler)
+    start_server!(Scheduler)
 
     assert Scheduler.tick() == 0
     assert Jobs.get!(small.id).status == :pending
@@ -102,7 +102,7 @@ defmodule Forge.ReservationTest do
     running = occupy(context)
     back = admit(context, "back", 3_000)
     big = context |> admit("big", 8_000) |> age(:timer.minutes(11))
-    start_supervised!(Scheduler)
+    start_server!(Scheduler)
 
     assert Scheduler.tick() == 0
     assert Jobs.get!(back.id).status == :pending
@@ -150,7 +150,7 @@ defmodule Forge.ReservationTest do
     small_machine = FakeWorker.connect(memory_budget: 4_000, cores: 8, project: context.project)
     _big = context |> admit("big", 8_000) |> age(:timer.minutes(11))
     small = admit(context, "small", 3_000)
-    start_supervised!(Scheduler)
+    start_server!(Scheduler)
 
     assert Scheduler.tick() == 1
     assert Jobs.get!(small.id).worker_id == small_machine.id

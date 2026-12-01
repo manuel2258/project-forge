@@ -1,7 +1,8 @@
 defmodule ForgeWeb.StoreControllerTest do
   # Not async: the store's directory and token lifetime are application environment, which
   # is global, and these tests move both.
-  use ForgeWeb.ConnCase, async: false
+
+  use ForgeWeb.ConnCase, tier: :integration
 
   alias Forge.Storage
   alias Forge.Storage.Token
@@ -13,15 +14,15 @@ defmodule ForgeWeb.StoreControllerTest do
   setup do
     dir =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-forge-store-http-#{System.unique_integer([:positive])}"
       )
 
-    previous = Application.get_env(:forge, Storage, [])
-    Application.put_env(:forge, Storage, Keyword.put(previous, :dir, dir))
+    previous = ForgeTest.Config.get_env(:forge, Storage, [])
+    ForgeTest.Config.put(:forge, Storage, Keyword.put(previous, :dir, dir))
 
     on_exit(fn ->
-      Application.put_env(:forge, Storage, previous)
+      ForgeTest.Config.put(:forge, Storage, previous)
       File.rm_rf!(dir)
     end)
 
@@ -31,8 +32,8 @@ defmodule ForgeWeb.StoreControllerTest do
   # What a request leaves in the temporary directories this controller uses: its own for a body,
   # and Plug's for a file it sends.
   defp leftovers do
-    Path.wildcard(Path.join(System.tmp_dir!(), "forge-upload/*")) ++
-      Path.wildcard(Path.join(System.tmp_dir!(), "plug-*/forge-store-*"))
+    Path.wildcard(Path.join(Forge.TempFile.dir(), "forge-upload/*")) ++
+      Path.wildcard(Path.join(Forge.TempFile.dir(), "forge-store-*"))
   end
 
   describe "GET /store/*key" do
@@ -124,9 +125,9 @@ defmodule ForgeWeb.StoreControllerTest do
       key = "job/j1/transcript-1.jsonl"
       {:ok, _info} = Storage.put(key, "x")
       # The lifetime is signed into the token, so it is the configuration at signing that counts.
-      previous = Application.get_env(:forge, Storage, [])
-      Application.put_env(:forge, Storage, Keyword.put(previous, :token_max_age, 0))
-      on_exit(fn -> Application.put_env(:forge, Storage, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Storage, [])
+      ForgeTest.Config.put(:forge, Storage, Keyword.put(previous, :token_max_age, 0))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Storage, previous) end)
 
       token = Token.sign(:get, key)
       conn = get(with_token(conn, token), ~p"/store/#{key}")
@@ -141,9 +142,9 @@ defmodule ForgeWeb.StoreControllerTest do
       key = "job/j1/transcript-1.jsonl"
       {:ok, _info} = Storage.put(key, "x")
 
-      previous = Application.get_env(:forge, Storage, [])
-      Application.put_env(:forge, Storage, Keyword.put(previous, :token_max_age, 0))
-      on_exit(fn -> Application.put_env(:forge, Storage, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Storage, [])
+      ForgeTest.Config.put(:forge, Storage, Keyword.put(previous, :token_max_age, 0))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Storage, previous) end)
 
       token = Token.sign(:get, key, outlasting_ms: 60_000)
       assert conn |> with_token(token) |> get(~p"/store/#{key}") |> response(200) == "x"
@@ -156,9 +157,9 @@ defmodule ForgeWeb.StoreControllerTest do
       key = "job/j1/transcript-1.jsonl"
       {:ok, _info} = Storage.put(key, "x")
 
-      previous = Application.get_env(:forge, Storage, [])
-      Application.put_env(:forge, Storage, Keyword.put(previous, :token_max_age, 0))
-      on_exit(fn -> Application.put_env(:forge, Storage, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Storage, [])
+      ForgeTest.Config.put(:forge, Storage, Keyword.put(previous, :token_max_age, 0))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Storage, previous) end)
 
       token = Token.sign(:get, key, outlasting_ms: 999)
       conn = get(with_token(conn, token), ~p"/store/#{key}")
@@ -276,9 +277,9 @@ defmodule ForgeWeb.StoreControllerTest do
 
     test "refuses a body over the configured ceiling", %{conn: conn} do
       key = "seed/sample/s1"
-      previous = Application.get_env(:forge, Storage, [])
-      Application.put_env(:forge, Storage, Keyword.put(previous, :max_upload_bytes, 8))
-      on_exit(fn -> Application.put_env(:forge, Storage, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Storage, [])
+      ForgeTest.Config.put(:forge, Storage, Keyword.put(previous, :max_upload_bytes, 8))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Storage, previous) end)
 
       conn =
         conn
@@ -293,9 +294,9 @@ defmodule ForgeWeb.StoreControllerTest do
     test "a body refused leaves no temporary file, and neither does one stored", %{conn: conn} do
       key = "seed/sample/s2"
       before = leftovers()
-      previous = Application.get_env(:forge, Storage, [])
-      Application.put_env(:forge, Storage, Keyword.put(previous, :max_upload_bytes, 8))
-      on_exit(fn -> Application.put_env(:forge, Storage, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Storage, [])
+      ForgeTest.Config.put(:forge, Storage, Keyword.put(previous, :max_upload_bytes, 8))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Storage, previous) end)
 
       conn
       |> put_req_header("content-type", "application/octet-stream")
@@ -304,7 +305,7 @@ defmodule ForgeWeb.StoreControllerTest do
 
       assert leftovers() == before
 
-      Application.put_env(:forge, Storage, previous)
+      ForgeTest.Config.put(:forge, Storage, previous)
       key = "seed/sample/s3"
 
       conn

@@ -23,38 +23,53 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   now includes the conversation and the rebases, because both spend under it.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.{Engine, Workflow}
   alias ForgeCore.Workflow.{Parser, State, Transition}
 
+  # The repository's own files are read **here, when the module compiles**, and not in a test: a unit
+  # test touches no file system (`docs/design/testing.md` § The guard), and the compiler is not a
+  # test's process. Test files are compiled on every run, so what is read is always current, and a
+  # change to `.forge/` is picked up through `@external_resource`.
   @root Path.expand("../../../..", __DIR__)
-  @forge Path.join(@root, ".forge")
+  @files (for dir <- [".forge", "bin"],
+              path <- Path.wildcard(Path.join([@root, dir, "**", "*"]), match_dot: true),
+              File.regular?(path),
+              into: %{} do
+            @external_resource path
+            {Path.relative_to(path, @root), File.read!(path)}
+          end)
+
+  defp read!(path), do: Map.fetch!(@files, path)
 
   defp opts do
     [
-      prompt_exists: &File.exists?(Path.join(@forge, &1)),
-      file_exists: &File.exists?(Path.join(@root, &1)),
+      prompt_exists: &Map.has_key?(@files, Path.join(".forge", &1)),
+      file_exists: &Map.has_key?(@files, &1),
       read_library: fn path ->
-        case File.read(Path.join(@forge, path)) do
+        case Map.fetch(@files, Path.join(".forge", path)) do
           {:ok, text} -> {:ok, text}
-          {:error, _reason} -> :error
+          :error -> :error
         end
       end
     ]
   end
 
   defp workflow_files do
-    @forge |> Path.join("workflows/*.yml") |> Path.wildcard() |> Enum.sort()
+    @files
+    |> Map.keys()
+    |> Enum.filter(&(&1 =~ ~r{^\.forge/workflows/[^/]*\.yml$}))
+    |> Enum.sort()
   end
 
   defp load!(path) do
-    case Parser.parse(File.read!(path), opts()) do
+    case Parser.parse(read!(path), opts()) do
       {:ok, workflow} ->
         workflow
 
       {:error, errors} ->
-        flunk("#{Path.relative_to(path, @root)} is not a valid workflow:\n" <> inspect(errors))
+        flunk("#{path} is not a valid workflow:\n" <> inspect(errors))
     end
   end
 
@@ -100,7 +115,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   # merges by the engine's own edge, a review that finds issues sends it back, and a conflict is
   # still a person's to resolve.
   test "weekly.yml merges what its review passed, and sends back what it did not" do
-    workflow = load!(Path.join(@forge, "workflows/weekly.yml"))
+    workflow = load!(".forge/" <> "workflows/weekly.yml")
 
     assert edges(workflow, "reviewing", "issues_found") == [{"implementing", 3}]
     assert edges(workflow, "reviewing", "done") == [{"presenting", nil}]
@@ -245,7 +260,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
              "#{name}: issues_found must send the ticket back to implementing, five times at most"
     end
 
-    prompt = File.read!(Path.join(@forge, "agents/review.md"))
+    prompt = read!(".forge/" <> "agents/review.md")
 
     assert prompt =~ "at most five times",
            "agents/review.md no longer states the bound the workflows declare"
@@ -412,7 +427,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
              "#{name}: #{state} cannot read what the rebase did"
     end
 
-    prompt = File.read!(Path.join(@forge, "agents/review.md"))
+    prompt = read!(".forge/" <> "agents/review.md")
 
     assert prompt =~ "git show --remerge-diff HEAD",
            "agents/review.md no longer scopes a review after a rebase to the rebase's own commit"
@@ -446,7 +461,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   # fires from a chat step — nothing in it ends without a person — so one here would be a dead edge
   # that reads like a retry.
   test "dev's refining is a conversation that ends on the person's approval of refinement.md" do
-    workflow = load!(Path.join(@forge, "workflows/dev.yml"))
+    workflow = load!(".forge/" <> "workflows/dev.yml")
     refining = Workflow.state(workflow, workflow.initial)
 
     assert refining.name == "refining"
@@ -465,7 +480,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   # out of budget or stop without an answer, so it gets the one retry each that every job state has,
   # and its one way forward is the person's approval of what it wrote.
   test "bug's refining is a job that ends on the person's approval of refinement.md" do
-    workflow = load!(Path.join(@forge, "workflows/bug.yml"))
+    workflow = load!(".forge/" <> "workflows/bug.yml")
     refining = Workflow.state(workflow, workflow.initial)
 
     assert refining.name == "refining"
@@ -492,7 +507,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   # or the state leaves planning and diagnosing on code as old as the ticket.
   for {file, first} <- [{"dev", "planning"}, {"bug", "diagnosing"}] do
     test "#{file}'s refresh is an update step between refining and #{first}" do
-      workflow = load!(Path.join(@forge, "workflows/#{unquote(file)}.yml"))
+      workflow = load!(".forge/" <> "workflows/#{unquote(file)}.yml")
 
       assert Workflow.state(workflow, "refresh").on_enter == [:update]
 
@@ -552,7 +567,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   # declares are looked for in it: an outcome renamed in `common.yml` and not in the prompt leaves
   # the agent writing one the state does not declare, which is `error` and a stuck ticket.
   test "agents/rebase.md names every outcome rebasing declares" do
-    prompt = File.read!(Path.join(@forge, "agents/rebase.md"))
+    prompt = read!(".forge/" <> "agents/rebase.md")
 
     for {name, workflow} <- reviewing_workflows(),
         outcome <- Workflow.state(workflow, "rebasing").outcomes do
@@ -566,7 +581,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   test "release.yml is the project's release, and the only one" do
     releases =
       for path <- workflow_files(),
-          Parser.declares_release?(File.read!(path)),
+          Parser.declares_release?(read!(path)),
           do: Path.basename(path)
 
     assert releases == ["release.yml"]
@@ -577,7 +592,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   # a release half done — image published, snapshot not made — which has to reach a person before
   # the ticket ends. `agents/publish.md` says which is which, so its outcomes are looked for there.
   test "a published release merges with no second approval, unless its snapshot failed" do
-    workflow = load!(Path.join(@forge, "workflows/release.yml"))
+    workflow = load!(".forge/" <> "workflows/release.yml")
 
     assert [%Transition{when: nil, approve: []}] =
              edges_between(workflow, "publishing", "merged"),
@@ -590,7 +605,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
              edges_between(workflow, "release_ready", "merged"),
            "the person who hears about a failed snapshot is the one who approves the merge"
 
-    prompt = File.read!(Path.join(@forge, "agents/publish.md"))
+    prompt = read!(".forge/" <> "agents/publish.md")
 
     for outcome <- Workflow.state(workflow, "publishing").outcomes do
       assert prompt =~ "`outcome: #{outcome}`",
@@ -604,7 +619,7 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   # files unchanged (`changelog.md` § Writing a section): a person approves both before anything
   # is built, so a section nobody read cannot ship.
   test "a release records its notes, and one approval covers the notes and the changelog section" do
-    workflow = load!(Path.join(@forge, "workflows/release.yml"))
+    workflow = load!(".forge/" <> "workflows/release.yml")
 
     assert workflow.release_notes == "release-notes.md"
 

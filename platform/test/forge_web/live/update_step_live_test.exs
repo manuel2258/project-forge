@@ -6,7 +6,7 @@ defmodule ForgeWeb.UpdateStepLiveTest do
   the platform's own mark on the map. Every value in them is a contributor's and is drawn as text.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.GitFixtures
   import Forge.MergeFixtures

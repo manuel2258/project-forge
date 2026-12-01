@@ -5,7 +5,7 @@ defmodule Forge.WarmSchedulerTest do
   has none but would take the command, and never placed anywhere the gate does not allow.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.WarmFixtures, only: [kept!: 3, ticket_in_checking!: 0]
@@ -37,8 +37,8 @@ defmodule Forge.WarmSchedulerTest do
     %{project: project, ticket: ticket, commands: [first | rest]} =
       context = ticket_in_checking!()
 
-    previous = Application.get_env(:forge, Forge.Jobs)
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, previous) end)
 
     old = FakeWorker.connect(memory_budget: 100_000, cores: 64, project: project)
     warm = FakeWorker.connect(memory_budget: 4_000 * warm_room, cores: 8, project: project)
@@ -48,7 +48,7 @@ defmodule Forge.WarmSchedulerTest do
     {:ok, _job} = FakeWorker.finish_command(assignment, 0, warm: warm_facts)
     assert Forge.WarmBuilds.current(ticket).worker.id == warm.id
 
-    start_supervised!(Scheduler)
+    start_server!(Scheduler)
     Map.merge(context, %{old: old, warm: warm, rest: rest})
   end
 

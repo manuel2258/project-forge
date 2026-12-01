@@ -5,7 +5,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
   limits are the write's; and withdrawing a file is a person's.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures
@@ -42,16 +42,16 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
             )
 
   setup %{conn: conn} do
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :data_dir, tmp_dir("data")))
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    limits = Application.get_env(:forge, Forge.Attachments, [])
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :data_dir, tmp_dir("data")))
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    limits = ForgeTest.Config.get_env(:forge, Forge.Attachments, [])
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, original)
-      Application.put_env(:forge, Forge.Storage, store)
-      Application.put_env(:forge, Forge.Attachments, limits)
+      ForgeTest.Config.put(:forge, Forge.Jobs, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, store)
+      ForgeTest.Config.put(:forge, Forge.Attachments, limits)
     end)
 
     owner = user_fixture()
@@ -352,7 +352,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
   describe "what the body may hold, in every part of it" do
     setup do
       # max = 2 × 4 bytes + a megabyte.
-      Application.put_env(:forge, Forge.Attachments, per_act: 2, file_bytes: 4)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 2, file_bytes: 4)
       :ok
     end
 
@@ -442,7 +442,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
 
       # A megabyte-sized limit, so that the first chunk is within the body and the file is drained.
-      Application.put_env(:forge, Forge.Attachments, per_act: 1, file_bytes: 1_000_000)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 1, file_bytes: 1_000_000)
       huge = String.duplicate("x", 3 * 1024 * 1024)
 
       assert conn
@@ -457,7 +457,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
     test "the last chunk of a file past its limit is counted as the others are", ctx do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
       # 2 MiB and a hundred bytes: the chunks before the last fit the body, the whole does not.
-      Application.put_env(:forge, Forge.Attachments, per_act: 1, file_bytes: 1_048_577)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 1, file_bytes: 1_048_577)
       huge = String.duplicate("x", 2 * 1024 * 1024 + 100)
 
       assert conn
@@ -523,14 +523,14 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
 
     test "the temporary copies of the files are gone when the request is", ctx do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
-      dir = Path.join(System.tmp_dir!(), "forge-upload")
+      dir = Path.join(Forge.TempFile.dir(), "forge-upload")
       before = if File.dir?(dir), do: File.ls!(dir), else: []
 
       conn
       |> multipart(tpath(project, ticket, "/artifacts/n.md"), [content: "hi"], [{"a.png", "x"}])
       |> json_response(200)
 
-      Application.put_env(:forge, Forge.Attachments, file_bytes: 1)
+      ForgeTest.Config.put(:forge, Forge.Attachments, file_bytes: 1)
 
       conn
       |> multipart(tpath(project, ticket, "/artifacts/o.md"), [content: "hi"], [{"b.png", "xx"}])
@@ -544,7 +544,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
     test "a refused request does not run the act: an approval is not given, a merge not pushed",
          ctx do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
-      Application.put_env(:forge, Forge.Attachments, pool_bytes: 3)
+      ForgeTest.Config.put(:forge, Forge.Attachments, pool_bytes: 3)
       events = length(Events.for_ticket(ticket.id))
 
       assert %{"error" => %{"detail" => [%{"limit" => "pool_bytes"}]}} =
@@ -561,7 +561,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
 
     test "a file past a limit refuses the request, naming it, and writes nothing", ctx do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
-      Application.put_env(:forge, Forge.Attachments, per_act: 2, file_bytes: 4)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 2, file_bytes: 4)
       events = length(Events.for_ticket(ticket.id))
 
       assert %{"error" => %{"reason" => "attachments_refused", "detail" => [refused]}} =
@@ -582,7 +582,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
 
     test "too many files are refused before any is staged past the first ten", ctx do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
-      Application.put_env(:forge, Forge.Attachments, per_act: 1)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 1)
 
       assert %{"error" => %{"detail" => [%{"file" => "b.png", "limit" => "per_act"}]}} =
                conn
@@ -598,7 +598,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
 
     test "a pool limit found at the claim refuses the request whole and unstages", ctx do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
-      Application.put_env(:forge, Forge.Attachments, pool_files: 1)
+      ForgeTest.Config.put(:forge, Forge.Attachments, pool_files: 1)
 
       assert %{
                "error" => %{
@@ -634,7 +634,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
 
     test "a body past the limit is 413 in the API's shape", ctx do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
-      Application.put_env(:forge, Forge.Attachments, per_act: 1, file_bytes: 1)
+      ForgeTest.Config.put(:forge, Forge.Attachments, per_act: 1, file_bytes: 1)
       big = String.duplicate("x", 2 * 1024 * 1024)
 
       assert %{"error" => %{"reason" => "too_large"}} =

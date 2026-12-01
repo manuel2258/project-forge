@@ -1,5 +1,9 @@
 defmodule Forge.SchemasTest do
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
+
+  @document_path Path.expand("../../../core/test/fixtures/document_example.md", __DIR__)
+  @external_resource @document_path
+  @document_example File.read!(@document_path)
 
   import Forge.ForgeFixtures
 
@@ -185,9 +189,7 @@ defmodule Forge.SchemasTest do
       version = version_fixture()
 
       {:ok, document} =
-        ForgeCore.Document.parse(
-          File.read!(Path.expand("../../../core/test/fixtures/document_example.md", __DIR__))
-        )
+        ForgeCore.Document.parse(@document_example)
 
       [core_question | _] = document.questions
 

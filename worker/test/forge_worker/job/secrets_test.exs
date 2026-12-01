@@ -5,7 +5,7 @@ defmodule ForgeWorker.Job.SecretsTest do
   and masked, value and JSON-escaped form, in what leaves the machine.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :unit
 
   import ExUnit.CaptureLog
 
@@ -14,13 +14,13 @@ defmodule ForgeWorker.Job.SecretsTest do
 
   setup do
     token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-    previous = Application.get_env(:forge_worker, :token)
-    Application.put_env(:forge_worker, :token, token)
+    previous = ForgeTest.Config.get_env(:forge_worker, :token)
+    ForgeTest.Config.put(:forge_worker, :token, token)
 
     on_exit(fn ->
       if previous,
-        do: Application.put_env(:forge_worker, :token, previous),
-        else: Application.delete_env(:forge_worker, :token)
+        do: ForgeTest.Config.put(:forge_worker, :token, previous),
+        else: ForgeTest.Config.delete(:forge_worker, :token)
     end)
 
     {:ok, hash} = Credential.token_hash(token)
@@ -78,10 +78,9 @@ defmodule ForgeWorker.Job.SecretsTest do
     # Codex refreshes the login by itself, so the tokens in `auth.json` are not the sealed ones:
     # they are read as the file is when something is masked.
     test "a login Codex rewrote is masked by its new tokens too", %{hash: hash} do
-      job_dir = Path.join(System.tmp_dir!(), "secrets-auth-#{System.unique_integer([:positive])}")
+      job_dir = ForgeTest.Case.tmp_dir()
       codex = Path.join([job_dir, "home", ".codex"])
       File.mkdir_p!(codex)
-      on_exit(fn -> File.rm_rf!(job_dir) end)
 
       delivered = Jason.encode!(%{"tokens" => %{"refresh_token" => "old-refresh-value"}})
       sealed = Credential.seal(delivered, hash, "job-1")
@@ -286,9 +285,7 @@ defmodule ForgeWorker.Job.SecretsTest do
 
     test "a file is masked in place, and one with nothing to mask is not rewritten", %{hash: hash} do
       secrets = sealed(%{"KEY_A" => "value-a1"}, hash)
-      dir = Path.join(System.tmp_dir!(), "secrets-#{System.unique_integer([:positive])}")
-      File.mkdir_p!(dir)
-      on_exit(fn -> File.rm_rf!(dir) end)
+      dir = ForgeTest.Case.tmp_dir()
 
       leaking = Path.join(dir, "transcript.jsonl")
       File.write!(leaking, ~s({"text":"value-a1"}\n))

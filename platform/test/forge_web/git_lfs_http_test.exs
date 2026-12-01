@@ -3,9 +3,12 @@ defmodule ForgeWeb.GitLfsHttpTest do
   Git LFS over the git endpoint, with a stock `git lfs` against a real socket
   (`docs/design/git-hosting.md` § Git LFS). Run `async: false`, as `GitHttpTest` is: the request
   process shares the sandbox connection.
+
+  **Why end to end.** Git-lfs clients and raw requests against the platform's real HTTP
+  endpoint.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures, only: [seeded_repo: 0]
@@ -59,7 +62,7 @@ defmodule ForgeWeb.GitLfsHttpTest do
         [
           method: method,
           url: Url.for(project) <> path,
-          headers: Keyword.get(opts, :headers, []),
+          headers: [{"x-forge-test-owner", Forge.TestOwnerPlug.value()} | opts[:headers] || []],
           body: Keyword.get(opts, :body),
           retry: false,
           decode_body: false,
@@ -160,9 +163,9 @@ defmodule ForgeWeb.GitLfsHttpTest do
   end
 
   defp limit_to(bytes) do
-    config = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(config, :lfs_max_object_bytes, bytes))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, config) end)
+    config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(config, :lfs_max_object_bytes, bytes))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, config) end)
   end
 
   describe "one project's objects are not another's" do
@@ -243,15 +246,15 @@ defmodule ForgeWeb.GitLfsHttpTest do
 
     test "a job's token uploads, and is answered at the address a worker dials", c do
       # A worker dials another address than a person does, as on a machine of its own.
-      config = Application.get_env(:forge, Forge.Jobs)
+      config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.put(config, :platform_url, "http://platform.internal:4000")
       )
 
-      on_exit(fn -> Application.put_env(:forge, Forge.Jobs, config) end)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, config) end)
 
       {person, _} = token!(c.project)
 

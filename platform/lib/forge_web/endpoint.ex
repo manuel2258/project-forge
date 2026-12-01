@@ -12,6 +12,13 @@ defmodule ForgeWeb.Endpoint do
     @before_compile Forge.Look.Guard
   end
 
+  # In the test environment a request may say which test made it (`Forge.TestOwnerPlug`, which
+  # lives in `test/support`): the database connection and the test's settings then follow the
+  # request into the endpoint's own process. A release compiles none of this.
+  if Mix.env() == :test do
+    plug Forge.TestOwnerPlug
+  end
+
   # The session will be stored in the cookie and signed,
   # this means its contents can be read but not tampered with.
   # Set :encryption_salt if you would also like to encrypt it.

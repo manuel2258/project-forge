@@ -7,7 +7,7 @@ defmodule ForgeWorker.UpdateTest do
   What the script does with a disk is `ForgeWorker.SystemUpdateScriptTest`'s.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :integration
 
   alias ForgeWorker.Update
 
@@ -22,7 +22,7 @@ defmodule ForgeWorker.UpdateTest do
   @other %{@target | "build" => "othrothrothr", "version" => "0.24.0"}
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "update-test-#{System.unique_integer([:positive])}")
+    dir = Path.join(ForgeTest.Case.tmp_dir(), "update-test-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, "layout"), "2\n")
     update_dir = Path.join(dir, "update")
@@ -30,7 +30,7 @@ defmodule ForgeWorker.UpdateTest do
 
     {:ok, calls} = Agent.start_link(fn -> [] end)
     {:ok, clock} = Agent.start_link(fn -> 1_700_000_000_000 end)
-    :persistent_term.erase({Update, :snapshot})
+    ForgeWorker.Config.forget({Update, :snapshot})
 
     %{dir: dir, update_dir: update_dir, calls: calls, clock: clock}
   end
@@ -134,6 +134,8 @@ defmodule ForgeWorker.UpdateTest do
       assert List.last(calls(context)) == ["arm", "newnewnewnew"]
     end
 
+    # Why end to end: a script it runs, or files it deletes outside its own directory.
+    @tag tier: :e2e
     test "records a collection of the Nix store the script had to run, for the disk report",
          context do
       File.rm(ForgeWorker.Config.cleanups_path())
@@ -162,6 +164,7 @@ defmodule ForgeWorker.UpdateTest do
       %{name: name} = start(context, own_build: "newnewnewnew")
       Update.told(@target, [], name)
       Update.told(nil, [], name)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:ran, _args}, 200
     end
 
@@ -169,6 +172,7 @@ defmodule ForgeWorker.UpdateTest do
       %{name: name} = start(context)
       Update.told(%{@target | "repository" => "https://elsewhere.example/x"}, [], name)
       Update.told("nonsense", [], name)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:ran, _args}, 200
     end
 
@@ -184,6 +188,7 @@ defmodule ForgeWorker.UpdateTest do
       %{name: name} = start(context)
       Update.told(@target, [], name)
       assert_receive {:update_pause, nil}, 2_000
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:ran, ["arm" | _rest]}, 200
     end
   end
@@ -265,6 +270,7 @@ defmodule ForgeWorker.UpdateTest do
       send(task, :go)
 
       assert_receive {:ran, ["discard"]}, 2_000
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:update_pause, _who}, 200
 
       # What it says of itself now is nothing: an `installing` left standing would read as an update
@@ -291,6 +297,7 @@ defmodule ForgeWorker.UpdateTest do
       Update.link_down(name)
       send(task, :go)
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:update_pause, _who}, 300
       Update.told(@target, [], name)
       assert_receive {:update_pause, nil}, 2_000
@@ -328,6 +335,7 @@ defmodule ForgeWorker.UpdateTest do
       retry(context, name, 60 * 60_000)
       assert %{"attempt" => 3} = report("gave_up")
       retry(context, name, 60 * 60_000)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:update_report, _any}, 200
 
       # No pause was asked for by any of it: a failed download costs no job anything.
@@ -413,6 +421,7 @@ defmodule ForgeWorker.UpdateTest do
       # Idle: there is no attempt to arm.
       %{name: name, pid: pid} = start(context, script: script)
       Update.drained(name)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:ran, ["arm" | _rest]}, 200
       assert Process.alive?(pid)
 
@@ -421,6 +430,7 @@ defmodule ForgeWorker.UpdateTest do
       Update.told(@target, [], name)
       assert_receive {:installing, task}, 2_000
       Update.drained(name)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:ran, ["arm" | _rest]}, 300
       refute_received :rebooted
       send(task, :go)
@@ -443,6 +453,7 @@ defmodule ForgeWorker.UpdateTest do
       assert Update.snapshot() == %{"unable" => "layout"}
 
       Update.told(@target, [], name)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:ran, _args}, 200
     end
 
@@ -495,12 +506,14 @@ defmodule ForgeWorker.UpdateTest do
       trial(context, "/nix/store/running")
       %{name: name} = start(context, own_build: "oldoldoldold")
       Update.accepted(name)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:ran, ["keep"]}, 300
     end
 
     test "is not kept when it is not accepted at all", context do
       trial(context, "/nix/store/running")
       start(context, own_build: "newnewnewnew")
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:ran, ["keep"]}, 300
     end
 
@@ -635,6 +648,8 @@ defmodule ForgeWorker.UpdateTest do
       path
     end
 
+    # Why end to end: a script it runs, or files it deletes outside its own directory.
+    @tag tier: :e2e
     test "a refusal is said in the script's own words", context do
       script =
         script(context, """
@@ -651,6 +666,8 @@ defmodule ForgeWorker.UpdateTest do
              } = report("failed")
     end
 
+    # Why end to end: a script it runs, or files it deletes outside its own directory.
+    @tag tier: :e2e
     test "a failure that is not a refusal is its last line", context do
       script =
         script(context, """
@@ -663,6 +680,8 @@ defmodule ForgeWorker.UpdateTest do
       assert %{"failed_step" => "downloading", "reason" => "something broke"} = report("failed")
     end
 
+    # Why end to end: a script it runs, or files it deletes outside its own directory.
+    @tag tier: :e2e
     test "a script that cannot be run says so", context do
       missing = Path.join(context.dir, "no-such-script")
       Update.told(@target, [], start_script(context, missing))

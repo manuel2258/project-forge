@@ -6,7 +6,7 @@ defmodule ForgeWeb.WorkersUpdateLiveTest do
   lines that said *update it*, the count in the subline and the disk breakdown.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures, only: [user_fixture: 0, node_admin_fixture: 0]
   import Forge.ImageBuildsFixtures, only: [put_release: 0, put_release: 1, release_build: 0]

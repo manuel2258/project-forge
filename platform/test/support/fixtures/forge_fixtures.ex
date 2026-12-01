@@ -1,12 +1,29 @@
 defmodule Forge.ForgeFixtures do
   @moduledoc "Rows for tests: a project, an admitted ticket, a job, an artifact with a version."
 
+  import Ecto.Query, only: [from: 2]
+
   alias Forge.Repo
 
   @workflow_fixture Path.expand("../../../../core/test/fixtures/workflow_example.yml", __DIR__)
+  # Read when this file compiles, not when a test asks: a unit or an integration test reads no file
+  # (`docs/design/testing.md`), and the compiler is not a test.
+  @external_resource @workflow_fixture
+  @workflow_yaml File.read!(@workflow_fixture)
 
   @old_pin Path.expand("pinned/dev-0.15.0.json", __DIR__)
   @external_resource @old_pin
+  @old_pin_json File.read!(@old_pin)
+
+  @doc "The example workflow's text, read when this module compiled."
+  def workflow_yaml, do: @workflow_yaml
+
+  defp unregistered_path(n) do
+    case ForgeTest.Owner.info(self()) do
+      nil -> Path.join(System.tmp_dir!(), "#{System.pid()}-forge-unregistered-#{n}.git")
+      _owned -> Path.join(ForgeTest.Case.tmp_dir(), "unregistered-#{n}.git")
+    end
+  end
 
   @doc """
   The definition a ticket admitted under 0.15.0 stored as its pin: `dev.yml` and `common.yml` at
@@ -16,7 +33,7 @@ defmodule Forge.ForgeFixtures do
   current code would admit, which is the point: the validator refuses it, and reading a stored pin
   (`Parser.from_pinned/1`) must not.
   """
-  def old_pin_map, do: @old_pin |> File.read!() |> Jason.decode!()
+  def old_pin_map, do: Jason.decode!(@old_pin_json)
 
   @doc """
   Rewrites `ticket`'s stored pin to the one 0.15.0 wrote, as a row an earlier release left in the
@@ -30,7 +47,7 @@ defmodule Forge.ForgeFixtures do
   end
 
   def workflow_map do
-    {:ok, map} = YamlElixir.read_from_string(File.read!(@workflow_fixture))
+    {:ok, map} = YamlElixir.read_from_string(@workflow_yaml)
     map
   end
 
@@ -47,10 +64,16 @@ defmodule Forge.ForgeFixtures do
     attrs =
       Enum.into(attrs, %{
         name: "game-#{n}",
-        repo_path: Path.join(System.tmp_dir!(), "#{System.pid()}-forge-unregistered-#{n}.git")
+        repo_path: unregistered_path(n)
       })
 
-    Repo.insert!(Forge.Projects.Project.changeset(%Forge.Projects.Project{}, attrs))
+    project = Repo.insert!(Forge.Projects.Project.changeset(%Forge.Projects.Project{}, attrs))
+
+    # In memory the repository is a name the in-memory store knows (an empty bare one), so that what
+    # the platform does to every registered project at boot (`Forge.Projects.ensure_hooks/0`) finds
+    # one; with the real git there is nothing at the path, as there never was.
+    if Forge.Git.creation_backend() != Forge.Git.Cli, do: Forge.Git.init_bare(project.repo_path)
+    project
   end
 
   @doc """
@@ -225,7 +248,7 @@ defmodule Forge.ForgeFixtures do
       |> Map.delete(:project)
       |> Enum.into(%{
         project_id: project.id,
-        number: System.unique_integer([:positive]),
+        number: next_ticket_number(project),
         title: "Persist the high score table",
         body: "Scores vanish on restart.",
         base_commit: String.duplicate("a", 40),
@@ -236,6 +259,18 @@ defmodule Forge.ForgeFixtures do
       })
 
     Repo.insert!(Forge.Tickets.Ticket.admit_changeset(%Forge.Tickets.Ticket{}, attrs))
+  end
+
+  # The number the engine would give next (`Forge.Tickets` takes the project's largest and adds one),
+  # not a number from the VM's counter: a counter value that happened to equal the engine's next
+  # number collided with it once the suites ran side by side.
+  defp next_ticket_number(project) do
+    largest =
+      Repo.one(
+        from t in Forge.Tickets.Ticket, where: t.project_id == ^project.id, select: max(t.number)
+      )
+
+    (largest || 0) + 1
   end
 
   def job_fixture(attrs \\ %{}) do

@@ -5,7 +5,7 @@ defmodule Forge.TicketBaseTest do
   carrying every other ticket's work (`docs/design/workflow-grammar-v1.md` § Merging).
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures
@@ -91,6 +91,8 @@ defmodule Forge.TicketBaseTest do
 
   # A branch rewritten onto an older commit of the default branch meets it further back than its
   # base; the base is where the ticket started, and does not follow it back.
+  # Why end to end: a clone of the repository by the real git command line.
+  @tag tier: :e2e
   test "never moves back", context do
     %{project: project, bare: bare, user: user} = context
     commit_to(bare, "main", %{"OTHER.md" => "theirs\n"}, "other")

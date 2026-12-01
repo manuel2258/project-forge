@@ -92,7 +92,7 @@ defmodule ForgeWorker.Archive.Server do
       config: Keyword.fetch!(opts, :config),
       job_id: Keyword.get(opts, :job_id),
       cache_dir: cache_dir,
-      ttl_ms: Application.get_env(:forge_worker, :archive_listing_ttl_ms, @default_ttl_ms),
+      ttl_ms: ForgeWorker.Config.get_env(:archive_listing_ttl_ms, @default_ttl_ms),
       clock: Keyword.get(opts, :clock, fn -> System.monotonic_time(:millisecond) end),
       time: System.os_time(:second),
       fids: %{},
@@ -195,7 +195,16 @@ defmodule ForgeWorker.Archive.Server do
       config = state.config
       cache_dir = state.cache_dir
 
-      pid = spawn_link(fn -> send(server, work(kind, key, config, cache_dir, context)) end)
+      # Told who called it, as a `Task` is: what the work reads of the configuration (the
+      # request options a test gives its own processes) is found through its callers.
+      callers = [server | Process.get(:"$callers", [])]
+
+      pid =
+        spawn_link(fn ->
+          Process.put(:"$callers", callers)
+          send(server, work(kind, key, config, cache_dir, context))
+        end)
+
       %{state | tasks: Map.put(tasks, {kind, key}, pid)}
     end
   end

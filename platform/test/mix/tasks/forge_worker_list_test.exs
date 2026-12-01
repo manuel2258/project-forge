@@ -10,16 +10,17 @@ defmodule Mix.Tasks.Forge.Worker.ListTest do
 
   Nothing else exercises this task, and the filter is one expression: reading it is not the same
   as running it.
+
+  **Why end to end.** A Mix task run as an operator runs it.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e
 
   alias Forge.Workers
   alias Mix.Tasks.Forge.Worker.List, as: ListTask
 
   setup do
-    Mix.shell(Mix.Shell.Process)
-    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+    Process.put(:forge_shell, Mix.Shell.Process)
 
     {:ok, live, _token} = Workers.create(%{provider: "fake"})
     {:ok, live} = Workers.ready(live, %{"memory_budget" => 8_000_000_000})

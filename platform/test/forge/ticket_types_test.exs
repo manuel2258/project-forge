@@ -4,7 +4,7 @@ defmodule Forge.TicketTypesTest do
   side: what admission reads from the repository and what it pins.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures
@@ -358,6 +358,8 @@ defmodule Forge.TicketTypesTest do
 
     # A file named like a type but not a regular file. `ls-tree` reports a link as a blob of mode
     # 120000; reading it would hand the parser the link's target as text.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a symbolic link is not a type" do
       repo = typed_project().repo_path
       work = Path.join(tmp_dir("link"), "work")
@@ -378,6 +380,8 @@ defmodule Forge.TicketTypesTest do
     end
 
     # A submodule is a commit in the tree, under whatever name it was given.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a submodule is not a type" do
       repo = typed_project().repo_path
       work = Path.join(tmp_dir("submodule"), "work")
@@ -421,9 +425,9 @@ defmodule Forge.TicketTypesTest do
     defp stuck(project, attrs) do
       funded!(project)
       user = member_fixture(project)
-      store = Application.get_env(:forge, Forge.Storage, [])
-      Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-      on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+      store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+      ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
       {:ok, ticket} = Tickets.admit(project, Map.put(attrs, :title, "x"))
       [job] = Forge.Jobs.for_ticket(ticket.id)

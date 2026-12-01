@@ -18,14 +18,15 @@ defmodule Forge.Schedules.Runner do
 
   @default_poll_ms 30_000
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  def start_link(opts), do: Forge.Server.start_link(__MODULE__, opts)
 
   @doc "How often a pass runs, in milliseconds."
   @spec poll_ms() :: pos_integer()
-  def poll_ms, do: Application.get_env(:forge, :schedule_poll_ms, @default_poll_ms)
+  def poll_ms, do: Forge.Config.get_env(:schedule_poll_ms, @default_poll_ms)
 
   @impl GenServer
-  def init(_opts) do
+  def init(opts) do
+    Forge.Server.adopt(opts)
     Forge.Schedules.create_cache()
     send(self(), :tick)
     {:ok, %{task: nil}}

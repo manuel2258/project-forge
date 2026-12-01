@@ -5,7 +5,7 @@ defmodule ForgeWeb.QueuePassTest do
   what is already in the pass.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWeb.QueuePass
 

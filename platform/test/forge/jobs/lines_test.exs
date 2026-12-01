@@ -4,7 +4,7 @@ defmodule Forge.Jobs.LinesTest do
   bounded, dropped after the command ends, and never an event.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Jobs.Lines
 
@@ -36,8 +36,10 @@ defmodule Forge.Jobs.LinesTest do
     assert_receive {:command_lines, ^job, 2, [[3, "c"]]}
     assert %{total_seen: 3, lines: [[1, "a"], [2, "b"], [3, "c"]]} = Lines.all(job)
 
+    # `put/3` is a call, and the table's process broadcasts before it answers: anything it sent is
+    # already here.
     Lines.put(job, 0, [[1, "a"]])
-    refute_receive {:command_lines, ^job, _, _}, 50
+    refute_received {:command_lines, ^job, _, _}
   end
 
   test "an entry that is not a line ends the batch, since every later number would be wrong",
@@ -151,15 +153,10 @@ defmodule Forge.Jobs.LinesTest do
     assert %{lines: [[1, "theirs"]]} = Lines.all(other)
   end
 
+  # Why end to end: the drop is a timer in the table's process, which the test does not drive yet.
+  @tag tier: :e2e
   test "they are dropped after the command ends", %{job: job} do
-    previous = Application.get_env(:forge, :command_lines_drop_ms)
-    Application.put_env(:forge, :command_lines_drop_ms, 20)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:forge, :command_lines_drop_ms, previous),
-        else: Application.delete_env(:forge, :command_lines_drop_ms)
-    end)
+    ForgeTest.Config.put(:forge, :command_lines_drop_ms, 20)
 
     Lines.put(job, 0, [[1, "x"]])
     Lines.drop_later(job)
@@ -178,6 +175,7 @@ defmodule Forge.Jobs.LinesTest do
     cond do
       fun.() -> true
       attempts == 0 -> false
+      # to be converted: the drop's timer, which the test does not drive
       true -> Process.sleep(10) && wait_until(fun, attempts - 1)
     end
   end

@@ -5,7 +5,7 @@ defmodule ForgeWeb.SecretsDeliveryTest do
   worker, one job and one purpose, and recorded by id and version — never by value.
   """
 
-  use ForgeWeb.ChannelCase, async: false
+  use ForgeWeb.ChannelCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -46,9 +46,9 @@ defmodule ForgeWeb.SecretsDeliveryTest do
   setup do
     {:ok, worker, token} = Workers.create(%{provider: "local"})
 
-    store = Application.get_env(:forge, Forge.Storage, [])
-    Application.put_env(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
-    on_exit(fn -> Application.put_env(:forge, Forge.Storage, store) end)
+    store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(store, :dir, tmp_dir("store")))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     repo =
       seeded_repo(%{
@@ -239,7 +239,7 @@ defmodule ForgeWeb.SecretsDeliveryTest do
       {:ok, _} = Operator.set_secret(elsewhere, their_admin, "STRIPE_TEST_KEY", @stripe)
 
       {ticket, _job} = admit(project)
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
       assert Tickets.get!(ticket.id).status == :stuck
@@ -277,7 +277,7 @@ defmodule ForgeWeb.SecretsDeliveryTest do
       {ticket, _job} = admit(project)
       {:ok, _} = Operator.delete_secret(project, admin, secret.id)
 
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
       assert Forge.Jobs.Scheduler.tick() == 0
       assert Tickets.get!(ticket.id).status == :stuck
 
@@ -308,7 +308,7 @@ defmodule ForgeWeb.SecretsDeliveryTest do
           concurrent: nil
         })
 
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
       assert Forge.Jobs.Scheduler.tick() == 0
 
       assert %{"reason" => reason} =
@@ -413,7 +413,7 @@ defmodule ForgeWeb.SecretsDeliveryTest do
       {:ok, chat} = Conversations.open(project, "hi", secrets: ["GONE_KEY"])
       {:ok, _} = Operator.delete_secret(project, admin, gone.id)
 
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
       Forge.Jobs.Scheduler.tick()
 
       assert %{payload: %{"reason" => "none_assigned"}} = Jobs.current_wait(Jobs.get!(chat.id))

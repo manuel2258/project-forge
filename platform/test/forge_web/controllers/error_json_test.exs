@@ -1,5 +1,5 @@
 defmodule ForgeWeb.ErrorJSONTest do
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   test "renders 404" do
     assert ForgeWeb.ErrorJSON.render("404.json", %{}) == %{errors: %{detail: "Not Found"}}

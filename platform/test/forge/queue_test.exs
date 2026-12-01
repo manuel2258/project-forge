@@ -8,7 +8,7 @@ defmodule Forge.QueueTest do
   is waiting from the kind, so the kind and the order are what is tested here.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.AccountsFixtures
@@ -438,9 +438,9 @@ defmodule Forge.QueueTest do
     defp open?(user, ticket), do: ticket.id in open_ids(user)
 
     defp pause_spend! do
-      previous = Application.get_env(:forge, Forge.Spend, [])
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 0)
-      ExUnit.Callbacks.on_exit(fn -> Application.put_env(:forge, Forge.Spend, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Spend, [])
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 0)
+      ExUnit.Callbacks.on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Spend, previous) end)
     end
 
     # Beyond today's set — a job on a machine or pending for one — the group takes a ticket with

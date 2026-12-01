@@ -55,7 +55,7 @@ defmodule ForgeWeb.ArchiveController do
   end
 
   defp body(version) do
-    case Artifacts.served(version, Path.join(System.tmp_dir!(), "forge-download")) do
+    case Artifacts.served(version, Path.join(Forge.TempFile.dir(), "forge-download")) do
       {kind, bytes} when kind in [:text, :bytes] -> {:ok, {:bytes, bytes}}
       {:file, path} -> {:ok, {:file, path}}
       {:error, _reason} -> {:error, :not_found}

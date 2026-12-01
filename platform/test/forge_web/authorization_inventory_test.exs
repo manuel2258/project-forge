@@ -13,7 +13,9 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
   file only asserts that nothing has appeared which none of those cover.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
+
+  require Forge.SourceTree
 
   # How a surface is reached and what it must satisfy.
   #
@@ -557,7 +559,7 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
   test "every socket is recorded with the guard it carries" do
     actual =
       ~r/socket "([^"]+)"/
-      |> Regex.scan(File.read!("lib/forge_web/endpoint.ex"))
+      |> Regex.scan(Forge.SourceTree.file("lib/forge_web/endpoint.ex"))
       |> Enum.map(fn [_, path] -> path end)
       |> MapSet.new()
 
@@ -566,7 +568,7 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
 
     # Everything recorded `:dev_only` must be behind `code_reloading?`, and must not be mounted
     # in this (non-reloading) build.
-    src = File.read!("lib/forge_web/endpoint.ex")
+    src = Forge.SourceTree.file("lib/forge_web/endpoint.ex")
     gated = src |> String.split("if code_reloading? do") |> List.last()
 
     for {path, :dev_only} <- @sockets do
@@ -581,9 +583,8 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
 
   test "every LiveView action is recorded with the guard it carries" do
     actual =
-      "lib/forge_web/live/**/*.ex"
-      |> Path.wildcard()
-      |> Enum.flat_map(fn path ->
+      Forge.SourceTree.sources(["lib/forge_web/live/**/*.ex"])
+      |> Enum.flat_map(fn {path, source} ->
         name = Path.relative_to(path, "lib/forge_web/live")
 
         # A page's own handlers, and the ones the operator modules dispatch to by name — with the
@@ -592,7 +593,7 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
         # A head matching a variable (`def handle_event(event, …) when event in […]`) names no
         # event, and is what no scan of source can see: write each event as its own head.
         ~r/(?:def handle_event|defp act|defp dispatch)\(\s*"([^"]+)"/
-        |> Regex.scan(File.read!(path))
+        |> Regex.scan(source)
         |> Enum.map(fn [_, event] -> {name, event} end)
       end)
       |> MapSet.new()
@@ -610,7 +611,7 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
   end
 
   test "every worker channel message is recorded, and the job-addressed ones resolve ownership" do
-    src = File.read!("lib/forge_web/channels/worker_channel.ex")
+    src = Forge.SourceTree.file("lib/forge_web/channels/worker_channel.ex")
 
     actual =
       ~r/def handle_in\("([^"]+)"/

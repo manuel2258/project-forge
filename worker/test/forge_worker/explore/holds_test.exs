@@ -2,9 +2,12 @@ defmodule ForgeWorker.Explore.HoldsTest do
   @moduledoc """
   The timer that lets go of a copy nobody is looking at any more (`ForgeWorker.Explore.Holds`):
   driven by the test, which sends the tick itself and never waits for one.
+
+  **Why end to end.** The copies it releases are real copies of a folder on disk, made and moved
+  aside by `CommandCopy` with the machine's own copy and size commands.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures, only: [tmp_dir: 1, uuid: 0]
 

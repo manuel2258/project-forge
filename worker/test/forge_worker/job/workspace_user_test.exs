@@ -59,9 +59,11 @@ defmodule ForgeWorker.Job.WorkspaceUserTest do
   Who the user is, is the slice's: here a recording one, which runs git as the test does and
   says in what order things happened. That the real one runs git as a real user — and a hook the
   job planted with it — is `ForgeWorker.JobUserTest`'s, which needs root.
+
+  **Why end to end.** A job's user and the real ownership of files.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 

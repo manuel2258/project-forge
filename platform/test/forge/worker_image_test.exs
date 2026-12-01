@@ -4,7 +4,7 @@ defmodule Forge.WorkerImageTest do
   (`docs/design/provisioning.md` § Putting the release's image into an account).
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :integration
 
   import Forge.ImageBuildsFixtures
 
@@ -96,9 +96,9 @@ defmodule Forge.WorkerImageTest do
       test = self()
       put_release()
       WorkerImage.forget()
-      previous = Application.get_env(:forge, WorkerImage)
+      previous = ForgeTest.Config.get_env(:forge, WorkerImage)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         WorkerImage,
         Keyword.put(previous, :request, fn method, url, token ->
@@ -120,9 +120,9 @@ defmodule Forge.WorkerImageTest do
     test "remembers the answer for a minute, and forgets on request" do
       put_release()
       test = self()
-      previous = Application.get_env(:forge, WorkerImage)
+      previous = ForgeTest.Config.get_env(:forge, WorkerImage)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         WorkerImage,
         Keyword.put(previous, :request, fn method, _url, _token ->
@@ -145,10 +145,10 @@ defmodule Forge.WorkerImageTest do
       put_release()
       WorkerImage.forget()
       assert WorkerImage.published?()
-      assert {_at, true} = :persistent_term.get({WorkerImage, :published})
+      assert {_at, true} = Forge.Config.remembered({WorkerImage, :published})
 
       # An answer from a minute ago that said no is not believed any longer.
-      :persistent_term.put(
+      Forge.Config.remember(
         {WorkerImage, :published},
         {System.monotonic_time(:millisecond) - 61_000, false}
       )
@@ -156,7 +156,7 @@ defmodule Forge.WorkerImageTest do
       assert WorkerImage.published?()
 
       # And one from a moment ago is.
-      :persistent_term.put(
+      Forge.Config.remember(
         {WorkerImage, :published},
         {System.monotonic_time(:millisecond), false}
       )

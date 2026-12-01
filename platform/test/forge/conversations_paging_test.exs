@@ -6,7 +6,7 @@ defmodule Forge.ConversationsPagingTest do
   § Messages are a projection; `docs/design/ui.md` § Talk).
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

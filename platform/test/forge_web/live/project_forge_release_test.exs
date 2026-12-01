@@ -7,7 +7,7 @@ defmodule ForgeWeb.ProjectForgeReleaseTest do
   `.forge/forge-release` to the default branch and reads the page.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
@@ -19,9 +19,9 @@ defmodule ForgeWeb.ProjectForgeReleaseTest do
 
   setup %{user: user} do
     repos = node_repos_dir()
-    original = Application.get_env(:forge, Forge.Jobs)
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, original) end)
+    original = ForgeTest.Config.get_env(:forge, Forge.Jobs)
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(original, :repos_dir, repos))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, original) end)
 
     {:ok, project} =
       Projects.register(
@@ -154,6 +154,8 @@ defmodule ForgeWeb.ProjectForgeReleaseTest do
     refute html =~ "zzzzz"
   end
 
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "a symlink committed in its place is not followed", %{
     conn: conn,
     project: project,
@@ -237,12 +239,7 @@ defmodule ForgeWeb.ProjectForgeReleaseTest do
     conn: conn,
     project: project
   } do
-    {:ok, _} =
-      Forge.Git.run(Projects.repo_path(project), [
-        "update-ref",
-        "-d",
-        "refs/heads/#{project.default_branch}"
-      ])
+    :ok = Forge.Git.delete_branch(Projects.repo_path(project), project.default_branch)
 
     {view, html} = page(conn, project)
 
@@ -291,7 +288,8 @@ defmodule ForgeWeb.ProjectForgeReleaseTest do
     # `trunk` is `main` as it stands at 0.17.0; `main` then moves on to 0.18.0, so a read of `main`
     # and a read of the project's default branch give different answers.
     record(project, "0.17.0\n")
-    {:ok, _} = Forge.Git.run(repo, ["branch", "trunk", project.default_branch])
+    {:ok, tip} = Forge.Git.resolve(repo, "refs/heads/" <> project.default_branch)
+    :ok = Forge.Git.create_branch(repo, "trunk", tip)
     record(project, "0.18.0\n")
     project |> Ecto.Changeset.change(default_branch: "trunk") |> Forge.Repo.update!()
 

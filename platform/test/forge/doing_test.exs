@@ -5,7 +5,7 @@ defmodule Forge.Tickets.DoingTest do
   no page test can tell apart from a near miss.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

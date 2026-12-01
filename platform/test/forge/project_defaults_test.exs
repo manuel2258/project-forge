@@ -8,7 +8,7 @@ defmodule Forge.ProjectDefaultsTest do
   harness reported, scoped to this project and to the time since its model last changed.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures

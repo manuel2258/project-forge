@@ -4,9 +4,11 @@ defmodule ForgeWorker.VolumeTest do
   correct without the sharing, and the argv `Volume.Btrfs` builds. That a snapshot costs
   nothing until it is written to is btrfs's claim, not this suite's — M2 measured it
   (`docs/measurements.md`) and the worker image is where it is in force.
+
+  **Why end to end.** A real volume directory tree on disk.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   alias ForgeWorker.Volume
 

@@ -10,7 +10,7 @@ defmodule Forge.MergeRebaseApprovalTest do
   rebase ends `done`. Real repositories and a real database, as `merge_queue_test.exs` has them.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures

@@ -6,7 +6,7 @@ defmodule ForgeWeb.UserLive.SettingsCodexTest do
   nothing of what was pasted coming back out.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
 

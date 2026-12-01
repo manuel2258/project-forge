@@ -371,7 +371,7 @@ defmodule Forge.Provisioning do
   """
   @spec failure_limit() :: pos_integer()
   def failure_limit,
-    do: :forge |> Application.get_env(__MODULE__, []) |> Keyword.get(:failure_limit, 3)
+    do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(:failure_limit, 3)
 
   @doc """
   Whether this template is out of service.
@@ -578,7 +578,7 @@ defmodule Forge.Provisioning do
   """
   @spec resolve_after_ms() :: pos_integer()
   def resolve_after_ms,
-    do: :forge |> Application.get_env(__MODULE__, []) |> Keyword.get(:resolve_after_ms, 60_000)
+    do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(:resolve_after_ms, 60_000)
 
   @doc """
   Why no machine may be made from this template's image, or nil when one may: its known protocol

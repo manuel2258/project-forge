@@ -88,10 +88,7 @@ defmodule Forge.Projects.Project do
   defp validate_git_branch(changeset) do
     with branch when is_binary(branch) <- get_change(changeset, :default_branch),
          false <- Keyword.has_key?(changeset.errors, :default_branch),
-         {_out, code} when code != 0 <-
-           Forge.Git.spawn_cmd("git", ["check-ref-format", "--branch", branch],
-             stderr_to_stdout: true
-           ) do
+         false <- Forge.Git.valid_branch_name?(branch) do
       add_error(changeset, :default_branch, "must be a valid git branch name")
     else
       _valid_or_already_refused -> changeset

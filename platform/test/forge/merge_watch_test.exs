@@ -6,7 +6,7 @@ defmodule Forge.MergeWatchTest do
   (`docs/design/workflow-grammar-v1.md` § Merging).
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures
@@ -113,9 +113,9 @@ defmodule Forge.MergeWatchTest do
       waiting = ticket!(context, "README.md", "the ticket's")
       head = commit_to(bare, "main", %{"README.md" => "the trunk's\n"}, "trunk")
 
-      config = Application.get_env(:forge, Watch, [])
-      Application.put_env(:forge, Watch, inline: false)
-      on_exit(fn -> Application.put_env(:forge, Watch, config) end)
+      config = ForgeTest.Config.get_env(:forge, Watch, [])
+      ForgeTest.Config.put(:forge, Watch, inline: false)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Watch, config) end)
 
       # With the supervisor not answering, the merge's caller is held at handing the checks over
       # — and has checked nothing itself. Run inline, it would have.

@@ -6,7 +6,7 @@ defmodule ForgeWorker.HealthTest do
   of the test's own — no test asks a real PID 1 anything, and none reboots the machine it runs on.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
 
   import ExUnit.CaptureLog
 
@@ -77,6 +77,7 @@ defmodule ForgeWorker.HealthTest do
 
       hang = fn ->
         send(test, {:hanging, self()})
+        # to be converted: a sleep, which the test does not drive
         Process.sleep(:infinity)
       end
 
@@ -111,6 +112,7 @@ defmodule ForgeWorker.HealthTest do
       {_name, _pid} = start(probe: probe([:none]), probe_ms: 10)
 
       assert_receive {:probed, :none}, 10_000
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:probed, _}, 200
     end
 
@@ -120,6 +122,7 @@ defmodule ForgeWorker.HealthTest do
       assert_receive {:unhealthy, _}, 10_000
       assert_receive {:probed, _}, 100
       flush_probes()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:probed, _}, 200
       assert Health.unhealthy(name) =~ "gone"
     end

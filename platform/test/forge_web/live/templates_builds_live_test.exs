@@ -5,7 +5,7 @@ defmodule ForgeWeb.TemplatesBuildsLiveTest do
   an account). Only the credential's owner sees any of it.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ImageBuildsFixtures

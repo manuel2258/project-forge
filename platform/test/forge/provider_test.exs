@@ -6,15 +6,15 @@ defmodule Forge.ProviderTest do
   verified without the operator's machine.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :integration
 
   alias Forge.Provider
   alias Forge.Provider.LocalVm
 
   setup do
-    previous = Application.get_env(:forge, Provider, [])
+    previous = ForgeTest.Config.get_env(:forge, Provider, [])
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Provider,
       Keyword.merge(previous,
@@ -26,7 +26,7 @@ defmodule Forge.ProviderTest do
       )
     )
 
-    on_exit(fn -> Application.put_env(:forge, Provider, previous) end)
+    on_exit(fn -> ForgeTest.Config.put(:forge, Provider, previous) end)
     :ok
   end
 
@@ -78,10 +78,10 @@ defmodule Forge.ProviderTest do
   end
 
   test "a driver with no firmware refuses to create rather than booting a machine that hangs" do
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Provider,
-      Keyword.drop(Application.get_env(:forge, Provider), [:firmware_code, :firmware_vars])
+      Keyword.drop(ForgeTest.Config.get_env(:forge, Provider), [:firmware_code, :firmware_vars])
     )
 
     assert {:error, :no_firmware} =
@@ -124,10 +124,14 @@ defmodule Forge.ProviderTest do
   end
 
   test "the ssh key travels in the same file, as one line the guest can lift out" do
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Provider,
-      Keyword.put(Application.get_env(:forge, Provider), :ssh_key, "ssh-ed25519 AAAAC3 me@host\n")
+      Keyword.put(
+        ForgeTest.Config.get_env(:forge, Provider),
+        :ssh_key,
+        "ssh-ed25519 AAAAC3 me@host\n"
+      )
     )
 
     blob = LocalVm.config_blob(%{worker_id: "w-1", token: "t", platform_url: "u"})
@@ -138,10 +142,12 @@ defmodule Forge.ProviderTest do
     refute blob =~ "\n\n"
   end
 
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "the cloud-init a machine boots with is written as a secret" do
     dir =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-forge-provider-#{System.unique_integer([:positive])}"
       )
 
@@ -150,10 +156,10 @@ defmodule Forge.ProviderTest do
     File.write!(firmware, "not really firmware")
     on_exit(fn -> File.rm_rf!(dir) end)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Provider,
-      Keyword.merge(Application.get_env(:forge, Provider),
+      Keyword.merge(ForgeTest.Config.get_env(:forge, Provider),
         dir: dir,
         firmware_vars: firmware,
         # No hypervisor here: the overlay and the boot are stubbed so the seed, which is
@@ -180,10 +186,10 @@ defmodule Forge.ProviderTest do
   end
 
   test "a driver with no image refuses to create rather than booting something else" do
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Provider,
-      Keyword.delete(Application.get_env(:forge, Provider), :image)
+      Keyword.delete(ForgeTest.Config.get_env(:forge, Provider), :image)
     )
 
     assert {:error, :no_image} =
@@ -205,17 +211,17 @@ defmodule Forge.ProviderTest do
     setup do
       dir =
         Path.join(
-          System.tmp_dir!(),
+          ForgeTest.Case.tmp_dir(),
           "#{System.pid()}-forge-local-#{System.unique_integer([:positive])}"
         )
 
       File.mkdir_p!(dir)
       on_exit(fn -> File.rm_rf!(dir) end)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Provider,
-        Keyword.put(Application.get_env(:forge, Provider), :dir, dir)
+        Keyword.put(ForgeTest.Config.get_env(:forge, Provider), :dir, dir)
       )
 
       %{dir: dir}
@@ -261,10 +267,10 @@ defmodule Forge.ProviderTest do
     # A node with no image cannot make a machine, and the form should offer nothing rather than
     # an entry that would fail at create.
     test "a host with no image offers none" do
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Provider,
-        Keyword.delete(Application.get_env(:forge, Provider), :image)
+        Keyword.delete(ForgeTest.Config.get_env(:forge, Provider), :image)
       )
 
       assert {:ok, []} = LocalVm.images(nil)
@@ -319,6 +325,9 @@ defmodule Forge.ProviderTest do
     test "a call reaches the driver its name selects, not the default" do
       Provider.Fake.watch()
 
+      config = ForgeTest.Config.get_env(:forge, Provider, [])
+      ForgeTest.Config.put(:forge, Provider, Keyword.put(config, :dir, ForgeTest.Case.tmp_dir()))
+
       assert :ok = Provider.destroy("fake", "fake-w-9")
       assert_receive {:provider_destroy, "fake-w-9", _credential}
 
@@ -354,10 +363,10 @@ defmodule Forge.ProviderTest do
     #
     # Asserted against the argv rather than against a literal, so the two cannot drift again.
     test "the catalogue matches the VM on a node that configured neither" do
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Provider,
-        :forge |> Application.get_env(Provider, []) |> Keyword.drop([:cpus, :memory_mb])
+        ForgeTest.Config.get_env(:forge, Provider, []) |> Keyword.drop([:cpus, :memory_mb])
       )
 
       assert {:ok, [shape]} = Provider.shapes("local")

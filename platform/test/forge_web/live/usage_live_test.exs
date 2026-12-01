@@ -6,7 +6,7 @@ defmodule ForgeWeb.UsageLiveTest do
   and the name of somebody else's credential.
   """
 
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest

@@ -6,7 +6,7 @@ defmodule ForgeWeb.WorkScreenTest do
   with this; here the events are written out, so each rule is aimed at directly.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import Phoenix.LiveViewTest
 

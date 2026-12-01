@@ -1,5 +1,5 @@
 defmodule ForgeWeb.UserLive.SettingsTest do
-  use ForgeWeb.ConnCase, async: true
+  use ForgeWeb.ConnCase, tier: :integration
 
   alias Forge.Accounts
   import Phoenix.LiveViewTest

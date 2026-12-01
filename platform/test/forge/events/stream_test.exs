@@ -6,7 +6,7 @@ defmodule Forge.Events.StreamTest do
   counted where they are.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

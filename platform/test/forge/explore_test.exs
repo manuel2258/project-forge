@@ -6,7 +6,7 @@ defmodule Forge.ExploreTest do
   `ForgeWeb.Api.BuildApiTest`'s.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures, only: [ticket_fixture: 0]
   import Forge.WarmFixtures, only: [kept!: 3]

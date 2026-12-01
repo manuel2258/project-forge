@@ -33,9 +33,11 @@ defmodule ForgeWorker.Job.RunnerStreamingTest do
   each test says what the old behaviour looked like. The invocation is the one
   `measure/lib/streaming.sh` measured against the real harness; the fake reproduces its three
   load-bearing behaviours (`FAKE_SCENARIO=chat`).
+
+  **Why end to end.** A stand-in harness process, its stdin and its stdout.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -79,12 +81,14 @@ defmodule ForgeWorker.Job.RunnerStreamingTest do
     cond do
       File.exists?(path) and File.read!(path) =~ text -> :ok
       attempts == 0 -> flunk("the harness never took #{inspect(text)}")
+      # outside: the harness process taking its stdin, which is a real process's pace.
       true -> Process.sleep(10) && await_taken(pid, text, attempts - 1)
     end
   end
 
   defp wait_spawned(pid) do
     unless is_port(:sys.get_state(pid).port) do
+      # outside: the runner opening its port for a real process.
       Process.sleep(5)
       wait_spawned(pid)
     end
@@ -126,8 +130,13 @@ defmodule ForgeWorker.Job.RunnerStreamingTest do
   # a loaded test run is not fast enough to assert on.
   test "a held prompt is not a harness that never started", context do
     {pid, _spec} =
-      chat(context, hold_prompt: true, start_notice_ms: 100, start_timeout_ms: 200)
+      chat(context, hold_prompt: true, start_notice_ms: 10_000, start_timeout_ms: 20_000)
 
+    # The limits are long on purpose: once the message is down the harness is watched, and a
+    # loaded machine that answers after 200 ms made this test close a runner that had already
+    # given up. What it asserts is that nothing is timed while the prompt is held, which
+    # `waiting_since` says whatever the limits are.
+    #
     # Spawned, and holding its prompt: the runner is not timing it. That it is not is the state's
     # to say; a sleep of twice the limit showed it only if the machine kept time.
     wait_spawned(pid)

@@ -6,7 +6,7 @@ defmodule ForgeWeb.ChatNewLiveTest do
   are the two ways in, and each carries its context rather than asking for it.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures

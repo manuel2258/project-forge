@@ -7,7 +7,7 @@ defmodule ForgeWeb.PageFileControllerTest do
   on every request.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -20,18 +20,18 @@ defmodule ForgeWeb.PageFileControllerTest do
   @salt "forge page"
 
   setup do
-    original = Application.get_env(:forge, Forge.Storage, [])
+    original = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
 
     dir =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-page-files-#{System.unique_integer([:positive])}"
       )
 
-    Application.put_env(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, original)
+      ForgeTest.Config.put(:forge, Forge.Storage, original)
       File.rm_rf!(dir)
     end)
 

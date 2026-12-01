@@ -1,5 +1,5 @@
 defmodule Forge.PushTest do
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import ExUnit.CaptureLog
   import Forge.AccountsFixtures
@@ -127,6 +127,7 @@ defmodule Forge.PushTest do
 
     # the one that raised did not stop the ones after it
     assert_receive {:push, "https://push.example/b", _, _}
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:push, "https://push.example/expired", _, _}
 
     endpoints = Push.subscriptions() |> Enum.map(& &1.endpoint) |> Enum.sort()
@@ -215,6 +216,7 @@ defmodule Forge.PushTest do
       assert :ok = Push.waiting(assumption)
       Push.flush()
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
     end
   end
@@ -287,15 +289,15 @@ defmodule Forge.PushTest do
       join!(Forge.Projects.get!(ticket.project_id), other)
       {:ok, _} = Push.subscribe(other, browser_subscription("https://push.example/b"))
 
-      config = Application.get_env(:forge, Push)
+      config = ForgeTest.Config.get_env(:forge, Push)
 
       counter = fn
         %{id: id} when id == user.id -> raise "no count"
         person -> Queue.count(person)
       end
 
-      Application.put_env(:forge, Push, Keyword.put(config, :counter, counter))
-      on_exit(fn -> Application.put_env(:forge, Push, config) end)
+      ForgeTest.Config.put(:forge, Push, Keyword.put(config, :counter, counter))
+      on_exit(fn -> ForgeTest.Config.put(:forge, Push, config) end)
 
       log =
         capture_log(fn ->
@@ -420,6 +422,7 @@ defmodule Forge.PushTest do
     test "pushes a ticket once each time it starts waiting", %{ticket: ticket} do
       seen = Push.Watch.changed(%{}, ticket.id)
       Push.flush()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
 
       stuck!(ticket)
@@ -438,6 +441,7 @@ defmodule Forge.PushTest do
 
       seen = Push.Watch.changed(seen, ticket.id)
       Push.flush()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
 
       {:ok, active} =
@@ -453,7 +457,7 @@ defmodule Forge.PushTest do
     # What was waiting when the node started is not news: a restart does not push the queue.
     test "takes what already waits as seen when it starts", %{ticket: ticket} do
       stuck!(ticket)
-      start_supervised!(Push.Watch)
+      start_server!(Push.Watch)
       # Read the queue before anything changes: what waits when it starts is seen.
       Push.Watch.sync()
 
@@ -461,6 +465,7 @@ defmodule Forge.PushTest do
       Push.Watch.sync()
       Push.flush()
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
     end
 
@@ -529,6 +534,7 @@ defmodule Forge.PushTest do
       _seen = Push.Watch.changed(seen, ticket.id)
       Push.flush()
       assert_receive {:push, _endpoint, %{"body" => "Which frontend?"}, _opts}
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
     end
 
@@ -580,11 +586,13 @@ defmodule Forge.PushTest do
       stuck!(Forge.Tickets.get!(ticket.id))
       seen = Push.Watch.changed(seen, ticket.id)
       Push.flush()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
 
       release!(Forge.Tickets.get!(ticket.id))
       seen = Push.Watch.changed(seen, ticket.id)
       Push.flush()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
 
       # Seen, so another read of the same wait is quiet too; and it is not forgotten: a ticket
@@ -613,6 +621,7 @@ defmodule Forge.PushTest do
       stuck!(released)
       seen = Push.Watch.changed(seen, ticket.id)
       Push.flush()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
 
       # Seen from then on: another read of the same wait is quiet, and the mark is gone.
@@ -628,6 +637,7 @@ defmodule Forge.PushTest do
 
       _seen = Push.Watch.changed(%{}, ticket.id)
       Push.flush()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
     end
 
@@ -638,7 +648,7 @@ defmodule Forge.PushTest do
       started!(ticket)
       hold!(ticket)
 
-      start_supervised!(Push.Watch)
+      start_server!(Push.Watch)
       Push.Watch.sync()
 
       released = release!(Forge.Tickets.get!(ticket.id))
@@ -647,6 +657,7 @@ defmodule Forge.PushTest do
       Push.Watch.sync()
       Push.flush()
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
     end
 
@@ -686,7 +697,7 @@ defmodule Forge.PushTest do
       stuck!(ticket)
       hold!(Forge.Tickets.get!(ticket.id))
 
-      start_supervised!(Push.Watch)
+      start_server!(Push.Watch)
       Push.Watch.sync()
 
       release!(Forge.Tickets.get!(ticket.id))
@@ -694,6 +705,7 @@ defmodule Forge.PushTest do
       Push.Watch.sync()
       Push.flush()
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}
     end
 
@@ -719,6 +731,7 @@ defmodule Forge.PushTest do
         })
 
       Push.flush()
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:push, _endpoint, _payload, _opts}, 300
     end
 
@@ -756,7 +769,7 @@ defmodule Forge.PushTest do
 
       assert Enum.any?(Forge.Queue.items(), &(&1.kind == :chat and &1.ticket == nil))
 
-      pid = start_supervised!(Push.Watch)
+      pid = start_server!(Push.Watch)
       Push.Watch.sync()
 
       # Filtered before any work: not a ticket read that fails and says so in the log.
@@ -770,7 +783,7 @@ defmodule Forge.PushTest do
     end
 
     test "hears a ticket change and pushes what started waiting", %{ticket: ticket} do
-      start_supervised!(Push.Watch)
+      start_server!(Push.Watch)
       # Read the queue before anything changes: what waits when it starts is seen.
       Push.Watch.sync()
 
@@ -787,6 +800,7 @@ defmodule Forge.PushTest do
     {:ok, _} = Push.subscribe(user, browser_subscription("https://push.example/a"))
     assert :empty = Push.digest()
     Push.flush()
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:push, _, _, _}
 
     ticket = ticket_fixture() |> join_ticket!(user)
@@ -835,6 +849,7 @@ defmodule Forge.PushTest do
     Push.flush()
 
     assert_receive {:push, "https://push.example/busy", _payload, _opts}
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:push, "https://push.example/idle", _payload, _opts}
   end
 
@@ -853,6 +868,7 @@ defmodule Forge.PushTest do
     # Suspension refuses sessions and tokens. A phone that keeps buzzing with questions about a
     # project the account can no longer open is the same access wearing a different hat.
     assert_receive {:push, "https://push.example/active", _payload, _opts}
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:push, "https://push.example/suspended", _payload, _opts}
   end
 
@@ -891,6 +907,7 @@ defmodule Forge.PushTest do
     Push.flush()
 
     assert_receive {:push, "https://push.example/member", _payload, _opts}
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:push, "https://push.example/outsider", _payload, _opts}
   end
 

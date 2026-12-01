@@ -355,9 +355,9 @@ defmodule ForgeWorker.Explore do
   end
 
   defp hold_renew_ms,
-    do: Application.get_env(:forge_worker, :explore_hold_renew_ms, @hold_renew_ms)
+    do: ForgeWorker.Config.get_env(:explore_hold_renew_ms, @hold_renew_ms)
 
-  defp progress_ms, do: Application.get_env(:forge_worker, :explore_progress_ms, @progress_ms)
+  defp progress_ms, do: ForgeWorker.Config.get_env(:explore_progress_ms, @progress_ms)
   defp now, do: System.monotonic_time(:millisecond)
 
   # Opened once, and the handle's own stat must be the regular file `lstat` named: a name that
@@ -536,8 +536,20 @@ defmodule ForgeWorker.Explore do
               fifo,
               cwd,
               member
-            ]}
+            ]},
+           # The worker's own `PATH`, which is what the port would inherit: named, so that a test
+           # gives `tar` a `PATH` of its own (`ForgeWorker.Config.system_env/1`).
+           {:env, [{~c"PATH", path_env()}]}
          ])}
+    end
+  end
+
+  # A worker with no `PATH` passes none (`false` unsets it), as inheriting would. Equivalent mutant
+  # in the suite: every run of it has a `PATH`.
+  defp path_env do
+    case Config.system_env("PATH") do
+      nil -> false
+      path -> String.to_charlist(path)
     end
   end
 

@@ -7,7 +7,7 @@ defmodule Forge.GitCredentialsTest do
   backup of it.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 

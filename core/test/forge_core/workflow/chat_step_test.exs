@@ -4,7 +4,7 @@ defmodule ForgeCore.Workflow.ChatStepTest do
   parser reads, what the validator refuses by name, and what the manifest tells the agent.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Job.Spec
   alias ForgeCore.Prompt

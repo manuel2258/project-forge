@@ -35,7 +35,7 @@ defmodule Mix.Tasks.Forge.Project.Add do
 
     with {:ok, owner} <- Accounts.owner_for(Keyword.get(opts, :owner)),
          {:ok, project} <- Projects.register(attrs, owner) do
-      Mix.shell().info(
+      Forge.CLI.shell().info(
         "registered #{project.name} at #{Projects.repo_path(project)}, owned by #{owner.email}"
       )
     else

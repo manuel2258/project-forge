@@ -7,7 +7,7 @@ defmodule Forge.BacklogTest do
   same follow-up is not proposed three times.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

@@ -145,7 +145,7 @@ defmodule Forge.Spend do
 
   @doc "The configured daily cap in weighted tokens, or `nil` when there is none."
   @spec daily_cap() :: non_neg_integer() | nil
-  def daily_cap, do: Application.get_env(:forge, __MODULE__, [])[:daily_tokens]
+  def daily_cap, do: Forge.Config.get_env(__MODULE__, [])[:daily_tokens]
 
   @doc "What is left of today, or `:unlimited` when no daily cap is configured."
   @spec day_remaining() :: non_neg_integer() | :unlimited

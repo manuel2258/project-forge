@@ -23,8 +23,8 @@ defmodule ForgeWeb.ArtifactBytes do
   Sends `version` of `artifact`, or `{:error, reason}` from the store for the caller to answer.
 
   A large blob is fetched to a file that is not read into memory and is removed after it is sent;
-  the path is a `Plug.Upload.random_file/1`, which Plug also deletes when the request process
-  dies, so a client that hangs up mid-send leaves nothing behind either. (`random_file/1` creates
+  the path is a `Forge.TempFile.random_file/1`, which `Forge.TempFile.Reaper` also deletes when the
+  request process dies, so a client that hangs up mid-send leaves nothing behind either. (`random_file/1` creates
   the file, so every branch that does not use it deletes it at once rather than leaving an empty one
   for the life of the connection.)
   """
@@ -99,7 +99,7 @@ defmodule ForgeWeb.ArtifactBytes do
   defp withdrawn_by(_attachment), do: "a person"
 
   defp send_live(conn, artifact, version) do
-    {:ok, path} = Plug.Upload.random_file("forge-download")
+    {:ok, path} = Forge.TempFile.random_file("forge-download")
 
     # **A raster image is asked about before the text check**, so that a `.png` whose bytes happen
     # to be text is still an image: what the page draws and what this serves are one decision.
@@ -114,22 +114,22 @@ defmodule ForgeWeb.ArtifactBytes do
 
     case Artifacts.served(version, path) do
       {:text, bytes} when disposition == "attachment" and not is_svg ->
-        Plug.Upload.delete(path)
+        Forge.TempFile.delete(path)
         conn |> headers("text/plain", "inline", artifact, version) |> send_resp(200, bytes)
 
       {kind, bytes} when kind in [:text, :bytes] ->
-        Plug.Upload.delete(path)
+        Forge.TempFile.delete(path)
         conn |> headers(type, disposition, artifact, version) |> send_resp(200, bytes)
 
       {:file, path} ->
         try do
           conn |> headers(type, disposition, artifact, version) |> send_file(200, path)
         after
-          Plug.Upload.delete(path)
+          Forge.TempFile.delete(path)
         end
 
       {:error, reason} ->
-        Plug.Upload.delete(path)
+        Forge.TempFile.delete(path)
         {:error, reason}
     end
   end

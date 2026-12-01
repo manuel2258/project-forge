@@ -6,7 +6,7 @@ defmodule Forge.MirrorTest do
   and it becomes an argument to `git push` on the platform's own machine.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Projects.Mirror
 

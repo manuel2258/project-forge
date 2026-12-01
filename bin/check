@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Quality gate for the whole repository. Runs in every Mix project:
-#   compile --warnings-as-errors, format --check-formatted, credo --strict, test --cover
-# (the platform's tests run as three partitions at once; see below)
+# Quality gate for the whole repository, in this order, stopping at the first failure:
+#   shell lint; static in every Mix project (compile --warnings-as-errors, format --check-formatted,
+#   credo --strict); the unit tier of core, worker and platform; the integration tier of worker and
+#   platform; the e2e tier of core, worker and platform; then `mix test.coverage` per project.
+# The cheap tiers run first so that a broken change fails in seconds and the e2e tier, which has
+# real git, shell scripts and Chromium in it, never starts on a change that fails a cheaper one
+# (`docs/design/testing.md` § The `test` command and the gate's order, ticket 86).
 #
 # The coverage threshold lives in each project's mix.exs and is a floor that only moves up.
 # CLAUDE.md § Coverage has the rule; lowering it is a human's call, not an agent's.
@@ -58,64 +62,107 @@ if ! PGPASSWORD=postgres psql -h localhost -p 5432 -U postgres -d postgres -tAc 
   forge_test_postgres_start
 fi
 
-for project in core worker; do
-  echo "==> $project"
-  (cd "$project" && mix deps.get > /dev/null && mix check)
+# Every project's static checks first: they fail in seconds, and a test run on code that does not
+# compile or is not formatted is time spent on a result nobody can use.
+for project in core worker platform; do
+  echo "==> static $project"
+  (cd "$project" && mix deps.get > /dev/null && mix check.static)
 done
 
-# The platform's tests are most of the gate's time, and they are bound by CPU, not by being serial.
-# They were once: one BEAM ran 127 of 194 files one after another on one core while the others stood
-# idle, so they run as three partitions of the same suite (`mix test --partitions 3`) side by side,
-# each against a database and a directory of its own (`platform/config/test.exs`), a temporary
-# directory (`TMPDIR`, below) and a port the kernel picks (`Forge.TestEndpoint`). Ticket 52 measured
-# that without coverage on two cores: 522 s in one process, 365 s as two partitions, 322 s as three.
-#
-# **With coverage, on two cores, three partitions keep both cores busy** (ticket 68, 1cec7c8: 1724
-# CPU-seconds in 883 s of wall time, so 97% of two cores), which makes the phase its CPU time over two:
-# the only way to shorten it is to take CPU out. Where the CPU went is in `docs/design/git-hosting.md`
-# § What a question costs (89,516 git processes, a third of it), `docs/design/look.md` § What a look
-# costs (a Chromium per browser test) and in the cover-compile each partition does before its first
-# test (75 CPU-seconds, measured at 1cec7c8). After ticket 68's changes the same phase took 1300
-# CPU-seconds in 674 s on the same machine. Two partitions took 1216 in 718 s, so three still pay: the
-# third costs 84 CPU-seconds (75 of them the cover compile) and a partition alone wants only about 1.3
-# cores of two (the diagnosis: 521 CPU-seconds in 414 s, no coverage).
+# **A second compile, in a new VM, before the tests.** On a checkout that has not been built (every
+# command job's) the compile inside `check.static` is not the last word: the next `mix` to run
+# recompiles `forge_core` and the 31 modules of `forge` that depend on it, as measured on a cold
+# build (`mix compile` after `check.static` printed "Compiling 31 files"; warm, never). Left to the
+# tier runs, each did it in the same `_build` at the same moment — a cold run showed "redefining
+# module" warnings from it. A compile in `check.static` itself does not help, since it is the same
+# VM. Why the first compile leaves them stale I did not find out.
+for project in core worker platform; do
+  (cd "$project" && env MIX_ENV=test mix compile && rm -rf cover)
+done
+
+# One tier of one project, in a BEAM of its own, with a `TMPDIR` of its own: some tests look at the
+# system temporary directory for what a request left behind (`plug-*/forge-download-*` must be empty
+# after a download), and a tier's run must not see another's. The coverage is exported under the
+# tier's name and merged by `mix test.coverage` below, which is where the floor is held: a run that
+# exports reports none.
 #
 # **The BEAM's idle schedulers spin here for nothing.** An idle scheduler busy-waits before it
-# sleeps, and three BEAMs and their git children share two cores, so each spin is CPU taken from
-# another partition: with `+sbwt none` and its two siblings the partitions' BEAM CPU fell from 575 s
-# to 479 s and the phase from 1659 to 1552 CPU-seconds (one run each, ticket 68's diagnosis). Set on
-# the three `mix test` processes only, not on the compile or the other projects.
+# sleeps, and BEAMs and their git children share two cores, so each spin is CPU taken from another
+# process: with `+sbwt none` and its two siblings the BEAM CPU of a partitioned platform run fell
+# from 575 s to 479 s (one run each, ticket 68's diagnosis). Set on the test processes only, not on
+# the compile or the other projects.
 #
-# A partitioned `--cover` run exports its coverage and reports none (Mix, `test.ex`): the threshold
-# in `platform/mix.exs` is checked by `mix test.coverage`, which merges the exports, so the floor is
-# still the gate's and still fails a run below it (exit 3).
-echo "==> platform"
-(
-  cd platform
-  mix deps.get > /dev/null
-  mix check.static
+# `--exclude test --include tier:<t>` and not `--only`: `--only` makes a tier with no test in it an
+# error, and an include beats an exclude, which is why the tag every test has is excluded first.
+#
+# **Only the files that declare the tier are given to `mix test`** (`bin/lib/tier-files.sh`): given
+# none it compiles all of them, and a platform tier of 287 tests spent 104 of its 131 seconds on that.
+# A tier no file declares is not run, and so exports no coverage: `exports` counts what was
+# exported, which is what `coverage` below expects to find.
+# shellcheck source=bin/lib/tier-files.sh
+. bin/lib/tier-files.sh
+declare -A exports=([core]=0 [worker]=0 [platform]=0)
 
-  # **A second compile, in a new VM, before the partitions.** On a checkout that has not been built
-  # (every command job's) the compile inside `check.static` is not the last word: the next `mix`
-  # to run recompiles `forge_core` and the 31 modules of `forge` that depend on it, as measured on
-  # a cold build (`mix compile` after `check.static` printed "Compiling 31 files"; warm, never).
-  # Left to the partitions, each did it at the same moment in the same `_build` — a cold run showed
-  # "redefining module" warnings from it. A compile in `check.static` itself does not help, since
-  # it is the same VM. Why the first compile leaves them stale I did not find out.
-  env MIX_ENV=test mix compile
+# **`unit+integration` is one run**: each BEAM pays its own boot and cover compile (a platform run of
+# the 316 unit tests alone took 25 to 32 s, nearly all of it that), and neither tier is e2e, which is
+# the line the guard's attribution of a process that dies early depends on (`docs/design/testing.md`). The
+# tests of a tier are still told apart by their tag, and the report names each tier's count.
+run_tier() {
+  local project="$1" tiers="$2" started="$SECONDS" tmp status=0 files tier includes=() found=()
+  for tier in ${tiers//+/ }; do
+    includes+=(--include "tier:$tier")
+    mapfile -t found < <(forge_tier_files "$project" "$tier")
+    files+=("${found[@]}")
+  done
+  mapfile -t files < <(printf '%s\n' "${files[@]}" | sort -u | sed '/^$/d')
+  if [ ${#files[@]} -eq 0 ]; then
+    echo "==> $tiers $project: no test file declares it"
+    return 0
+  fi
+  tmp="$(mktemp -d)"
+  echo "==> $tiers $project (${#files[@]} files)"
+  (
+    cd "$project"
+    ERL_FLAGS="+sbwt none +sbwtdcpu none +sbwtdio none" TMPDIR="$tmp" \
+      mix test --exclude test "${includes[@]}" --cover --export-coverage "$tiers" "${files[@]}"
+  ) || status=$?
+  rm -rf "$tmp"
+  echo "==> $tiers $project took $((SECONDS - started)) s"
+  exports[$project]=$((exports[$project] + 1))
+  return "$status"
+}
 
-  partitions=3
+run_tier core unit
+run_tier worker unit+integration
+run_tier platform unit+integration
+
+# The platform's e2e tier is most of the gate's time, and it is bound by CPU, not by being serial.
+# While the tier still holds the suite's sync modules (`platform/test/legacy_modules.txt`) it runs as
+# three partitions of the same suite (`mix test --partitions 3`) side by side, each against a
+# database and a directory of its own (`platform/config/test.exs`), a temporary directory
+# (`TMPDIR`) and a port the kernel picks (`Forge.TestEndpoint`). Ticket 52 measured that without
+# coverage on two cores: 522 s in one process, 365 s as two partitions, 322 s as three; ticket 68
+# with coverage: 1724 CPU-seconds in 883 s of wall time, so 97% of two cores, which makes the phase
+# its CPU time over two. Where the CPU went is in `docs/design/git-hosting.md` § What a question
+# costs, `docs/design/look.md` § What a look costs and in the cover-compile each partition does
+# before its first test (75 CPU-seconds, ticket 68).
+#
+# A partitioned `--cover` run exports its coverage under its partition's number and reports none
+# (Mix, `test.ex`), so the exports of this tier are `1`, `2` and `3`.
+platform_e2e() {
+  local partitions=3 logs i started="$SECONDS" failed=0 seconds=0 printed=" "
+  local pids=() files
+  mapfile -t files < <(forge_tier_files platform e2e)
   logs="$(mktemp -d)"
-  rm -rf cover
+  echo "==> e2e platform ($partitions partitions, ${#files[@]} files)"
+  exports[platform]=$((exports[platform] + partitions))
 
   # A partition's log is printed **as it finishes**, and every log not yet printed is printed when
   # this script is stopped (the command's timeout sends TERM). Printing them all at the end, after
   # waiting for all three, left a gate killed at its timeout with none of the suite's output: no
   # failure already seen and no test name, only a count of dots.
-  printed=" "
-  pids=()
   show() {
-    echo "==> platform tests, partition $1 of $partitions"
+    echo "==> e2e platform tests, partition $1 of $partitions"
     cat "$logs/$1.log"
     printed="$printed$1 "
   }
@@ -129,21 +176,15 @@ echo "==> platform"
     exit 143
   }
   trap stopped TERM INT
-  trap 'rm -rf "$logs"' EXIT
 
-  # A partition started by itself would build, and race the others to it: the compile is done once,
-  # above, and each of these finds nothing to do.
-  #
-  # **Each has a `TMPDIR` of its own**, because some tests look at the system temporary directory
-  # for what a request left behind (`plug-*/forge-download-*` must be empty after a download), which
-  # another partition's request is writing into at that moment.
   for i in $(seq 1 "$partitions"); do
     mkdir "$logs/tmp$i"
     (
       status=0
+      cd platform
       ERL_FLAGS="+sbwt none +sbwtdcpu none +sbwtdio none" \
         TMPDIR="$logs/tmp$i" MIX_TEST_PARTITION="$i" \
-        mix test --partitions "$partitions" --cover > "$logs/$i.log" 2>&1 || status=$?
+        mix test --partitions "$partitions" --exclude test --include tier:e2e --cover "${files[@]}" > "$logs/$i.log" 2>&1 || status=$?
       # Written aside and moved into place: the file exists from the moment a redirection opens it,
       # before its content does, and a wait loop that read it there saw "" and failed a good gate.
       echo "$status" > "$logs/$i.rc.tmp"
@@ -155,8 +196,6 @@ echo "==> platform"
   # Waits in this shell, in short sleeps, and not in a subshell with a `sleep 120` of its own: that
   # one outlived the script by up to two minutes and held its stdout open, so `bin/check | tail`
   # did not return when the gate had. Every two minutes it says how far each partition has got.
-  failed=0
-  seconds=0
   while [ "$(echo "$printed" | wc -w)" -lt "$partitions" ]; do
     sleep 2
     seconds=$((seconds + 2))
@@ -182,15 +221,29 @@ echo "==> platform"
       done
     fi
   done
-  [ "$failed" = 0 ] || exit 1
+  rm -rf "$logs"
+  trap - TERM INT
+  echo "==> e2e platform took $((SECONDS - started)) s"
+  [ "$failed" = 0 ] || return 1
+}
 
-  # `mix test.coverage` with nothing to merge prints an error and exits 0, which would pass a gate
-  # that never looked at the floor.
-  exports="$(find cover -maxdepth 1 -name '*.coverdata' | wc -l)"
-  if [ "$exports" -ne "$partitions" ]; then
-    echo "expected $partitions coverage exports in platform/cover, found $exports" >&2
+run_tier core e2e
+run_tier worker e2e
+platform_e2e || exit 1
+
+# `mix test.coverage` with nothing to merge prints an error and exits 0, which would pass a gate
+# that never looked at the floor, so the exports every project must have are counted first.
+coverage() {
+  local project="$1" expected="$2" exports
+  exports="$(find "$project/cover" -maxdepth 1 -name '*.coverdata' | wc -l)"
+  if [ "$exports" -ne "$expected" ]; then
+    echo "expected $expected coverage exports in $project/cover, found $exports" >&2
     exit 1
   fi
+  echo "==> coverage $project"
+  (cd "$project" && mix test.coverage)
+}
 
-  mix test.coverage
-)
+coverage core "${exports[core]}"
+coverage worker "${exports[worker]}"
+coverage platform "${exports[platform]}"

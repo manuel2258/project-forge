@@ -24,7 +24,7 @@ defmodule Forge.Look.Setups.MachineUpdates do
     owner = user_fixture()
 
     # A release the platform ships, made up: the line names its version and compares its build.
-    Application.put_env(:forge, WorkerImage,
+    ForgeTest.Config.put(:forge, WorkerImage,
       release: %{
         "build" => "abcdef123456",
         "version" => "0.23.0",

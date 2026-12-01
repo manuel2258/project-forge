@@ -7,7 +7,7 @@ defmodule Forge.MergeConflictTest do
   must behave exactly as it did before the key existed.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures
@@ -171,6 +171,8 @@ defmodule Forge.MergeConflictTest do
   end
 
   describe "the late race" do
+    # Why end to end: git's own author and committer on the merge commit, read by the real git command line.
+    @tag tier: :e2e
     test "leaves the merging state by on_conflict rather than sticking in it", context do
       %{ticket: ticket, bare: bare, user: user} = context
       sha = commit_file_on_branch(context.project, ticket.branch, "README.md", "the branch's")
@@ -202,6 +204,8 @@ defmodule Forge.MergeConflictTest do
       assert [_job] = jobs_in(ticket, "integrating")
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a failure that is not a conflict still sticks, in the merging state", context do
       %{ticket: ticket, bare: bare, user: user} = context
       sha = commit_file_on_branch(context.project, ticket.branch, "feature.txt", "the change")
@@ -219,6 +223,8 @@ defmodule Forge.MergeConflictTest do
     # The move out cannot be made — here the target's prompt is not at the pinned commit, so its
     # job cannot be created. The ticket is stuck in the merging state saying so, not left reading
     # `done` with nothing merged.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a move that cannot be made sticks the ticket in the merging state", context do
       %{ticket: ticket, bare: bare, user: user} = context
       sha = commit_file_on_branch(context.project, ticket.branch, "README.md", "the branch's")
@@ -269,6 +275,8 @@ defmodule Forge.MergeConflictTest do
     end
 
     @tag route: :plain
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "without on_conflict sticks in the merging state, as it always did", context do
       %{ticket: ticket, bare: bare, user: user} = context
       sha = commit_file_on_branch(context.project, ticket.branch, "README.md", "the branch's")
@@ -334,6 +342,8 @@ defmodule Forge.MergeConflictTest do
     # the three tests around this one were catching only on a machine that happens to have none.
     # This one fails wherever the author is not stated, including a machine that has an identity
     # of its own to fall back to.
+    # Why end to end: git's own author and committer on the merge commit, read by the real git command line.
+    @tag tier: :e2e
     test "names the engine as the author of its own merge, not the host", context do
       %{ticket: ticket, bare: bare, user: user} = context
       conflicting!(context)
@@ -392,6 +402,8 @@ defmodule Forge.MergeConflictTest do
     # person in the loop, and the count starts again.
     # The engine's own merge, after a clean integration, loses the race: the conflict is the
     # engine's, and counts toward the bound.
+    # Why end to end: git's own author and committer on the merge commit, read by the real git command line.
+    @tag tier: :e2e
     test "a late conflict on the engine's merge is the engine's", context do
       %{ticket: ticket, bare: bare, user: user} = context
       conflicting!(context)
@@ -449,6 +461,8 @@ defmodule Forge.MergeConflictTest do
 
     # Nothing to merge into, and nowhere to merge it: stuck where it was, with its edges out, not
     # in a terminal state that offers none.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a merge that cannot be made sticks the ticket where it was", context do
       %{ticket: ticket, bare: bare, user: user} = context
       conflicting!(context)
@@ -466,6 +480,8 @@ defmodule Forge.MergeConflictTest do
   describe "which commit a merge merges" do
     # Two transitions into the merging state: the approval whose merge lost the race, and the
     # engine's after a clean integration. The merge after the second is of what the second named.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "is the latest transition's, when the ticket has entered the state before", context do
       %{ticket: ticket, bare: bare, user: user} = context
 

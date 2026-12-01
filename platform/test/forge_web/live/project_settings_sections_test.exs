@@ -6,7 +6,7 @@ defmodule ForgeWeb.ProjectSettingsSectionsTest do
   wide one each arrange their own way.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.AccountsFixtures
@@ -36,9 +36,9 @@ defmodule ForgeWeb.ProjectSettingsSectionsTest do
 
   setup %{conn: conn} do
     admin = user_fixture()
-    jobs_config = Application.get_env(:forge, Forge.Jobs)
+    jobs_config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.put(jobs_config, :repos_dir, node_repos_dir())
@@ -47,7 +47,7 @@ defmodule ForgeWeb.ProjectSettingsSectionsTest do
     credentials_dir = Forge.Git.Credentials.dir()
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, jobs_config)
+      ForgeTest.Config.put(:forge, Forge.Jobs, jobs_config)
       File.rm_rf(credentials_dir)
     end)
 

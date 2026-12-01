@@ -14,7 +14,7 @@ defmodule Mix.Tasks.Forge.Token.List do
         user = Accounts.get_user_by_email(email) || CLI.fail("unknown user #{email}")
 
         for token <- Accounts.list_api_tokens(user),
-            do: Mix.shell().info("#{token.name}\t#{token.inserted_at}\t#{token.id}")
+            do: Forge.CLI.shell().info("#{token.name}\t#{token.inserted_at}\t#{token.id}")
 
       _ ->
         CLI.fail("usage: mix forge.token.list EMAIL")

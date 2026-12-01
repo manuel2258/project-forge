@@ -27,8 +27,11 @@ defmodule Mix.Tasks.Forge.User.Add do
     CLI.boot()
 
     case Accounts.create_operator(email, password, opts) do
-      {:ok, user} -> Mix.shell().info("created user #{user.email} (#{user.id})#{admin(user)}")
-      {:error, changeset} -> CLI.fail(inspect(changeset.errors))
+      {:ok, user} ->
+        Forge.CLI.shell().info("created user #{user.email} (#{user.id})#{admin(user)}")
+
+      {:error, changeset} ->
+        CLI.fail(inspect(changeset.errors))
     end
   end
 

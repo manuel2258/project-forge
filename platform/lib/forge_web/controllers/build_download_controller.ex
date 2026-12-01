@@ -35,7 +35,7 @@ defmodule ForgeWeb.BuildDownloadController do
 
   defp download(conn, copy, path) do
     if is_binary(path) and Limits.path_ok?(path) do
-      Application.get_env(:forge, :explore_module, Forge.Explore).download(conn, copy, path,
+      Forge.Config.get_env(:explore_module, Forge.Explore).download(conn, copy, path,
         error: &refuse/2
       )
     else

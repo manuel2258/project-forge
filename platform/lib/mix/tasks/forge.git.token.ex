@@ -55,10 +55,10 @@ defmodule Mix.Tasks.Forge.Git.Token do
   end
 
   defp print(project, secret, token) do
-    if token.git_access != :none, do: Mix.shell().info(Url.with_token(project, secret))
-    if token.api_access != :none, do: Mix.shell().info("api token: #{secret}")
+    if token.git_access != :none, do: Forge.CLI.shell().info(Url.with_token(project, secret))
+    if token.api_access != :none, do: Forge.CLI.shell().info("api token: #{secret}")
 
-    Mix.shell().info(
+    Forge.CLI.shell().info(
       "git: #{git_words(token)}, api: #{token.api_access}, until #{token.expires_at}"
     )
   end

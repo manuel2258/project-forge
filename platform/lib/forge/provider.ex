@@ -419,5 +419,5 @@ defmodule Forge.Provider do
 
   @doc false
   def config(key, default),
-    do: :forge |> Application.get_env(__MODULE__, []) |> Keyword.get(key, default)
+    do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(key, default)
 end

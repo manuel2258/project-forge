@@ -5,7 +5,12 @@ defmodule Forge.ForgeReleaseTest do
   is run against a real repository.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :integration
+
+  # The repositories this module makes are in memory, in its own directory (`Forge.TestDirs`).
+  setup do
+    Forge.TestDirs.own()
+  end
 
   import Forge.GitFixtures
 
@@ -87,8 +92,16 @@ defmodule Forge.ForgeReleaseTest do
       %{repo: repo, sha: sha, scratch: tmp_dir("fr")}
     end
 
-    # A branch off `sha` with `setup` run in a worktree of it, committed; the new head.
-    defp commit_on(repo, scratch, sha, name, setup) do
+    # A branch off `sha` with `files` committed on it (a path mapped to nil is removed); the new head.
+    defp commit_on(repo, sha, name, files) do
+      :ok = Git.create_branch(repo, name, sha)
+      Forge.ProjectFixtures.commit_files!(repo, name, files, message: name, author: "t")
+    end
+
+    # A branch off `sha` with `setup` run in a worktree of it, committed; the new head. For what
+    # `commit_on/4` cannot write, a symlink, a directory in a file's place and a submodule entry,
+    # which are git's own object types and not the in-memory repository's.
+    defp commit_in_worktree(repo, scratch, sha, name, setup) do
       :ok = Git.create_branch(repo, name, sha)
       worktree = Path.join(scratch, name)
       :ok = Git.worktree_add(repo, worktree, name)
@@ -111,41 +124,28 @@ defmodule Forge.ForgeReleaseTest do
       head
     end
 
-    test "reads the file at the commit it is given", %{repo: repo, sha: sha, scratch: scratch} do
+    test "reads the file at the commit it is given", %{repo: repo, sha: sha} do
       assert ForgeRelease.read(repo, sha) == {:ok, "0.17.0\n"}
 
-      later =
-        commit_on(repo, scratch, sha, "later", fn dir ->
-          File.write!(Path.join(dir, ".forge/forge-release"), "0.19.0\n")
-        end)
+      later = commit_on(repo, sha, "later", %{".forge/forge-release" => "0.19.0\n"})
 
       assert ForgeRelease.read(repo, later) == {:ok, "0.19.0\n"}
       # the sha passed in is the one read: a later commit is not seen
       assert ForgeRelease.read(repo, sha) == {:ok, "0.17.0\n"}
     end
 
-    test "no file is none", %{repo: repo, sha: sha, scratch: scratch} do
-      head =
-        commit_on(repo, scratch, sha, "gone", fn dir ->
-          File.rm!(Path.join(dir, ".forge/forge-release"))
-        end)
+    test "no file is none", %{repo: repo, sha: sha} do
+      head = commit_on(repo, sha, "gone", %{".forge/forge-release" => nil})
 
       assert ForgeRelease.read(repo, head) == :none
     end
 
-    test "64 bytes are read and 65 are refused unread", %{repo: repo, sha: sha, scratch: scratch} do
+    test "64 bytes are read and 65 are refused unread", %{repo: repo, sha: sha} do
       at = String.duplicate("1", 64)
       over = String.duplicate("1", 65)
 
-      head64 =
-        commit_on(repo, scratch, sha, "b64", fn dir ->
-          File.write!(Path.join(dir, ".forge/forge-release"), at)
-        end)
-
-      head65 =
-        commit_on(repo, scratch, sha, "b65", fn dir ->
-          File.write!(Path.join(dir, ".forge/forge-release"), over)
-        end)
+      head64 = commit_on(repo, sha, "b64", %{".forge/forge-release" => at})
+      head65 = commit_on(repo, sha, "b65", %{".forge/forge-release" => over})
 
       assert ForgeRelease.read(repo, head64) == {:ok, at}
       assert ForgeRelease.read(repo, head65) == :too_large
@@ -154,13 +154,15 @@ defmodule Forge.ForgeReleaseTest do
     # **The guard that a symlink is not followed.** Following `../VERSION` would read `0.19.0`,
     # the running release, and the project would be current. Git's object store holds the link's
     # target as the blob's content, so it reads as that path, which is not a release.
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a committed symlink reads as its target, never what it points at", %{
       repo: repo,
       sha: sha,
       scratch: scratch
     } do
       head =
-        commit_on(repo, scratch, sha, "link", fn dir ->
+        commit_in_worktree(repo, scratch, sha, "link", fn dir ->
           File.rm!(Path.join(dir, ".forge/forge-release"))
           File.ln_s!("../VERSION", Path.join(dir, ".forge/forge-release"))
         end)
@@ -171,9 +173,11 @@ defmodule Forge.ForgeReleaseTest do
                {:not_release, "../VERSION"}
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a directory at the path is none", %{repo: repo, sha: sha, scratch: scratch} do
       head =
-        commit_on(repo, scratch, sha, "dir", fn dir ->
+        commit_in_worktree(repo, scratch, sha, "dir", fn dir ->
           File.rm!(Path.join(dir, ".forge/forge-release"))
           File.mkdir_p!(Path.join(dir, ".forge/forge-release"))
           File.write!(Path.join(dir, ".forge/forge-release/x"), "0.19.0\n")
@@ -182,9 +186,11 @@ defmodule Forge.ForgeReleaseTest do
       assert ForgeRelease.read(repo, head) == :none
     end
 
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "a submodule entry at the path is none", %{repo: repo, sha: sha, scratch: scratch} do
       head =
-        commit_on(repo, scratch, sha, "gitlink", fn dir ->
+        commit_in_worktree(repo, scratch, sha, "gitlink", fn dir ->
           File.rm!(Path.join(dir, ".forge/forge-release"))
 
           {:ok, _} =

@@ -5,7 +5,7 @@ defmodule ForgeWeb.ProjectsLiveTest do
   to run on, and a project that can run nothing saying so.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures

@@ -4,7 +4,7 @@ defmodule ForgeWeb.FileTypeTest do
   kind, and never from its bytes.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
 

@@ -42,12 +42,12 @@ defmodule Mix.Tasks.Forge.Worker.Retire do
     worker = Workers.get(id) || CLI.fail("unknown worker #{id}")
 
     if worker.status == :destroyed do
-      Mix.shell().info("#{worker.id} is already destroyed")
+      Forge.CLI.shell().info("#{worker.id} is already destroyed")
     else
       case Workers.retire(worker, [by: :command_line] ++ opts) do
         {:ok, jobs} ->
           requeued(jobs)
-          Mix.shell().info("#{worker.id} destroyed")
+          Forge.CLI.shell().info("#{worker.id} destroyed")
 
         {:error, reason} ->
           CLI.fail(
@@ -60,5 +60,5 @@ defmodule Mix.Tasks.Forge.Worker.Retire do
   end
 
   defp requeued([]), do: :ok
-  defp requeued(jobs), do: Mix.shell().info("re-queued #{length(jobs)} job(s)")
+  defp requeued(jobs), do: Forge.CLI.shell().info("re-queued #{length(jobs)} job(s)")
 end

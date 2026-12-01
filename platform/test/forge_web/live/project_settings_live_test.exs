@@ -6,7 +6,7 @@ defmodule ForgeWeb.ProjectSettingsLiveTest do
   only its hash is stored, so a page that could show it again would be a page that stored it.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.GitFixtures

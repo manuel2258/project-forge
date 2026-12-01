@@ -6,7 +6,7 @@ defmodule Forge.WorkersImageBuildTest do
   and not as the template's failure.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ImageBuildsFixtures
@@ -75,6 +75,7 @@ defmodule Forge.WorkersImageBuildTest do
 
     assert {:error, {:image_building, "fake"}} = Workers.create_machine(demand(c))
     assert {:error, {:image_building, "fake"}} = Workers.create_machine(demand(c))
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:provider_create, _}
     assert failures(template) == 0
     assert length(running()) == 1
@@ -94,6 +95,7 @@ defmodule Forge.WorkersImageBuildTest do
     listing([snapshot("snap-old", %{current: true, protocol: needs - 1})])
 
     assert {:error, {:image_building, "fake"}} = Workers.create_machine(demand(c, needs))
+    # to be converted: a refute_receive window, which the test does not drive
     refute_receive {:provider_create, _}
     assert failures(template) == 0
   end

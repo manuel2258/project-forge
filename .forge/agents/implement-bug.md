@@ -30,9 +30,16 @@ already answered is history and not a new request — the newest is the one that
   - `static` — shell lint, compile with warnings as errors, format, Credo, assets. Fails in
     seconds. **Invoke it first**, after your first working edits, and whenever you have changed
     code since its last pass.
-  - `test` with `args`: `["platform", "test/forge/a_test.exs"]`, `["worker"]`, `["core"]`. One
-    project's tests, or the files you name, without the coverage floor. Put the tests your change
-    touches in one batch, together with `static`, rather than one park per file.
+  - `test` with `args`: `["platform", "unit", "test/forge/a_test.exs"]`, `["worker", "unit+integration"]`,
+    `["core", "all"]`. The first argument is the project, the second (optional) the **tier**:
+    `unit`, `integration`, `e2e`, joined with `+`, or `all` (`docs/design/testing.md`). Each tier runs
+    in a BEAM of its own, cheapest first, and the run stops at the first one that fails; the rest
+    are the files and flags you name, as `mix test` takes them. With no tier it is one BEAM. No
+    coverage floor. **Run the cheap tiers first, one batch per round:** `unit` of the files your
+    change touches (seconds), then `unit+integration` of the project, then `e2e` **only for the e2e
+    files your change reaches** (real git, shell scripts, Chromium: minutes). A new test is written
+    in the lowest tier that can hold it (`docs/design/testing.md` § The three tiers) and declares it
+    on its `use` line.
   - `check` — the whole gate with the coverage floor. **Invoke it once, when you believe you are
     done, and again only if it fails or you change anything after it.** A failure you catch here
     costs this job a turn; one you don't costs a trip back through `checking` and counts against

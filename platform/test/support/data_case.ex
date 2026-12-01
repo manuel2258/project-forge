@@ -14,22 +14,32 @@ defmodule Forge.DataCase do
   this option is not recommended for other databases.
   """
 
-  use ExUnit.CaseTemplate
+  # A template with a database is never a unit test (`docs/design/testing.md` § The three tiers):
+  # `use Forge.DataCase, tier: :integration`, or `:e2e` where the test also needs the real world.
+  # `ForgeTest.Tier` makes the module async and refuses `async:`.
+  import ExUnit.Callbacks, only: [on_exit: 1]
 
-  using do
-    quote do
-      alias Forge.Repo
+  defmacro __using__(opts) do
+    ForgeTest.Tier.using(
+      opts,
+      __CALLER__,
+      [:integration, :e2e],
+      quote do
+        alias Forge.Repo
 
-      import Ecto
-      import Ecto.Changeset
-      import Ecto.Query
-      import Forge.DataCase
-    end
-  end
+        import Ecto
+        import Ecto.Changeset
+        import Ecto.Query
+        import Forge.DataCase
+        import Forge.TestServers
 
-  setup tags do
-    Forge.DataCase.setup_sandbox(tags)
-    :ok
+        setup tags do
+          Forge.TestDirs.own()
+          Forge.DataCase.setup_sandbox(tags)
+          :ok
+        end
+      end
+    )
   end
 
   @doc """
@@ -37,7 +47,17 @@ defmodule Forge.DataCase do
   """
   def setup_sandbox(tags) do
     pid = Ecto.Adapters.SQL.Sandbox.start_owner!(Forge.Repo, shared: not tags[:async])
-    on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(pid) end)
+    Process.put(:forge_sandbox_owner, pid)
+    on_exit(fn -> if Process.alive?(pid), do: Ecto.Adapters.SQL.Sandbox.stop_owner(pid) end)
+  end
+
+  @doc """
+  Takes the test's database connection away from every process that was using it: the next query
+  of a LiveView or a task the test started raises `DBConnection.OwnershipError`, as a database that
+  went away would. **Not `Sandbox.mode/2`**, which is the whole suite's.
+  """
+  def drop_connection do
+    Ecto.Adapters.SQL.Sandbox.stop_owner(Process.get(:forge_sandbox_owner))
   end
 
   @doc """

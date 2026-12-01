@@ -1,5 +1,5 @@
 defmodule Forge.ReleaseTest do
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import ExUnit.CaptureIO
   import Forge.ForgeFixtures
@@ -29,7 +29,7 @@ defmodule Forge.ReleaseTest do
     capture_io(fn ->
       Release.register_project(
         name,
-        Path.join(System.tmp_dir!(), "#{System.pid()}-#{name}.git"),
+        Path.join(ForgeTest.Case.tmp_dir(), "#{System.pid()}-#{name}.git"),
         "main",
         owner.email
       )
@@ -44,7 +44,10 @@ defmodule Forge.ReleaseTest do
     name = "rel-#{System.unique_integer([:positive])}"
 
     capture_io(fn ->
-      Release.register_project(name, Path.join(System.tmp_dir!(), "#{System.pid()}-#{name}.git"))
+      Release.register_project(
+        name,
+        Path.join(ForgeTest.Case.tmp_dir(), "#{System.pid()}-#{name}.git")
+      )
     end)
 
     assert Forge.Projects.role(Forge.Projects.by_name(name), admin) == :admin
@@ -57,7 +60,7 @@ defmodule Forge.ReleaseTest do
     capture_io(fn ->
       Release.register_project(
         name,
-        Path.join(System.tmp_dir!(), "#{System.pid()}-#{name}.git"),
+        Path.join(ForgeTest.Case.tmp_dir(), "#{System.pid()}-#{name}.git"),
         "main",
         owner.email
       )
@@ -127,9 +130,9 @@ defmodule Forge.ReleaseTest do
   # The command asks the configured address and never the endpoint, which belongs to the running
   # service and is not started here.
   defp put_platform_url(url) do
-    previous = Application.get_env(:forge, Forge.Jobs, [])
-    Application.put_env(:forge, Forge.Jobs, Keyword.put(previous, :platform_url, url))
-    on_exit(fn -> Application.put_env(:forge, Forge.Jobs, previous) end)
+    previous = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
+    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(previous, :platform_url, url))
+    on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, previous) end)
   end
 
   test "approve_user lets the first account in, with no node admin to approve it" do
@@ -258,9 +261,9 @@ defmodule Forge.ReleaseTest do
     setup do
       admin = Forge.AccountsFixtures.node_admin_fixture()
       name = "rel-mirror-#{System.unique_integer([:positive])}"
-      jobs_config = Application.get_env(:forge, Forge.Jobs)
+      jobs_config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.put(jobs_config, :repos_dir, node_repos_dir())
@@ -271,7 +274,7 @@ defmodule Forge.ReleaseTest do
       credentials_dir = Forge.Git.Credentials.dir()
 
       on_exit(fn ->
-        Application.put_env(:forge, Forge.Jobs, jobs_config)
+        ForgeTest.Config.put(:forge, Forge.Jobs, jobs_config)
         File.rm_rf(credentials_dir)
       end)
 

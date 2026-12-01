@@ -5,7 +5,7 @@ defmodule ForgeWorker.Job.MemoryTest do
   what a run ends with. Each rule is the one a mutation would break, so each is asked both ways.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Job.Memory
 

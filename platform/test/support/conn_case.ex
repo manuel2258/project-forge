@@ -15,25 +15,30 @@ defmodule ForgeWeb.ConnCase do
   this option is not recommended for other databases.
   """
 
-  use ExUnit.CaseTemplate
+  defmacro __using__(opts) do
+    ForgeTest.Tier.using(
+      opts,
+      __CALLER__,
+      [:integration, :e2e],
+      quote do
+        # The default endpoint for testing
+        @endpoint ForgeWeb.Endpoint
 
-  using do
-    quote do
-      # The default endpoint for testing
-      @endpoint ForgeWeb.Endpoint
+        use ForgeWeb, :verified_routes
 
-      use ForgeWeb, :verified_routes
+        # Import conveniences for testing with connections
+        import Plug.Conn
+        import Phoenix.ConnTest
+        import ForgeWeb.ConnCase
+        import Forge.TestServers
 
-      # Import conveniences for testing with connections
-      import Plug.Conn
-      import Phoenix.ConnTest
-      import ForgeWeb.ConnCase
-    end
-  end
-
-  setup tags do
-    Forge.DataCase.setup_sandbox(tags)
-    {:ok, conn: Phoenix.ConnTest.build_conn()}
+        setup tags do
+          Forge.TestDirs.own()
+          Forge.DataCase.setup_sandbox(tags)
+          {:ok, conn: Phoenix.ConnTest.build_conn()}
+        end
+      end
+    )
   end
 
   @doc """

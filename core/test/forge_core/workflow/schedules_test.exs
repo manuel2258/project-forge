@@ -5,7 +5,7 @@ defmodule ForgeCore.Workflow.SchedulesTest do
   validator, so one from before schedules existed reads as none.
   """
 
-  use ExUnit.Case, async: true
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeCore.Workflow.{Parser, Schedule}
 

@@ -9,7 +9,7 @@ defmodule ForgeWeb.ForgePageLiveTest do
   attempts, are the browser's and are tried there (`test/forge/look/sandbox_pages_browser_test.exs`).
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
@@ -22,20 +22,20 @@ defmodule ForgeWeb.ForgePageLiveTest do
   setup :register_and_log_in_user
 
   setup %{user: user} do
-    original = Application.get_env(:forge, Forge.Storage, [])
+    original = ForgeTest.Config.get_env(:forge, Forge.Storage, [])
 
     dir =
       Path.join(
-        System.tmp_dir!(),
+        ForgeTest.Case.tmp_dir(),
         "#{System.pid()}-page-live-#{System.unique_integer([:positive])}"
       )
 
-    Application.put_env(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
-    limits = Application.get_env(:forge, Forge.Pages, [])
+    ForgeTest.Config.put(:forge, Forge.Storage, Keyword.put(original, :dir, dir))
+    limits = ForgeTest.Config.get_env(:forge, Forge.Pages, [])
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Storage, original)
-      Application.put_env(:forge, Forge.Pages, limits)
+      ForgeTest.Config.put(:forge, Forge.Storage, original)
+      ForgeTest.Config.put(:forge, Forge.Pages, limits)
       File.rm_rf!(dir)
     end)
 
@@ -224,10 +224,10 @@ defmodule ForgeWeb.ForgePageLiveTest do
     end
 
     test "a refused write says why, and the rest of the batch is still taken", ctx do
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Pages,
-        Keyword.put(Application.get_env(:forge, Forge.Pages, []), :value_bytes, 10)
+        Keyword.put(ForgeTest.Config.get_env(:forge, Forge.Pages, []), :value_bytes, 10)
       )
 
       {:ok, view, _html} = live(ctx.conn, page_path(ctx.project, ctx.ticket))
@@ -389,6 +389,8 @@ defmodule ForgeWeb.ForgePageLiveTest do
   end
 
   describe "the frame's signed address" do
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "is signed again for a reload, never reused", ctx do
       {:ok, view, _html} = live(ctx.conn, page_path(ctx.project, ctx.ticket))
 
@@ -398,6 +400,7 @@ defmodule ForgeWeb.ForgePageLiveTest do
 
       # A token carries when it was signed, so each is a new address and none is the one before
       # (the rendered one cannot be compared: the client keeps the frame's first markup).
+      # to be converted: a sleep, which the test does not drive
       Process.sleep(20)
       send(view.pid, :refresh_frame)
       assert_push_event(view, "page:refresh", %{src: second})
@@ -413,13 +416,13 @@ defmodule ForgeWeb.ForgePageLiveTest do
     test "is asked for by the view itself, well inside the token's life", ctx do
       assert PageLive.refresh_ms() < ForgeWeb.PageToken.max_age() * 1000
 
-      original = Application.get_env(:forge, :page_refresh_ms)
-      Application.put_env(:forge, :page_refresh_ms, 30)
+      original = ForgeTest.Config.get_env(:forge, :page_refresh_ms)
+      ForgeTest.Config.put(:forge, :page_refresh_ms, 30)
 
       on_exit(fn ->
         if original,
-          do: Application.put_env(:forge, :page_refresh_ms, original),
-          else: Application.delete_env(:forge, :page_refresh_ms)
+          do: ForgeTest.Config.put(:forge, :page_refresh_ms, original),
+          else: ForgeTest.Config.delete(:forge, :page_refresh_ms)
       end)
 
       {:ok, view, _html} = live(ctx.conn, page_path(ctx.project, ctx.ticket))
@@ -436,10 +439,13 @@ defmodule ForgeWeb.ForgePageLiveTest do
   end
 
   describe "outside addresses" do
+    # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+    @tag tier: :e2e
     test "start off, switch on for the viewer alone, and tell the frame to load again", ctx do
       {:ok, view, _html} = live(ctx.conn, page_path(ctx.project, ctx.ticket))
       assert has_element?(view, ~s(#page-outside[aria-pressed=false]), "off")
 
+      # to be converted: a sleep, which the test does not drive
       Process.sleep(20)
       view |> element("#page-outside") |> render_click()
 
@@ -458,6 +464,7 @@ defmodule ForgeWeb.ForgePageLiveTest do
 
       assert has_element?(other_view, ~s(#page-outside[aria-pressed=false]))
 
+      # to be converted: a sleep, which the test does not drive
       Process.sleep(20)
       view |> element("#page-outside") |> render_click()
       assert_push_event(view, "page:reload", %{src: again})

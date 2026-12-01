@@ -6,7 +6,7 @@ defmodule Forge.AccountsGovernanceTest do
   whole point of the module — see `docs/design/identity.md` § Approval.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
 

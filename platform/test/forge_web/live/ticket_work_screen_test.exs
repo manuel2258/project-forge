@@ -6,7 +6,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
   the running job's activity arriving while the page is open — here and on the job page.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
@@ -1366,9 +1366,9 @@ defmodule ForgeWeb.TicketWorkScreenTest do
   # exhaustions, three treatments): `paused · spend 6h 12m`, neutral, in its subline.
   describe "paused on the daily cap" do
     test "says so, with the time until it lifts", %{conn: conn, project: project, ticket: ticket} do
-      previous = Application.get_env(:forge, Forge.Spend, [])
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 0)
-      on_exit(fn -> Application.put_env(:forge, Forge.Spend, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Spend, [])
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 0)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Spend, previous) end)
 
       {:ok, view, _html} = live(conn, page(project, ticket))
       subline = view |> element("#title-row .frame-subline") |> render()
@@ -1383,9 +1383,9 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       project: project,
       ticket: ticket
     } do
-      previous = Application.get_env(:forge, Forge.Spend, [])
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 0)
-      on_exit(fn -> Application.put_env(:forge, Forge.Spend, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Spend, [])
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 0)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Spend, previous) end)
 
       [job] = Jobs.for_ticket(ticket.id)
       running!(job)
@@ -1401,15 +1401,15 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       project: project,
       ticket: ticket
     } do
-      previous = Application.get_env(:forge, Forge.Spend, [])
-      Application.put_env(:forge, Forge.Spend, daily_tokens: 0)
-      on_exit(fn -> Application.put_env(:forge, Forge.Spend, previous) end)
+      previous = ForgeTest.Config.get_env(:forge, Forge.Spend, [])
+      ForgeTest.Config.put(:forge, Forge.Spend, daily_tokens: 0)
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Spend, previous) end)
 
       {:ok, view, _html} = live(conn, page(project, ticket))
       assert view |> element("#title-row .frame-subline") |> render() =~ "paused · spend"
       drawn = :sys.get_state(view.pid).socket.assigns.now
 
-      Application.put_env(:forge, Forge.Spend, previous)
+      ForgeTest.Config.put(:forge, Forge.Spend, previous)
       send(view.pid, :spend_tick)
 
       refute view |> element("#title-row .frame-subline") |> render() =~ "paused"
@@ -1524,7 +1524,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
   describe "a human state's documents" do
     setup %{user: user} do
       workflow =
-        File.read!(Path.expand("../../../../core/test/fixtures/workflow_example.yml", __DIR__))
+        Forge.ForgeFixtures.workflow_yaml()
         |> String.replace(
           "  review_ready: {}",
           "  review_ready:\n    produces: [test-report.md]"

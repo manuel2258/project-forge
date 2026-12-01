@@ -5,9 +5,11 @@ defmodule ForgeWeb.GitLfsHookTest do
 
   The client pushes with `GIT_LFS_SKIP_PUSH=1`, so its `pre-push` hook uploads nothing and the
   objects are missing on purpose.
+
+  **Why end to end.** The real `pre-receive` hook refusing pushes, under real git and git-lfs.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :e2e, async: false
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures, only: [seeded_repo: 0, push_commit_to: 3]

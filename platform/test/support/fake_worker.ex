@@ -238,7 +238,10 @@ defmodule Forge.FakeWorker do
   defp with_token(url, token),
     do: url |> URI.parse() |> Map.put(:userinfo, "forge:" <> token) |> URI.to_string()
 
-  defp git!(dir, args), do: {:ok, _out} = Forge.Git.run(dir, args)
+  defp git!(dir, args) do
+    {:ok, _out} =
+      Forge.Git.run(dir, ["-c", "http.extraHeader=" <> Forge.TestOwnerPlug.header() | args])
+  end
 
   @doc """
   The result a run of `scenario` produces, decided the way the worker decides it: from what

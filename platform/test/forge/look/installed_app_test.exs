@@ -9,8 +9,12 @@ defmodule Forge.Look.InstalledAppTest do
   **Not here, because only a phone has them:** an iPhone's `getNotifications` and `close`, whether
   iOS paints `theme-color` behind the status bar, installing and signing in from the home screen.
   The note's *Not verified here* lists them.
+
+  **Why end to end.** A real Chromium checking the installed app's manifest, service worker and
+  offline page.
   """
-  use Forge.DataCase, async: false
+
+  use Forge.DataCase, tier: :e2e, async: false
 
   import ExUnit.CaptureIO
   import Forge.Look.Device

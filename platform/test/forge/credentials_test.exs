@@ -8,7 +8,7 @@ defmodule Forge.CredentialsTest do
   without writing any node-global configuration.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
 
@@ -1178,13 +1178,14 @@ defmodule Forge.CredentialsLogTest do
 
   **Its own module, and not async**, because the only way to see a debug line in this suite is to
   lower the node's log level, and `Logger.configure/1` is node-global. `Logger.put_process_level/2`
-  does not reach below the primary level, which was tried: a debug leak passed unseen under it.
-  ExUnit runs every async module before any synchronous one, and synchronous ones one at a time,
-  so nothing else is running while the level is down.
+  does not reach below the primary level for a line another process logs, which was tried again in
+  ticket 86: the control below (the capture saw a `[debug]` line at all) failed under it. It is on
+  the list of modules that run alone, after every async one (`test/legacy_modules.txt`).
+
+  **Why end to end.** The node's real logger, lowered to debug.
   """
 
-  use Forge.DataCase, async: false
-
+  use Forge.DataCase, tier: :e2e, async: false
   import ExUnit.CaptureLog
   import Forge.AccountsFixtures
 

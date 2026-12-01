@@ -9,7 +9,7 @@ defmodule Forge.ScopingTest do
   See `docs/design/identity.md` § Read scoping is the half that leaks.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.ForgeFixtures

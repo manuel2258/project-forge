@@ -4,7 +4,7 @@ defmodule ForgeWeb.ProjectSettingsMirrorTest do
   the mirror read-only and tell the operator to run a Mix task that a release does not have.
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
   import Forge.AccountsFixtures
@@ -20,9 +20,9 @@ defmodule ForgeWeb.ProjectSettingsMirrorTest do
   # reuse and the leak, the way `test/forge/projects_mirror_test.exs` does.
   setup %{conn: conn} do
     owner = user_fixture()
-    jobs_config = Application.get_env(:forge, Forge.Jobs)
+    jobs_config = ForgeTest.Config.get_env(:forge, Forge.Jobs)
 
-    Application.put_env(
+    ForgeTest.Config.put(
       :forge,
       Forge.Jobs,
       Keyword.put(jobs_config, :repos_dir, node_repos_dir())
@@ -33,7 +33,7 @@ defmodule ForgeWeb.ProjectSettingsMirrorTest do
     credentials_dir = Forge.Git.Credentials.dir()
 
     on_exit(fn ->
-      Application.put_env(:forge, Forge.Jobs, jobs_config)
+      ForgeTest.Config.put(:forge, Forge.Jobs, jobs_config)
       File.rm_rf(credentials_dir)
     end)
 
@@ -106,10 +106,9 @@ defmodule ForgeWeb.ProjectSettingsMirrorTest do
     :ok = Projects.put_mirror(project, owner, "github", "https://github.com/x/y.git", [])
     repo = Projects.repo_path(project)
 
-    {:ok, _} =
-      Forge.Git.run(repo, ["config", "--local", "forge.mirror.github.lastStatus", "failed"])
+    :ok = Forge.Git.config_put(repo, "forge.mirror.github.lastStatus", "failed")
 
-    {:ok, _} = Forge.Git.run(repo, ["config", "--local", "forge.mirror.github.lastError", "boom"])
+    :ok = Forge.Git.config_put(repo, "forge.mirror.github.lastError", "boom")
 
     {:ok, lv, _html} = live(conn, ~p"/projects/#{project.name}/settings?section=repository")
 

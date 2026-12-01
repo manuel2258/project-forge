@@ -29,5 +29,8 @@ if config_env() == :test do
     update_dir: Path.join(System.tmp_dir!(), "forge-worker-test-update"),
     cleanups_path: Path.join(System.tmp_dir!(), "forge-worker-test-cleanups.json")
 
+  # The overlay a test sets its own values through (`ForgeWorker.Config.get_env/2`).
+  config :forge_worker, :test_overlay, ForgeTest.Config
+
   config :logger, level: :warning
 end

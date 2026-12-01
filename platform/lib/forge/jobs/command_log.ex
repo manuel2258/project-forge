@@ -213,7 +213,7 @@ defmodule Forge.Jobs.CommandLog do
 
   defp times(_none), do: nil
 
-  defp times_limit, do: Application.get_env(:forge, :command_times_limit, @times_limit)
+  defp times_limit, do: Forge.Config.get_env(:command_times_limit, @times_limit)
 
   defp time_line(text) do
     case Integer.parse(text) do

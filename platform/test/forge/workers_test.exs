@@ -4,7 +4,7 @@ defmodule Forge.WorkersTest do
   destroyed when nothing has for long enough.
   """
 
-  use Forge.DataCase, async: false
+  use Forge.DataCase, tier: :integration
 
   import Forge.ForgeFixtures
 
@@ -12,13 +12,13 @@ defmodule Forge.WorkersTest do
 
   setup do
     Provider.Fake.watch()
-    previous = Application.get_env(:forge, Workers, [])
+    previous = ForgeTest.Config.get_env(:forge, Workers, [])
 
     # `refuse/1` is `persistent_term` and would otherwise outlive the test that set it, making
     # every later create in the run fail for a reason nobody could see from the failing test.
     on_exit(fn ->
       Provider.Fake.allow()
-      Application.put_env(:forge, Workers, previous)
+      ForgeTest.Config.put(:forge, Workers, previous)
     end)
 
     :ok
@@ -61,14 +61,14 @@ defmodule Forge.WorkersTest do
   end
 
   defp configure(opts) do
-    current = Application.get_env(:forge, Workers, [])
-    Application.put_env(:forge, Workers, Keyword.merge(current, opts))
+    current = ForgeTest.Config.get_env(:forge, Workers, [])
+    ForgeTest.Config.put(:forge, Workers, Keyword.merge(current, opts))
   end
 
   defp configure_provider(opts) do
-    current = Application.get_env(:forge, Provider, [])
-    on_exit(fn -> Application.put_env(:forge, Provider, current) end)
-    Application.put_env(:forge, Provider, Keyword.merge(current, opts))
+    current = ForgeTest.Config.get_env(:forge, Provider, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Provider, current) end)
+    ForgeTest.Config.put(:forge, Provider, Keyword.merge(current, opts))
   end
 
   describe "tokens" do
@@ -479,10 +479,10 @@ defmodule Forge.WorkersTest do
     # the node is configured with, and no `FORGE_MANAGED`, which only a driver writes.
     test "is what a driver would have given the machine, and nothing more", context do
       %{owner: owner} = context
-      jobs = Application.get_env(:forge, Forge.Jobs, [])
-      on_exit(fn -> Application.put_env(:forge, Forge.Jobs, jobs) end)
+      jobs = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, jobs) end)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.merge(jobs,
@@ -512,10 +512,10 @@ defmodule Forge.WorkersTest do
     # on the machine as "the empty effort", which is not the harness's own default.
     test "a dial the node has no opinion about is not minted at all", context do
       %{owner: owner} = context
-      jobs = Application.get_env(:forge, Forge.Jobs, [])
-      on_exit(fn -> Application.put_env(:forge, Forge.Jobs, jobs) end)
+      jobs = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, jobs) end)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.merge(jobs, harness_opts: [model: "claude-opus-5"])
@@ -532,10 +532,10 @@ defmodule Forge.WorkersTest do
     # machine from this node pass `--effort ''` and fail every job on it.
     test "a dial the node names as nothing is not minted either", context do
       %{owner: owner} = context
-      jobs = Application.get_env(:forge, Forge.Jobs, [])
-      on_exit(fn -> Application.put_env(:forge, Forge.Jobs, jobs) end)
+      jobs = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
+      on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Jobs, jobs) end)
 
-      Application.put_env(
+      ForgeTest.Config.put(
         :forge,
         Forge.Jobs,
         Keyword.merge(jobs, harness_opts: [model: "", effort: ""])
@@ -649,6 +649,7 @@ defmodule Forge.WorkersTest do
       assert {:error, {:no_template, :none_assigned}} =
                Workers.create_machine(demand(project_id: project.id))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert Workers.list() == []
     end
@@ -659,6 +660,7 @@ defmodule Forge.WorkersTest do
       assert {:error, {:no_template, :none_assigned}} =
                Workers.create_machine(demand(memory: 1, project_id: nil))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
     end
 
@@ -674,6 +676,7 @@ defmodule Forge.WorkersTest do
       assert {:error, {:no_template, :all_disabled}} =
                Workers.create_machine(demand(project_id: project.id))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       # And it is still listed, or there would be no way to enable it again.
       assert [_listed] = Provisioning.for_project(project.id)
@@ -711,6 +714,7 @@ defmodule Forge.WorkersTest do
 
       # No template at all, and the machine is full: still a queue, because it will not be.
       assert {:error, :at_capacity} = Workers.create_machine(demand(project_id: project.id))
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
     end
 
@@ -838,6 +842,7 @@ defmodule Forge.WorkersTest do
       assert_receive {:provider_create, _opts}
 
       assert {:error, :at_capacity} = Workers.create_machine(demand(project_id: project.id))
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
     end
 
@@ -953,6 +958,7 @@ defmodule Forge.WorkersTest do
                Workers.create_machine(demand(project_id: project.id))
 
       assert message == "its provider credential belongs to another user"
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       # No row: nothing was made, so there is nothing to hold a slot or to sweep.
       assert Workers.list() == []
@@ -986,6 +992,7 @@ defmodule Forge.WorkersTest do
       assert {:error, {:no_template, :all_disabled}} =
                Workers.create_machine(demand(project_id: project.id))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
     end
 
@@ -1008,6 +1015,7 @@ defmodule Forge.WorkersTest do
                Workers.create_machine(demand(project_id: project.id))
 
       assert message == "its provider credential is for hetzner, not fake"
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert reloaded(template).last_error == message
     end
@@ -1331,6 +1339,7 @@ defmodule Forge.WorkersTest do
       assert {:creating, %{id: ^worker_id}} =
                Workers.provide(demand(memory: 1_000, project_id: project.id))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
     end
 
@@ -1344,6 +1353,7 @@ defmodule Forge.WorkersTest do
       assert_receive {:provider_create, %{worker_id: ^first}}
 
       assert {:creating, %{id: ^first}} = Workers.provide(want, nil, %{first => {3_000, 1}})
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
 
       # 8_000 less 6_000 claimed leaves too little memory for a third.
@@ -1463,6 +1473,7 @@ defmodule Forge.WorkersTest do
 
       assert {:ok, %{id: id}} = Workers.provide(demand(memory: 1_000))
       assert id == worker.id
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
     end
   end
@@ -1521,7 +1532,7 @@ defmodule Forge.WorkersTest do
 
       {:ok, stranded} = Forge.Projects.register(project_attrs(), user)
       chat = chat_fixture(%{project: stranded})
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
 
@@ -1779,6 +1790,7 @@ defmodule Forge.WorkersTest do
       assert Workers.sweep_idle() == 0
       assert Workers.sweep_unreachable() == 0
       assert Workers.get!(worker.id).status == :idle
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_destroy, _id, _credential}
     end
 
@@ -2004,6 +2016,7 @@ defmodule Forge.WorkersTest do
 
       {:ok, _worker} = Workers.update(Workers.get!(worker.id), %{last_seen_at: ago(5)})
       assert Workers.sweep_unreachable() == 0
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_destroy, _id, _credential}
 
       told = ago(11)
@@ -2487,7 +2500,7 @@ defmodule Forge.WorkersTest do
       {:ok, job} =
         job |> Ecto.Changeset.change(memory_max: 4_000, cores: 1) |> Forge.Repo.update()
 
-      start_supervised!(Forge.Jobs.Scheduler)
+      start_server!(Forge.Jobs.Scheduler)
 
       assert Forge.Jobs.Scheduler.tick() == 0
       assert Workers.get!(worker.id).status == :destroyed
@@ -2934,6 +2947,7 @@ defmodule Forge.WorkersTest do
 
       assert {:ok, [_requeued]} = Workers.retire_by_owner(user, worker.id)
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_destroy, _id, _credential}
       assert Workers.get!(worker.id).status == :destroyed
       assert Forge.Jobs.get!(job.id).status == :pending
@@ -2962,6 +2976,7 @@ defmodule Forge.WorkersTest do
 
       assert {:error, :not_found} = Workers.retire_by_owner(user, theirs.id)
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_destroy, _id, _credential}
       assert Workers.get!(theirs.id).status == :creating
       assert Forge.Jobs.get!(job.id).status == :running
@@ -3020,6 +3035,7 @@ defmodule Forge.WorkersTest do
       :ok = Workers.connected(worker.id)
 
       assert {:error, _reason} = Workers.destroy(worker)
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:retired, _jobs}
     end
 
@@ -3197,6 +3213,7 @@ defmodule Forge.WorkersTest do
 
       assert {:error, {:protocol, _}} = Workers.admit(worker.id, %{"protocol" => too_new()})
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_destroy, _id, _credential}
       kept = Workers.get!(worker.id)
       assert kept.status == worker.status
@@ -3336,6 +3353,7 @@ defmodule Forge.WorkersTest do
       assert {:error, {:create_failed, {:image, message}}} =
                Workers.create_machine(demand(project_id: project.id))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert Workers.list() == []
       assert message =~ "protocol #{too_new()}"
@@ -3444,6 +3462,7 @@ defmodule Forge.WorkersTest do
       # A second job that does not fit the first machine waits for the probe rather than making
       # another from an image nobody has heard speak.
       assert {:error, :at_capacity} = Workers.create_machine(demand(project_id: project.id))
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
 
       assert {:error, {:protocol, _}} = Workers.admit(worker_id, %{"protocol" => too_new()})
@@ -3453,6 +3472,7 @@ defmodule Forge.WorkersTest do
         assert {:error, _refused} = Workers.create_machine(demand(project_id: project.id))
       end
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert [%{status: :destroyed}] = Workers.list()
       assert Provisioning.disabled?(reloaded(template))
@@ -3524,6 +3544,7 @@ defmodule Forge.WorkersTest do
       assert {:error, {:create_failed, {:image, "no snapshot carries the latest mark"}}} =
                Workers.create_machine(demand(project_id: project.id))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert Workers.list() == []
       assert reloaded(template).failures == 1
@@ -3538,6 +3559,7 @@ defmodule Forge.WorkersTest do
       assert {:error, {:create_failed, {:image, message}}} =
                Workers.create_machine(demand(project_id: project.id))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert message == "its images could not be read: token revoked"
       assert reloaded(template).failures == 1
@@ -3550,6 +3572,7 @@ defmodule Forge.WorkersTest do
       assigned(user, project, %{image: "snap-1"})
 
       assert {:error, :creating} = Workers.create_machine(demand(project_id: project.id))
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_images, _credential}
     end
 
@@ -3585,6 +3608,7 @@ defmodule Forge.WorkersTest do
       assert {:error, :creating} = Workers.create_machine(demand(project_id: project.id))
       assert_receive {:provider_create, _opts}
       assert {:error, :at_capacity} = Workers.create_machine(demand(project_id: project.id))
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
     end
 
@@ -3598,6 +3622,7 @@ defmodule Forge.WorkersTest do
       assert {:error, {:create_failed, {:image, message}}} =
                Workers.create_machine(demand(project_id: project.id))
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert message =~ "protocol #{ForgeCore.WorkerProtocol.current() + 1}"
       assert reloaded(template).resolved_image == "snap-99"
@@ -3680,6 +3705,7 @@ defmodule Forge.WorkersTest do
         assert has == current - 1
       end
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert Workers.list() == []
 
@@ -3718,6 +3744,7 @@ defmodule Forge.WorkersTest do
         assert {:error, {:image_too_old, _need, _has}} = Workers.create_machine(needs_current)
       end
 
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_images, _credential}
     end
 
@@ -3726,9 +3753,9 @@ defmodule Forge.WorkersTest do
       %{user: user, project: project} = context
       current = ForgeCore.WorkerProtocol.current()
       needs_current = demand(project_id: project.id) |> Map.put(:protocol, current)
-      previous = Application.get_env(:forge, Provisioning, [])
-      on_exit(fn -> Application.put_env(:forge, Provisioning, previous) end)
-      Application.put_env(:forge, Provisioning, Keyword.put(previous, :resolve_after_ms, 0))
+      previous = ForgeTest.Config.get_env(:forge, Provisioning, [])
+      on_exit(fn -> ForgeTest.Config.put(:forge, Provisioning, previous) end)
+      ForgeTest.Config.put(:forge, Provisioning, Keyword.put(previous, :resolve_after_ms, 0))
 
       assigned(user, project, %{
         image: "latest",
@@ -3779,6 +3806,7 @@ defmodule Forge.WorkersTest do
       assert_receive {:provider_create, _opts}
 
       assert {:error, :at_capacity} = Workers.create_machine(demand(project_id: project.id))
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_images, _credential}
     end
 
@@ -3798,6 +3826,7 @@ defmodule Forge.WorkersTest do
       marking("snap-2")
 
       assert {:error, :at_capacity} = Workers.create_machine(demand(project_id: project.id))
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive {:provider_create, _opts}
       assert reloaded(following).resolved_image == "snap-2"
     end
@@ -3863,6 +3892,8 @@ defmodule Forge.WorkersTest do
     end
 
     # No table, no history: a machine that is not connected has no figures rather than old ones.
+    # Why end to end: the registry drops an entry asynchronously and the test polls; to be converted.
+    @tag tier: :e2e
     test "go with the channel, and touch nothing in the database" do
       {:ok, worker, _token} = Workers.create(%{provider: "fake"})
       test = self()
@@ -3897,6 +3928,7 @@ defmodule Forge.WorkersTest do
     cond do
       fun.() -> :ok
       attempts == 0 -> flunk("condition not met in time")
+      # to be converted: a sleep, which the test does not drive
       true -> Process.sleep(10) && wait_until(fun, attempts - 1)
     end
   end

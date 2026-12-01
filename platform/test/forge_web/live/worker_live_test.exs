@@ -3,7 +3,7 @@ defmodule ForgeWeb.WorkerLiveTest do
   One machine's log, read by its owner and nobody else (`docs/design/worker-log.md` § The page).
   """
 
-  use ForgeWeb.ConnCase, async: false
+  use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
 
@@ -112,16 +112,19 @@ defmodule ForgeWeb.WorkerLiveTest do
     assert render(view) =~ "release 0.3.0, build abc, protocol 1"
   end
 
+  # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
+  @tag tier: :e2e
   test "the page reads the log again by itself", %{conn: conn, user: user} do
-    previous = Application.get_env(:forge, Workers, [])
-    on_exit(fn -> Application.put_env(:forge, Workers, previous) end)
-    Application.put_env(:forge, Workers, Keyword.put(previous, :page_refresh_ms, 20))
+    previous = ForgeTest.Config.get_env(:forge, Workers, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Workers, previous) end)
+    ForgeTest.Config.put(:forge, Workers, Keyword.put(previous, :page_refresh_ms, 20))
 
     w = worker(user)
     {:ok, view, _html} = live(conn, ~p"/workers/#{w.id}")
     :ok = Log.record(w.id, "joined", :info, "release 0.3.0, build abc, protocol 1")
 
     assert Enum.any?(1..50, fn _ ->
+             # to be converted: a sleep, which the test does not drive
              Process.sleep(20)
              render(view) =~ "release 0.3.0"
            end)
@@ -130,9 +133,9 @@ defmodule ForgeWeb.WorkerLiveTest do
   # The header is re-read with the log: a machine that connects, is retired or joins with another
   # release while the page is open says so at the next refresh.
   test "the header is read again with the log", %{conn: conn, user: user} do
-    previous = Application.get_env(:forge, Workers, [])
-    on_exit(fn -> Application.put_env(:forge, Workers, previous) end)
-    Application.put_env(:forge, Workers, Keyword.put(previous, :current_build, "8rh57whmgk6m"))
+    previous = ForgeTest.Config.get_env(:forge, Workers, [])
+    on_exit(fn -> ForgeTest.Config.put(:forge, Workers, previous) end)
+    ForgeTest.Config.put(:forge, Workers, Keyword.put(previous, :current_build, "8rh57whmgk6m"))
 
     w = worker(user, %{managed: false})
     {:ok, view, _html} = live(conn, ~p"/workers/#{w.id}")

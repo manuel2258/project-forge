@@ -5,10 +5,14 @@ defmodule ForgeWorker.Job.CommandStepsTest do
   writes the time the script began, and a stand-in `nix` on the path takes a measurable time to
   start it.
 
-  Not async: the stand-in is found through `PATH`, which is the node's.
+  The stand-in is found through the `PATH` the command inherits, which is this test's own
+  (`:system_env`, read by `ForgeWorker.Job.Exec.inherited_env/0`).
+
+  **Why end to end.** The devshell and the script are real processes started by `sh`, and what is
+  measured is the time between them and what the script did to the marker on disk.
   """
 
-  use ExUnit.Case, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures, only: [tmp_dir: 1, uuid: 0]
 
@@ -23,9 +27,9 @@ defmodule ForgeWorker.Job.CommandStepsTest do
     File.write!(Path.join(bin, "nix"), @slow_nix)
     File.chmod!(Path.join(bin, "nix"), 0o755)
 
-    path = System.get_env("PATH")
-    System.put_env("PATH", bin <> ":" <> path)
-    on_exit(fn -> System.put_env("PATH", path) end)
+    ForgeTest.Config.put(:forge_worker, :system_env, %{
+      "PATH" => bin <> ":" <> System.get_env("PATH")
+    })
 
     %{root: tmp_dir("steps-root"), worktree: tmp_dir("steps-worktree")}
   end

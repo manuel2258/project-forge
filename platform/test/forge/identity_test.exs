@@ -11,7 +11,7 @@ defmodule Forge.IdentityTest do
     configured issuer becomes the node admin.
   """
 
-  use Forge.DataCase, async: true
+  use Forge.DataCase, tier: :integration
 
   alias Forge.Accounts
   alias Forge.Accounts.User
@@ -260,7 +260,7 @@ defmodule Forge.IdentityTest do
       parent = self()
       handler = "identities-query-count-#{System.unique_integer([:positive])}"
 
-      :telemetry.attach(
+      ForgeTest.Telemetry.attach(
         handler,
         [:forge, :repo, :query],
         fn _event, _measurements, _metadata, _config ->
@@ -269,11 +269,12 @@ defmodule Forge.IdentityTest do
         nil
       )
 
-      on_exit(fn -> :telemetry.detach(handler) end)
+      on_exit(fn -> ForgeTest.Telemetry.detach(handler) end)
 
       identities = Accounts.identities_by_user(users)
 
       assert_receive :queried
+      # to be converted: a refute_receive window, which the test does not drive
       refute_receive :queried, 50
 
       assert identities[one.id] == [{"https://issuer.example.test", "a"}]

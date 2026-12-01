@@ -83,7 +83,7 @@ defmodule Forge.Credentials.KeyCheck do
     end
   end
 
-  defp accepted?, do: Keyword.get(Application.get_env(:forge, __MODULE__, []), :accept, false)
+  defp accepted?, do: Keyword.get(Forge.Config.get_env(__MODULE__, []), :accept, false)
 
   # The secret column is not loaded by an ordinary query on `credentials` (`load_in_query: false`),
   # so it is selected by name, and each is paired with its table's own way of opening it. **Newest

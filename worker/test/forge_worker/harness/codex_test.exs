@@ -8,10 +8,11 @@ defmodule ForgeWorker.Harness.CodexTest do
   a call is counted once, a message waits for the turn in flight — and say nothing about whether
   the reading is right.
 
-  **Why end to end.** A stand-in `codex app-server` driven over its pipes.
+  What needs a real `codex` executable is `ForgeWorker.Harness.CodexE2ETest`: the driver is
+  started here with the version a `codex --version` would say (`:codex_version`), so nothing is run.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Harness
   alias ForgeWorker.Harness.Codex
@@ -33,7 +34,7 @@ defmodule ForgeWorker.Harness.CodexTest do
 
   # A conversation brought to where a turn can be started: initialised, thread made.
   defp ready(opts \\ []) do
-    {first, state} = Codex.init(opts)
+    {first, state} = Codex.init(Keyword.put_new(opts, :codex_version, "9.9.9"))
     assert [%{"id" => 0, "method" => "initialize"}] = decode(first)
 
     {_events, bytes, state} = feed(state, [%{"id" => 0, "result" => %{}}])
@@ -74,7 +75,7 @@ defmodule ForgeWorker.Harness.CodexTest do
     end
 
     test "approvals are off and the sandbox is the job's slice" do
-      {first, state} = Codex.init([])
+      {first, state} = Codex.init(codex_version: "9.9.9")
       {_e, bytes, _state} = feed(elem({first, state}, 1), [%{"id" => 0, "result" => %{}}])
 
       assert [_, %{"params" => %{"approvalPolicy" => "never", "sandbox" => "danger-full-access"}}] =
@@ -82,7 +83,7 @@ defmodule ForgeWorker.Harness.CodexTest do
     end
 
     test "a refused initialize ends the run with a result that says so" do
-      {_first, state} = Codex.init([])
+      {_first, state} = Codex.init(codex_version: "9.9.9")
       {events, _b, _s} = feed(state, [%{"id" => 0, "error" => %{"message" => "no"}}])
 
       assert [%{type: "finished", payload: %{is_error: true, result: "initialize was refused"}}] =
@@ -664,138 +665,8 @@ defmodule ForgeWorker.Harness.CodexTest do
   end
 
   test "it offers its own name and the levels it takes, and no model list" do
-    offer = Codex.probe(codex_executable: "/nonexistent/codex")
+    offer = Codex.probe(codex_executable: "/nonexistent/codex", codex_version: nil)
     assert %{driver: "codex", name: "Codex", version: nil, aliases: []} = offer
     assert "high" in offer.efforts
-  end
-
-  # A `codex` that answers `--version` and has no `codex-code-mode-host` where Codex looks for it
-  # runs no command at all (`docs/design/codex.md` § On the image): so it has a version, as it does,
-  # and a `problem`, which is what keeps a Codex job off the machine (`ForgeWorker.Link`).
-  describe "a codex that answers --version" do
-    @describetag :tmp_dir
-
-    defp script(path, body) do
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, "#!/bin/sh\n#{body}\n")
-      File.chmod!(path, 0o755)
-      path
-    end
-
-    defp codex_in(dir), do: script(Path.join(dir, "codex"), "echo 'codex-cli 9.9.9'")
-
-    defp host_in(dir, mode \\ 0o755),
-      do: script(Path.join(dir, "codex-code-mode-host"), "exit 0") |> tap(&File.chmod!(&1, mode))
-
-    test "with the host beside it has no problem", %{tmp_dir: dir} do
-      exe = codex_in(dir)
-      host_in(dir)
-
-      offer = Codex.probe(codex_executable: exe)
-      assert offer.version == "9.9.9"
-      refute Map.has_key?(offer, :problem)
-    end
-
-    test "with no host beside it has a version and says what is missing", %{tmp_dir: dir} do
-      offer = Codex.probe(codex_executable: codex_in(dir))
-
-      assert offer.version == "9.9.9"
-      assert offer.problem == "codex-code-mode-host missing beside #{dir}"
-    end
-
-    test "with a host the job user cannot run has a problem", %{tmp_dir: dir} do
-      exe = codex_in(dir)
-
-      # No exec bit at all, and an exec bit for the owner and the group but not for others: the
-      # job runs as another user than the worker's, so the owner's bit is not the one that counts.
-      for mode <- [0o644, 0o770] do
-        host_in(dir, mode)
-        assert Codex.probe(codex_executable: exe).problem =~ "is not executable by the job user"
-      end
-    end
-
-    test "a directory where the host should be is not a host", %{tmp_dir: dir} do
-      exe = codex_in(dir)
-      File.mkdir_p!(Path.join(dir, "codex-code-mode-host"))
-
-      assert Codex.probe(codex_executable: exe).problem =~ "missing beside"
-    end
-
-    # Codex reads `/proc/self/exe`, so it looks beside the file a link leads to. Looking beside the
-    # link would refuse a good install and accept a bad one.
-    test "the host is looked for beside where a link leads, not beside the link", %{tmp_dir: dir} do
-      whole = Path.join(dir, "pkg/bin")
-      codex_in(whole)
-      host_in(whole)
-      File.mkdir_p!(Path.join(dir, "home/bin"))
-      File.ln_s!(Path.join(whole, "codex"), Path.join(dir, "home/bin/codex"))
-
-      refute Map.has_key?(
-               Codex.probe(codex_executable: Path.join(dir, "home/bin/codex")),
-               :problem
-             )
-
-      # A host beside the link and none beside the target.
-      bare = Path.join(dir, "bare/bin")
-      codex_in(bare)
-      File.mkdir_p!(Path.join(dir, "home2/bin"))
-      File.ln_s!(Path.join(bare, "codex"), Path.join(dir, "home2/bin/codex"))
-      host_in(Path.join(dir, "home2/bin"))
-
-      assert Codex.probe(codex_executable: Path.join(dir, "home2/bin/codex")).problem ==
-               "codex-code-mode-host missing beside #{bare}"
-    end
-
-    # A `..` after a link is resolved by the kernel against where the link really is. `Path.expand`
-    # would collapse it against the path as written and look beside a directory that is not there.
-    test "a `..` after a linked directory is not collapsed before the kernel resolves it", %{
-      tmp_dir: dir
-    } do
-      whole = Path.join(dir, "real/a/pkg/bin")
-      codex_in(whole)
-      host_in(whole)
-      File.mkdir_p!(Path.join(dir, "real/a/b/bin"))
-      File.ln_s!("../../pkg/bin/codex", Path.join(dir, "real/a/b/bin/codex"))
-      File.mkdir_p!(Path.join(dir, "home"))
-      File.ln_s!(Path.join(dir, "real/a/b/bin"), Path.join(dir, "home/bin"))
-
-      refute Map.has_key?(
-               Codex.probe(codex_executable: Path.join(dir, "home/bin/codex")),
-               :problem
-             )
-    end
-
-    test "a relative link, and a chain of them, are followed", %{tmp_dir: dir} do
-      whole = Path.join(dir, "pkg/bin")
-      codex_in(whole)
-      host_in(whole)
-      File.mkdir_p!(Path.join(dir, "a/bin"))
-      File.mkdir_p!(Path.join(dir, "b"))
-      File.ln_s!("../../pkg/bin/codex", Path.join(dir, "a/bin/codex"))
-      File.ln_s!("../a/bin/codex", Path.join(dir, "b/codex"))
-
-      refute Map.has_key?(Codex.probe(codex_executable: Path.join(dir, "b/codex")), :problem)
-    end
-  end
-
-  # Claude Code's `FORGE_CLAUDE_EXECUTABLE` arrives as `:executable`. Reading it here made the image
-  # probe, and spawn, `claude app-server` as Codex.
-  @tag :tmp_dir
-  test "its binary is :codex_executable and never Claude Code's :executable", %{tmp_dir: dir} do
-    exe = Path.join(dir, "codex")
-    File.write!(exe, "#!/bin/sh\necho 'codex-cli 9.9.9'\n")
-    File.chmod!(exe, 0o755)
-
-    assert Codex.probe(codex_executable: exe).version == "9.9.9"
-    # Named and absent: the default is the `codex` on `PATH`, which a worker image has.
-    assert Codex.probe(executable: exe, codex_executable: "/nonexistent/codex").version == nil
-    # Not `== nil`: with no `:codex_executable` the probe asks `codex` on the PATH, and a worker
-    # image puts a real one there, so the gate's own command machine answers with its version.
-    # What must not answer is the binary handed as `:executable`.
-    refute Codex.probe(executable: exe).version == "9.9.9"
-
-    {_exe, args, _env} = Codex.command(nil, "/j", executable: "/opt/claude")
-    refute "/opt/claude" in args
-    assert "codex" in args
   end
 end

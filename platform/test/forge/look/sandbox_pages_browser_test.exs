@@ -11,7 +11,7 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
   # drives the code `bin/look` runs, as `browser_test.exs` does, and needs `FORGE_CHROMIUM` and
   # `FORGE_CHROMEDRIVER` from the devshell.
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :e2e
 
   import ExUnit.CaptureIO
   import Forge.AccountsFixtures
@@ -235,6 +235,7 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
     cond do
       value = fun.() -> value
       left <= 0 -> flunk("never became true: " <> what)
+      # outside: Chromium
       true -> Process.sleep(100) && eventually(fun, what, left - 100)
     end
   end
@@ -285,6 +286,7 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
                  [
                    # Every attempt the page can see, as it reported them into its own store.
                    fn session ->
+                     # outside: Chromium
                      Process.sleep(9_000)
                      logs = script(session, @diagnose)
 
@@ -303,6 +305,7 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
                    end,
                    # Nothing it sent named another page, and a frame inside it is not the frame.
                    fn _session ->
+                     # outside: Chromium
                      Process.sleep(1_000)
                      assert Pages.entry(hostile, "nested") == nil
                      assert Pages.entry(other, "k").value == "orig"
@@ -354,6 +357,7 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
                            ".postMessage({go: 'type'}, '*'); return true"
                        )
 
+                       # outside: Chromium
                        Process.sleep(3_000)
                        text = script(session, save_text())
                        seen = script(session, "return JSON.stringify(window.__seen)")
@@ -380,6 +384,7 @@ defmodule Forge.Look.SandboxPagesBrowserTest do
                          "the bar saying saved"
                        )
 
+                       # outside: Chromium
                        Process.sleep(1_000)
                      end
                    ],

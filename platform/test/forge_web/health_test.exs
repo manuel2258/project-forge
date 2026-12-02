@@ -80,21 +80,16 @@ defmodule ForgeWeb.HealthLogTest do
   That the probe is not logged. A runtime probes every few seconds, and a line per probe buries
   the requests an operator is reading the log for.
 
-  **Its own module, and not async**, for the reason `Forge.CredentialsLogTest` gives: the suite
-  runs at `:warning`, a request line is `:info`, and only the node-global `Logger.configure/1`
-  lowers the level far enough for a capture to see it (`Logger.put_process_level/2` was tried in
-  ticket 86: the request line was not seen). It is on the list of modules that run alone.
-
-  **Why end to end.** The node's real logger, lowered to debug.
+  **Its own module**, for the reason `Forge.CredentialsLogTest` gives: the suite prints from
+  `:warning`, a request line is `:info`, and a request made with `Phoenix.ConnTest` is served in the
+  test's own process, which asks to be watched for itself alone (`ForgeTest.Log.watch/0`).
   """
 
-  use ForgeWeb.ConnCase, tier: :e2e, async: false
+  use ForgeWeb.ConnCase, tier: :integration
   import ExUnit.CaptureLog
 
   setup do
-    previous = Logger.level()
-    Logger.configure(level: :debug)
-    on_exit(fn -> Logger.configure(level: previous) end)
+    ForgeTest.Log.watch()
   end
 
   # Captured at debug so the router's dispatch line is in scope as well as the endpoint's. Only

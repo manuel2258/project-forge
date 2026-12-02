@@ -46,8 +46,8 @@ claims.
      it needs for its own processes, not the application or system environment), no sleep or
      `refute_receive`, **a contract suite for every new fake** (a fake of git's command line is
      refused outright), and a `**Why end to end.**` paragraph on a new e2e module saying what no
-     lower tier can. A module added to `test/legacy_modules.txt` is a finding: the list only
-     shrinks.
+     lower tier can. A test module that is sync, or a `test/legacy_modules.txt` that comes back, is
+     a finding: the list was emptied and deleted (ticket 95).
    - **DRY, KISS and design-note fidelity.** How many copies of a thing exist now versus before;
      whether an extraction removed duplication or merely rehoused it; and every new or changed
      claim in `docs/design/` checked against the code. In this repository the notes are the

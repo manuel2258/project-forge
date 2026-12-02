@@ -3,11 +3,9 @@ defmodule ForgeWorker.SliceTest do
   The unit the worker image runs jobs in, as far as a machine without systemd can check it:
   the command it builds. That the ceiling actually binds is what `measure/`'s M3 measures and
   what milestone 3's demo has to show.
-
-  **Why end to end.** A process confined by a slice, and its real exit statuses.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Slice
   alias ForgeWorker.Slice.{Direct, Systemd}
@@ -141,6 +139,8 @@ defmodule ForgeWorker.SliceTest do
 
     # The script itself, run the way systemd would run it: against a directory standing in for
     # the cgroup, with the variables systemd hands a stop command.
+    # Why end to end: runs the real `sh` that reads the counters.
+    @tag tier: :e2e
     test "writes the cgroup's counters and how the main process ended", %{tmp_dir: dir} do
       cgroup = Path.join(dir, "forge-job-x.service")
       File.mkdir_p!(cgroup)
@@ -173,6 +173,8 @@ defmodule ForgeWorker.SliceTest do
 
     # `memory.peak` is from 5.19 on, and a stop command that failed would fail the unit a job had
     # finished cleanly in: what is missing is left out, and it still exits 0.
+    # Why end to end: runs the real `sh` that reads the counters.
+    @tag tier: :e2e
     test "leaves out what the cgroup does not have, and still exits 0", %{tmp_dir: dir} do
       reading = Path.join(dir, "at-exit.reading")
       script = Path.join(dir, "at-exit")
@@ -337,6 +339,8 @@ defmodule ForgeWorker.SliceTest do
                "systemd-run could not reach PID 1: Failed to connect to bus: Connection timed out"
     end
 
+    # Why end to end: opens a log in a directory that is not there, which the real file system answers.
+    @tag tier: :e2e
     test "a missing output is not a started unit, and says nothing" do
       refute Systemd.started?("/nonexistent/stderr.log")
       assert Systemd.ended(%{job_id: @job}, "/nonexistent/stderr.log").unreachable == nil
@@ -371,6 +375,8 @@ defmodule ForgeWorker.SliceTest do
   end
 
   describe "leaving" do
+    # Why end to end: runs the real `chown` and `userdel`.
+    @tag tier: :e2e
     @tag :tmp_dir
     test "never raises, whatever it could not undo", %{tmp_dir: tmp_dir} do
       # `leave/2` is on every job's exit path, including the ones where something has already
@@ -394,6 +400,8 @@ defmodule ForgeWorker.SliceTest do
     # `userdel`'s 6, and it is not a failure worth a line on every job that ever finished.
     # About this user and nothing else: the log is the whole node's, and another test running
     # beside this one — a machine going unhealthy — writes to it too.
+    # Why end to end: runs the real `userdel`.
+    @tag tier: :e2e
     test "a user that is already gone is not a failure" do
       import ExUnit.CaptureLog
 

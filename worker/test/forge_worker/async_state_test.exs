@@ -8,7 +8,7 @@ defmodule ForgeWorker.AsyncStateTest do
 
   use ForgeTest.Case, tier: :unit
 
-  @offences ForgeTest.SourceCheck.scan(Path.expand("..", __DIR__))
+  @offences ForgeTest.SourceCheck.scan(Path.expand("..", __DIR__), markers: :refuse)
 
   test "no test module offends against the standard" do
     assert @offences == [], "the tests offend:\n" <> Enum.join(@offences, "\n")

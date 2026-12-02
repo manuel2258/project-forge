@@ -31,7 +31,7 @@ defmodule ForgeWorker.Explore.HoldsTest do
   end
 
   defp start(root) do
-    start_supervised!({Holds, name: :holds_under_test, root: root, every_ms: :infinity})
+    start_supervised!({Holds, name: nil, root: root, every_ms: :infinity})
   end
 
   test "a tick releases a moved-aside copy whose hold has lapsed", %{
@@ -58,7 +58,7 @@ defmodule ForgeWorker.Explore.HoldsTest do
        %{root: root} do
     holds =
       start_supervised!(
-        {Holds, name: :holds_scheduled, root: root, every_ms: 600_000},
+        {Holds, name: nil, root: root, every_ms: 600_000},
         id: :scheduled
       )
 

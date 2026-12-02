@@ -49,8 +49,11 @@ config :forge, Forge.Harness.ClaudeCode, req_options: [plug: {Req.Test, Forge.Ha
 # of its own, which would outlive the test that merged and write to a sandbox nobody owns.
 config :forge, Forge.Merge.Watch, inline: true
 
-# Print only warnings and errors during test
-config :logger, level: :warning
+# The logger's own level is `:debug` and a primary filter drops what is below `:warning` unless the
+# process that logged it said it is watched (`ForgeTest.Log`, installed by `test/test_helper.exs`):
+# the suite prints only warnings and errors, and a test that checks a lower line asks for it for
+# itself and not for the node. (`config :logger, level: :warning` could be seen by no test.)
+config :logger, level: :debug
 
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime

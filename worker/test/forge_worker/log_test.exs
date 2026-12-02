@@ -6,10 +6,10 @@ defmodule ForgeWorker.LogTest do
 
   Not async: the test stands in for the link by taking its registered name.
 
-  **Why end to end.** The worker's log file is written on disk and read back.
+  The seed's fetch, which unpacks with the real `tar`, is `ForgeWorker.LogE2ETest`.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :integration
 
   import ForgeWorker.Fixtures
 
@@ -127,24 +127,6 @@ defmodule ForgeWorker.LogTest do
     defp seeded(job_id),
       do: %{"job_id" => job_id, "seed" => %{"key" => "seed/demo/sha256-abc", "token" => "t"}}
 
-    test "fetched is a line, tied to the job that fetched it", %{root: root, job_id: job_id} do
-      dir = tmp_dir("published")
-      File.write!(Path.join(dir, "warm.o"), "compiled\n")
-      tarball = Path.join(tmp_dir("tar"), "seed.tar.gz")
-      {_out, 0} = System.cmd("tar", ["-czf", tarball, "-C", dir, "."])
-      body = File.read!(tarball)
-
-      ForgeTest.Config.put(:forge_worker, :req_options,
-        plug: fn conn -> Plug.Conn.send_resp(conn, 200, body) end
-      )
-
-      assert Seed.ensure(seeded(job_id), root)
-
-      assert_receive {:log, %{"type" => "seed.fetched", "level" => "info"} = entry}
-      assert entry["job_id"] == job_id
-      assert entry["message"] =~ ~r/fetched seed seed\/demo\/sha256-abc in \d+ms/
-    end
-
     test "missing is a warning, tied to the job that builds cold", %{root: root, job_id: job_id} do
       ForgeTest.Config.put(:forge_worker, :req_options,
         plug: fn conn -> Plug.Conn.send_resp(conn, 404, "no such key") end
@@ -156,42 +138,6 @@ defmodule ForgeWorker.LogTest do
       assert entry["job_id"] == job_id
       assert entry["message"] =~ "no seed for seed/demo/sha256-abc"
       assert entry["message"] =~ "this job builds cold"
-    end
-  end
-
-  describe "the types it sends" do
-    # The platform keeps a type only if it is lower-case words and dots of at most 64 bytes, and
-    # stores anything else as `unknown` (`docs/design/worker-log.md` § The `log` message).
-    # `machine.not_rebooting` was sent for a whole branch and arrived as `unknown`, which no test on
-    # either side could see: the worker's tests check what it sends and the platform's what it
-    # keeps. So every type a `Log.line/4` call in the worker's source names is held to the
-    # platform's rule here — which is only every type sent while each call names its type as a
-    # literal, and so that is held too.
-    setup do
-      sources =
-        for path <- Path.wildcard(Path.expand("../../lib/**/*.ex", __DIR__)), do: File.read!(path)
-
-      %{sources: sources}
-    end
-
-    test "every one is lower-case words and dots, so the platform keeps it", %{sources: sources} do
-      types =
-        for source <- sources,
-            [_call, type] <- Regex.scan(~r/Log\.line\(\s*"([^"]+)"/, source),
-            do: type
-
-      assert "machine.unhealthy" in types, "the scan found none of the types it knows are sent"
-
-      assert Enum.reject(types, &(&1 =~ ~r/\A[a-z]+(\.[a-z]+)*\z/ and byte_size(&1) <= 64)) ==
-               []
-    end
-
-    test "every one is named where it is sent, so the scan above sees it", %{sources: sources} do
-      assert for(
-               source <- sources,
-               [call] <- Regex.scan(~r/Log\.line\(\s*[^"\s]/, source),
-               do: call
-             ) == []
     end
   end
 end

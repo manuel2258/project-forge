@@ -15,6 +15,12 @@ defmodule ForgeWeb.Router do
   @impl Plug.ErrorHandler
   def handle_errors(_conn, _error), do: ForgeWeb.Plugs.ApiFiles.discard_after_error()
 
+  alias ForgeWeb.{Frame, UserAuth}
+
+  # In `:test` a browser's LiveView process is allowed to its test before anything else mounts, a
+  # session's own hooks included, which read the database (`Forge.TestOwnerPlug.on_mount/4`).
+  @owner_mount if Mix.env() == :test, do: [{Forge.TestOwnerPlug, :default}], else: []
+
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -80,7 +86,7 @@ defmodule ForgeWeb.Router do
     # lines over the viewer's own credentials — and keeps it current; a page about one project
     # switches the lines to that project's pool once it has allowed the viewer.
     live_session :operator,
-      on_mount: [{ForgeWeb.UserAuth, :require_approved}, {ForgeWeb.Frame, :signed_in}] do
+      on_mount: @owner_mount ++ [{UserAuth, :require_approved}, {Frame, :signed_in}] do
       live "/", QueueLive
       live "/workers", WorkersLive
       live "/workers/:id", WorkerLive
@@ -112,7 +118,7 @@ defmodule ForgeWeb.Router do
     # draws is forge's own and the frame under it is the page's (`docs/design/ui.md` § Pages).
     # A live session of its own is also what forces a full page load on the way in, so the page
     # never shares a document with another screen of forge.
-    live_session :page, on_mount: [{ForgeWeb.UserAuth, :require_approved}] do
+    live_session :page, on_mount: @owner_mount ++ [{UserAuth, :require_approved}] do
       live "/tickets/:project/:number/pages/:name", PageLive
       live "/chats/:id/pages/:name", PageLive
     end
@@ -137,7 +143,7 @@ defmodule ForgeWeb.Router do
     pipe_through [:browser, :require_authenticated_user, :require_approved_user]
 
     live_session :node_admin,
-      on_mount: [{ForgeWeb.UserAuth, :require_node_admin}, {ForgeWeb.Frame, :signed_in}] do
+      on_mount: @owner_mount ++ [{UserAuth, :require_node_admin}, {Frame, :signed_in}] do
       live "/accounts", AccountsLive
     end
   end
@@ -147,7 +153,7 @@ defmodule ForgeWeb.Router do
   scope "/", ForgeWeb do
     pipe_through [:browser, :require_authenticated_user]
 
-    live_session :pending, on_mount: [{ForgeWeb.UserAuth, :require_authenticated}] do
+    live_session :pending, on_mount: @owner_mount ++ [{UserAuth, :require_authenticated}] do
       live "/users/pending", UserLive.Pending
     end
   end
@@ -307,7 +313,7 @@ defmodule ForgeWeb.Router do
     pipe_through [:browser, :require_authenticated_user, :require_approved_user]
 
     live_session :require_authenticated_user,
-      on_mount: [{ForgeWeb.UserAuth, :require_approved}, {ForgeWeb.Frame, :signed_in}] do
+      on_mount: @owner_mount ++ [{UserAuth, :require_approved}, {Frame, :signed_in}] do
       live "/users/settings", UserLive.Settings, :edit
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
     end
@@ -321,7 +327,7 @@ defmodule ForgeWeb.Router do
     # The session carries how this device last signed in (`ForgeWeb.SignIn`), checked, so the
     # login page opens on that way in.
     live_session :current_user,
-      on_mount: [{ForgeWeb.UserAuth, :mount_current_scope}],
+      on_mount: @owner_mount ++ [{UserAuth, :mount_current_scope}],
       session: {ForgeWeb.SignIn, :session, []} do
       live "/users/log-in", UserLive.Login, :new
       live "/users/log-in/:token", UserLive.Confirmation, :new

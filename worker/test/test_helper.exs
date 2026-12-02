@@ -1,3 +1,7 @@
+# A run asked to mutate (`FORGE_MUTATE`, docs/design/testing.md § Mutation runner) does it first,
+# in this VM, before anything loads the module.
+ForgeTest.Mutation.apply_from_env!()
+
 # The archive's mount is the recording one for every test, once and for good: it routes by the
 # root a test registers and treats every other folder as `Mount.None` does, so no test writes the
 # mount to the application environment (`ForgeWorker.RecordingMount`).
@@ -22,4 +26,4 @@ Application.put_env(:forge_worker, :attachments_mount, ForgeWorker.RecordingBind
 # Slipstream's `assert_push` and `connect_and_assert_join` read the same setting when a test file
 # compiles, which is after this file has run. Waits that name their own limit, and every
 # `refute_receive`, are left as they are: the latter's limit is how long nothing may happen.
-ForgeTest.start(assert_receive_timeout: 3_000)
+ForgeTest.start(assert_receive_timeout: 3_000, follow: ForgeWorker.Followed.supervisors())

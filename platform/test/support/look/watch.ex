@@ -9,8 +9,13 @@ defmodule Forge.Look.Watch do
   (or a component's), and any error-level log report — which is what a crashed LiveView process
   makes. The runner drains the list after each step and fails the step naming what happened.
 
-  Global by nature (telemetry and the logger are), held in one named ETS table the attaching
-  process owns.
+  Telemetry and the logger are global, so **the handlers are installed once and every event is filed
+  under whose it is**: the test that owns the process it happened in (`ForgeTest.Owner`, which a
+  request's process and a LiveView's are allowed to by `Forge.TestOwnerPlug`), or `:global` for the
+  look tool's own run, where no test exists. A look listens to its own key (`attach/0`), drains its own
+  (`drain/0`) and stops (`detach/0`) without touching anyone else's, so looks run side by side.
+  `install/0` is the only call that writes global state: `test_helper.exs` makes it before any test
+  starts, and `attach/0` makes it where no helper did (the tool).
   """
 
   @table __MODULE__
@@ -23,49 +28,73 @@ defmodule Forge.Look.Watch do
     [:phoenix, :live_component, :handle_event, :exception]
   ]
 
-  @doc "Start listening. Idempotent for the owner; detach when the look ends."
+  @doc """
+  Attaches the handlers and makes the table, once for the VM. The process that calls it owns the
+  table, so it is the helper's of a suite, or the look tool's own.
+  """
+  @spec install() :: :ok
+  def install do
+    if :ets.whereis(@table) == :undefined do
+      :ets.new(@table, [:named_table, :public, :duplicate_bag])
+
+      :telemetry.attach(
+        @telemetry_id <> "-stop",
+        [:phoenix, :endpoint, :stop],
+        &__MODULE__.handle_stop/4,
+        nil
+      )
+
+      :telemetry.attach_many(
+        @telemetry_id <> "-exception",
+        @exceptions,
+        &__MODULE__.handle_exception/4,
+        nil
+      )
+
+      _ = :logger.add_handler(@logger_id, __MODULE__, %{level: :error})
+    end
+
+    :ok
+  end
+
+  @doc "Start listening for the calling process's own (or the tool's) events. Idempotent."
   @spec attach() :: :ok
   def attach do
-    detach()
-    :ets.new(@table, [:named_table, :public, :duplicate_bag])
-
-    :telemetry.attach(
-      @telemetry_id <> "-stop",
-      [:phoenix, :endpoint, :stop],
-      &__MODULE__.handle_stop/4,
-      nil
-    )
-
-    :telemetry.attach_many(
-      @telemetry_id <> "-exception",
-      @exceptions,
-      &__MODULE__.handle_exception/4,
-      nil
-    )
-
-    _ = :logger.add_handler(@logger_id, __MODULE__, %{level: :error})
+    install()
+    :ets.insert(@table, {{:listening, key()}})
+    :ets.match_delete(@table, {key(), :_, :_})
     :ok
   end
 
-  @doc "Stop listening and drop what was recorded."
+  @doc "Stop listening for the caller's own events and drop what was recorded for it."
   @spec detach() :: :ok
   def detach do
-    :telemetry.detach(@telemetry_id <> "-stop")
-    :telemetry.detach(@telemetry_id <> "-exception")
-    _ = :logger.remove_handler(@logger_id)
-    if :ets.whereis(@table) != :undefined, do: :ets.delete(@table)
+    if :ets.whereis(@table) != :undefined do
+      :ets.delete_object(@table, {{:listening, key()}})
+      :ets.match_delete(@table, {key(), :_, :_})
+    end
+
     :ok
   end
 
-  @doc "What has happened since the last drain, oldest first, and forget it."
+  @doc "What has happened for the caller since the last drain, oldest first, and forget it."
   @spec drain() :: [String.t()]
   def drain do
     if :ets.whereis(@table) == :undefined do
       []
     else
-      events = @table |> :ets.tab2list() |> Enum.sort() |> Enum.map(fn {_, text} -> text end)
-      :ets.delete_all_objects(@table)
-      events
+      key = key()
+      rows = :ets.match_object(@table, {key, :_, :_})
+      :ets.match_delete(@table, {key, :_, :_})
+      rows |> Enum.sort() |> Enum.map(fn {_key, _seq, text} -> text end)
+    end
+  end
+
+  # Whose an event is: the test the calling process belongs to, or the tool's own run.
+  defp key do
+    case ForgeTest.Owner.owner(self()) do
+      nil -> :global
+      test -> test
     end
   end
 
@@ -106,8 +135,8 @@ defmodule Forge.Look.Watch do
   defp clip(text), do: String.slice(text, 0, 300)
 
   defp record(text) do
-    if :ets.whereis(@table) != :undefined,
-      do: :ets.insert(@table, {System.unique_integer([:monotonic]), text})
+    if :ets.whereis(@table) != :undefined and :ets.member(@table, {:listening, key()}),
+      do: :ets.insert(@table, {key(), System.unique_integer([:monotonic]), text})
 
     :ok
   end

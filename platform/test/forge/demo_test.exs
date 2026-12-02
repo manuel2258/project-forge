@@ -12,7 +12,7 @@ defmodule Forge.DemoTest do
   own git endpoint.
   """
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures

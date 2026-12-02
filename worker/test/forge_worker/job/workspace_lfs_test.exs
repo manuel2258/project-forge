@@ -14,7 +14,7 @@ defmodule ForgeWorker.Job.WorkspaceLfsTest do
   environment.
   """
 
-  use ForgeTest.Case, tier: :e2e, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures
 
@@ -192,8 +192,7 @@ defmodule ForgeWorker.Job.WorkspaceLfsTest do
   end
 
   test "GIT_LFS_SKIP_SMUDGE in the worker's environment is ignored", c do
-    System.put_env("GIT_LFS_SKIP_SMUDGE", "1")
-    on_exit(fn -> System.delete_env("GIT_LFS_SKIP_SMUDGE") end)
+    ForgeTest.Config.put(:forge_worker, :spawn_env, [{"GIT_LFS_SKIP_SMUDGE", "1"}])
 
     assert {:ok, dir} = Workspace.prepare(assignment(c.origin), c.root, @direct)
     assert File.read!(Path.join(dir, "audio/boom.bin")) == "BOOM version two"
@@ -350,9 +349,7 @@ defmodule ForgeWorker.Job.WorkspaceLfsTest do
       \thelper = "!f() { printf 'username=global\\\\npassword=GLOBAL-TOKEN\\\\n'; }; f"
       """)
 
-      previous = System.get_env("HOME")
-      System.put_env("HOME", home)
-      on_exit(fn -> if previous, do: System.put_env("HOME", previous) end)
+      ForgeTest.Config.put(:forge_worker, :spawn_env, [{"HOME", home}])
 
       {:ok, listener} =
         :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])

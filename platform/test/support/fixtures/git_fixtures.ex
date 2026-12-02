@@ -41,9 +41,9 @@ defmodule Forge.GitFixtures do
   Not `node_repos_dir()`: `Forge.Git.Credentials.dir/0` is a *sibling* of `repos_dir`, so a
   repositories directory placed directly in the system temp directory puts every such test
   file's mirror credentials in one shared `<tmp>/mirror-credentials` — which each of them removes
-  in its own `on_exit`. Nothing collides within a run, because the files that do this are all
-  `async: false` and ExUnit runs sync modules one at a time; two runs on one machine, or two
-  users sharing a box, are what this closes. The parent gives the credentials directory the same
+  in its own `on_exit`. Nothing collides within a run, because each test's directory comes from
+  `tmp_dir`, which is its own; two runs on one machine, or two users sharing a box, are what
+  this closes. The parent gives the credentials directory the same
   isolation the repositories already had.
   """
   def node_repos_dir do
@@ -267,7 +267,8 @@ defmodule Forge.GitFixtures do
     {_out, 0} =
       Forge.Git.spawn_cmd("git", ["push", "-q", "origin", "HEAD:refs/heads/" <> branch],
         cd: work,
-        env: [{"FORGE_INTERNAL", "1"}],
+        # The test's `git_env`, so the hook's mirror push is the test's request (`TestOwnerPlug`).
+        env: Forge.Config.get_env(:git_env, []) ++ [{"FORGE_INTERNAL", "1"}],
         stderr_to_stdout: true
       )
 

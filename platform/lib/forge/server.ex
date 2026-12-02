@@ -9,7 +9,7 @@ defmodule Forge.Server do
   `callers: [test_pid]`, which the server keeps as its `$callers`: the SQL sandbox, the guard and
   `ForgeTest.Owner` then treat what it does as the test's. The functions that talk to the server
   find it through `resolve/1`, which in a test is the process that test started
-  (`ForgeTest.Config` scope `module`) and otherwise the registered name.
+  (`Forge.Config.server/1`) and otherwise the registered name.
   """
 
   @doc "`GenServer.start_link/3` for `module`: `name:` defaults to the module's name, and `nil` registers nothing."
@@ -33,5 +33,5 @@ defmodule Forge.Server do
 
   @doc "The server to talk to: the calling test's own, or the one registered under the module's name."
   @spec resolve(module()) :: GenServer.server()
-  def resolve(module), do: Forge.Config.get_env(module, module)
+  def resolve(module), do: Forge.Config.server(module)
 end

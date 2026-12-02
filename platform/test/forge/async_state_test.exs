@@ -6,8 +6,8 @@ defmodule Forge.AsyncStateTest do
   set by an async module).
 
   `ForgeTest.SourceCheck` reads the test files at compile time and this asserts what it found; core's
-  `ForgeTest.SourceCheckTest` shows each pattern failing. A module on `test/legacy_modules.txt` is
-  not scanned: it is still to be moved, and the list only gets shorter.
+  `ForgeTest.SourceCheckTest` shows each pattern failing. No module is exempt: the
+  list of those that were is gone.
 
   **What it does not see:** a write made in a support module an async test calls, which is a
   different file. `ForgeTest.Guard` sees that one, where it happens.

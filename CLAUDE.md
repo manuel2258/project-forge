@@ -46,9 +46,12 @@ only the BEAM, integration adds a real Postgres, e2e has the real git, scripts a
 declared on every module's `use` line, a guard that checks each test where its operations happen, no
 global state a test writes, seams with contract suites, and the order the gate and the `test` command
 run them in. **The kit, the tiers and the gate's order are built** (ticket 86); **the migration is not
-finished**: the 12 platform and 5 worker modules on each project's `test/legacy_modules.txt` are e2e, run alone and
-may write global state because each needs something the whole VM shares, and the note's § Built (The legacy list) and
-§ Not built yet say which and what is left. Read it before writing a test.
+finished**: no module is exempt any more (ticket 95 emptied and deleted every `legacy_modules.txt`, took the
+Chromium tests off as async, and built the worker's volume, command-process and checkout seams, the mutation
+runner and three campaigns, and the primary log filter; the worker's harness runs go through the process seam with
+Elixir stand-ins held to the scripts by a parity test, and every worker test still e2e has a reason of its own in
+`docs/design/testing/inventory-95.tsv`), but most of the worker's real-git tests are still e2e; the note's § Built
+and § Not built yet say what is and is not done. Read it before writing a test.
 
 `docs/design/tokens.md` is the standard for what a bearer may do at forge's doors (ticket 96): **one kind
 of token**, owned by a person or a project, with a reach (every project, chosen projects, the one
@@ -253,8 +256,7 @@ on the files that declare it (`bin/lib/tier-files.sh`: `mix test` compiles every
 and with none that is all of them), with a `TMPDIR` of its own, and with the BEAM's scheduler
 busy-wait off (`ERL_FLAGS="+sbwt none …"`: on two cores spinning BEAMs take CPU from each other,
 `bin/check`'s comment has the figures). The cheap tiers go first so that a broken change fails in
-seconds and e2e never starts on a change a cheaper tier refused. **While the platform's e2e tier
-still holds the suite's sync modules it runs as three partitions side by side**
+seconds and e2e never starts on a change a cheaper tier refused. **The platform's e2e tier runs as three partitions side by side**
 (`mix test --partitions 3`), each with a database and directory of its own; unit and integration run
 as one process each on `forge_test`. The log of each tier names it and says how long it took.
 `mix check` in `platform` is still the one-process version, which is what to run by hand. A commit

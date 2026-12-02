@@ -42,6 +42,22 @@ defmodule ForgeWorker.Archive.Mount do
   """
   @callback shows?(source :: Path.t(), dir :: Path.t()) :: boolean()
 
+  @doc """
+  Where the program `name` is, looked for on the `PATH` the worker was given
+  (`ForgeWorker.Config.system_env/1`: a test gives it a `PATH` of its own without writing the VM's).
+  A name that is not found is returned as it is, for `System.cmd/3` to fail on as it always did.
+  """
+  @spec executable(String.t()) :: String.t()
+  def executable(name) do
+    with path when is_binary(path) <- ForgeWorker.Config.system_env("PATH"),
+         found when is_list(found) <-
+           :os.find_executable(String.to_charlist(name), String.to_charlist(path)) do
+      List.to_string(found)
+    else
+      _ -> name
+    end
+  end
+
   @doc "The module in use on this machine."
   @spec impl() :: module()
   def impl, do: ForgeWorker.Config.get_env(:archive_mount, ForgeWorker.Archive.Mount.None)
@@ -114,7 +130,7 @@ defmodule ForgeWorker.Archive.Mount do
     def mount(socket, dir) do
       args = ["-t", "9p", "-o", Enum.join(ForgeWorker.Archive.Mount.options(), ","), socket, dir]
 
-      case System.cmd("mount", args, stderr_to_stdout: true) do
+      case System.cmd(ForgeWorker.Archive.Mount.executable("mount"), args, stderr_to_stdout: true) do
         {_out, 0} -> :ok
         {out, code} -> {:error, {:mount, code, String.trim(out)}}
       end
@@ -125,7 +141,9 @@ defmodule ForgeWorker.Archive.Mount do
     @impl true
     def unmount(dir) do
       if mounted?(dir) do
-        case System.cmd("umount", ["-l", dir], stderr_to_stdout: true) do
+        case System.cmd(ForgeWorker.Archive.Mount.executable("umount"), ["-l", dir],
+               stderr_to_stdout: true
+             ) do
           {_out, 0} -> :ok
           {out, code} -> {:error, {:umount, code, String.trim(out)}}
         end
@@ -156,7 +174,7 @@ defmodule ForgeWorker.Archive.Mount do
     def shows?(_source, dir), do: mounted?(dir)
 
     defp run(command, args) do
-      case System.cmd(command, args, stderr_to_stdout: true) do
+      case System.cmd(ForgeWorker.Archive.Mount.executable(command), args, stderr_to_stdout: true) do
         {_out, 0} -> :ok
         {out, code} -> {:error, {:mount, code, String.trim(out)}}
       end

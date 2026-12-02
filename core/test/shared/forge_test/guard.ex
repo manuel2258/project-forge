@@ -21,8 +21,7 @@ defmodule ForgeTest.Guard do
   | writing global state | refused | refused | refused |
   | sleeping | refused | refused | allowed |
 
-  A module on the legacy list (`ForgeTest.Case`) is still being migrated: it is e2e, and it may write
-  global state, which is what keeps it from running beside others.
+  No module is exempt: the list of modules that were (ticket 86's `test/legacy_modules.txt`) is gone.
 
   The tracer **only records**. A violation is read back by `finish/1`, which the case template calls
   when the test ends, after the trace messages the test caused have been delivered.
@@ -83,6 +82,14 @@ defmodule ForgeTest.Guard do
     {:os, :unsetenv, 1},
     {:persistent_term, :put, 2},
     {:persistent_term, :erase, 1},
+    {:erlang, :register, 2},
+    # equivalent mutant: `register_name/2` and `re_register_name/2` call their `/3` in the same
+    # process (OTP's `global.erl`), which is traced below, so dropping the `/2` patterns changes
+    # nothing a test can see; they are kept so that the list reads as the functions a test may call.
+    {:global, :register_name, 2},
+    {:global, :register_name, 3},
+    {:global, :re_register_name, 2},
+    {:global, :re_register_name, 3},
     {:telemetry, :attach, 4},
     {:telemetry, :attach_many, 4},
     {:telemetry, :detach, 1},
@@ -112,6 +119,20 @@ defmodule ForgeTest.Guard do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, pid}} -> {:ok, pid}
     end
+  end
+
+  @doc """
+  Waits until the tracer has looked at everything every test has done so far, and judges nothing.
+
+  A process that does its one forbidden thing and is gone before the tracer reads its `$callers` is
+  attributed to no test (`ForgeTest.Owner`, which can only ask a live process). A test about the
+  guard that makes such a process calls this while it is alive, so the event is attributed
+  deterministically and not by the tracer's luck.
+  """
+  @spec settle() :: :ok
+  def settle do
+    GenServer.call(__MODULE__, {:sync, self()}, :infinity)
+    :ok
   end
 
   @doc """
@@ -161,21 +182,18 @@ defmodule ForgeTest.Guard do
   @doc """
   Starts watching `pid`, a test process: every call the sessions report is attributed to its test,
   and so is every process it spawns. A test is watched as closely as its tier asks: a unit test
-  (and every test of a probe) for everything, an integration test or a non-legacy e2e test for
-  everything but reads of the environment, and a legacy e2e test not at all.
+  (and every test of a probe) for everything, an integration test or an e2e test for everything
+  but reads of the environment.
   """
-  @spec watch(pid(), %{tier: atom(), legacy: boolean(), probe: boolean()}) :: :ok
+  @spec watch(pid(), %{tier: atom(), probe: boolean()}) :: :ok
   def watch(pid, info) do
     case :ets.lookup(:forge_test_owners, :sessions) do
       [{:sessions, writes, reads}] ->
-        cond do
-          info.probe or info.tier == :unit -> trace(pid, [writes, reads])
-          info.legacy -> :ok
-          true -> trace(pid, [writes])
-        end
+        if info.probe or info.tier == :unit,
+          do: trace(pid, [writes, reads]),
+          else: trace(pid, [writes])
 
-        unless info.legacy and not info.probe,
-          do: :ets.insert(:forge_test_owners, {{:watched, info.pid}, true})
+        :ets.insert(:forge_test_owners, {{:watched, info.pid}, true})
 
       [] ->
         :ok
@@ -188,6 +206,65 @@ defmodule ForgeTest.Guard do
     case Owner.info(owner) do
       nil -> :ok
       info -> watch(pid, info)
+    end
+  end
+
+  @doc """
+  Traces the supervisors the application starts work under on a test's behalf, by registered name,
+  in both sessions with `set_on_spawn`: every child they start from now on is traced, and a child's
+  own children after it. Such a child is **not a process of the test** — its parent is the
+  supervisor — so `watch/2` never saw it, and a job's git and harness were invisible to the guard;
+  it is attributed to its test as any process is, through its `$callers` (`ForgeTest.Owner`), and a
+  child with none belongs to no test and is ignored. A name that is not running is skipped.
+  """
+  @spec follow_supervisors([atom()]) :: :ok
+  def follow_supervisors(names) do
+    case :ets.lookup(:forge_test_owners, :sessions) do
+      [{:sessions, writes, reads}] ->
+        for name <- names, pid = Process.whereis(name), do: trace(pid, [writes, reads])
+        :ok
+
+      [] ->
+        :ok
+    end
+  end
+
+  @doc """
+  The registered names of the dynamic supervisors (`DynamicSupervisor`, `Task.Supervisor`) in the
+  tree under `root` that are not in `followed`, among those whose name starts with one of the
+  `prefixes`: the application's own, never a library's (Bandit's, Finch's). A project's unit test
+  asserts this is empty, so a supervisor added later cannot start a job the guard does not see.
+  """
+  @spec unfollowed(atom() | pid(), [String.t()], [atom()]) :: [atom()]
+  def unfollowed(root, prefixes, followed) do
+    root
+    |> dynamic_supervisors()
+    |> Enum.filter(fn name ->
+      Enum.any?(prefixes, &String.starts_with?(inspect(name), &1))
+    end)
+    |> Enum.reject(&(&1 in followed))
+    |> Enum.sort()
+  end
+
+  defp dynamic_supervisors(root) do
+    for {_id, pid, :supervisor, _mods} <- Supervisor.which_children(root),
+        is_pid(pid),
+        name <- supervisor_names(pid),
+        do: name
+  end
+
+  # A dynamic supervisor's children are the work it was asked to do, thousands of them: it is named
+  # and not walked. A static one is walked. A `Task.Supervisor` is a `DynamicSupervisor`, and not
+  # told apart by its initial call (`{:supervisor, Task.Supervisor, 1}`), which is why the state is
+  # asked for.
+  defp supervisor_names(pid) do
+    if match?(%DynamicSupervisor{}, :sys.get_state(pid)) do
+      case Process.info(pid, :registered_name) do
+        {:registered_name, name} when is_atom(name) -> [name]
+        _ -> []
+      end
+    else
+      dynamic_supervisors(pid)
     end
   end
 
@@ -285,7 +362,7 @@ defmodule ForgeTest.Guard do
     # Two trace sessions, held by this process (a session dies, silently, if the term is
     # collected). Nothing is traced until a test asks (`watch/2`): tracing every process in the VM
     # made a suite several times slower, and only the processes of a test are ever attributed.
-    # The first reports what no tier of a non-legacy test may do or only some may (a program, a
+    # The first reports what no tier of a test may do or only some may (a program, a
     # file, a sleep, a write); the second reads of the environment, which only a unit test may not
     # do and which are so frequent that an integration test must not pay for them.
     writes = session_with(:forge_guard)
@@ -489,7 +566,7 @@ defmodule ForgeTest.Guard do
   defp refused?({:app_env, _}, %{tier: tier}), do: tier == :unit
   defp refused?({:env_read, _f, args}, %{tier: :unit}), do: not tmp_var?(args)
   defp refused?({:env_read, _f, _args}, _info), do: false
-  defp refused?({:write, _}, info), do: not info.legacy
+  defp refused?({:write, _}, _info), do: true
 
   defp refused?({:file, _f, {positions, kind}, args}, %{tier: tier} = info)
        when tier in [:unit, :integration] do

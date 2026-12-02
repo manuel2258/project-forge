@@ -57,10 +57,12 @@ defmodule ForgeWorker.Job.Runner do
   # place; `Dir.prepare/3` clears `out/` for it, so it never inherits a dead run's outputs.
   use GenServer, restart: :temporary
 
+  import ForgeWorker.Job.Proc, only: [is_handle: 1]
+
   alias ForgeCore.Job.{Correction, Outcome, Result, Spec}
   alias ForgeCore.Prompt
   alias ForgeCore.Usage
-  alias ForgeWorker.Job.{Dir, Exec, Memory, Meter, Session}
+  alias ForgeWorker.Job.{Dir, Exec, Memory, Meter, Proc, Session}
   alias ForgeWorker.Log
 
   require Logger
@@ -82,10 +84,6 @@ defmodule ForgeWorker.Job.Runner do
   @hold_ms :timer.seconds(5)
   @max_line 4 * 1024 * 1024
 
-  # Cannot collide with a message: every line the runner writes to a streaming harness is JSON,
-  # so a line that is not JSON is not a message.
-  @close_sentinel "__FORGE_CLOSE__"
-
   # -- API ----------------------------------------------------------------------------------
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
@@ -104,8 +102,9 @@ defmodule ForgeWorker.Job.Runner do
   (`ForgeWorker.Job.Conversation`), because the harness's own queue folds a message into the turn
   running and echoes it late (`docs/design/conversations.md` § Turns).
 
-  `{:error, :closed}` when the process is already gone, which is a conversation whose machine
-  was lost rather than a message worth retrying.
+  `{:error, :closed}` when the handle is closed, which is a conversation whose machine was lost
+  rather than a message worth retrying. A harness that has ended while its port is still open
+  takes the write (`ForgeWorker.Job.Proc.write/2`).
   """
   @spec send_message(pid(), String.t()) :: :ok | {:error, :closed | :unsupported}
   def send_message(pid, text) when is_binary(text),
@@ -319,8 +318,7 @@ defmodule ForgeWorker.Job.Runner do
     # The environment is composed before the slice is made, not after, because a slice that
     # starts the process somewhere else has to be told what it is.
     {plain, secrets} = split_env(env ++ Keyword.get(opts, :extra_env, []) ++ secret_env(opts))
-    {executable, args, secrets_file} = load_secrets(executable, args, job_dir, secrets)
-    {executable, args} = Exec.nix(executable, args, spec.env, Keyword.get(opts, :nix_env, false))
+    secrets_file = Exec.write_secrets(job_dir, secrets)
 
     plain =
       Exec.inherited_env() ++
@@ -330,7 +328,6 @@ defmodule ForgeWorker.Job.Runner do
     case slice(opts, spec, job_dir, plain, secrets_file) do
       {:ok, slice, context} ->
         state = %{state | slice: slice, slice_context: context}
-        {executable, args} = slice.wrap(executable, args, context)
 
         {:noreply,
          with_attachments(state, opts, fn ->
@@ -339,8 +336,7 @@ defmodule ForgeWorker.Job.Runner do
                state,
                opts,
                Keyword.get(opts, :harness_opts, []),
-               executable,
-               args,
+               {executable, args, secrets_file},
                plain
              )
            end)
@@ -418,26 +414,23 @@ defmodule ForgeWorker.Job.Runner do
     state
   end
 
-  defp spawn_harness(state, opts, harness_opts, executable, args, plain) do
+  defp spawn_harness(state, opts, harness_opts, {executable, args, secrets_file}, plain) do
     job_dir = state.job_dir
-    assignments = Enum.map(plain, fn {k, v} -> "#{k}=#{v}" end)
 
     port =
-      Port.open({:spawn_executable, "/bin/sh"}, [
-        :binary,
-        :exit_status,
-        :eof,
-        {:line, @max_line},
-        {:args,
-         [
-           "-c",
-           wrapper(wrapper_kind(state)),
-           "forge-job",
-           state.prompt_path,
-           Dir.stderr_path(job_dir)
-         ] ++ assignments ++ [executable | args]},
-        {:cd, Keyword.fetch!(opts, :worktree)}
-      ])
+      Proc.impl().start(%{
+        executable: executable,
+        args: args,
+        env: plain,
+        cwd: Keyword.fetch!(opts, :worktree),
+        output: {:lines, @max_line, Dir.stderr_path(job_dir)},
+        stdin: stdin(state),
+        secrets_file: secrets_file,
+        nix_env:
+          if(Exec.nix?(state.spec.env, Keyword.get(opts, :nix_env, false)), do: state.spec.env),
+        slice: state.slice,
+        slice_context: state.slice_context
+      })
 
     # A driver that keeps a conversation of its own says what to write first (`initialize`, for
     # Codex), and that conversation starts again with each process, a correction's included.
@@ -534,88 +527,18 @@ defmodule ForgeWorker.Job.Runner do
   defp put_return(harness, {sealed, _hash}), do: Map.put(harness, "credential_return", sealed)
 
   # The relay that keeps stdin open is what lets a process be written to after it starts; a job
-  # whose driver has a conversation of its own needs it as a conversation does.
-  defp wrapper_kind(state), do: if(stateful?(state), do: :streaming, else: state.mode)
-
-  # The shell reads the prompt into stdin, sends stderr to its file, and `exec`s `env -i`
-  # with only the assignments we pass as arguments: none of them a secret, which the process
-  # loads itself (`load_secrets/4`). `exec` keeps the wrapper the process group leader we signal.
-  #
-  # **In streaming mode the prompt redirect is omitted, and that is the whole point.** `<"$prompt"`
-  # replaces the port's stdin pipe with a regular file already at EOF, so a harness started that
-  # way can never be written to — the pipe Erlang holds is discarded before the process starts.
-  # A conversation keeps the pipe and gets its first message through `Port.command/2` like every
-  # message after it, which also means there is one path for the first turn and the rest.
-  defp wrapper(:prompt) do
-    ~s(prompt="$1"; stderr="$2"; shift 2; exec /usr/bin/env -i "$@" <"$prompt" 2>"$stderr")
-  end
-
-  # Ending a conversation is stdin reaching EOF — the harness exits cleanly on it and a turn in
-  # flight is allowed to finish, which signalling would cut short. BEAM cannot do that itself:
-  # `:erlang` offers `port_close/1` and no half-close, so closing stdin would close stdout with
-  # it and lose the last turn's output. The relay supplies the EOF instead — it forwards every
-  # line and exits on the sentinel, which the child sees as the pipe closing.
-  #
-  # **The relay is the shell's own `read` loop, and that is not a style choice.** It was
-  # `awk '{print; fflush()}'`, which is correct only where `awk` is gawk: `fflush` unbuffers
-  # awk's *output*, and mawk — Debian's and Ubuntu's default — buffers its *input*, holding the
-  # first message until 4 KiB arrive or the pipe closes. A conversation then answers nothing and
-  # the machine looks hung. `read` is required to consume no more than one line from a pipe, so
-  # a shell loop cannot have that bug on any POSIX shell; it also spares the slice a process.
-  #
-  # **And when the harness side exits, the relay goes with it.** It did not: the shell waits for
-  # every member of a pipeline, and the relay was blocked in `read` on the port's stdin for a line
-  # that was never coming — so a harness that exited before it started (`systemd-run` giving up on
-  # PID 1, say) was a run that never reported an exit, until the start timeout stopped it thirty
-  # minutes later (`docs/design/claude-code-events.md` § A harness that never starts). Now the
-  # harness side, once its process has exited, signals the port's process group with `USR1`: the
-  # relay has the default action and dies; the wrapper ignores it and carries on, and exits with
-  # the harness's status, which is the pipeline's; the harness side ignores it by then.
-  #
-  # **The relay says it is listening before it can be signalled.** The wrapper trapped `USR1` at
-  # first and left the relay, a forked subshell, to drop the trap — and a signal that arrived
-  # between the fork and the reset was caught there and lost, leaving the relay in `read`: 2 runs
-  # in 3,000 under dash, 3 under bash, with a harness that exits at once. So the wrapper ignores
-  # it; the relay restores the default and then writes an empty line; and the harness side reads
-  # that line before anything else, so it cannot signal a relay that is not ready, and restores the
-  # default for the harness it runs, which gets the signal dispositions it always had. Not `PIPE`,
-  # which would read better: the BEAM ignores it, an ignored signal stays ignored across `exec`,
-  # and a shell may not trap one it started ignoring — so nothing here could die of it, which is
-  # also why the relay never died writing into the pipe the harness had left. The pipeline's own
-  # stderr is `/dev/null`, because dash reports a member killed by a signal there, and it is the
-  # worker's journal; the harness's goes to its file as before. Dropping that redirect is an
-  # equivalent mutant as far as any test can see: what it removes is a line the BEAM's own stderr
-  # would have carried, which nothing here reads. POSIX `sh`, and the wrapper is still
-  # the process-group leader `Exec.signal/2` signals — there is simply no `exec` on the harness side
-  # any more, because something has to happen after it. Whatever else is still in the group goes
-  # too: on the image nothing is, the job being in its unit, and on a development machine it is
-  # what the harness left behind, which a unit would have ended.
-  defp wrapper(:streaming) do
-    relay =
-      ~s({ trap - USR1; echo; while IFS= read -r line; do ) <>
-        ~s([ "$line" = "#{@close_sentinel}" ] && exit 0; ) <>
-        ~s(printf '%s\\n' "$line"; done; })
-
-    harness =
-      ~s({ read -r _; trap - USR1; ) <>
-        ~s(/usr/bin/env -i "$@" 2>"$stderr"; status=$?; ) <>
-        ~s(trap '' USR1; kill -s USR1 0; exit "$status"; })
-
-    ~s(stderr="$2"; shift 2; trap '' USR1; { ) <> relay <> " | " <> harness <> ~s(; } 2>/dev/null)
-  end
+  # whose driver has a conversation of its own needs it as a conversation does
+  # (`ForgeWorker.Job.Proc.Port`, which holds the wrappers).
+  defp stdin(state),
+    do:
+      if(stateful?(state) or state.mode == :streaming,
+        do: :pipe,
+        else: {:file, state.prompt_path}
+      )
 
   # The job's project secrets, opened here at spawn and only here (`ForgeWorker.Job.Secrets`): the
   # runner's state keeps the sealed form inside `spawn_opts`, and a correction opens them again.
   defp secret_env(opts), do: opts |> Keyword.get(:secrets) |> ForgeWorker.Job.Secrets.env()
-
-  # Every secret — the credential, the git token, the project's — is written to the file the
-  # process loads before it `exec`s the harness, innermost, so not even `nix develop` holds them
-  # (`ForgeWorker.Job.Exec`). The file is removed when the process has ended.
-  defp load_secrets(executable, args, job_dir, secrets) do
-    path = Exec.write_secrets(job_dir, secrets)
-    {executable, args} = Exec.load_secrets(executable, args, path)
-    {executable, args, path}
-  end
 
   defp split_env(env) do
     Enum.reduce(env, {[], []}, fn
@@ -685,7 +608,7 @@ defmodule ForgeWorker.Job.Runner do
 
   # Closing stdin is the whole of it: the spike measured that the harness exits cleanly on EOF,
   # so there is nothing to signal and a turn in flight is allowed to finish.
-  def handle_call(:close, _from, %{port: port} = state) when is_port(port) do
+  def handle_call(:close, _from, %{port: port} = state) when is_handle(port) do
     {:reply, close_stdin(port), state}
   end
 
@@ -762,7 +685,7 @@ defmodule ForgeWorker.Job.Runner do
   # Tagged with the round, like `:conclude`: one set for a round that then ended must not reach
   # the next round's process.
   def handle_info({:force_kill, round}, %{port: port, result: nil, corrections: round} = state) do
-    Exec.signal(port, "KILL")
+    Proc.impl().signal(port, "KILL")
     {:noreply, state}
   end
 
@@ -775,7 +698,7 @@ defmodule ForgeWorker.Job.Runner do
         {:start_check, round},
         %{corrections: round, started_event: nil, result: nil, stalled: false} = state
       )
-      when is_port(state.port) do
+      when is_handle(state.port) do
     waited = System.monotonic_time(:millisecond) - state.waiting_since
     gave_up = waited >= state.start_timeout_ms
 
@@ -796,7 +719,7 @@ defmodule ForgeWorker.Job.Runner do
       )
 
     if gave_up do
-      Exec.signal(state.port, "TERM")
+      Proc.impl().signal(state.port, "TERM")
       Process.send_after(self(), {:force_kill, round}, state.grace_ms)
       {:noreply, %{state | stalled: true}}
     else
@@ -829,7 +752,7 @@ defmodule ForgeWorker.Job.Runner do
   # arriving after the backstop had already stood in for it. That process is gone. Like the
   # `{:conclude, round}` tag, **no test reaches this**: it needs a round whose output pipe outlives
   # the five-second backstop. Without it the message would match no clause and crash the runner.
-  def handle_info({port, _message}, state) when is_port(port), do: {:noreply, state}
+  def handle_info({port, _message}, state) when is_handle(port), do: {:noreply, state}
 
   defp finish(state, result) do
     File.close(state.transcript)
@@ -1004,15 +927,15 @@ defmodule ForgeWorker.Job.Runner do
 
     {executable, args, env} = state.harness.command(spec, state.job_dir, harness_opts)
     {plain, secrets} = split_env(env ++ Keyword.get(opts, :extra_env, []) ++ secret_env(opts))
-    {executable, args, _path} = load_secrets(executable, args, state.job_dir, secrets)
-    {executable, args} = Exec.nix(executable, args, spec.env, Keyword.get(opts, :nix_env, false))
+    # Every secret — the credential, the git token, the project's — is written to the file the
+    # process loads before it `exec`s the harness, innermost, so not even `nix develop` holds them
+    # (`ForgeWorker.Job.Exec`). The file is removed when the process has ended.
+    secrets_file = Exec.write_secrets(state.job_dir, secrets)
 
     plain =
       Exec.inherited_env() ++
         [{"HOME", Dir.home_dir(state.job_dir)}] ++
         Exec.memory_env(Keyword.get(opts, :slice_opts)) ++ plain
-
-    {executable, args} = state.slice.wrap(executable, args, state.slice_context)
 
     state = %{
       state
@@ -1030,7 +953,7 @@ defmodule ForgeWorker.Job.Runner do
         finished_event: nil
     }
 
-    spawn_harness(state, opts, harness_opts, executable, args, plain)
+    spawn_harness(state, opts, harness_opts, {executable, args, secrets_file}, plain)
   end
 
   # Turns and weighted tokens so far: every earlier round's, and this one's. Each round's usage is
@@ -1095,15 +1018,11 @@ defmodule ForgeWorker.Job.Runner do
 
   defp stop_or_hold(state, _waiters), do: {:stop, :normal, state}
 
-  # Writing to a port whose process has gone raises rather than returning an error, and a
-  # conversation whose machine was lost is exactly the case that reaches here — so the failure
-  # is turned into a value the caller can report instead of one that takes the runner with it.
-  defp write(%{port: port}, iodata) when is_port(port) do
-    Port.command(port, iodata)
-    :ok
-  rescue
-    ArgumentError -> {:error, :closed}
-  end
+  # Writing to a closed handle is an error and not a crash, and a conversation whose machine was
+  # lost can reach here: the failure is a value the caller can report instead of one that takes the
+  # runner with it (`Proc.Port.write/2`). A port still open whose process has ended is not that
+  # case (`Proc.write/2`).
+  defp write(%{port: port}, iodata) when is_handle(port), do: Proc.impl().write(port, iodata)
 
   defp write(_state, _iodata), do: {:error, :closed}
 
@@ -1133,12 +1052,7 @@ defmodule ForgeWorker.Job.Runner do
     end
   end
 
-  defp close_stdin(port) do
-    Port.command(port, [@close_sentinel, "\n"])
-    :ok
-  rescue
-    ArgumentError -> {:error, :closed}
-  end
+  defp close_stdin(port), do: Proc.impl().close_input(port)
 
   # Concluding needs both the exit status and `:eof`. A child that outlived the harness can hold
   # the output pipe open, in which case the status arrives and `:eof` never does; the backstop
@@ -1244,7 +1158,7 @@ defmodule ForgeWorker.Job.Runner do
     else
       # A job on a driver with a conversation of its own is one turn, and that turn's end is the
       # job's: closing stdin is how the process is told, as it is for a conversation.
-      if stateful?(state) and is_port(state.port), do: close_stdin(state.port)
+      if stateful?(state) and is_handle(state.port), do: close_stdin(state.port)
       state
     end
   end
@@ -1262,7 +1176,7 @@ defmodule ForgeWorker.Job.Runner do
   # -- ending -------------------------------------------------------------------------------
 
   defp kill(%{killed: nil, port: port} = state, reason) do
-    Exec.signal(port, "TERM")
+    Proc.impl().signal(port, "TERM")
     Process.send_after(self(), {:force_kill, state.corrections}, state.grace_ms)
     state = %{state | kill_requested: state.kill_requested || reason}
 

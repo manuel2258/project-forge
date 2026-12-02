@@ -84,9 +84,9 @@ defmodule ForgeWorker.Job.BlobsTest do
 
     assert result.blobs["form/index.html"] == %{"hash" => @html_hash, "size" => 5}
     assert %{"key" => _} = result.blobs["form/app.js"]
-    assert_receive {:put, _once}
-    # to be converted: a refute_receive window, which the test does not drive
-    refute_receive {:put, _twice}
+    # `upload/3` has returned, so every request it made has been sent to the test already.
+    assert_received {:put, _once}
+    refute_received {:put, _twice}
   end
 
   test "a file this process uploaded last time is skipped, and another page's same name is not",
@@ -96,8 +96,8 @@ defmodule ForgeWorker.Job.BlobsTest do
     known = %{"form/index.html" => @html_hash}
     result = staged(context) |> Blobs.upload(context.assignment, context.staging, known: known)
     assert result.blobs["form/index.html"] == %{"hash" => @html_hash, "size" => 5}
-    # to be converted: a refute_receive window, which the test does not drive
-    refute_receive {:put, _}
+    # `upload/4` has returned: a request it made would be in the mailbox.
+    refute_received {:put, _}
 
     other = %{"other/index.html" => @html_hash}
     result = staged(context) |> Blobs.upload(context.assignment, context.staging, known: other)

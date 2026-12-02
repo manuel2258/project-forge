@@ -1,19 +1,21 @@
 defmodule Forge.Look.WatchTest do
   @moduledoc """
-  **Why end to end.** The global telemetry and logger handlers the look tool attaches.
+  What the look tool hears of the server's side: a 500, a LiveView callback that raised and an
+  error-level log, each filed for the test it happened in, and a miss that is not a failure.
   """
 
-  # Sync: telemetry handlers and the logger are global.
+  # The handlers are the suite's (`Forge.Look.Watch.install/0`, `test_helper.exs`) and each event is
+  # filed under the test it happened in, so this runs beside every other test.
 
-  use ForgeTest.Case, tier: :e2e, async: false
-
-  import ExUnit.CaptureLog
+  use ForgeTest.Case, tier: :unit
 
   alias Forge.Look.Watch
 
+  # The error line the last test makes is the point of it, and is not for the suite's output.
+  @moduletag :capture_log
+
   setup do
     Watch.attach()
-    on_exit(&Watch.detach/0)
   end
 
   defp stop(status) do
@@ -60,11 +62,9 @@ defmodule Forge.Look.WatchTest do
   end
 
   test "an error-level log is recorded and a warning is not" do
-    capture_log(fn ->
-      require Logger
-      Logger.warning("just a warning")
-      Logger.error("a live view crashed")
-    end)
+    require Logger
+    Logger.warning("just a warning")
+    Logger.error("a live view crashed")
 
     assert [text] = Watch.drain()
     assert text =~ "error logged: a live view crashed"

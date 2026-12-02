@@ -1,9 +1,9 @@
 defmodule ForgeWorker.Job.DirTest do
   @moduledoc """
-  **Why end to end.** Real job directories, with their modes and ownership.
+  The job directory: its layout, modes and what a job may read and write there.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   import ForgeWorker.Fixtures
 
@@ -226,6 +226,8 @@ defmodule ForgeWorker.Job.DirTest do
   end
 
   describe "sweep/2" do
+    # Why end to end: sizes what it removes with the real `du`.
+    @tag tier: :e2e
     @tag :tmp_dir
     test "removes what nothing has touched, and keeps what something has", %{tmp_dir: tmp_dir} do
       old = Path.join(tmp_dir, "11111111-1111-1111-1111-111111111111")
@@ -424,6 +426,8 @@ defmodule ForgeWorker.Job.DirTest do
     # Opening a FIFO blocks until something writes to it, and the agent can make one. The lstat
     # in front of the open is what keeps a turn from hanging on it for ever; run in a task with a
     # deadline, so a regression fails here rather than hanging the suite.
+    # Why end to end: a FIFO is made by the real `mkfifo` and must not be opened.
+    @tag tier: :e2e
     test "a FIFO is refused without being opened", %{job_dir: job_dir, out: out} do
       fifo = Path.join(out, "pipe.md")
       {_output, 0} = System.cmd("mkfifo", [fifo])
@@ -1272,6 +1276,8 @@ defmodule ForgeWorker.Job.DirTest do
              }
     end
 
+    # Why end to end: links to a real file outside the job directory, which it must not follow.
+    @tag tier: :e2e
     test "refuses what it cannot keep, with why, and keeps the rest", context do
       File.write!(Path.join(context.shots, "a.png"), "ok")
       File.write!(Path.join(context.shots, "b.bin"), String.duplicate("x", 2048))
@@ -1380,6 +1386,8 @@ defmodule ForgeWorker.Job.DirTest do
       assert "form" in missing
     end
 
+    # Why end to end: links to a real file outside the job directory, which it must not follow.
+    @tag tier: :e2e
     test "an index.html that is a link is no entry", context do
       File.ln_s!("/etc/hostname", Path.join(context.page, "index.html"))
       assert %{missing: missing} = Dir.collect(context.job_dir, context.spec)

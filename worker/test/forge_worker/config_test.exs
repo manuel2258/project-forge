@@ -7,11 +7,9 @@ defmodule ForgeWorker.ConfigTest do
   header and never a query parameter — a URL is written down by every proxy, access log and
   tracing span between the worker and the platform, and this token grants the channel for the
   life of the machine. Nothing asserted that until this file existed.
-
-  **Why end to end.** The machine's real memory and core figures (`/proc/meminfo`).
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Config
 
@@ -112,6 +110,8 @@ defmodule ForgeWorker.ConfigTest do
       assert Config.memory_budget() == 2048
     end
 
+    # Why end to end: reads the machine's own `/proc/meminfo`, which is what the figure is about.
+    @tag tier: :e2e
     test "with nobody saying, it is what the machine has less the reserve" do
       ForgeTest.Config.put(:forge_worker, :memory_reserve, 1_000_000)
 
@@ -121,6 +121,8 @@ defmodule ForgeWorker.ConfigTest do
     # A reserve larger than the machine is a machine that offers nothing, which the platform
     # reads as "assign it nothing". Without the floor it would offer a negative figure, and
     # `slice_bytes <= budget` is a comparison that a negative number passes on the wrong side.
+    # Why end to end: reads the machine's own `/proc/meminfo`, which is what the figure is about.
+    @tag tier: :e2e
     test "never offers less than nothing" do
       ForgeTest.Config.put(:forge_worker, :memory_reserve, 1_000_000_000_000_000)
 

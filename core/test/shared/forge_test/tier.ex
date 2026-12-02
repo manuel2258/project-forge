@@ -7,14 +7,13 @@ defmodule ForgeTest.Tier do
 
   - **refuses at compile time** a missing or unknown `tier:`, a tier the template cannot be (a
     database template is never `:unit`), `group:`, a second tiered `use` in one module, and
-    `async: false` — unless the module is listed in the project's `test/legacy_modules.txt`;
+    `async: false`;
   - returns the code that makes the module run `async: true`, tags it with its tier and defines
     `__forge_tier__/0`, which `ForgeTest.Formatter` checks.
 
-  The legacy list is how a suite that was written sync is moved a module at a time (ticket 86): a
-  listed module is `:e2e`, may stay `async: false` and may write global state, and the list is meant
-  only to get shorter (nothing refuses an added name; the review lens does). The ticket's last phase
-  would delete it and this reading; that phase is not done.
+  There is no list of modules exempt from this: the one that held the suite's last sync modules
+  (`test/legacy_modules.txt`, ticket 86) was emptied and deleted by ticket 95, so every module is
+  async and is held to its tier.
 
   See `docs/design/testing.md` § Declaring a tier.
   """
@@ -33,7 +32,6 @@ defmodule ForgeTest.Tier do
   def using(opts, caller, allowed, extra \\ nil) do
     module = caller.module
     {tier, async} = parse!(opts, caller, allowed)
-    legacy = legacy?(module)
 
     if Module.get_attribute(module, :forge_tier) do
       raise CompileError,
@@ -47,11 +45,10 @@ defmodule ForgeTest.Tier do
     quote do
       use ExUnit.Case, async: unquote(async)
       @moduletag tier: unquote(tier)
-      @moduletag legacy: unquote(legacy)
       def __forge_tier__, do: unquote(tier)
 
       setup context do
-        ForgeTest.Case.begin(context, unquote(tier), unquote(legacy))
+        ForgeTest.Case.begin(context, unquote(tier))
       end
 
       unquote(extra)
@@ -59,10 +56,7 @@ defmodule ForgeTest.Tier do
   end
 
   @doc false
-  def parse!(opts, caller, allowed), do: parse!(opts, caller, allowed, legacy?(caller.module))
-
-  @doc false
-  def parse!(opts, caller, allowed, legacy) do
+  def parse!(opts, caller, allowed) do
     opts = Macro.expand(opts, caller)
 
     fail = fn why ->
@@ -80,7 +74,7 @@ defmodule ForgeTest.Tier do
       )
     end
 
-    {tier, async!(opts, legacy, fail)}
+    {tier, async!(opts, fail)}
   end
 
   defp check_keys!(opts, fail) do
@@ -111,53 +105,15 @@ defmodule ForgeTest.Tier do
     end
   end
 
-  defp async!(opts, legacy, fail) do
+  defp async!(opts, fail) do
     case Keyword.get(opts, :async, true) do
       true ->
         true
-
-      false when legacy ->
-        false
 
       false ->
         fail.(
           "`async: false` is not allowed: every test module is async (docs/design/testing.md)"
         )
-    end
-  end
-
-  @doc "Whether `module` is on the project's legacy list (`test/legacy_modules.txt`)."
-  def legacy?(module), do: inspect(module) in legacy_modules()
-
-  @doc """
-  The legacy list of the project being compiled; none if there is no file.
-
-  The test run reads the list once, when the guard starts (`ForgeTest.Owner.start/0`, with the
-  project as the working directory), and keeps it in the owner table, so that a test which compiles
-  a module asks no file system question. The compiler of the test files finds the table empty at
-  the first file and reads `test/legacy_modules.txt` itself.
-  """
-  def legacy_modules do
-    case ForgeTest.Owner.legacy() do
-      nil -> read_legacy()
-      list -> list
-    end
-  end
-
-  @doc false
-  def read_legacy do
-    path = Path.join(File.cwd!(), "test/legacy_modules.txt")
-
-    case File.read(path) do
-      {:ok, text} ->
-        for line <- String.split(text, "\n"),
-            line = String.trim(line),
-            line != "",
-            not String.starts_with?(line, "#"),
-            do: line
-
-      {:error, _} ->
-        []
     end
   end
 end

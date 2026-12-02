@@ -1,20 +1,20 @@
 defmodule ForgeWorker.Job.RunnerCodexTest do
   @moduledoc """
   A job on the Codex driver, through the runner and a stand-in app-server
-  (`test/support/fake_codex.sh`, written to OpenAI's description and not captured from a real
-  `codex`: `docs/design/codex.md` § Not verified here).
+  (`ForgeWorker.FakeCodex`, the Elixir twin of `test/support/fake_codex.sh`, written to OpenAI's
+  description and not captured from a real `codex`: `docs/design/codex.md` § Not verified here), run
+  as the seam's in-memory process (`ForgeWorker.Job.Proc.Memory`).
 
   What is held here is forge's side of the arrangement: the conversation with the process runs
   inside a job, usage is counted per call and the run stopped past its budget, the login reaches
   the process as a file and never as argv or a variable, and a job is one turn.
 
-  **Why end to end.** The stand-in Codex process run by the runner.
+  The process itself is not the subject, so nothing here starts one: a Codex stand-in that is a real
+  process stays in `ForgeWorker.Job.RunnerCodexE2ETest`, and `ForgeWorker.HarnessStandInParityTest`
+  holds the two models of it to one another.
   """
 
-  # Not async: a returned login is sealed with the machine's token, which is application
-  # environment, and other tests set and delete it (`ForgeWorker.Fixtures.worker_token_hash/0`).
-
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   import ForgeWorker.Fixtures
 
@@ -23,6 +23,7 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
   alias ForgeWorker.Job.Runner
 
   setup do
+    ForgeWorker.Job.Proc.Memory.install()
     %{root: tmp_dir("root"), worktree: tmp_dir("worktree")}
   end
 
@@ -38,7 +39,8 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
         sink: fn event -> send(test_pid, {:event, event}) end,
         harness_opts:
           Keyword.get(extra, :harness_opts,
-            codex_executable: fake_codex_executable(),
+            codex_executable: stand_in_executable(:codex),
+            codex_version: "9.9.9",
             credential: {:chatgpt_login, ~s({"tokens":{"refresh_token":"rt-secret"}})}
           ),
         extra_env: [{"FAKE_CODEX_SCENARIO", scenario} | Keyword.get(extra, :extra_env, [])]
@@ -139,6 +141,9 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
   end
 
   describe "the login" do
+    # On `Proc.Memory` the mode below is the twin's own `chmod 0o600` (`Proc.Memory.unwrap/2`); that
+    # the real prefix runs under `umask 077` is held by the parity test, which compares
+    # `fake-auth-mode.txt` of the script on a real `sh` with the twin's.
     test "reaches the process as a file under umask 077, and as nothing else", context do
       {:ok, result} = context |> run("success") |> Runner.await(10_000)
       dir = job_dir(result)
@@ -159,7 +164,8 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
         context
         |> run("success",
           harness_opts: [
-            codex_executable: fake_codex_executable(),
+            codex_executable: stand_in_executable(:codex),
+            codex_version: "9.9.9",
             credential: {:access_token, "tok-1"}
           ]
         )
@@ -226,18 +232,6 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
       refute Map.has_key?(result.harness, "credential_return")
     end
 
-    test "a link in place of the login's directory is not followed either", context do
-      worker_token_hash()
-      {:ok, result} = context |> run("linkdir") |> Runner.await(10_000)
-      refute Map.has_key?(result.harness, "credential_return")
-    end
-
-    test "a link in the login's place is not followed", context do
-      worker_token_hash()
-      {:ok, result} = context |> run("linked") |> Runner.await(10_000)
-      refute Map.has_key?(result.harness, "credential_return")
-    end
-
     test "a run that was handed an access token has nothing to hand back", context do
       worker_token_hash()
 
@@ -245,7 +239,8 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
         context
         |> run("rotates",
           harness_opts: [
-            codex_executable: fake_codex_executable(),
+            codex_executable: stand_in_executable(:codex),
+            codex_version: "9.9.9",
             credential: {:access_token, "tok-1"}
           ]
         )
@@ -296,7 +291,8 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
           sink: fn event -> send(test_pid, {:event, event}) end,
           harness_opts: [
             mode: :streaming,
-            codex_executable: fake_codex_executable(),
+            codex_executable: stand_in_executable(:codex),
+            codex_version: "9.9.9",
             credential: {:chatgpt_login, ~s({"tokens":{"refresh_token":"rt-secret"}})}
           ],
           extra_env: [{"FAKE_CODEX_SCENARIO", scenario}]

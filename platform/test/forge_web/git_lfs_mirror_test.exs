@@ -7,7 +7,7 @@ defmodule ForgeWeb.GitLfsMirrorTest do
   **Why end to end.** A real mirror push of git and git-lfs objects over HTTP.
   """
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures

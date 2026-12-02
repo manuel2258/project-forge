@@ -8,7 +8,7 @@ defmodule Forge.Look.BrowserTest do
   # and not on the next UI ticket. Needs `FORGE_CHROMIUM` and `FORGE_CHROMEDRIVER`, which the
   # devshell sets; without them it fails and says so, rather than skipping.
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :e2e
 
   import ExUnit.CaptureIO
 
@@ -245,8 +245,7 @@ defmodule Forge.Look.BrowserTest do
 
   test "a relative shot path is relative to where bin/look was run", %{opts: opts, dir: dir} do
     # The task itself runs in `platform/`, so `bin/look` says where it was called from.
-    System.put_env("FORGE_LOOK_CALLER_DIR", dir)
-    on_exit(fn -> System.delete_env("FORGE_LOOK_CALLER_DIR") end)
+    ForgeTest.Config.put(:forge, :look_caller_dir, dir)
 
     capture_io(fn -> assert :ok == run("visit :queue\nshot page nested/queue.png", opts) end)
 
@@ -303,6 +302,7 @@ defmodule Forge.Look.BrowserTest do
     cond do
       Look.script(session, script) -> :ok
       left <= 0 -> flunk("never became true: " <> what)
+      # outside: Chromium
       true -> Process.sleep(50) && until(session, script, what, left - 50)
     end
   end
@@ -483,6 +483,7 @@ defmodule Forge.Look.BrowserTest do
                  [
                    fn session ->
                      # Let the guard see where the button is before anything happens.
+                     # outside: Chromium
                      Process.sleep(200)
 
                      # Scrolling is the person's own doing and moves nothing on the page: a
@@ -512,6 +513,7 @@ defmodule Forge.Look.BrowserTest do
                      click.(session)
                      assert clicks.(session) == 2
 
+                     # outside: Chromium
                      Process.sleep(600)
                      click.(session)
                      assert clicks.(session) == 3
@@ -575,6 +577,7 @@ defmodule Forge.Look.BrowserTest do
 
     defp reload(session) do
       Look.script(session, "location.reload(); return true")
+      # outside: Chromium
       Process.sleep(300)
       ready(session, "the page to come back")
     end
@@ -646,6 +649,7 @@ defmodule Forge.Look.BrowserTest do
                          "location.href = '#{built.paths["responding"]}'; return true"
                        )
 
+                       # outside: Chromium
                        Process.sleep(300)
                        ready(session, "another chat's handle")
                        assert aside_width(session) == 368
@@ -806,6 +810,7 @@ defmodule Forge.Look.BrowserTest do
                        "the toast to show"
                      )
 
+                     # outside: Chromium
                      Process.sleep(4_500)
 
                      assert Look.script(
@@ -860,8 +865,8 @@ defmodule Forge.Look.BrowserTest do
     {login, _} = Forge.AccountsFixtures.generate_user_magic_link_token(member)
     opts = Keyword.merge(opts, login_token: login, paths: built.paths)
 
-    [_, number] = Regex.run(~r{/tickets/look-text/(\d+)$}, built.paths["long"])
-    {ticket, _project} = Forge.Tickets.fetch!("look-text", number)
+    [_, name, number] = Regex.run(~r{/tickets/(look-text[^/]*)/(\d+)$}, built.paths["long"])
+    {ticket, _project} = Forge.Tickets.fetch!(name, number)
 
     cut? = fn %{"client" => client, "line" => line} -> abs(client - 12 * line) <= 1 end
 
@@ -877,6 +882,7 @@ defmodule Forge.Look.BrowserTest do
                      assert seen["shown"] and seen["label"] == "Show the whole text"
 
                      # Clipped and lazy: the picture below the cut is not fetched, the one above is.
+                     # outside: Chromium
                      Process.sleep(300)
                      refute Look.script(session, @below)
                    end,
@@ -950,6 +956,7 @@ defmodule Forge.Look.BrowserTest do
                      )
 
                      # A text that fits shows whole, with no control.
+                     # outside: Chromium
                      Process.sleep(300)
                      seen = Look.script(session, @cut)
                      refute seen["long"] or seen["shown"]

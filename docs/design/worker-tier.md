@@ -2066,13 +2066,13 @@ from the unit's last reading rather than from that result, which it no longer pr
   What a real Rust or Mix build's step times look like is the first thing a person will read.
 - **The command copy is unmeasured and has only run against a fake.** Not verified here: the saving
   on a real command pool (none is claimed); a keep and a take on a real btrfs volume, where the
-  tests use a strict fake that refuses what btrfs refuses; what `chown -R` costs on a large copy,
+  tests use `ForgeWorker.Volume.Memory`, a strict in-memory volume that refuses what btrfs refuses (its contract ran against `Volume.Btrfs` on the command pool's machine: `docs/design/testing.md` § Built, The worker's seams); what `chown -R` costs on a large copy,
   which `Slice.own/2` pays on every command and the ticket volume already pays; the copy's
   disk growth on a long-lived machine under the two-day sweep; and a worker configured with a
   different retention from the platform's, which makes the preference or the page's block wrong
   until the ticket's next command and never makes a command wrong. The worker's test of two
   commands in a row does run a real Mix build, offline: a local git dependency, no Hex, no network
-  (`LinkTest`, "a real Mix build's dependency is not compiled again"). It showed that **an untracked
+  (`LinkE2ETest`, "a real Mix build's dependency is not compiled again"). It showed that **an untracked
   `mix.lock` is cleaned away with the other debris** and the dependency is then fetched and compiled
   again, so a project that does not track its lock file gets no saving.
 - **The model a job asks for is not part of what makes a worker assignable.** It cannot bite

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# forge-stand-in: claude
 # A stand-in for `claude -p --output-format stream-json`. Reads the prompt from stdin, emits a
 # realistic line stream, and writes outputs under $FORGE_JOB/out according to $FAKE_SCENARIO.
 #

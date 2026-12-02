@@ -58,7 +58,7 @@ defmodule Forge.Look.Setups.Chats do
   @impl true
   def build do
     member = user_fixture()
-    game = Decision.project!("look-chats", @step_workflow, member)
+    game = Decision.project!(Forge.Look.Setups.name("look-chats"), @step_workflow, member)
 
     for {name, value} <- [
           {"SENTRY_DSN", "made-up-sentry-dsn"},

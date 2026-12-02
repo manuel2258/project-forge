@@ -1,8 +1,6 @@
 defmodule ForgeTest.ConfigTest do
   @moduledoc """
   What a test sets for its own processes (`ForgeTest.Config`), and what no other process sees.
-  The write-through of a legacy module, which writes the application environment, is the child
-  suite's (`ForgeTest.ChildSuiteTest`): a unit test may not write it.
   """
 
   use ForgeTest.Case, tier: :unit

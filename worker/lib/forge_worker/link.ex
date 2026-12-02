@@ -88,7 +88,8 @@ defmodule ForgeWorker.Link do
   # through `:link`).
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
-    Slipstream.start_link(__MODULE__, opts, name: name)
+    # `name: nil` registers nothing: a test's own, found through its pid (`Config.gen_opts/2`).
+    Slipstream.start_link(__MODULE__, opts, ForgeWorker.Config.gen_opts([name: name], __MODULE__))
   end
 
   @doc "What this worker is running, as the join payload reports it."

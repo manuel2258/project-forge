@@ -6,7 +6,7 @@ defmodule Forge.MergeTest do
   **Why end to end.** A real merge of real branches, the real hooks and a mirror.
   """
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.AccountsFixtures

@@ -15,7 +15,7 @@ defmodule Forge.Look.Setups.Ticket do
   @impl true
   def build do
     member = user_fixture()
-    project = project_fixture(%{name: "look-game"}) |> join!(member)
+    project = project_fixture(%{name: Forge.Look.Setups.name("look-game")}) |> join!(member)
     ticket = ticket_fixture(%{project: project, title: "Persist the high score table"})
 
     {:ok, _} =

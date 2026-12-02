@@ -8,6 +8,32 @@ defmodule ForgeWorker.Fixtures do
 
   def fake_executable, do: @fake
 
+  @doc """
+  A program for the in-memory process (`ForgeWorker.Job.Proc.Memory`): a file in the calling test's
+  own directory that names the Elixir stand-in (`:claude` or `:codex`) and holds nothing else, so
+  that a unit test starts nothing and reads nothing outside its directory. The script that stands in
+  for the same harness in the end-to-end tier is `fake_executable/0`'s, and
+  `ForgeWorker.HarnessStandInParityTest` holds the two to one another.
+  """
+  @spec stand_in_executable(:claude | :codex) :: String.t()
+  def stand_in_executable(harness) do
+    dir = tmp_dir("stand-in-#{harness}")
+    bin = Path.join(dir, "bin")
+    File.mkdir_p!(bin)
+    path = Path.join(bin, to_string(harness))
+    File.write!(path, "#!/bin/sh\n# forge-stand-in: #{harness}\n")
+    File.chmod!(path, 0o755)
+
+    # A `codex` with no host beside it is one the worker does not offer (`Harness.Codex.probe/1`).
+    if harness == :codex do
+      host = Path.join(bin, "codex-code-mode-host")
+      File.write!(host, "#!/bin/sh\nexit 0\n")
+      File.chmod!(host, 0o755)
+    end
+
+    path
+  end
+
   @fake_codex Path.expand("fake_codex.sh", __DIR__)
 
   @doc """

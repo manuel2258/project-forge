@@ -15,8 +15,8 @@ defmodule ForgeWorker.Config do
   @overlay Application.compile_env(:forge_worker, :test_overlay)
 
   # What the node remembers in `:persistent_term` (the update's state for the join payload). In
-  # `:test` each test keeps its own, in the overlay; a process no test owns, and a module still on
-  # the legacy list, keeps it in `:persistent_term` as a release does.
+  # `:test` each test keeps its own, in the overlay; a process no test owns keeps it in
+  # `:persistent_term` as a release does.
   if @overlay do
     @doc "What the worker remembered under `key`."
     def remembered(key, default \\ nil) do
@@ -102,6 +102,65 @@ defmodule ForgeWorker.Config do
   """
   @spec system_env(String.t()) :: String.t() | nil
   def system_env(name), do: lookup_system(:system_env, name)
+
+  # Which implementation of a seam is in force (`docs/design/testing.md` § Seams). **A release
+  # compiles the default and reads nothing**: no environment can select a fake there. In `:test` the
+  # calling test's own value (`ForgeTest.Config`) is read first, so a test says what it wants for
+  # its own processes.
+  if @overlay do
+    @doc "The module in force for the seam `key`: the test's own, or `default`."
+    @spec seam(atom(), module()) :: module()
+    def seam(key, default), do: get_env(key, default)
+  else
+    @doc "The module in force for the seam `key`: `default`, always, in a release."
+    @spec seam(atom(), module()) :: module()
+    def seam(_key, default), do: default
+  end
+
+  # What a process the worker starts inherits from the worker's own environment, over and above the
+  # VM's: `Port.open/2` and `System.cmd/3` hand a child the VM's variables plus their `:env`, so a
+  # test cannot make "the worker was started with FORGE_X set" true by writing the VM's environment
+  # (`docs/design/testing.md` § No global state). It sets `:spawn_env` for its own processes instead.
+  # **A release compiles `[]`**: nothing reads the application's environment for it there.
+  if @overlay do
+    @doc "The variables a child inherits from the worker, as `[{name, value}]`: nothing outside a test."
+    @spec spawn_env() :: [{String.t(), String.t()}]
+    def spawn_env, do: get_env(:spawn_env, [])
+  else
+    @doc "The variables a child inherits from the worker, as `[{name, value}]`: nothing outside a test."
+    @spec spawn_env() :: [{String.t(), String.t()}]
+    def spawn_env, do: []
+  end
+
+  @doc "`spawn_env/0` as the `:env` option of `Port.open/2` takes it."
+  @spec port_env() :: [{:env, [{charlist(), charlist()}]}]
+  def port_env do
+    case spawn_env() do
+      [] -> []
+      vars -> [{:env, for({k, v} <- vars, do: {String.to_charlist(k), String.to_charlist(v)})}]
+    end
+  end
+
+  @doc """
+  `env` for `System.cmd/3` with the worker's own variables beneath it: what the call sets (or
+  removes, with `nil`) wins over what the worker held.
+  """
+  @spec with_spawn_env([{String.t(), String.t() | nil}]) :: [{String.t(), String.t() | nil}]
+  def with_spawn_env(env), do: Enum.uniq_by(env ++ spawn_env(), &elem(&1, 0))
+
+  @doc """
+  The `GenServer.start_link/3` options for a process whose `name:` is an option of its own: the
+  default name when the caller gave none, nothing at all for `name: nil`. A test starts one that
+  belongs to it and holds its pid, because a registered name is global state
+  (`docs/design/testing.md` § No global state).
+  """
+  @spec gen_opts(keyword(), GenServer.name()) :: keyword()
+  def gen_opts(opts, default) do
+    case Keyword.get(opts, :name, default) do
+      nil -> []
+      name -> [name: name]
+    end
+  end
 
   @doc "Whether this machine has been told what it is. Nothing starts until it has."
   @spec configured?() :: boolean()

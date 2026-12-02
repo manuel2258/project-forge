@@ -20,7 +20,6 @@ defmodule ForgeTest.Owner do
           tier: :unit | :integration | :e2e,
           module: module(),
           test: atom() | nil,
-          legacy: boolean(),
           declared: :unit | :integration | :e2e,
           probe: boolean(),
           dirs: [String.t()]
@@ -31,7 +30,6 @@ defmodule ForgeTest.Owner do
     if :ets.whereis(@table) == :undefined do
       :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
       :ets.insert(@table, {:root, resolve(System.tmp_dir!())})
-      :ets.insert(@table, {:legacy, ForgeTest.Tier.read_legacy()})
     end
 
     :ok
@@ -40,7 +38,7 @@ defmodule ForgeTest.Owner do
   @doc """
   Registers `pid` as a running test and returns its info.
 
-  `fields` are `:tier`, `:module`, `:test` and `:legacy`. The temporary directory is not created: it
+  `fields` are `:tier`, `:module`, `:test`, `:declared` and `:probe`. The temporary directory is not created: it
   is named here (`tmp_dir/1`) and made by whoever first needs it.
   """
   @spec register(pid(), keyword()) :: info()
@@ -53,7 +51,6 @@ defmodule ForgeTest.Owner do
       tier: Keyword.fetch!(fields, :tier),
       module: Keyword.fetch!(fields, :module),
       test: Keyword.get(fields, :test),
-      legacy: Keyword.get(fields, :legacy, false),
       declared: Keyword.get(fields, :declared, Keyword.fetch!(fields, :tier)),
       probe: Keyword.get(fields, :probe, false),
       dirs: []
@@ -142,18 +139,14 @@ defmodule ForgeTest.Owner do
   The directory a test may make its files in: one name per test, under the system's temporary
   directory. The guard allows exactly this path and what is under it, and nothing else outside
   the code.
+
+  **The name carries this OS process's id.** `id` counts from 1 in every BEAM, and a test removes its
+  directory when it ends: two BEAMs on one `TMPDIR` (a suite and the child suites and campaigns a test
+  of it starts) each had a test with the same number, and one's cleanup removed the other's files in the
+  middle of its run (`ForgeTest.MutationRunTest` found it).
   """
   @spec tmp_dir(info()) :: String.t()
-  def tmp_dir(%{id: id}), do: Path.join(root(), "forge-test-#{id}")
-
-  @doc "The project's legacy module list as read at start, or `nil` before there is a table."
-  @spec legacy() :: [String.t()] | nil
-  def legacy do
-    case :ets.whereis(@table) do
-      :undefined -> nil
-      _ -> :ets.lookup_element(@table, :legacy, 2, nil)
-    end
-  end
+  def tmp_dir(%{id: id}), do: Path.join(root(), "forge-test-#{System.pid()}-#{id}")
 
   @doc "The temporary root, resolved once at `start/0`: the operation follows symlinks, so the check must too."
   @spec root() :: String.t()

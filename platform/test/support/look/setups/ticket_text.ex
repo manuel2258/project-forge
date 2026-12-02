@@ -111,7 +111,7 @@ defmodule Forge.Look.Setups.TicketText do
   def build do
     member = user_fixture()
 
-    name = "look-text"
+    name = Forge.Look.Setups.name("look-text")
     File.rm_rf!(Path.join(Projects.repos_dir(), name <> ".git"))
     {:ok, project} = Projects.register_named(name, "main", member)
 

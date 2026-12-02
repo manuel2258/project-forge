@@ -46,11 +46,9 @@ defmodule ForgeWorker.UpdateTest do
       script.(args)
     end
 
-    name = :"update_#{System.unique_integer([:positive])}"
-
     options =
       [
-        name: name,
+        name: nil,
         dir: context.update_dir,
         script: "stand-in",
         run: run,
@@ -63,8 +61,9 @@ defmodule ForgeWorker.UpdateTest do
         pause_ms: Keyword.get(opts, :pause_ms, 60_000)
       ]
 
-    pid = start_supervised!(%{id: name, start: {Update, :start_link, [options]}})
-    %{name: name, pid: pid}
+    # Unnamed (a name is global state): the test holds the pid, which is what `Update`'s functions take.
+    pid = start_supervised!(%{id: make_ref(), start: {Update, :start_link, [options]}})
+    %{name: pid, pid: pid}
   end
 
   defp calls(context), do: Agent.get(context.calls, & &1)
@@ -78,21 +77,18 @@ defmodule ForgeWorker.UpdateTest do
     end
   end
 
-  defp flush_reports(acc) do
+  # What the process has reported so far and the test has not read. Called after a point that the
+  # process has reached (a `:sys.get_state/1` answered, a message of its own received), never to wait.
+  defp reports(acc \\ []) do
     receive do
-      {:update_report, report} -> flush_reports(acc ++ [report])
+      {:update_report, report} -> reports(acc ++ [report])
     after
-      200 -> acc
+      0 -> acc
     end
   end
 
-  defp no_report(step) do
-    receive do
-      {:update_report, %{"step" => ^step}} -> flunk("reported #{step}")
-    after
-      100 -> :ok
-    end
-  end
+  # The process has handled everything sent to it before this call.
+  defp settle(name), do: :sys.get_state(name)
 
   # Time passes for the update's own clock, and its retry timer is answered by hand: the real one
   # is 15 minutes away.
@@ -134,11 +130,22 @@ defmodule ForgeWorker.UpdateTest do
       assert List.last(calls(context)) == ["arm", "newnewnewnew"]
     end
 
-    # Why end to end: a script it runs, or files it deletes outside its own directory.
-    @tag tier: :e2e
     test "records a collection of the Nix store the script had to run, for the disk report",
          context do
-      File.rm(ForgeWorker.Config.cleanups_path())
+      # The disk process is the test's own, with a record of its own: the application's is the
+      # machine's, and writes `/run/forge-worker`.
+      path = Path.join(context.dir, "cleanups.json")
+      ForgeTest.Config.put(:forge_worker, :cleanups_path, path)
+
+      disk =
+        start_supervised!(%{
+          id: make_ref(),
+          start:
+            {ForgeWorker.Disk, :start_link,
+             [[name: nil, after_cleanup_ms: 3_600_000, first_ms: 3_600_000, every_ms: 3_600_000]]}
+        })
+
+      ForgeTest.Config.put(:forge_worker, :disk, disk)
 
       script = fn
         ["space" | _rest] -> {:ok, "forge-update: short of room\nforge-update: collected 12345\n"}
@@ -149,8 +156,8 @@ defmodule ForgeWorker.UpdateTest do
       Update.told(@target, [], name)
       report("installing")
 
-      _sync = ForgeWorker.Disk.report()
-      cleanups = ForgeWorker.Config.cleanups_path() |> File.read!() |> Jason.decode!()
+      _sync = ForgeWorker.Disk.report(disk)
+      cleanups = path |> File.read!() |> Jason.decode!()
       assert %{"nix_store" => %{"freed" => 12_345}} = cleanups
     end
 
@@ -164,22 +171,27 @@ defmodule ForgeWorker.UpdateTest do
       %{name: name} = start(context, own_build: "newnewnewnew")
       Update.told(@target, [], name)
       Update.told(nil, [], name)
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:ran, _args}, 200
+
+      # An attempt would have left `:idle`, and runs in a task the test would not see end.
+      assert settle(name).phase == :idle
+      refute_received {:ran, _args}
     end
 
     test "treats a target that is not what a release publishes as no target", context do
       %{name: name} = start(context)
       Update.told(%{@target | "repository" => "https://elsewhere.example/x"}, [], name)
       Update.told("nonsense", [], name)
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:ran, _args}, 200
+
+      assert settle(name).phase == :idle
+      refute_received {:ran, _args}
     end
 
     test "restarts after the pause timeout when something would not stop", context do
-      %{name: name} = start(context, pause_ms: 50)
+      # The timeout is out of reach; the test sends it.
+      %{name: name} = start(context, pause_ms: 3_600_000)
       Update.told(@target, [], name)
       assert_receive {:update_pause, nil}, 2_000
+      send(name, :pause_timeout)
       report("restarting")
       assert_receive :rebooted
     end
@@ -188,8 +200,10 @@ defmodule ForgeWorker.UpdateTest do
       %{name: name} = start(context)
       Update.told(@target, [], name)
       assert_receive {:update_pause, nil}, 2_000
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:ran, ["arm" | _rest]}, 200
+
+      # Pausing is where it waits for the link; `arm` runs in the process itself, so it would be sent.
+      assert settle(name).phase == :pausing
+      refute_received {:ran, ["arm" | _rest]}
     end
   end
 
@@ -215,8 +229,10 @@ defmodule ForgeWorker.UpdateTest do
 
       assert_receive {:ran, ["discard"]}, 2_000
       assert_receive {:ran, ["install", "othrothrothr"]}, 2_000
+      # The second attempt runs to its pause, and nothing it said on the way was a failure.
+      assert_receive {:update_pause, nil}, 2_000
       assert state_file(context)["failures"] == 0
-      no_report("failed")
+      refute Enum.any?(reports(), &(&1["step"] == "failed"))
     end
 
     test "what it last says, after dropping a system for a new build, is that it is downloading that one",
@@ -245,9 +261,10 @@ defmodule ForgeWorker.UpdateTest do
 
       # The second attempt is blocked in its download, so nothing it does can report after the
       # discard has. An empty report from the discard, when a new attempt began, would read as
-      # nothing under way while a download runs.
-      reports = flush_reports([])
-      assert %{"step" => "downloading", "target_build" => "othrothrothr"} = List.last(reports)
+      # nothing under way while a download runs. The task said `downloading` before it ran the
+      # fetch, so it is in the process's mailbox ahead of this call.
+      settle(name)
+      assert %{"step" => "downloading", "target_build" => "othrothrothr"} = List.last(reports())
       send(task_other, :go)
     end
 
@@ -270,13 +287,14 @@ defmodule ForgeWorker.UpdateTest do
       send(task, :go)
 
       assert_receive {:ran, ["discard"]}, 2_000
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:update_pause, _who}, 200
 
       # What it says of itself now is nothing: an `installing` left standing would read as an update
       # under way on the platform's row, and in every join this worker makes until it restarts.
       assert_receive {:update_report, report} when not is_map_key(report, "step"), 2_000
       refute Map.has_key?(Update.snapshot(), "step")
+
+      # The discard is the end of that path: a pause would have been sent instead of it.
+      refute_received {:update_pause, _who}
     end
 
     test "a link that went down waits for the next word instead of pausing", context do
@@ -295,10 +313,15 @@ defmodule ForgeWorker.UpdateTest do
       Update.told(@target, [], name)
       assert_receive {:installing, task}, 2_000
       Update.link_down(name)
-      send(task, :go)
 
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:update_pause, _who}, 300
+      # The install's task replies before it ends: once the test has seen it end, the process has
+      # the reply ahead of the next call, and is waiting for a word from a link that has joined.
+      ref = Process.monitor(task)
+      send(task, :go)
+      assert_receive {:DOWN, ^ref, :process, ^task, _reason}
+      assert settle(name).phase == :waiting
+      refute_received {:update_pause, _who}
+
       Update.told(@target, [], name)
       assert_receive {:update_pause, nil}, 2_000
     end
@@ -335,8 +358,8 @@ defmodule ForgeWorker.UpdateTest do
       retry(context, name, 60 * 60_000)
       assert %{"attempt" => 3} = report("gave_up")
       retry(context, name, 60 * 60_000)
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:update_report, _any}, 200
+      settle(name)
+      refute_received {:update_report, _any}
 
       # No pause was asked for by any of it: a failed download costs no job anything.
       refute_received {:update_pause, _who}
@@ -421,8 +444,9 @@ defmodule ForgeWorker.UpdateTest do
       # Idle: there is no attempt to arm.
       %{name: name, pid: pid} = start(context, script: script)
       Update.drained(name)
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:ran, ["arm" | _rest]}, 200
+      # `arm` runs in the process itself, so one it ran would be sent before this call answers.
+      settle(name)
+      refute_received {:ran, ["arm" | _rest]}
       assert Process.alive?(pid)
 
       # Installing: the link's word is about a stop that has not been asked for yet, and an `arm`
@@ -430,8 +454,8 @@ defmodule ForgeWorker.UpdateTest do
       Update.told(@target, [], name)
       assert_receive {:installing, task}, 2_000
       Update.drained(name)
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:ran, ["arm" | _rest]}, 300
+      assert settle(name).phase == :attempt
+      refute_received {:ran, ["arm" | _rest]}
       refute_received :rebooted
       send(task, :go)
     end
@@ -453,20 +477,19 @@ defmodule ForgeWorker.UpdateTest do
       assert Update.snapshot() == %{"unable" => "layout"}
 
       Update.told(@target, [], name)
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:ran, _args}, 200
+
+      assert settle(name).phase == :idle
+      refute_received {:ran, _args}
     end
 
     test "without a script is not on the image", context do
-      name = :"update_bare_#{System.unique_integer([:positive])}"
-
       start_supervised!(%{
-        id: name,
+        id: make_ref(),
         start:
           {Update, :start_link,
            [
              [
-               name: name,
+               name: nil,
                dir: context.update_dir,
                script: nil,
                link: self(),
@@ -506,15 +529,18 @@ defmodule ForgeWorker.UpdateTest do
       trial(context, "/nix/store/running")
       %{name: name} = start(context, own_build: "oldoldoldold")
       Update.accepted(name)
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:ran, ["keep"]}, 300
+
+      # `keep` runs in the process itself, so one it ran would be sent before this call answers.
+      settle(name)
+      refute_received {:ran, ["keep"]}
     end
 
     test "is not kept when it is not accepted at all", context do
       trial(context, "/nix/store/running")
-      start(context, own_build: "newnewnewnew")
-      # to be converted: a refute_receive window, which the test does not drive
-      refute_receive {:ran, ["keep"]}, 300
+      %{name: name} = start(context, own_build: "newnewnewnew")
+
+      settle(name)
+      refute_received {:ran, ["keep"]}
     end
 
     test "that the machine is no longer running is cleared, saying why", context do
@@ -551,10 +577,8 @@ defmodule ForgeWorker.UpdateTest do
     # The link is started after this process, and not at all on a machine with no platform
     # configured. A `send/2` to a name nobody holds raises, and the settle at start-up did that.
     defp start_unlinked(context) do
-      name = :"update_unlinked_#{System.unique_integer([:positive])}"
-
       options = [
-        name: name,
+        name: nil,
         dir: context.update_dir,
         script: "stand-in",
         run: fn _args -> {:ok, ""} end,
@@ -564,7 +588,7 @@ defmodule ForgeWorker.UpdateTest do
         now: fn -> Agent.get(context.clock, & &1) end
       ]
 
-      pid = start_supervised!(%{id: name, start: {Update, :start_link, [options]}})
+      pid = start_supervised!(%{id: make_ref(), start: {Update, :start_link, [options]}})
       # `handle_continue(:settle)` has run once a call has been answered.
       _ = :sys.get_state(pid)
       pid
@@ -618,15 +642,13 @@ defmodule ForgeWorker.UpdateTest do
   # the `<why>` (`nix/system-update.sh`); anything else is its last line as it stands.
   describe "the script on disk" do
     defp start_script(context, script) do
-      name = :"update_script_#{System.unique_integer([:positive])}"
-
       start_supervised!(%{
-        id: name,
+        id: make_ref(),
         start:
           {Update, :start_link,
            [
              [
-               name: name,
+               name: nil,
                dir: context.update_dir,
                script: script,
                link: self(),
@@ -637,8 +659,6 @@ defmodule ForgeWorker.UpdateTest do
              ]
            ]}
       })
-
-      name
     end
 
     defp script(context, body) do
@@ -648,7 +668,8 @@ defmodule ForgeWorker.UpdateTest do
       path
     end
 
-    # Why end to end: a script it runs, or files it deletes outside its own directory.
+    # Why end to end: it runs a real script under `System.cmd`, and what a refusal looks like is how
+    # that program's merged stderr and exit status read, which no stand-in function has.
     @tag tier: :e2e
     test "a refusal is said in the script's own words", context do
       script =
@@ -666,7 +687,8 @@ defmodule ForgeWorker.UpdateTest do
              } = report("failed")
     end
 
-    # Why end to end: a script it runs, or files it deletes outside its own directory.
+    # Why end to end: it runs a real script under `System.cmd`; its last line is read from the merged
+    # stderr, and its exit status decides it failed.
     @tag tier: :e2e
     test "a failure that is not a refusal is its last line", context do
       script =
@@ -680,7 +702,8 @@ defmodule ForgeWorker.UpdateTest do
       assert %{"failed_step" => "downloading", "reason" => "something broke"} = report("failed")
     end
 
-    # Why end to end: a script it runs, or files it deletes outside its own directory.
+    # Why end to end: a path that is not an executable is the operating system's answer to an
+    # exec, which only a real `System.cmd` gives.
     @tag tier: :e2e
     test "a script that cannot be run says so", context do
       missing = Path.join(context.dir, "no-such-script")

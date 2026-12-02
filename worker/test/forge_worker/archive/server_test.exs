@@ -3,13 +3,11 @@ defmodule ForgeWorker.Archive.ServerTest do
   The archive's 9P server, spoken to over its socket as the kernel's client would
   (`docs/design/archive.md` § The worker's side): the criteria about what costs a request, what
   fails and how, and what cannot be written.
-
-  **Why end to end.** The 9P protocol spoken over a real unix socket.
   """
 
   # The Req plug and the intervals are the application's environment, which is global.
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :integration
 
   import ExUnit.CaptureLog
   import ForgeWorker.Fixtures
@@ -321,6 +319,8 @@ defmodule ForgeWorker.Archive.ServerTest do
   end
 
   # A bound of 40 ms, so that the read waits for real and still ends within the test.
+  # Why end to end: the code under test waits on a real timer (a retry or a deadline) that the test does not drive.
+  @tag tier: :e2e
   test "a read that gave up waiting is a timeout, and one line says which file and what status",
        context do
     ForgeTest.Config.put(:forge_worker, :archive_retry, bound_ms: 40)
@@ -352,6 +352,8 @@ defmodule ForgeWorker.Archive.ServerTest do
     refute log =~ "gave up"
   end
 
+  # Why end to end: the code under test waits on a real timer (a retry or a deadline) that the test does not drive.
+  @tag tier: :e2e
   test "a wait that ends well writes nothing", context do
     ForgeTest.Config.put(:forge_worker, :archive_retry, bound_ms: 10_000, jitter: fn _ -> 0 end)
     {:ok, left} = Agent.start_link(fn -> 1 end)
@@ -382,6 +384,8 @@ defmodule ForgeWorker.Archive.ServerTest do
     refute mine =~ "busy"
   end
 
+  # Why end to end: the code under test waits on a real timer (a retry or a deadline) that the test does not drive.
+  @tag tier: :e2e
   test "a listing that stays busy is a timeout on the walk, logged once", context do
     ForgeTest.Config.put(:forge_worker, :archive_retry, bound_ms: 40)
 
@@ -648,6 +652,8 @@ defmodule ForgeWorker.Archive.ServerTest do
     assert_receive :asked
   end
 
+  # Why end to end: the code under test waits on a real timer (a retry or a deadline) that the test does not drive.
+  @tag tier: :e2e
   test "a refresh the platform is too busy for keeps what was listed", context do
     ForgeTest.Config.put(:forge_worker, :archive_listing_ttl_ms, 100)
     ForgeTest.Config.put(:forge_worker, :archive_retry, bound_ms: 40)

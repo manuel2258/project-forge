@@ -38,7 +38,11 @@ defmodule ForgeWorker.Update do
   # -- the other processes' side ----------------------------------------------------------------
 
   def start_link(opts),
-    do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+    do: GenServer.start_link(__MODULE__, opts, ForgeWorker.Config.gen_opts(opts, __MODULE__))
+
+  # The process the link tells: the registered name, or in a test the pid it names for its own
+  # processes (`ForgeTest.Config`, `:update`), because a registered name is global state.
+  defp server, do: ForgeWorker.Config.get_env(:update, __MODULE__)
 
   @doc """
   The platform's word on what this machine should be running: a target map, or nil — *stand down*.
@@ -46,28 +50,32 @@ defmodule ForgeWorker.Update do
   the owner pressing *Update now*, and one without it is the owner flipping the switch.
   """
   @spec told(term(), keyword(), GenServer.server()) :: :ok
-  def told(target, opts \\ [], server \\ __MODULE__) do
+  def told(target, opts \\ [], server \\ nil) do
+    server = server || server()
     if GenServer.whereis(server), do: GenServer.cast(server, {:told, target, opts})
     :ok
   end
 
   @doc "The channel is down: a target seen before is no longer known to be the platform's."
   @spec link_down(GenServer.server()) :: :ok
-  def link_down(server \\ __MODULE__) do
+  def link_down(server \\ nil) do
+    server = server || server()
     if GenServer.whereis(server), do: GenServer.cast(server, :link_down)
     :ok
   end
 
   @doc "The platform accepted this machine's join: a system on trial may be kept."
   @spec accepted(GenServer.server()) :: :ok
-  def accepted(server \\ __MODULE__) do
+  def accepted(server \\ nil) do
+    server = server || server()
     if GenServer.whereis(server), do: GenServer.cast(server, :accepted)
     :ok
   end
 
   @doc "Nothing is running here and nothing is waiting to be acknowledged: it may restart."
   @spec drained(GenServer.server()) :: :ok
-  def drained(server \\ __MODULE__) do
+  def drained(server \\ nil) do
+    server = server || server()
     if GenServer.whereis(server), do: GenServer.cast(server, :drained)
     :ok
   end

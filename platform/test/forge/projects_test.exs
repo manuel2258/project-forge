@@ -103,7 +103,10 @@ defmodule Forge.ProjectsTest do
     config = Path.join(tmp_dir("gitconfig"), "config")
     File.write!(config, "[[[not a config\n")
     previous = ForgeTest.Config.get_env(:forge, :git_env, [])
-    ForgeTest.Config.put(:forge, :git_env, [{"GIT_CONFIG_GLOBAL", config} | previous])
+
+    # Instead of the test's own global config (`Forge.TestOwnerPlug.git_env/2` sets one), not beside it.
+    kept = Enum.reject(previous, &(elem(&1, 0) == "GIT_CONFIG_GLOBAL"))
+    ForgeTest.Config.put(:forge, :git_env, [{"GIT_CONFIG_GLOBAL", config} | kept])
 
     try do
       fun.()

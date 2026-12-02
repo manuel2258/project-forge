@@ -90,6 +90,11 @@ defmodule ForgeTest.OwnerTest do
     assert String.starts_with?(Owner.tmp_dir(one), Owner.root() <> "/forge-test-")
   end
 
+  test "a test's directory is this OS process's, so another BEAM's test cannot remove it" do
+    one = register(idle())
+    assert Path.basename(Owner.tmp_dir(one)) =~ ~r/^forge-test-#{System.pid()}-\d+$/
+  end
+
   test "a directory the test is given is added to the ones it may use" do
     test = idle()
     register(test)

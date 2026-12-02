@@ -11,7 +11,7 @@ defmodule ForgeWeb.GitHttpTest do
   hooks.
   """
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
 
@@ -716,7 +716,8 @@ defmodule ForgeWeb.GitHttpTest do
         System.cmd(
           "sh",
           ["-c", ~s(exec "#{hook}" <"#{in_path}" >"#{out_path}" 2>"#{err_path}")],
-          cd: bare
+          cd: bare,
+          env: Forge.Config.get_env(:git_env, [])
         )
 
       assert File.read!(out_path) == ""
@@ -816,8 +817,8 @@ defmodule ForgeWeb.GitHttpTest do
       bare: bare,
       main: main
     } do
-      System.put_env("FORGE_INTERNAL", "1")
-      on_exit(fn -> System.delete_env("FORGE_INTERNAL") end)
+      # The platform's environment, for this test's requests (`:spawn_env`).
+      ForgeTest.Config.put(:forge, :spawn_env, [{"FORGE_INTERNAL", "1"}])
 
       {:ok, token, _row} = Tokens.issue(project, name: "t", ref: "refs/heads/ticket/1")
       dir = clone!(project, token, "ticket/1")
@@ -836,13 +837,11 @@ defmodule ForgeWeb.GitHttpTest do
     # with no open ticket would write with a leaked list, and a branch token would lose its rewrite.
     test "FORGE_ALLOWED_REFS and FORGE_NO_REWRITE never leak from it", ctx do
       %{project: project, bare: bare} = ctx
-      System.put_env("FORGE_ALLOWED_REFS", "refs/heads/ticket/1")
-      System.put_env("FORGE_NO_REWRITE", "1")
 
-      on_exit(fn ->
-        System.delete_env("FORGE_ALLOWED_REFS")
-        System.delete_env("FORGE_NO_REWRITE")
-      end)
+      ForgeTest.Config.put(:forge, :spawn_env, [
+        {"FORGE_ALLOWED_REFS", "refs/heads/ticket/1"},
+        {"FORGE_NO_REWRITE", "1"}
+      ])
 
       # A developer with no open ticket may push, and has an empty list: the leaked one would be
       # all it had.

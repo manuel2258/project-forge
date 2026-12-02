@@ -9,7 +9,7 @@ defmodule ForgeWeb.GitLfsHookTest do
   **Why end to end.** The real `pre-receive` hook refusing pushes, under real git and git-lfs.
   """
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :e2e
 
   import Forge.ForgeFixtures
   import Forge.GitFixtures, only: [seeded_repo: 0, push_commit_to: 3]
@@ -142,12 +142,8 @@ defmodule ForgeWeb.GitLfsHookTest do
     # dropped, it threw the reader off and the pointer after it was never looked up.
     test "a plain file with #{kind} bytes at an LFS path does not hide the pointer after it (#{locale})",
          c do
-      previous = System.get_env("LC_ALL")
-      System.put_env("LC_ALL", unquote(locale))
-
-      on_exit(fn ->
-        if previous, do: System.put_env("LC_ALL", previous), else: System.delete_env("LC_ALL")
-      end)
+      # The locale the platform's own `git` and hook run under (`:spawn_env`, for this test only).
+      ForgeTest.Config.put(:forge, :spawn_env, [{"LC_ALL", unquote(locale)}])
 
       plain =
         case unquote(content) do
@@ -236,8 +232,7 @@ defmodule ForgeWeb.GitLfsHookTest do
     path = System.get_env("PATH")
     without = path |> String.split(":") |> Enum.reject(&File.exists?(Path.join(&1, "git-lfs")))
     refute without == String.split(path, ":")
-    System.put_env("PATH", Enum.join(without, ":"))
-    on_exit(fn -> System.put_env("PATH", path) end)
+    ForgeTest.Config.put(:forge, :spawn_env, [{"PATH", Enum.join(without, ":")}])
 
     File.write!(Path.join(c.dir, "plain.txt"), "plain\n")
     {_, 0} = git(c.dir, c.home, ["add", "-A"])

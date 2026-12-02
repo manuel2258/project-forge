@@ -9,10 +9,6 @@ defmodule ForgeTest.SourceCheck do
   compile time** and asserts there is nothing to report, so the files read are the ones compiled,
   every run, and the test itself touches no file.
 
-  A file that holds a module on the project's legacy list (`test/legacy_modules.txt`) is exempt: it
-  is a module still waiting to be migrated, and the list is meant only to get shorter (nothing refuses
-  an added name; the review lens does).
-
   **What it does not see:** a write made in a support module a test calls — which is what the guard
   is for — and anything built by metaprogramming.
   """
@@ -25,6 +21,10 @@ defmodule ForgeTest.SourceCheck do
   @async_false ~r/\basync:\s*false\b|\bgroup:|\buse\s+ExUnit\.Case\b/
   @sleep ~r/\bProcess\.sleep\b|:timer\.sleep\b/
   @refute_receive ~r/\brefute_receive\b/
+  # Slipstream's `refute_push` is a `refute_receive` window of its own; refused where the waits are
+  # converted (`markers: :refuse`), counted nowhere else (the platform's `refute_push` are 5 call sites
+  # in 2 modules, left for the ticket that converts the platform's waits).
+  @refute_push ~r/\brefute_push\b/
   @tier ~r/^\s*use\s+[\w.]+,[^\n]*\btier:\s*:(unit|integration|e2e)\b/m
   @override ~r/^\s*@tag\s+tier:\s*:e2e\b/
   @override_why ~r/#\s*Why end to end:/
@@ -32,7 +32,9 @@ defmodule ForgeTest.SourceCheck do
   # Debt, written where it is: a wait the test does not drive, not yet converted to a sync point
   # (`docs/design/testing.md` § Time is not waited for). The scan counts nothing and refuses nothing
   # on such a line; `ForgeTest.SourceCheck.debt/1` lists them.
-  @debt ~r/#\s*to be converted:/
+  @debt ~r/(^|\s)#\s*to be converted:/
+  # A marker as a comment (after whitespace or at the start of a line), not the words inside a string.
+  @marker ~r/(^|\s)#\s*to be converted:/
   @why ~r/\*\*Why end to end\.\*\*/
 
   @doc "The patterns, for the test of the scan itself."
@@ -43,28 +45,29 @@ defmodule ForgeTest.SourceCheck do
   @doc """
   The offences in every `*_test.exs` under `test_root`, as `"path:line: what"` strings.
 
-  `legacy` is the project's legacy module names; a file declaring one is skipped.
-  """
-  @spec scan(String.t()) :: [String.t()]
-  def scan(test_root) do
-    legacy = read_legacy(test_root)
+  `markers: :count` (the default) accepts a wait marked `# to be converted:` and counts it
+  (`debt/1`); `markers: :refuse` refuses the marker in a unit or integration test, so that a project
+  that has converted its waits cannot mark a new one (core and the worker; the platform still counts).
 
+  """
+  @spec scan(String.t(), keyword()) :: [String.t()]
+  def scan(test_root, opts \\ []) do
     for path <- Path.wildcard(Path.join(test_root, "**/*_test.exs")),
         source = File.read!(path),
-        not Enum.any?(legacy, &String.contains?(source, "defmodule #{&1} do")),
-        offence <- check(source),
+        offence <- check(source, opts),
         do: "#{Path.relative_to(path, test_root)}:#{offence}"
   end
 
   @doc """
   The offences in one file's text, each `"line: what"`. A line that starts with `#` is a comment.
   """
-  @spec check(String.t()) :: [String.t()]
-  def check(source) do
+  @spec check(String.t(), keyword()) :: [String.t()]
+  def check(source, opts \\ []) do
     lines = source |> String.split("\n") |> Enum.with_index(1) |> without_heredocs()
     tier = lines |> Enum.map_join("\n", fn {line, _} -> line end) |> tier_of()
 
     overridden = overridden_lines(lines)
+    refuse? = Keyword.get(opts, :markers, :count) == :refuse
 
     by_line =
       for {line, number} <- lines,
@@ -77,12 +80,30 @@ defmodule ForgeTest.SourceCheck do
               line_tier,
               previous_comment(lines, number),
               previous_debt(lines, number),
-              line
+              line,
+              refuse?
             ),
           do: "#{number}: #{rule}: #{String.trim(line)}"
 
-    by_line ++ override_rules(lines) ++ module_rules(source, tier)
+    by_line ++
+      marker_rules(lines, tier, overridden, Keyword.get(opts, :markers, :count)) ++
+      override_rules(lines) ++ module_rules(source, tier)
   end
+
+  # `markers: :refuse`: a marker in a unit or integration test (one that is not a test of its own
+  # that says it is end to end) is itself an offence. It is read as a comment and not as the words in
+  # a string, so a test of the scan can hold the text.
+  defp marker_rules(_lines, _tier, _overridden, :count), do: []
+
+  defp marker_rules(lines, tier, overridden, :refuse) when tier in [:unit, :integration] do
+    for {line, number} <- lines,
+        Regex.match?(@marker, line),
+        not MapSet.member?(overridden, number),
+        do:
+          "#{number}: marker: a wait here is converted, not marked: sync, then `refute_received`, or drive the time from the test"
+  end
+
+  defp marker_rules(_lines, _tier, _overridden, :refuse), do: []
 
   # The lines of the tests that carry `@tag tier: :e2e`: from the `test` line to the `end` at its
   # indent. Those tests are judged by the e2e rules (they may wait for something outside the BEAM,
@@ -135,7 +156,7 @@ defmodule ForgeTest.SourceCheck do
     lines
   end
 
-  defp line_rules(code, tier, previous, previous_debt, whole) do
+  defp line_rules(code, tier, previous, previous_debt, whole, refuse?) do
     []
     |> add(
       Regex.match?(@async_false, code),
@@ -146,29 +167,35 @@ defmodule ForgeTest.SourceCheck do
       "writes global state: configure it for the test's own processes"
     )
     |> Kernel.++(
-      wait_rules(code, tier, previous, Regex.match?(@debt, whole) or previous_debt, whole)
+      wait_rules(
+        code,
+        tier,
+        previous,
+        Regex.match?(@debt, whole) or previous_debt,
+        whole,
+        refuse?
+      )
     )
   end
 
   # A wait is refused in unit and integration, and in e2e unless it says what outside the BEAM it
   # waits for; one marked as still to be converted (`@debt`) is counted, not refused.
-  defp wait_rules(code, tier, previous, debt?, whole) do
-    lower? = tier in [:unit, :integration]
-    outside? = Regex.match?(@outside, whole) or previous
+  defp wait_rules(code, tier, previous, debt?, whole, refuse?) do
+    lower? = tier in [:unit, :integration] and not debt?
+    unsaid? = tier == :e2e and not (debt? or Regex.match?(@outside, whole) or previous)
 
-    []
-    |> add(
-      lower? and Regex.match?(@sleep, code) and not debt?,
-      "sleeps in a #{tier} test: drive the timing from the test"
-    )
-    |> add(
-      lower? and Regex.match?(@refute_receive, code) and not debt?,
-      "refute_receive waits for nothing: sync, then refute_received"
-    )
-    |> add(
-      tier == :e2e and Regex.match?(@sleep, code) and not (outside? or debt?),
-      "sleeps in an e2e test with no `# outside:` saying what outside the BEAM it waits for"
-    )
+    # `{applies, pattern, what is said}`, in the order they are reported.
+    [
+      {lower?, @sleep, "sleeps in a #{tier} test: drive the timing from the test"},
+      {lower?, @refute_receive, "refute_receive waits for nothing: sync, then refute_received"},
+      {lower? and refuse?, @refute_push,
+       "refute_push waits for nothing: sync, then refute_received"},
+      {unsaid?, @sleep,
+       "sleeps in an e2e test with no `# outside:` saying what outside the BEAM it waits for"}
+    ]
+    |> Enum.reduce([], fn {applies?, pattern, message}, rules ->
+      add(rules, applies? and Regex.match?(pattern, code), message)
+    end)
   end
 
   defp module_rules(source, :e2e) do
@@ -217,19 +244,5 @@ defmodule ForgeTest.SourceCheck do
         {line, number} <- path |> File.read!() |> String.split("\n") |> Enum.with_index(1),
         Regex.match?(@debt, line),
         do: "#{Path.relative_to(path, test_root)}:#{number}"
-  end
-
-  defp read_legacy(test_root) do
-    case File.read(Path.join(test_root, "legacy_modules.txt")) do
-      {:ok, text} ->
-        for line <- String.split(text, "\n"),
-            line = String.trim(line),
-            line != "",
-            not String.starts_with?(line, "#"),
-            do: line
-
-      {:error, _} ->
-        []
-    end
   end
 end

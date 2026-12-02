@@ -37,30 +37,46 @@ defmodule ForgeWorker.Disk do
   # -- the callers' side ------------------------------------------------------------------------
 
   def start_link(opts),
-    do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+    do: GenServer.start_link(__MODULE__, opts, ForgeWorker.Config.gen_opts(opts, __MODULE__))
+
+  @doc """
+  The disk process this worker tells: the one the application starts, unless configured — which is
+  how a test stands one of its own in, with a path of its own for the record (`name: nil`).
+  """
+  @spec server() :: GenServer.server()
+  def server, do: ForgeWorker.Config.get_env(:disk, __MODULE__)
 
   @doc """
   Records that cleanup `rule` (one of `ForgeCore.WorkerUpdate.rules/0`) ran just now and freed
   `freed` bytes, and schedules a measurement. Nothing when the process is not running.
   """
   @spec cleaned(String.t(), non_neg_integer(), GenServer.server()) :: :ok
-  def cleaned(rule, freed, server \\ __MODULE__) do
+  def cleaned(rule, freed, server \\ server()) do
     if alive?(server), do: GenServer.cast(server, {:cleaned, rule, freed})
     :ok
   end
 
   @doc "The link has joined: the first measurement is due, and the last report is sent again."
   @spec joined(GenServer.server()) :: :ok
-  def joined(server \\ __MODULE__) do
+  def joined(server \\ server()) do
     if alive?(server), do: GenServer.cast(server, :joined)
     :ok
   end
 
   @doc "The last report this process made, or an empty map before its first."
   @spec report(GenServer.server()) :: map()
-  def report(server \\ __MODULE__), do: GenServer.call(server, :report)
+  def report(server \\ server()), do: GenServer.call(server, :report)
 
   defp alive?(server), do: GenServer.whereis(server) != nil
+
+  # What measures sizes: `System.cmd/3` (`du`), or what a test says for its own processes
+  # (`ForgeTest.Config`, `:disk_run`), which is how a test whose subject is not the measuring does
+  # not start `du`. A caller that passes its own `run` is the one that says.
+  defp runner(nil), do: ForgeWorker.Config.get_env(:disk_run, &System.cmd/3)
+  defp runner(run), do: run
+
+  # Where the list `du` reads is written: the machine's temporary directory, or a test's own.
+  defp tmp_root, do: ForgeWorker.Config.get_env(:tmp_root, System.tmp_dir!())
 
   @doc """
   The size in bytes of everything under `path`, 0 when it is not there. **`du -s -x -P -B1`**: one
@@ -68,8 +84,8 @@ defmodule ForgeWorker.Disk do
   """
   @spec size(String.t(), (String.t(), [String.t()], keyword() -> {String.t(), integer()})) ::
           non_neg_integer()
-  def size(path, run \\ &System.cmd/3) do
-    case run.("du", argv(path), stderr_to_stdout: false) do
+  def size(path, run \\ nil) do
+    case runner(run).("du", argv(path), stderr_to_stdout: false) do
       {out, status} when status in [0, 1] -> first_number(out)
       _failed -> 0
     end
@@ -84,7 +100,7 @@ defmodule ForgeWorker.Disk do
   """
   @spec size_each(String.t(), (String.t(), [String.t()], keyword() -> {String.t(), integer()})) ::
           non_neg_integer()
-  def size_each(path, run \\ &System.cmd/3) do
+  def size_each(path, run \\ nil) do
     case File.ls(path) do
       {:ok, names} -> names |> Enum.map(&size(Path.join(path, &1), run)) |> Enum.sum()
       {:error, _reason} -> 0
@@ -116,16 +132,16 @@ defmodule ForgeWorker.Disk do
   @spec sizes(String.t(), [{String.t(), :dir | :file}], (String.t(), [String.t()], keyword() ->
                                                            {String.t(), integer()})) ::
           {:ok, non_neg_integer(), map()} | :error
-  def sizes(dir, entries, run \\ &System.cmd/3) do
+  def sizes(dir, entries, run \\ nil) do
     kept = entries |> Enum.filter(fn {path, kind} -> inside?(dir, path, kind) end) |> Enum.uniq()
 
     list =
-      Path.join(System.tmp_dir!(), "forge-du-" <> Base.url_encode64(:crypto.strong_rand_bytes(6)))
+      Path.join(tmp_root(), "forge-du-" <> Base.url_encode64(:crypto.strong_rand_bytes(6)))
 
     File.write!(list, Enum.map(kept ++ [{".", :dir}], fn {path, _kind} -> [path, 0] end))
 
     try do
-      case run.("du", ["-s", "-x", "-P", "-B1", "-0", "--files0-from=" <> list],
+      case runner(run).("du", ["-s", "-x", "-P", "-B1", "-0", "--files0-from=" <> list],
              cd: dir,
              stderr_to_stdout: false
            ) do
@@ -227,7 +243,7 @@ defmodule ForgeWorker.Disk do
   """
   @spec measure(String.t(), map(), keyword()) :: map()
   def measure(root, cleanups, opts \\ []) do
-    run = Keyword.get(opts, :run, &System.cmd/3)
+    run = Keyword.get(opts, :run)
     store = Keyword.get(opts, :store, Config.nix_store())
 
     kinds = %{
@@ -335,10 +351,9 @@ defmodule ForgeWorker.Disk do
   defp send_report(%{report: report}) when map_size(report) == 0, do: :ok
 
   defp send_report(state) do
-    case Process.whereis(state.link) do
-      nil -> :ok
-      link -> send(link, {:disk_report, state.report})
-    end
+    # A name in a release, a pid for a test that stands in for the link (a name is global state).
+    link = if is_pid(state.link), do: state.link, else: Process.whereis(state.link)
+    if link, do: send(link, {:disk_report, state.report})
 
     :ok
   end

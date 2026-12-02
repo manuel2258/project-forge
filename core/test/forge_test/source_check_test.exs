@@ -74,6 +74,67 @@ defmodule ForgeTest.SourceCheckTest do
     assert [] = offences(e2e(mark <> sleep))
   end
 
+  test "the words of a marker inside a string exempt no wait, whichever way markers are read" do
+    sleep = "Process." <> "sleep(10)"
+    glued = sleep <> " && \"#to be converted: x\"\n"
+
+    for markers <- [:count, :refuse] do
+      assert [_ | _] = SourceCheck.check(integration(glued), markers: markers)
+    end
+  end
+
+  test "a marker is refused where a project has converted its waits, and counted where it has not" do
+    marker = "# to be converted: a window\n"
+    waiting = "refute_" <> "receive :x, 50\n"
+
+    for tier <- [&unit/1, &integration/1] do
+      assert [] = SourceCheck.check(tier.(marker <> waiting), markers: :count)
+
+      assert [message | _] = SourceCheck.check(tier.(marker <> waiting), markers: :refuse)
+      assert message =~ "marker"
+      assert message =~ "a wait here is converted, not marked"
+      assert message =~ ~r/^2: /, "it names the line"
+
+      # A marker after code on a line is the same marker.
+      assert [_ | _] = SourceCheck.check(tier.("foo() " <> marker), markers: :refuse)
+    end
+
+    # The words inside a string are not a marker: this is how the scan's own tests hold one.
+    assert [] = SourceCheck.check(unit("x = \"# to be converted: a window\"\n"), markers: :refuse)
+
+    # An e2e module, or a test that says it is e2e, may wait for something outside, and say so.
+    assert [] = SourceCheck.check(e2e(marker), markers: :refuse)
+    assert [_] = SourceCheck.check(unit("x = 1\n" <> marker), markers: :refuse)
+
+    tag = "@" <> "tag tier: :e2e\n"
+    why = "# Why end to end: a window.\n"
+    body = why <> tag <> "test \"x\" do\n  " <> marker <> "  " <> waiting <> "end\n"
+    assert [] = SourceCheck.check(integration(body), markers: :refuse)
+  end
+
+  test "a project's scan is told whether to refuse markers" do
+    dir = ForgeTest.Case.tmp_dir()
+
+    File.write!(
+      Path.join(dir, "x_test.exs"),
+      unit("# to be converted: a window\nrefute_" <> "receive :x, 5\n")
+    )
+
+    assert SourceCheck.scan(dir) == []
+    assert [offence] = SourceCheck.scan(dir, markers: :refuse)
+    assert offence =~ "x_test.exs:2: marker"
+  end
+
+  test "Slipstream's push refutation is a wait too, where the waits are converted" do
+    push = "refute_" <> "push \"evt\", %{}\n"
+
+    for tier <- [&unit/1, &integration/1] do
+      assert [_] = SourceCheck.check(tier.(push), markers: :refuse)
+      # The platform has not converted its own: it is counted there, not refused.
+      assert [] = SourceCheck.check(tier.(push), markers: :count)
+    end
+  end
+
   test "reading is not writing, and a comment is not code" do
     assert offences(unit("Application.get_env(:forge, :x)\n")) == []
     assert offences(unit("# " <> "Application." <> "put_env(:forge, :x, 1)\n")) == []

@@ -69,14 +69,8 @@ defmodule ForgeTest.GuardTest do
     assert Guard.finish(one.pid) == []
   end
 
-  test "a legacy module may write global state in a run that is not a probe" do
-    info = owner(:e2e, legacy: true)
-    Guard.check(@ops.write, info.pid, info, [])
-    assert Guard.finish(info.pid) == []
-  end
-
-  test "a probe judges every test as a unit test and counts a legacy module's writes" do
-    info = owner(:unit, legacy: false, declared: :e2e, probe: true)
+  test "a probe judges every test as a unit test, and counts an e2e test's writes" do
+    info = owner(:unit, declared: :e2e, probe: true)
     Guard.check(@ops.write, info.pid, info, [])
     assert [{:write, _}] = Guard.finish(info.pid)
   end
@@ -166,6 +160,61 @@ defmodule ForgeTest.GuardTest do
       refute Guard.path_allowed?("/tmp", :read, @own, @priv)
       refute Guard.path_allowed?("/tmp", :write, @own, @priv)
       refute Guard.path_allowed?("/etc", :stat, @own, @priv)
+    end
+  end
+
+  describe "settle/0" do
+    # A process nobody owns (a plain `spawn`, no `$callers`) that starts a program is what the tracer
+    # records as unattributed, so it shows whether the tracer has looked without judging this test.
+    defp starts_a_program(program) do
+      me = self()
+
+      spawn(fn ->
+        try do
+          System.cmd(program, [])
+        rescue
+          _ -> :ok
+        end
+
+        send(me, :ran)
+      end)
+
+      assert_receive :ran
+    end
+
+    test "returns only once the tracer has looked at everything that happened before it" do
+      program = "/nonexistent/settle-#{System.unique_integer([:positive])}"
+      tracer = Process.whereis(Guard)
+
+      # The tracer is held, so the event is in its mailbox and nothing can have looked at it.
+      :sys.suspend(tracer)
+
+      try do
+        starts_a_program(program)
+        refute Enum.any?(Guard.unattributed(), fn {_kind, detail} -> detail =~ program end)
+
+        task = Task.async(&Guard.settle/0)
+        # Until the task has either finished or is waiting on the tracer, whichever it does.
+        Enum.find(1..1_000_000, fn _ ->
+          :erlang.yield()
+
+          not Process.alive?(task.pid) or
+            match?(
+              {:current_function, {:gen, :do_call, _}},
+              Process.info(task.pid, :current_function)
+            )
+        end)
+
+        assert Process.alive?(task.pid), "settle returned while the tracer had not looked"
+        :sys.resume(tracer)
+        assert :ok = Task.await(task)
+      after
+        :sys.resume(tracer)
+      end
+
+      assert Enum.any?(Guard.unattributed(), fn {kind, detail} ->
+               kind == :subprocess and detail =~ program
+             end)
     end
   end
 end

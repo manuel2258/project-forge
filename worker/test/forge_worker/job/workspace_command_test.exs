@@ -4,42 +4,34 @@ defmodule ForgeWorker.Job.WorkspaceCommandTest do
   § The command copy): the ticket's command copy when there is one it may use, the ticket's volume,
   the project's seed, a clone — and never a copy for anyone else.
 
-  Not async: the volume implementation is one application environment key for the node.
-
-  **Why end to end.** Real git for a command's checkout.
+  **The git and the volume are the seams' in-memory ones** (`ForgeWorker.Checkout.Memory`,
+  `ForgeWorker.Volume.Memory`) and the sizes are canned (`ForgeWorker.Disk.Canned`): the subject is
+  where a tree comes from, not what git does to it. What git does with a copy a script edited is
+  `ForgeWorker.Checkout.GitContractTest`'s, and `Job.WorkspaceTest`'s.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   import ForgeWorker.Fixtures
 
   alias ForgeWorker.Job.{CommandCopy, Workspace}
-  alias ForgeWorker.RefusingVolume
+  alias ForgeWorker.Volume.Memory
 
   @direct {ForgeWorker.Slice.Direct, %{kind: :direct}}
   @ticket "5f0a6d1e-0000-4000-8000-000000000001"
 
   setup do
-    origin = Path.join(tmp_dir("origin"), "project.git")
-    work = tmp_dir("work")
-    git!(nil, ["init", "--bare", "--quiet", origin])
-    git!(nil, ["clone", "--quiet", origin, work])
-    git!(work, ["config", "user.name", "seed"])
-    git!(work, ["config", "user.email", "seed@forge"])
-    File.write!(Path.join(work, "README.md"), "# Game\n")
-    git!(work, ["add", "."])
-    git!(work, ["commit", "--quiet", "-m", "seed"])
-    git!(work, ["push", "--quiet", "origin", "HEAD:refs/heads/ticket/1"])
-    git!(work, ["push", "--quiet", "origin", "HEAD:refs/heads/chat/abc"])
+    Memory.install()
+    ForgeWorker.Checkout.Memory.install()
+    ForgeWorker.Disk.Canned.install()
 
-    ForgeTest.Config.put(:forge_worker, :volume, RefusingVolume)
+    origin =
+      ForgeWorker.CheckoutFixtures.remote(
+        %{"README.md" => "# Game\n", ".gitignore" => "_build/\n"},
+        ["main", "ticket/1", "chat/abc"]
+      )
 
-    on_exit(fn ->
-      ForgeTest.Config.delete(:forge_worker, :volume)
-      ForgeTest.Config.delete(:forge_worker, :refuse_snapshot)
-    end)
-
-    %{origin: origin, root: tmp_dir("root"), work: work}
+    %{origin: origin, root: tmp_dir("root")}
   end
 
   defp command(origin, overrides \\ %{}) do
@@ -55,19 +47,11 @@ defmodule ForgeWorker.Job.WorkspaceCommandTest do
     )
   end
 
-  defp git!(dir, args) do
-    args = if dir, do: ["-C", dir | args], else: args
-    {out, status} = System.cmd("git", args, stderr_to_stdout: true)
-    if status != 0, do: raise("git #{Enum.join(args, " ")} failed: #{out}")
-    out
-  end
-
   # What a command that kept its build left: an ignored build directory, a stray untracked file and
   # an edit to a tracked one.
   defp leave_a_copy(origin, root) do
     first = command(origin)
     {:ok, dir, %{source: "clone"}} = Workspace.prepare_command(first, root, @direct)
-    File.write!(Path.join(dir, ".git/info/exclude"), "_build/\n", [:append])
     File.mkdir_p!(Path.join(dir, "_build"))
     File.write!(Path.join(dir, "_build/x"), "built")
     File.write!(Path.join(dir, "stray.txt"), "debris")
@@ -99,13 +83,15 @@ defmodule ForgeWorker.Job.WorkspaceCommandTest do
   # agent has since pushed a commit that changes it too, and adds a file the script left untracked.
   # A plain `checkout -B` refuses both, and the whole copy was thrown away.
   test "a copy a script edited is still used when the branch has moved under its edits",
-       %{origin: origin, root: root, work: work} do
+       %{origin: origin, root: root} do
     first = leave_a_copy(origin, root)
-    File.write!(Path.join(work, "README.md"), "# Game, moved\n")
-    File.write!(Path.join(work, "stray.txt"), "now tracked\n")
-    git!(work, ["add", "."])
-    git!(work, ["commit", "--quiet", "-m", "moves"])
-    git!(work, ["push", "--quiet", "origin", "HEAD:refs/heads/ticket/1"])
+
+    ForgeWorker.CheckoutFixtures.commit_to_remote(
+      origin,
+      "ticket/1",
+      %{"README.md" => "# Game, moved\n", "stray.txt" => "now tracked\n"},
+      "moves"
+    )
 
     assert {:ok, dir, source} = Workspace.prepare_command(command(origin), root, @direct)
 
@@ -196,7 +182,8 @@ defmodule ForgeWorker.Job.WorkspaceCommandTest do
   test "a leftover worktree does not stop a copy being used", %{origin: origin, root: root} do
     leave_a_copy(origin, root)
     job = command(origin)
-    File.mkdir_p!(Workspace.dir(job, root))
+    # A leftover is a volume, as the earlier job's worktree was.
+    :ok = Memory.create(Workspace.dir(job, root))
 
     assert {:ok, dir, %{source: "copy"}} = Workspace.prepare_command(job, root, @direct)
     assert File.read!(Path.join(dir, "_build/x")) == "built"
@@ -206,8 +193,10 @@ defmodule ForgeWorker.Job.WorkspaceCommandTest do
        %{origin: origin, root: root} do
     job = command(origin)
     template = Workspace.template(job, root)
-    File.mkdir_p!(Path.dirname(template))
-    git!(nil, ["clone", "--quiet", origin, template])
+    :ok = Memory.create(template)
+
+    :ok =
+      ForgeWorker.Checkout.ensure(dir: template, url: origin, branch: "ticket/1", as: &{&1, &2})
 
     assert {:ok, _dir, %{source: "ticket"}} = Workspace.prepare_command(job, root, @direct)
   end

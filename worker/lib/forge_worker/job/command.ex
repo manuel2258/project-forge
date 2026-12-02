@@ -33,7 +33,7 @@ defmodule ForgeWorker.Job.Command do
   use GenServer, restart: :temporary
 
   alias ForgeCore.Job.{Result, Spec}
-  alias ForgeWorker.Job.{Dir, Exec, Steps}
+  alias ForgeWorker.Job.{Dir, Exec, Proc, Steps}
   alias ForgeWorker.Log
 
   @default_grace_ms :timer.seconds(10)
@@ -118,17 +118,7 @@ defmodule ForgeWorker.Job.Command do
     secrets_file = Exec.write_secrets(state.job_dir, secrets)
     nix? = Exec.nix?(spec.env, Keyword.get(opts, :nix_env, false))
     marked? = nix? and state.steps != nil
-    {executable, args} = {script, spec.command["args"] || []}
-
-    {executable, args} =
-      if marked?,
-        do: Exec.mark_start(executable, args, marker_path(state.job_dir)),
-        else: {executable, args}
-
-    {executable, args} = Exec.load_secrets(executable, args, secrets_file)
-
-    {executable, args} =
-      Exec.nix(executable, args, spec.env, Keyword.get(opts, :nix_env, false))
+    marker = if marked?, do: marker_path(state.job_dir)
 
     env =
       Exec.inherited_env() ++
@@ -159,18 +149,24 @@ defmodule ForgeWorker.Job.Command do
 
     case slice.prepare(slice_opts) do
       {:ok, context} ->
-        {executable, args} = slice.wrap(executable, args, context)
         state = %{state | slice: slice, slice_context: context}
         Process.send_after(self(), :timeout, spec.command["timeout_ms"])
         spawned = System.os_time(:millisecond)
 
-        {:noreply,
-         %{
-           state
-           | port: spawn_port(state, executable, args, env),
-             spawned: spawned,
-             marked?: marked?
-         }}
+        launch = %{
+          executable: script,
+          args: spec.command["args"] || [],
+          env: env,
+          cwd: state.worktree,
+          log: log_path(state.job_dir),
+          marker: marker,
+          secrets_file: secrets_file,
+          nix_env: if(nix?, do: spec.env),
+          slice: slice,
+          slice_context: context
+        }
+
+        {:noreply, %{state | port: Proc.impl().start(launch), spawned: spawned, marked?: marked?}}
 
       {:error, reason} ->
         # A command that cannot be confined is not run unconfined: it ends with no status.
@@ -180,28 +176,6 @@ defmodule ForgeWorker.Job.Command do
 
         {:noreply, conclude(state, nil)}
     end
-  end
-
-  # The shell redirects and then `exec`s `env -i` with only the assignments passed as arguments —
-  # none of them a secret, which the script's process loads itself, as the runner's does
-  # (`ForgeWorker.Job.Exec`); `exec` keeps it the process group leader a signal reaches everything
-  # through. The log is one file for both streams, because a build's error is only
-  # legible beside what it printed first.
-  defp spawn_port(state, executable, args, env) do
-    assignments = Enum.map(env, fn {k, v} -> "#{k}=#{v}" end)
-
-    Port.open({:spawn_executable, "/bin/sh"}, [
-      :binary,
-      :exit_status,
-      {:args,
-       [
-         "-c",
-         ~s(log="$1"; shift; exec /usr/bin/env -i "$@" </dev/null >>"$log" 2>&1),
-         "forge-command",
-         log_path(state.job_dir)
-       ] ++ assignments ++ [executable | args]},
-      {:cd, state.worktree}
-    ])
   end
 
   # A script that ran to a status leaves what it wrote, whatever the status: a failing test run's
@@ -235,16 +209,16 @@ defmodule ForgeWorker.Job.Command do
 
   def handle_info(:timeout, %{result: nil} = state), do: {:noreply, kill(state, :wall_clock)}
 
-  def handle_info(:force_kill, %{port: port, result: nil} = state) when is_port(port) do
-    Exec.signal(port, "KILL")
+  def handle_info(:force_kill, %{port: port, result: nil} = state) when port != nil do
+    Proc.impl().signal(port, "KILL")
     {:noreply, state}
   end
 
   def handle_info(:release, state), do: {:stop, :normal, state}
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp kill(%{killed: nil, port: port} = state, reason) when is_port(port) do
-    Exec.signal(port, "TERM")
+  defp kill(%{killed: nil, port: port} = state, reason) when port != nil do
+    Proc.impl().signal(port, "TERM")
     Process.send_after(self(), :force_kill, state.grace_ms)
     %{state | killed: reason}
   end

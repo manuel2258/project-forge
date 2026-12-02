@@ -1,0 +1,996 @@
+module	test	before	after	seam	reason
+ForgeWorker.Archive.MountTest	the kernel's options refuse writes, setuid, devices and execution	e2e	unit	none	
+ForgeWorker.Archive.MountTest	mounted finds 9p mounts and no others, and reads an escaped path	e2e	unit	none	
+ForgeWorker.Archive.MountTest	a machine with no mount says so in one file	e2e	unit	none	
+ForgeWorker.Archive.MountTest	a bind shows its source only while the folder is a mountpoint	e2e	e2e	none	The kernel's `mount` is a script of the test's own, found on the process's real `PATH` and run as a subprocess: that is what is asked of it, and what it answers; this test reads the machine's own `/proc/self/mountinfo` (the unit guard refused it)
+ForgeWorker.Archive.MountTest	a copy shows its source when it holds the same names	e2e	unit	none	
+ForgeWorker.Archive.MountTest	unmounting what is not mounted is not an error	e2e	e2e	none	The kernel's `mount` is a script of the test's own, found on the process's real `PATH` and run as a subprocess: that is what is asked of it, and what it answers; this test reads the machine's own `/proc/self/mountinfo` (the unit guard refused it)
+ForgeWorker.Archive.MountTest	is asked for a read-only 9p mount of the socket, with the options that refuse more	e2e	e2e	none	The kernel's `mount` is a script of the test's own, found on the process's real `PATH` and run as a subprocess: that is what is asked of it, and what it answers; this test starts the machine's `mount`
+ForgeWorker.Archive.MountTest	that the kernel refuses is an error with what it said	e2e	e2e	none	The kernel's `mount` is a script of the test's own, found on the process's real `PATH` and run as a subprocess: that is what is asked of it, and what it answers; this test starts the machine's `mount`
+ForgeWorker.Archive.ServerTest	starting, attaching and looking at the root fetch nothing	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	listing the root fetches the root listing and no ticket's, and reading the index no content	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	walking into a ticket fetches one listing, and no content	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a file is fetched when opened, once, and bytes arrive as they are	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a read past the end is empty, and a read of a part is that part	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a failed fetch is the errno that says why, leaves no file, and is tried again	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a read that gave up waiting is a timeout, and one line says which file and what status	e2e	e2e	none	the code under test waits on a real timer (a retry or a deadline) that the test does not drive.; this test waits on a real timer; opens a socket
+ForgeWorker.Archive.ServerTest	a wait that ends well writes nothing	e2e	e2e	none	the code under test waits on a real timer (a retry or a deadline) that the test does not drive.; this test waits on a real timer; opens a socket
+ForgeWorker.Archive.ServerTest	a listing that stays busy is a timeout on the walk, logged once	e2e	e2e	none	the code under test waits on a real timer (a retry or a deadline) that the test does not drive.; this test waits on a real timer; opens a socket
+ForgeWorker.Archive.ServerTest	a listing that cannot be fetched is an error on the walk, not a hang	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	an interrupted open is flushed and its answer never sent	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	every message that would change anything is refused as a read-only filesystem	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	the list of attributes is empty on a folder and on a file, and a named one is missing	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	the fid of the list reads as nothing, is clunked, and reaches nothing	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	the fid of the list shares nothing with an open file it came from	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	the list of attributes on a fid nobody holds is an error, not an empty list	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	an open that would write is refused, whatever the file	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	reading a folder, listing a file, or an unopened fid, are errors	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a name cannot walk out of the tree or hide a path in itself	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a ticket in flight shows a new version after the interval, and an open folder keeps what it listed	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a refresh that fails keeps what was listed	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a refresh the platform is too busy for keeps what was listed	e2e	e2e	none	the code under test waits on a real timer (a retry or a deadline) that the test does not drive.; this test waits on a real timer; opens a socket
+ForgeWorker.Archive.ServerTest	only the first connection is accepted, and the socket and cache go with the server	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	the server ends when the kernel closes the connection	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a message that is not the protocol closes the connection	e2e	integration	none	
+ForgeWorker.Archive.ServerTest	a client that asks for another protocol is told there is none	e2e	integration	none	
+ForgeWorker.ArchiveTest	it is a folder beside the rest, named once	e2e	integration	none	
+ForgeWorker.ArchiveTest	starting serves a socket in a private directory of its own and mounts it	e2e	e2e	none	`Archive.start/3` makes the door's socket directory in the machine's temporary directory and serves a real unix socket in it, and the sweep sizes each directory with the machine's own `du`: the guard refuses both below e2e.; this test opens a socket
+ForgeWorker.ArchiveTest	releasing unmounts, stops the server and takes the socket away; again is nothing	e2e	e2e	none	`Archive.start/3` makes the door's socket directory in the machine's temporary directory and serves a real unix socket in it, and the sweep sizes each directory with the machine's own `du`: the guard refuses both below e2e.; this test opens a socket
+ForgeWorker.ArchiveTest	starting leaves the attached files' folder where it is, which releasing does not	e2e	e2e	none	`Archive.start/3` makes the door's socket directory in the machine's temporary directory and serves a real unix socket in it, and the sweep sizes each directory with the machine's own `du`: the guard refuses both below e2e.; this test opens a socket
+ForgeWorker.ArchiveTest	a resume starts over: what was mounted is released first, and the socket is new	e2e	e2e	none	`Archive.start/3` makes the door's socket directory in the machine's temporary directory and serves a real unix socket in it, and the sweep sizes each directory with the machine's own `du`: the guard refuses both below e2e.; this test opens a socket
+ForgeWorker.ArchiveTest	a mount that fails is an error and leaves no server	e2e	e2e	none	`Archive.start/3` makes the door's socket directory in the machine's temporary directory and serves a real unix socket in it, and the sweep sizes each directory with the machine's own `du`: the guard refuses both below e2e.; this test opens a socket
+ForgeWorker.ArchiveTest	a machine with no mount has one file saying so and no server	e2e	integration	none	
+ForgeWorker.ArchiveTest	releases the archive of a directory it removes, and of no other	e2e	e2e	none	`Archive.start/3` makes the door's socket directory in the machine's temporary directory and serves a real unix socket in it, and the sweep sizes each directory with the machine's own `du`: the guard refuses both below e2e.; this test starts the machine's `du`
+ForgeWorker.ArchiveTest	handing a job's files back releases the archive first	e2e	e2e	none	`Archive.start/3` makes the door's socket directory in the machine's temporary directory and serves a real unix socket in it, and the sweep sizes each directory with the machine's own `du`: the guard refuses both below e2e.; this test opens a socket
+ForgeWorker.ArchiveTest	handing the files back releases the archive before the slice is asked to	e2e	e2e	none	`Archive.start/3` makes the door's socket directory in the machine's temporary directory and serves a real unix socket in it, and the sweep sizes each directory with the machine's own `du`: the guard refuses both below e2e.; this test opens a socket
+ForgeWorker.ArchiveTest	the grant is the platform and the job's own token, and nothing without both	e2e	integration	none	
+ForgeWorker.ArchiveTest	sweeping unmounts a 9p mount left under the root and nothing else	e2e	integration	none	
+ForgeWorker.CheckoutIgnoredTest	lists the topmost ignored folders, a loose file and nothing that is merely untracked	e2e	e2e	none	What is ignored is what git itself says of a real repository's `.gitignore`.; this test starts real `git`
+ForgeWorker.CheckoutIgnoredTest	is an error where there is no repository	e2e	e2e	none	What is ignored is what git itself says of a real repository's `.gitignore`.; this test starts real `git`
+ForgeWorker.CheckoutIgnoredTest	is run as the user it is given	e2e	e2e	none	What is ignored is what git itself says of a real repository's `.gitignore`.; this test starts real `git`
+ForgeWorker.CleanupsTest	a job directory swept is recorded with the bytes it held	e2e	e2e	none	Real directories left by jobs, removed.; this test starts the machine's `du`
+ForgeWorker.CleanupsTest	a sweep that removed nothing still says it ran, and freed nothing	e2e	e2e	none	Real directories left by jobs, removed.; this test stays in the one module that shares the machine's one cleanups file with the `du` tests beside it (its moduledoc says why)
+ForgeWorker.CleanupsTest	a ticket volume swept is recorded with the bytes it held	e2e	e2e	none	Real directories left by jobs, removed.; this test starts the machine's `du`; writes global state (:persistent_term.put)
+ForgeWorker.CleanupsTest	a directory a job linked to something large is not counted as that	e2e	e2e	none	Real directories left by jobs, removed.; this test starts the machine's `du`
+ForgeWorker.CodexUpdateTest	a fresh machine ends with the host beside the codex its link resolves to	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	the same version again is skipped	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a newer release replaces the install and leaves nothing of the old one	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a package without the host is failed, naming it, and the old install is untouched	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	with no exec server	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	with a host that is there and cannot be run	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	whose codex does not answer --version	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	whose manifest names an absolute path, though it would resolve inside	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a link a killed run left half made does not stop the next install	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a download that dies half way is failed and the old install is whole	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a fetch that fails after sending a whole tarball is still failed	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a fetch refused by the server is failed with what curl said	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a lone codex of the same version, as the old image left it, ends as a whole install	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a failed fetch over a lone codex reads as failed, not as installed	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	directories a killed run left behind are cleared, the one in use is not	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	a manifest naming a path outside the package is refused	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.CodexUpdateTest	the install's directory can be walked by the job users, not only by the worker	e2e	e2e	none	A stand-in `npm` and `codex` run as processes.; this test starts the machine's `tar`
+ForgeWorker.ConfigTest	the socket URI names the worker and carries no credential	e2e	unit	none	
+ForgeWorker.ConfigTest	a platform reached over TLS is dialled over TLS, and a plain one is not	e2e	unit	none	
+ForgeWorker.ConfigTest	the credential rides the x- header the socket transport actually forwards	e2e	unit	none	
+ForgeWorker.ConfigTest	a machine with no token sends an empty header rather than nothing at all	e2e	unit	none	
+ForgeWorker.ConfigTest	is what the operator configured, in bytes	e2e	unit	none	
+ForgeWorker.ConfigTest	read from the environment is a number, not the string it arrived as	e2e	unit	none	
+ForgeWorker.ConfigTest	with nobody saying, it is what the machine has less the reserve	e2e	e2e	none	reads the machine's own `/proc/meminfo`, which is what the figure is about.
+ForgeWorker.ConfigTest	never offers less than nothing	e2e	e2e	none	reads the machine's own `/proc/meminfo`, which is what the figure is about.
+ForgeWorker.ConfigTest	a machine is configured only when it knows all three of the things it needs	e2e	unit	none	
+ForgeWorker.ConfigTest	is what the operator configured	e2e	unit	none	
+ForgeWorker.ConfigTest	read from the environment is a number, not the string it arrived as	e2e	unit	none	
+ForgeWorker.ConfigTest	with nobody saying, it is what the VM was actually given	e2e	unit	none	
+ForgeWorker.ConfigTest	is yes only when the environment says so	e2e	unit	none	
+ForgeWorker.ConfigTest	with nobody saying, it is nothing rather than a list	e2e	unit	none	
+ForgeWorker.ConfigTest	is a comma-separated list, because the config disk has no room for structure	e2e	unit	none	
+ForgeWorker.ConfigTest	tolerates the spacing a person types	e2e	unit	none	
+ForgeWorker.ConfigTest	a value with nothing in it is nobody saying	e2e	unit	none	
+ForgeWorker.DiskTest	asks du for one filesystem and no link followed	e2e	integration	none	
+ForgeWorker.DiskTest	does not count what a link points at	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `du`
+ForgeWorker.DiskTest	counts what it could read when some of a tree was unreadable, which du answers with 1	e2e	integration	none	
+ForgeWorker.DiskTest	is nothing for a path that is not there, or a du that is not	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `du`
+ForgeWorker.DiskTest	sizes each ignored folder, the loose files and the rest in one walk that adds up	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `du`
+ForgeWorker.DiskTest	keeps the fifty largest folders and totals the others	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `du`
+ForgeWorker.DiskTest	a path through a link is dropped before du sees it, and what it holds is the rest	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `du`
+ForgeWorker.DiskTest	a name that is not text travels as base64	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `du`
+ForgeWorker.DiskTest	is an error when du cannot be run	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test writes the list of folders `du` is given to the machine's temporary directory (the integration guard refused it)
+ForgeWorker.DiskTest	is an error, and not a crash, for whatever the walk raises	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test writes the list of folders `du` is given to the machine's temporary directory (the integration guard refused it)
+ForgeWorker.DiskTest	what it returns is what core keeps	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `du`
+ForgeWorker.DiskTest	names each kind, and the rest is what the four leave	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `df`
+ForgeWorker.DiskTest	sizes the ticket volumes and the seeds one entry at a time, since each is a subvolume	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `df`
+ForgeWorker.DiskTest	counts the command copies under volumes, with the ticket volumes	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `df`
+ForgeWorker.DiskTest	never reports a negative rest, however the two tools count	e2e	e2e	none	Each test runs the machine's own `du` or `df` over a real tree (links, unreadable folders, the volumes under it): what is measured is what those tools answer, which a canned answer would only repeat; this test starts the machine's `df`
+ForgeWorker.DiskTest	measures after the first join and sends it to the link	e2e	integration	none	
+ForgeWorker.DiskTest	records a cleanup, measures again after it, and says so in the next report	e2e	integration	none	
+ForgeWorker.DiskTest	remembers a cleanup across a restart of the worker	e2e	integration	none	
+ForgeWorker.DiskTest	ignores a rule it does not know and a figure that is not a size	e2e	integration	none	
+ForgeWorker.DiskTest	the application's own disk process measures nothing within the length of a suite	e2e	integration	none	
+ForgeWorker.DiskTest	says nothing when it is not running	e2e	integration	none	
+ForgeWorker.Explore.HoldsTest	a tick releases a moved-aside copy whose hold has lapsed	e2e	e2e	none	The copies it releases are real copies of a folder on disk, made and moved aside by `CommandCopy` with the machine's own copy and size commands.; this test starts the machine's `du`; writes global state (:persistent_term.put)
+ForgeWorker.Explore.HoldsTest	it schedules the next tick when it is given an interval, and ignores what it is not sent	e2e	e2e	none	The copies it releases are real copies of a folder on disk, made and moved aside by `CommandCopy` with the machine's own copy and size commands.; this test starts the machine's `du`
+ForgeWorker.ExploreEdgesTest	is listed as other, with no size and no count	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	has facts and no content, is not hashed, and is not read	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	an empty file is text with no content	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	a folder the machine cannot read is a failure the platform can word, not a crash	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	has a path that is not base64, or no op, or an op nobody knows	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	has an offset that is not a count, which is the first page	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	that crashes while it is answered is answered `failed`, once	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	says how far it has got and how much it sent, and renews the hold as it goes	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	sends something that is not a file or a folder as a tar of it	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	is a failure when this machine does not know the platform's address	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	is a failure when the platform cannot be reached	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test opens a socket; starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	is a failure, and sends nothing, when tar cannot be started	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`
+ForgeWorker.ExploreEdgesTest	is not a download that ended when tar failed halfway	e2e	e2e	none	A FIFO, a folder closed to the machine and a `tar` that cannot start or fails halfway are things of the real file system and real processes, which no stand-in reproduces.; this test starts the machine's `mkfifo`; writes global state (:persistent_term.put)
+ForgeWorker.ExploreTest	is the ticket's own, found by the ticket's id and the job that kept it	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is not another ticket's, nor a job that did not keep this one, nor an id that is not one	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is held from the moment it is opened	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is still answered after a keep moved it aside	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is refused when it leaves the copy, before anything is looked at	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is refused when a link is on the way, whatever is on the other side of it	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is not found when it is not there, or a file is on the way	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is folders first and then the rest, each by name, with what each is	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	carries a link's target as text and does not follow it	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	names a file that is not text in base64, and lists it	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is two hundred entries at a time, from the offset asked	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is for a folder only	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	lists a folder inside the copy by its path	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	gives a text file's facts and its content	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	gives a file that is not text its facts and no content	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	gives the first mebibyte of a longer file and says so	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is still text when the mebibyte ends inside a character	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	gives a link its target and never its target's content	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	gives a folder its entry count	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is text only by the bytes: a NUL, or invalid UTF-8 in the middle, is not text	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is the file's SHA-256, and its size	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is for a regular file only	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	says how far it has got while it reads	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	sends a file as itself, with the secret as a bearer, to the stream's door	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	sends a folder as a tar named from the copy's root	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	sends the whole copy as a tar with a link as a link, never as what it points at	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	renews the hold on the copy	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is refused for a path out of the copy, and sends nothing	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	needs a stream and a secret, and a stream id that is only what an id is	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	is an error when the platform refuses the stream	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.ExploreTest	a request with no ref is not answered, and one that is not an op is	e2e	e2e	none	The copy is a real folder on disk kept by `CommandCopy`, its links are real links the guards must not follow, and a folder is sent as what GNU `tar` writes.; this test starts the machine's `du`
+ForgeWorker.FixturesTest	it kills what works in the directory, by where it is	e2e	e2e	none	The kit's real-process fixtures (stand-in harness scripts) do what the e2e tests rely on.; this test starts a real `sh`
+ForgeWorker.FixturesTest	it kills what the directory is the job of, wherever it is	e2e	e2e	none	The kit's real-process fixtures (stand-in harness scripts) do what the e2e tests rely on.; this test starts a real `sh`
+ForgeWorker.FixturesTest	it leaves alone what works somewhere else	e2e	e2e	none	The kit's real-process fixtures (stand-in harness scripts) do what the e2e tests rely on.; this test starts a real `sh`
+ForgeWorker.FixturesTest	it leaves alone what works in a directory whose name only starts with this one's	e2e	e2e	none	The kit's real-process fixtures (stand-in harness scripts) do what the e2e tests rely on.; this test starts a real `sh`
+ForgeWorker.Harness.ClaudeCodeTest	an assistant line reports its call's usage by kind, ahead of its content	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	a subagent's line says so, and a line without a call id or usage says nothing	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	builds the documented headless invocation with budgets from the spec	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	turns the auto-updater off, whatever else the options say	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	no project secret can take a name the driver sets	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	adds model and resume flags when asked, and sets exactly one credential	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	forks a resumed session when asked, and only then	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	adds the resolved effort as a flag, on either shape, and only when one was resolved	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	an empty model or effort is no flag at all, on either shape	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	streaming mode takes messages on stdin and drops the turn ceiling	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	a streaming invocation with nothing left of the day still has to say so	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	a message is one JSON line in the shape the harness reads	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	an interrupt carries the id its acknowledgement comes back with	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	the echo of a user message is delivery, not a tool result	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	an interrupt is acknowledged with the id that asked	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	maps every documented message type	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	excerpts are cut on character boundaries	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	never drops or raises on unexpected input	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	keeps subagent attribution	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	reports the harness, its version, its aliases and its effort levels, and nothing about an account	e2e	e2e	none	runs the stand-in `claude --version` as the real probe does.; this test starts a stand-in script of the test's own
+ForgeWorker.Harness.ClaudeCodeTest	a missing binary still answers	e2e	e2e	none	the probe starts the executable it is given, which is a subprocess even when there is nothing at the path (`System.cmd` opens its port first).
+ForgeWorker.Harness.ClaudeCodeTest	names its driver on its own, for when the probe cannot	e2e	unit	none	
+ForgeWorker.Harness.ClaudeCodeTest	declares its capabilities	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	it is a stateful driver, which Claude Code is not	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	initialize, then a thread, then the turn the first message waits for	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a thread to resume is resumed, not started	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	approvals are off and the sandbox is the job's slice	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a refused initialize ends the run with a result that says so	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	agent messages and tool calls become the schema's events	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	usage is the last call's: fresh input is what the cache did not read	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a notification repeated with nothing new is the same call, counted once	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	cached tokens beyond the input are not taken off twice	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	the account's two windows are the schema's five-hour and weekly	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a message sent during a turn is held and goes when the turn completes	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	an idle conversation sends at once	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	an interrupt names the thread and the turn in flight	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a failed turn is an error result, and a usage limit is the rate limit Claude's reads as	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	lines that are not messages are reported, never raised	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	its turn ends as a failure carrying the warning's text, though it completed	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	the next turn, which gets no second warning, fails too	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	the warning about falling back from WebSockets is a notice and nothing more	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	another warning that mentions code mode is a notice and nothing more	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	the first warning's text is the one a thread keeps	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a turn that failed or was stopped for another reason keeps its own reason	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	file changes and tool calls are tool uses and results	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a usage or windows report with nothing in it is nothing	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a window the account did not report is not drawn, and an unknown method is a notice	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	an error notification is a notice, and a limit in it is the limit report	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a usage limit is the window that was full, with that window's reset	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a usage limit with no report before it still has a reset to wait for	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	an interrupted turn ends as an error result that is not a failure	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a refused turn ends the turn with the server's words	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	a thread that could not be started ends the run	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	an answer to something no longer remembered, and an interrupt's own, change nothing	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	the stateless callbacks a behaviour asks for answer and raise nothing	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	the login reaches the process as a secret variable and never in argv	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	an access token is a secret variable of its own, and the login's is absent	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	no credential gives the process none, and a function that opens one is called	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	it offers its own name and the levels it takes, and no model list	e2e	unit	none	
+ForgeWorker.Harness.CodexTest	with the host beside it has no problem	e2e	e2e	none	`Codex.probe/1` runs the executable it is given, `codex --version`, as a subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through links and modes only a real directory has.; this test starts a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	with no host beside it has a version and says what is missing	e2e	e2e	none	`Codex.probe/1` runs the executable it is given, `codex --version`, as a subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through links and modes only a real directory has.; this test starts a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	with a host the job user cannot run has a problem	e2e	e2e	none	`Codex.probe/1` runs the executable it is given, `codex --version`, as a subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through links and modes only a real directory has.; this test starts a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a directory where the host should be is not a host	e2e	e2e	none	`Codex.probe/1` runs the executable it is given, `codex --version`, as a subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through links and modes only a real directory has.; this test starts a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	the host is looked for beside where a link leads, not beside the link	e2e	e2e	none	`Codex.probe/1` runs the executable it is given, `codex --version`, as a subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through links and modes only a real directory has.; this test starts a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a `..` after a linked directory is not collapsed before the kernel resolves it	e2e	e2e	none	`Codex.probe/1` runs the executable it is given, `codex --version`, as a subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through links and modes only a real directory has.; this test starts a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a relative link, and a chain of them, are followed	e2e	e2e	none	`Codex.probe/1` runs the executable it is given, `codex --version`, as a subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through links and modes only a real directory has.; this test starts a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	its binary is :codex_executable and never Claude Code's :executable	e2e	e2e	none	`Codex.probe/1` runs the executable it is given, `codex --version`, as a subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through links and modes only a real directory has.; this test starts a stand-in script of the test's own
+ForgeWorker.HarnessTest	a stateless driver is called through its stateless callbacks, with no state and nothing to write	e2e	unit	none	
+ForgeWorker.HarnessTest	a stateful driver is called through its own	e2e	unit	none	
+ForgeWorker.HarnessTest	the drivers this release can run are named as the platform names them	e2e	unit	none	
+ForgeWorker.HarnessTest	Claude Code's executable, model and effort are not handed to Codex	e2e	unit	none	
+ForgeWorker.HarnessTest	an assignment names its driver, or leaves it to the machine, or names one this release lacks	e2e	unit	none	
+ForgeWorker.Job.CommandCopyTest	is the ticket's id and epoch for a ticket's branch	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	is none for a branch that is not a ticket's, whatever else the assignment says	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	is none for an id that is not a UUID, which would otherwise become a path	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	is none without `warm`, or with an epoch that is not a whole number	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	keep only a list of exit statuses	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	start from the copy unless the command says false	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a kept tree is what the next command snapshots, with the marker that says who left it	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a copy kept under another epoch is not this ticket's any more	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	another ticket's copy is never read	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a copy without its marker is no copy	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a marker that is not JSON is no copy either	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	keeping replaces the copy, and the marker names the later command	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a keep the machine cannot make leaves the copy and its marker as they were	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a keep from an earlier epoch does not replace a copy of a later one	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a keep that fails after its snapshot leaves no sibling behind	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	two commands of one ticket keep one after the other, and the last is the copy	e2e	e2e	none	A lock held by a process of its own (`:global.trans/2`, which a keep waits on for as long as it is held, nothing in this BEAM saying when) and the real `du`.; this test starts the machine's `du`
+ForgeWorker.Job.CommandCopyTest	removes a stale copy and its marker, keeps a fresh one, and returns the bytes freed	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	touch says the ticket ran a command, so a used copy is not swept	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	touching a ticket with no copy makes none	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	opening finds the ticket's current copy and holds it	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a copy of another job, another ticket, or that is not an id is not found, and is not held	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a copy of another epoch, which a Clear left, can still be looked at	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a keep while the copy is held moves it aside, and it is still answered	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a keep while the copy is not held deletes it	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	the two-day sweep leaves a held copy and takes it once the hold has lapsed	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	release removes a moved-aside copy whose hold has lapsed, and not one that has not	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	an action renews the hold, so a download that outlasts ten minutes is not cut off	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a live hold survives the minute's tick, and only a lapsed one is dropped	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	an id that is not a UUID finds nothing, though a copy is there that names it	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a keep that is still sizing does not hold the lock a reader needs	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a keep sizes the copy's ignored folders in the same walk	e2e	e2e	none	A lock held by a process of its own (`:global.trans/2`, which a keep waits on for as long as it is held, nothing in this BEAM saying when) and the real `du`.; this test starts the machine's `du`
+ForgeWorker.Job.CommandCopyTest	a keep whose old copy cannot be moved aside deletes it and still keeps	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	release leaves what it did not put there, and what it cannot delete	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a hold that cannot be written is a warning and not a failed request	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	the sweep takes a stale directory that is not a ticket's, which no one can hold	e2e	unit	volume	
+ForgeWorker.Job.CommandCopyTest	a copy whose marker is for a job that is not an id is never held	e2e	unit	volume	
+ForgeWorker.Job.CommandStepsTest	the devshell is the time before the script began, and the script the time after	e2e	e2e	none	The devshell and the script are real processes started by `sh`, and what is measured is the time between them and what the script did to the marker on disk.; this test starts a real `sh`
+ForgeWorker.Job.CommandStepsTest	a script that rewrites its own marker is not believed, and the devshell is unmeasured	e2e	e2e	none	The devshell and the script are real processes started by `sh`, and what is measured is the time between them and what the script did to the marker on disk.; this test starts a real `sh`
+ForgeWorker.Job.CommandStepsTest	a marker that is a FIFO is unmeasured and does not stop the command	e2e	e2e	none	The devshell and the script are real processes started by `sh`, and what is measured is the time between them and what the script did to the marker on disk.; this test starts a real `sh`
+ForgeWorker.Job.CommandStepsTest	a marker that is a link is unmeasured, even to a file that holds a good time	e2e	e2e	none	The devshell and the script are real processes started by `sh`, and what is measured is the time between them and what the script did to the marker on disk.; this test starts a real `sh`
+ForgeWorker.Job.CommandStepsTest	a marker bigger than a clock reading is unmeasured, even with a good time first	e2e	e2e	none	The devshell and the script are real processes started by `sh`, and what is measured is the time between them and what the script did to the marker on disk.; this test starts a real `sh`
+ForgeWorker.Job.CommandStepsTest	without an environment there is no devshell, and the script is the whole run	e2e	e2e	none	The devshell and the script are real processes started by `sh`, and what is measured is the time between them and what the script did to the marker on disk.; this test starts a real `sh`
+ForgeWorker.Job.CommandStepsTest	a command that is not timed runs as before	e2e	e2e	none	The devshell and the script are real processes started by `sh`, and what is measured is the time between them and what the script did to the marker on disk.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	names the checkout, the job directory and the output directory to the script	e2e	e2e	none	The wrapper's guarantees need a real `sh` and a real process group: the environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what the script started in the background and one it ignores until the grace is up, and the `nix develop` wrap.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	a secret reaches the script's environment and the slice learns nothing of it	e2e	e2e	none	The wrapper's guarantees need a real `sh` and a real process group: the environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what the script started in the background and one it ignores until the grace is up, and the `nix develop` wrap.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	a script killed at its ceiling says so, and still ran to a status	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	on its own, whatever its status	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	at its memory ceiling, with the status 255 a kill gives	e2e	gone	none	
+ForgeWorker.Job.CommandTest	by its timeout	e2e	gone	none	
+ForgeWorker.Job.CommandTest	by a cancel	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	never, when it could not be confined	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	a caller that asks after the end hears it too	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	a head line is written before the script's output, which is appended to it	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	a command whose slice supervisor did not answer makes the machine unhealthy	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	tells the script its memory ceiling	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	runs the spec's script in the worktree, with each argument as one argument	e2e	e2e	none	The wrapper's guarantees need a real `sh` and a real process group: the environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what the script started in the background and one it ignores until the grace is up, and the `nix develop` wrap.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	writes its log where the script cannot reach, and uploads what it printed	e2e	e2e	none	The wrapper's guarantees need a real `sh` and a real process group: the environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what the script started in the background and one it ignores until the grace is up, and the `nix develop` wrap.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	runs the script it was given, never the one on the branch	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	sees a clean environment, not the worker's	e2e	e2e	none	The wrapper's guarantees need a real `sh` and a real process group: the environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what the script started in the background and one it ignores until the grace is up, and the `nix develop` wrap.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	a command that outlives its timeout ends with no status	e2e	gone	none	
+ForgeWorker.Job.CommandTest	a timeout stops what the script started, not only the script	e2e	e2e	none	The wrapper's guarantees need a real `sh` and a real process group: the environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what the script started in the background and one it ignores until the grace is up, and the `nix develop` wrap.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	a script that ignores TERM is killed once the grace is up	e2e	e2e	none	The wrapper's guarantees need a real `sh` and a real process group: the environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what the script started in the background and one it ignores until the grace is up, and the `nix develop` wrap.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	cancel stops it, and it says it was cancelled	e2e	gone	none	
+ForgeWorker.Job.CommandTest	a command that cannot be confined is not run	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	runs inside the project's environment when the spec names one	e2e	e2e	none	The wrapper's guarantees need a real `sh` and a real process group: the environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what the script started in the background and one it ignores until the grace is up, and the `nix develop` wrap.; this test starts a real `sh`
+ForgeWorker.Job.CommandTest	stages the groups of files its script wrote, whatever its status	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	stages nothing for a command that outlived its timeout	e2e	unit	proc	
+ForgeWorker.Job.CommandTest	refuses a job id that is not a UUID	e2e	unit	proc	
+ForgeWorker.Job.DirTest	prepare/2 lays out spec, read-only inputs and an empty out	e2e	unit	none	
+ForgeWorker.Job.DirTest	prepare/3 on a resume keeps what the job already produced	e2e	unit	none	
+ForgeWorker.Job.DirTest	prepare/3 on a cold start discards out/ from a dead run	e2e	unit	none	
+ForgeWorker.Job.DirTest	prepare/3 writes what a reopened conversation already said	e2e	unit	none	
+ForgeWorker.Job.DirTest	prepare/3 leaves no conversation behind that the spec does not carry	e2e	unit	none	
+ForgeWorker.Job.DirTest	prepare/2 refuses a job id that is not a UUID	e2e	unit	none	
+ForgeWorker.Job.DirTest	out/ replaced by a link is not listed, for a job or a conversation	e2e	unit	none	
+ForgeWorker.Job.DirTest	out/proposals replaced by a link is refused, and nothing in it is read	e2e	unit	none	
+ForgeWorker.Job.DirTest	a file the job does not own is refused, wherever it is	e2e	unit	none	
+ForgeWorker.Job.DirTest	a document larger than a mebibyte is refused where it is read	e2e	unit	none	
+ForgeWorker.Job.DirTest	collect/2 rejects outputs that are not regular files	e2e	unit	none	
+ForgeWorker.Job.DirTest	collect/2 sorts outputs into documents, invalid, missing and undeclared	e2e	unit	none	
+ForgeWorker.Job.DirTest	collect/2 reads a presentation as the document it is	e2e	unit	none	
+ForgeWorker.Job.DirTest	removes what nothing has touched, and keeps what something has	e2e	e2e	none	sizes what it removes with the real `du`.; this test starts the machine's `du`
+ForgeWorker.Job.DirTest	a root that is not there yet is not an error	e2e	unit	none	
+ForgeWorker.Job.DirTest	is written for any job that is handed one, read-only	e2e	unit	none	
+ForgeWorker.Job.DirTest	is absent when the platform sent none	e2e	unit	none	
+ForgeWorker.Job.DirTest	is rewritten whole, so a stale ticket never survives a resume	e2e	unit	none	
+ForgeWorker.Job.DirTest	a name the filesystem refuses costs the job nothing	e2e	unit	none	
+ForgeWorker.Job.DirTest	refuses a file name that leaves the folder, and writes the rest	e2e	unit	none	
+ForgeWorker.Job.DirTest	refuses an entry with no file name, and writes the rest	e2e	unit	none	
+ForgeWorker.Job.DirTest	every file is one, as the text the agent wrote, and proposals are not	e2e	unit	none	
+ForgeWorker.Job.DirTest	a name the platform keeps, or one that is not a name, is refused with why	e2e	unit	none	
+ForgeWorker.Job.DirTest	a symlink is refused, not followed, and a directory is a page's or refused as one	e2e	unit	none	
+ForgeWorker.Job.DirTest	a FIFO is refused without being opened	e2e	e2e	none	a FIFO is made by the real `mkfifo` and must not be opened.; this test starts the machine's `mkfifo`
+ForgeWorker.Job.DirTest	an empty file is an empty document	e2e	unit	none	
+ForgeWorker.Job.DirTest	bytes that are not text are refused	e2e	unit	none	
+ForgeWorker.Job.DirTest	a directory with no out/ at all has written nothing	e2e	unit	none	
+ForgeWorker.Job.DirTest	are read, and the reserved directory is never an undeclared output	e2e	unit	none	
+ForgeWorker.Job.DirTest	that cannot be read are reported with a reason rather than dropped	e2e	unit	none	
+ForgeWorker.Job.DirTest	a symlink is refused, not followed	e2e	unit	none	
+ForgeWorker.Job.DirTest	a symlinked declared output is refused too	e2e	unit	none	
+ForgeWorker.Job.DirTest	a declared output or a proposal that is not text is refused where it is read	e2e	unit	none	
+ForgeWorker.Job.DirTest	a job that proposed nothing reports none, and is otherwise ordinary	e2e	unit	none	
+ForgeWorker.Job.DirTest	a regular file where the directory should be is reported, not mistaken for one	e2e	unit	none	
+ForgeWorker.Job.DirTest	is written for every job, read-only	e2e	unit	none	
+ForgeWorker.Job.DirTest	holds the changelog the platform sent, read-only	e2e	unit	none	
+ForgeWorker.Job.DirTest	has no changelog when the platform sent none, and a resume without one drops the old	e2e	unit	none	
+ForgeWorker.Job.DirTest	is rewritten on a resume	e2e	unit	none	
+ForgeWorker.Job.DirTest	is nothing when the agent asked for nothing	e2e	unit	none	
+ForgeWorker.Job.DirTest	is read once, then gone	e2e	unit	none	
+ForgeWorker.Job.DirTest	that is not a list of invocations says why, and is gone too	e2e	unit	none	
+ForgeWorker.Job.DirTest	a file the job does not own, or a link, is refused	e2e	unit	none	
+ForgeWorker.Job.DirTest	a request left from the run that parked is gone before the next one starts	e2e	unit	none	
+ForgeWorker.Job.DirTest	is nothing when the conversation asked for nothing	e2e	unit	none	
+ForgeWorker.Job.DirTest	a transition to take is read once, then gone	e2e	unit	none	
+ForgeWorker.Job.DirTest	a decision is read the same way, either value	e2e	unit	none	
+ForgeWorker.Job.DirTest	keys the platform does not read are dropped	e2e	unit	none	
+ForgeWorker.Job.DirTest	a file that is not a request says why, and is gone too	e2e	unit	none	
+ForgeWorker.Job.DirTest	a file the job does not own, or a link, is refused	e2e	unit	none	
+ForgeWorker.Job.DirTest	a request left from a stopped process is gone before the next one starts	e2e	unit	none	
+ForgeWorker.Job.DirTest	holds a resumed run's logs, read-only, and nothing named off the pattern	e2e	unit	none	
+ForgeWorker.Job.DirTest	is gone when the run has none, so an old log is never read as new	e2e	unit	none	
+ForgeWorker.Job.DirTest	replaces a link the job left at spec.json rather than writing through it	e2e	unit	none	
+ForgeWorker.Job.DirTest	write_new!/2 removes whatever is at the path, a directory included	e2e	unit	none	
+ForgeWorker.Job.DirTest	reads a login of the size a login can be, and not one past it	e2e	unit	none	
+ForgeWorker.Job.DirTest	is staged from the date directory it is in, and only it	e2e	unit	none	
+ForgeWorker.Job.DirTest	never stages the login: a thread named like it is not found	e2e	unit	none	
+ForgeWorker.Job.DirTest	is not found under another thread's id	e2e	unit	none	
+ForgeWorker.Job.DirTest	is not read through a link standing in for a directory	e2e	unit	none	
+ForgeWorker.Job.DirTest	is found four directories down, and not through a linked file	e2e	unit	none	
+ForgeWorker.Job.DirTest	is not searched for five directories down	e2e	unit	none	
+ForgeWorker.Job.DirTest	is recognised by the thread its first record names	e2e	unit	none	
+ForgeWorker.Job.DirTest	is put back under sessions/ for a resume, and the login is not touched	e2e	unit	none	
+ForgeWorker.Job.DirTest	is staged from whichever project directory holds it	e2e	unit	none	
+ForgeWorker.Job.DirTest	is not found under another id, and an id that is a path is refused	e2e	unit	none	
+ForgeWorker.Job.DirTest	is refused when the file is not the job's own	e2e	unit	none	
+ForgeWorker.Job.DirTest	is refused when it is larger than the cap	e2e	unit	none	
+ForgeWorker.Job.DirTest	is not read through a link standing in for a directory	e2e	unit	none	
+ForgeWorker.Job.DirTest	a file is the session's own when it holds the session's chained records	e2e	unit	none	
+ForgeWorker.Job.DirTest	a record that is not a turn does not make a file the session's own	e2e	unit	none	
+ForgeWorker.Job.DirTest	a file larger than the cap is not the session's own	e2e	unit	none	
+ForgeWorker.Job.DirTest	an id that is a path is neither checked nor put back	e2e	unit	none	
+ForgeWorker.Job.DirTest	is put back under the directory the harness will run in	e2e	unit	none	
+ForgeWorker.Job.DirTest	is put back without writing through a link the job left	e2e	unit	none	
+ForgeWorker.Job.DirTest	is put back without writing through a link left at the file	e2e	unit	none	
+ForgeWorker.Job.DirTest	copies each file out, bytes and all, named as its artifact	e2e	unit	none	
+ForgeWorker.Job.DirTest	a group with nothing in it, or no directory at all, keeps nothing	e2e	unit	none	
+ForgeWorker.Job.DirTest	refuses what it cannot keep, with why, and keeps the rest	e2e	e2e	none	links to a real file outside the job directory, which it must not follow.
+ForgeWorker.Job.DirTest	keeps no more than the count, in name order	e2e	unit	none	
+ForgeWorker.Job.DirTest	a file the job does not own is refused	e2e	unit	none	
+ForgeWorker.Job.DirTest	a group's directory that is a link is reported, not followed	e2e	unit	none	
+ForgeWorker.Job.DirTest	a group's name standing for a file, not a directory, is reported	e2e	unit	none	
+ForgeWorker.Job.DirTest	a declared group's directory is not an undeclared output	e2e	unit	none	
+ForgeWorker.Job.DirTest	a declared page without an index.html is missing; with one it is not	e2e	unit	none	
+ForgeWorker.Job.DirTest	a page that was never written is missing, and its directory is no document	e2e	unit	none	
+ForgeWorker.Job.DirTest	a page directory that is a link has no entry, however it resolves	e2e	unit	none	
+ForgeWorker.Job.DirTest	an index.html that is a link is no entry	e2e	e2e	none	links to a real file outside the job directory, which it must not follow.
+ForgeWorker.Job.DirTest	the platform's library cannot be a page's file, and the rest of the page is kept	e2e	unit	none	
+ForgeWorker.Job.DirTest	the library's name is an ordinary file's in a group that is not a page	e2e	unit	none	
+ForgeWorker.Job.DirTest	a chat's folders: one with an index.html is a page, any other is refused	e2e	unit	none	
+ForgeWorker.Job.ExecTest	no project secret can take a name the worker passes to a job	e2e	unit	none	
+ForgeWorker.Job.ExecTest	is loaded into the process's environment exactly, and is nowhere in its argv	e2e	e2e	none	Each test starts a real `sh` through `Job.Exec` and reads what that process sees of its environment and its argv: the secrets file is read by the process itself, so what is under test is the process.; this test starts a real `sh`
+ForgeWorker.Job.ExecTest	is read from the unit's credentials where there are any	e2e	e2e	none	Each test starts a real `sh` through `Job.Exec` and reads what that process sees of its environment and its argv: the secrets file is read by the process itself, so what is under test is the process.; this test starts a real `sh`
+ForgeWorker.Job.ExecTest	that cannot be read stops the process before it runs	e2e	e2e	none	Each test starts a real `sh` through `Job.Exec` and reads what that process sees of its environment and its argv: the secrets file is read by the process itself, so what is under test is the process.; this test starts a real `sh`
+ForgeWorker.Job.ExecTest	is in the worker's own directory, closed to everyone else, and goes when asked	e2e	unit	none	
+ForgeWorker.Job.ExecTest	with nothing in it, the process is started as it was	e2e	unit	none	
+ForgeWorker.Job.RunnerCodexTest	a job is one turn: the prompt goes in as a message, the document comes out, stdin closes	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	usage is the weighted sum of each call once: the repeat is not another	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	the account's windows reach the result as the last report of the run	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a run past its token budget is stopped during the run	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a usage limit is the rate limit report Claude's reads as	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a thread that cannot run commands ends the run in error, with the app-server's words	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	reaches the process as a file under umask 077, and as nothing else	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	an access token is a variable and writes no file	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a login Codex rewrote comes back sealed for this job, and only as a return	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a correction round starts from the login the last round left, and returns it	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a login left as it was is not returned	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a file too large to be a login is not read	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a link in place of the login's directory is not followed either	e2e	e2e	none	The stand-in Codex makes a link to `/etc/hostname` in the place of the login, and the runner's refusal to follow it is the real file system's (`lstat`, then no read): a link that points outside the test's own directories is what the unit tier's guard refuses to allow.; this test starts a real `sh`
+ForgeWorker.Job.RunnerCodexTest	a link in the login's place is not followed	e2e	e2e	none	The stand-in Codex makes a link to `/etc/hostname` in the place of the login, and the runner's refusal to follow it is the real file system's (`lstat`, then no read): a link that points outside the test's own directories is what the unit tier's guard refuses to allow.; this test starts a real `sh`
+ForgeWorker.Job.RunnerCodexTest	a run that was handed an access token has nothing to hand back	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	is dropped for a harness that cannot resume	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	is resumed for Codex, which says where its session is kept	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a rewritten login comes back with the turn it was rewritten in, once	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	a message the driver holds while it starts is a turn open	e2e	unit	proc	
+ForgeWorker.Job.RunnerCodexTest	an interrupt with no turn in flight writes nothing and labels nothing	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a conversation past its token ceiling is stopped, and says why	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a conversation under its token ceiling is not stopped	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a held prompt is not a harness that never started	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a held prompt is watched from the message that carries it	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	one given its prompt that never starts is stopped, and says why	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a harness that exits without reading ends the run at once, and says why	e2e	e2e	none	`Proc.Port`'s shell: its relay, its process group, the signals it ignores and the pipe the port holds are the subject, and the in-memory process has none of them.; this test starts a real `sh`
+ForgeWorker.Job.RunnerStreamingTest	a held prompt whose harness exits ends the run too	e2e	e2e	none	`Proc.Port`'s shell: its relay, its process group, the signals it ignores and the pipe the port holds are the subject, and the in-memory process has none of them.; this test starts a real `sh`
+ForgeWorker.Job.RunnerStreamingTest	the first message reaches the harness through the port, not a redirect	e2e	e2e	none	`Proc.Port`'s shell: its relay, its process group, the signals it ignores and the pipe the port holds are the subject, and the in-memory process has none of them.; this test starts a real `sh`
+ForgeWorker.Job.RunnerStreamingTest	each turn carries the job's memory as it ended	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	each turn is reported with its own index	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a message is echoed back when the harness takes it, which is delivery	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a resumed conversation starts with nothing in out/	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a held prompt is written new, not through a link the last process left	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a held prompt waits for the first message and goes down with it	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	an interrupted turn is labelled as interrupted, not as the error it claims	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	cancelling after a turn has completed is still recorded as a cancel	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	closing ends the process without cutting the turn in flight	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	a harness that cannot take streaming input is refused, not started	e2e	unit	proc	
+ForgeWorker.Job.RunnerStreamingTest	the conversation controls are refused on an ordinary job	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the slice is told the environment the process will need	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a successful run converges with the declared outcome and full accounting	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the harness receives the composed prompt, the credential and the budget flags	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the harness sees an allowlisted environment, a private HOME and no worker secrets	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the harness is told its memory ceiling, and nothing when there is none	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a credential given as a function is resolved at spawn time	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a final line without a newline is still parsed	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a resumed run keeps earlier outputs and transcripts	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the transcript is written where the job cannot reach, not in its directory	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a declared outcome other than done is reported as such	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a blocking question makes the job wait instead of finishing	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run stopped by its limit carries the report that stopped it	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	harness budget stops are budget_exhausted	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run past its token budget is stopped before its result	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run exactly at its budget is not over it	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a budget stop reports which ceiling stopped it, and nothing else does	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a cold run does not collect a document left behind by a dead run	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a resumed run keeps the output the earlier attempt produced	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run that resumes its session gets the continuation	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a cold start gets the whole prompt, and no --resume	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a resumed run of an extended job opens with the extension and the note	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a cold run of an extended job carries the extension after the state prompt	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	parks with what it asked for, and nothing is decided	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a file that is not a list of invocations is reported, not dropped	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	is ignored where the state may not invoke	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	does not park a run that did not end cleanly	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	does not park a run that errored, whichever way it says so	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a resumed run finds the logs of what it invoked	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	is staged when the run finishes, and a bad name is refused	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	is not staged for a run that parks	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a crash without a result is an error, and odd lines still become events	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a harness that exits before it starts says so, with stderr's last line	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a harness that never authenticated says so in the reason	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	undeclared and invalid outputs are errors	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the runner's state holds no secret it was given	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a harness cancelled before it started is cancelled, not one that exited	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a harness that answered before it started keeps its own words	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	is read while the process runs, and what it is worth is said	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	pressure is measured against the node's threshold	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a starting event says what memory is doing	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the result says the ceiling, the peak and the kills, from the unit's last word	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	nothing read is no memory at all	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a harness killed at its ceiling says so	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a SIGKILL without an OOM kill, or an OOM kill without a SIGKILL, is not that	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a correction round counts its own kills, and the run adds them up	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a harness stopped for never starting is that, whatever its unit counted	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a harness cancelled is cancelled, whatever its unit counted	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a harness that produced its result is not one killed at its ceiling	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the last line a harness that never started gives is the slice's	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	makes the machine unhealthy, before the run's result	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run that simply failed says nothing of the machine	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	is reported while it waits, with its stderr, and stopped at the limit	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the tail of a long stderr is what is quoted	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	one that has started is never reported or stopped for it, however long it runs	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	files the run writes are replaced, not written through, where the job left links	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a document that does not parse is fixed on the same session before anything is reported	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a correction round holds the job's secrets too	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the result reports what every round spent, and how many corrections ran	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	one transcript holds every round, in order	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run that stays broken is corrected at most max_corrections times, then fails	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	max_corrections: 0 reports the first failure as it is	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a correction is not started on a spent budget	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	reports its own spend and the session's total	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a resumed run that reports no total reports none, and is not lost	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	takes nothing off a run that is not resuming	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	records 0, and says so, when the total is below the baseline	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the rounds of a corrected job are one session's total, not a sum	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a correction is not charged the session it resumed	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a correction is given what is left of the budget, not the whole of it	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a correction is given the turns that are left	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a cancel after the result and before the exit is still a cancel	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a cancel during a correction round is a cancel	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a correction round that never starts is stopped as one	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run that is cancelled is not corrected	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the wall clock kills a hung harness and reports budget_exhausted	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run given 	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	cancel stops the harness and reports cancelled	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	with nix_env the harness runs inside the project's environment	e2e	e2e	none	The command `Proc.Port` builds for a real process: the in-memory process starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a directory and a unix socket in the system's temporary directory, outside the unit tier's.; this test starts a real `sh`
+ForgeWorker.Job.RunnerTest	without it the harness is run as it is	e2e	e2e	none	The command `Proc.Port` builds for a real process: the in-memory process starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a directory and a unix socket in the system's temporary directory, outside the unit tier's.; this test starts a real `sh`
+ForgeWorker.Job.RunnerTest	a slice that cannot be made ends the job rather than running unconfined	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	a run that ended before anyone asked still answers the caller	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	the runner exits after the job ends	e2e	unit	proc	
+ForgeWorker.Job.RunnerTest	is mounted before the harness starts and released when the job ends	e2e	e2e	none	The command `Proc.Port` builds for a real process: the in-memory process starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a directory and a unix socket in the system's temporary directory, outside the unit tier's.; this test opens a socket; starts a real `sh`
+ForgeWorker.Job.RunnerTest	is mounted after the slice is made and before it is released, never before	e2e	e2e	none	The command `Proc.Port` builds for a real process: the in-memory process starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a directory and a unix socket in the system's temporary directory, outside the unit tier's.; this test opens a socket; starts a real `sh`
+ForgeWorker.Job.RunnerTest	does not take the attached files' folder down when it starts	e2e	e2e	none	The command `Proc.Port` builds for a real process: the in-memory process starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a directory and a unix socket in the system's temporary directory, outside the unit tier's.; this test opens a socket; starts a real `sh`
+ForgeWorker.Job.RunnerTest	the attached files' folder is bound after the slice is made, never before	e2e	e2e	none	The command `Proc.Port` builds for a real process: the in-memory process starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a directory and a unix socket in the system's temporary directory, outside the unit tier's.; this test opens a socket; starts a real `sh`
+ForgeWorker.Job.RunnerTest	is not made for a job with no grant	e2e	e2e	none	The command `Proc.Port` builds for a real process: the in-memory process starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a directory and a unix socket in the system's temporary directory, outside the unit tier's.; this test starts a real `sh`
+ForgeWorker.Job.RunnerTest	that cannot be mounted ends the job with nothing started	e2e	e2e	none	The command `Proc.Port` builds for a real process: the in-memory process starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a directory and a unix socket in the system's temporary directory, outside the unit tier's.; this test opens a socket
+ForgeWorker.Job.WorkspaceCommandTest	starts from the ticket's copy: the build is there, the debris is not, the tracked files are the branch's	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	a copy a script edited is still used when the branch has moved under its edits	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	a copy the ticket's epoch has moved past is not used	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	another ticket's copy is not used, though the branch name is the same	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	a command that turns the copy off starts as it did before	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	a conversation's command is not a ticket's and uses no copy	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	an id that is not a UUID makes no path and uses no copy	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	an agent job's prepare never looks at the command copies	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	a copy that cannot be snapshotted is a colder start, not a failure	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	a worktree a dead attempt left is discarded, not refreshed and resumed	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	a leftover worktree does not stop a copy being used	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	without a copy it starts from the ticket's volume, which a command never writes	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceCommandTest	sweeping the ticket volumes sweeps the command copies too, and counts both as volumes	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceLfsTest	a cold clone holds the real bytes, not a pointer	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	a snapshot of the ticket's volume holds them too, and downloads only what it lacks	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	a command's checkout at an older commit holds that commit's bytes	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	a download that fails fails the checkout, and says so	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	changes nothing about what is downloaded	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	cannot make a failed download pass	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	cannot move an upload anywhere else	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	the squash commits a new LFS file as a pointer, and the push puts its object on the origin	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	so does a plain git push, as the agent would run it	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	a template from before is put right on its next use	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	GIT_LFS_SKIP_SMUDGE in the worker's environment is ignored	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	from an http(s) URL, with and without .git, and from a local path	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	answers the platform's host and no other	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	answers an IPv6 platform and a name with an underscore, and still only them	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	is none for a URL with no host a shell may be given	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	hands a host an agent pointed git-lfs at no token	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test opens a socket; starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	a helper from the worker's own git config answers for no host	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test opens a socket; starts real `git`
+ForgeWorker.Job.WorkspaceLfsTest	configure replaces a helper a seed or template already had	e2e	e2e	none	Real git and git-lfs against a bare repository, and the worker's real environment.; this test starts real `git`
+ForgeWorker.Job.WorkspaceSeedTest	a worktree starts from the seed, warm build and all	e2e	e2e	none	Real git seeding of a checkout, from a real `tar` archive, on the strict in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.; this test starts real `git`
+ForgeWorker.Job.WorkspaceSeedTest	a resume onto a fresh snapshot is the branch, not the seed	e2e	e2e	none	Real git seeding of a checkout, from a real `tar` archive, on the strict in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.; this test starts real `git`
+ForgeWorker.Job.WorkspaceSeedTest	the seed is fetched once and snapshotted per job	e2e	e2e	none	Real git seeding of a checkout, from a real `tar` archive, on the strict in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.; this test starts real `git`
+ForgeWorker.Job.WorkspaceSeedTest	a project with no seed clones and builds cold	e2e	e2e	none	Real git seeding of a checkout, from a real `tar` archive, on the strict in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.; this test starts real `git`
+ForgeWorker.Job.WorkspaceSeedTest	a seed that will not fetch is slow, not fatal	e2e	e2e	none	Real git seeding of a checkout, from a real `tar` archive, on the strict in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.; this test starts real `git`
+ForgeWorker.Job.WorkspaceSeedTest	the seeds a machine holds are what it reports	e2e	e2e	none	Real git seeding of a checkout, from a real `tar` archive, on the strict in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.; this test starts real `git`
+ForgeWorker.Job.WorkspaceSeedTest	a new seed supersedes the old one rather than joining it	e2e	e2e	none	Real git seeding of a checkout, from a real `tar` archive, on the strict in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.; this test starts real `git`; writes global state (:persistent_term.put)
+ForgeWorker.Job.WorkspaceSeedTest	the worktree is thrown away when the job ends	e2e	e2e	none	Real git seeding of a checkout, from a real `tar` archive, on the strict in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a cold start checks out the ticket branch	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a cold start discards what a dead run left uncommitted	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a cold start onto an existing worktree keeps the ignored build output	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	the base is the fetched branch head, not the agent's own commits	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	the base errors when the branch has no fetched head	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a resume keeps the work in progress	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	the work is committed and pushed to the ticket branch	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	one commit per run, not one per file	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	an agent that commits its own work still reaches the branch	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a run that changed nothing pushes nothing	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	has the default branch beside its own	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	squashes its merge into one commit that keeps both parents	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a run that rebased is squashed into a merge all the same	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a run that did not merge keeps one parent	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a later run that merged nothing new keeps one parent	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a resumed run keeps what it merged, after the default branch moved	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a later run on its own worktree fetches the default branch again	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	an unresolved conflict commits nothing and names the paths	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a conflict staged without being resolved is still unresolved	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	an attribute that calls a path binary does not hide its conflict	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a line of seven equals signs on its own is not a conflict	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a conflict the run committed itself is still refused	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a file that shows a conflict is no business of a run that merged nothing	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a repository's own grep config cannot switch the question off	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a git that fails the question fails the run	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a repository that chatters on stderr is still read correctly	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	what git warns about is kept out of the paths a person reads	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a conflicted path with a newline in its name is named whole	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a merge resolved but not committed is finished and kept	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a resolution the run never staged is refused, and the tree is left alone	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a binary conflict is unresolved until it is staged	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a conflicted 	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a rebase that finished is not an operation in progress	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a cherry-pick resolved and staged is squashed, with one parent	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a cold start on its own worktree is the ticket's branch, not the default	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	any other job neither fetches the default branch nor keeps a second parent	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a default branch that is not a branch name is refused	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a ticket's next job starts where its last one left off	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	a cold clone that fails leaves nothing for the retry to mistake for a tree	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	each job's own work reaches the next one through the template	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	a hidden dependency cache at the checkout root is carried, and not committed	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	the template carries nothing but the checkout and its ignored output	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a promotion that fails leaves the ticket the template it had	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	a conversation gets none: it keeps one worktree for its whole life	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	a branch that is not a ticket's is never turned into a path	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	a ticket volume nothing has used lately is swept, and a fresh one is kept	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	a template with no origin still becomes this job's checkout	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a template that cannot become the branch is dropped, not fatal	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	a ticket that ran just now survives, however old its files are	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	a promotion in flight is never swept	e2e	unit	checkout	
+ForgeWorker.Job.WorkspaceTest	the credential never lands in the repository	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	waits, backing off, and pushes once the platform is back	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a refusal is not waited on	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	gives up once its patience is spent	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	what counts as the platform not being there	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	the lease is the commit the run fetched	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a run that amended its own commits still pushes	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a second push in the same run leases on the first	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a foreign commit is not overwritten: the work is kept and the move reported	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	after the agent fetches, the squash still sits on the lease	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a run whose agent pushed its own commit pushes on top of it	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a run that pushed and then changed nothing reports what it pushed	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a foreign commit the agent merged into its history is pushed over	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a commit someone else put on top of the agent's push is not overwritten	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a branch someone rewound is not taken for the run's own push	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a branch that is gone from the platform is reported moved, not crashed on	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	the lookup of the branch is waited for when the platform is not there	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a resume keeps the lease it started with, a cold start takes the new one	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceTest	a refusal that is not a moved branch is the error it is	e2e	e2e	none	Real git: clone, checkout, reset and push.; this test starts real `git`
+ForgeWorker.Job.WorkspaceUserTest	a clone is the worker's, and the tree is the user's the moment it exists	e2e	e2e	none	A job's user and the real ownership of files.; this test starts real `git`
+ForgeWorker.Job.WorkspaceUserTest	a ticket's template is the user's before any git runs in it	e2e	e2e	none	A job's user and the real ownership of files.; this test starts real `git`
+ForgeWorker.Job.WorkspaceUserTest	a tree left by an earlier attempt is the user's before any git runs in it	e2e	e2e	none	A job's user and the real ownership of files.; this test starts real `git`
+ForgeWorker.Job.WorkspaceUserTest	the commit, the push and the head are the user's	e2e	e2e	none	A job's user and the real ownership of files.; this test starts real `git`
+ForgeWorker.Job.WorkspaceUserTest	the head alone is read as the user	e2e	e2e	none	A job's user and the real ownership of files.; this test starts real `git`
+ForgeWorker.Job.WorkspaceVolumeTest	a cold clone leaves the ticket a template its next job starts from	e2e	e2e	none	Real git with the ticket's volume on disk.; this test starts real `git`
+ForgeWorker.JobLinesTest	a backlog entry that leaves its folder is refused, and says so	e2e	unit	proc	
+ForgeWorker.JobLinesTest	a backlog entry with no name is refused, and says so	e2e	unit	proc	
+ForgeWorker.JobLinesTest	a backlog that will not be laid out at all says why	e2e	unit	proc	
+ForgeWorker.JobLinesTest	a command's log with a name that is not one is left out, and says so	e2e	unit	proc	
+ForgeWorker.JobLinesTest	a ticket volume that will not become the worktree starts it colder, and says so	e2e	e2e	none	Real git repositories for `Workspace.prepare/3` and `promote/3`, and the real `chown` and `userdel` of `Slice.Systemd.leave/2`: a fake would answer what the test asks the real thing.; this test starts real `git`
+ForgeWorker.JobLinesTest	a worktree that will not become the ticket's template says so	e2e	e2e	none	Real git repositories for `Workspace.prepare/3` and `promote/3`, and the real `chown` and `userdel` of `Slice.Systemd.leave/2`: a fake would answer what the test asks the real thing.; this test starts real `git`
+ForgeWorker.JobLinesTest	a worktree that cannot be made a volume says so, and the job runs anyway	e2e	e2e	none	Real git repositories for `Workspace.prepare/3` and `promote/3`, and the real `chown` and `userdel` of `Slice.Systemd.leave/2`: a fake would answer what the test asks the real thing.; this test starts real `git`
+ForgeWorker.JobLinesTest	a worktree that will not go says so	e2e	e2e	none	Real git repositories for `Workspace.prepare/3` and `promote/3`, and the real `chown` and `userdel` of `Slice.Systemd.leave/2`: a fake would answer what the test asks the real thing.; this test starts real `git`
+ForgeWorker.JobLinesTest	a job that cannot be confined is an error line with why	e2e	unit	proc	
+ForgeWorker.JobLinesTest	a command that cannot be confined is an error line with why	e2e	unit	proc	
+ForgeWorker.JobLinesTest	an event it could not hand on is said once per run	e2e	unit	proc	
+ForgeWorker.JobLinesTest	a job's files not taken back, and its user not removed, say so	e2e	e2e	none	Real git repositories for `Workspace.prepare/3` and `promote/3`, and the real `chown` and `userdel` of `Slice.Systemd.leave/2`: a fake would answer what the test asks the real thing.; this test starts the machine's `chown`
+ForgeWorker.JobLinesTest	a credential that will not open is an error line, and no secret	e2e	unit	proc	
+ForgeWorker.JobLinesTest	a message the harness would not take says so	e2e	unit	proc	
+ForgeWorker.JobLinesTest	a file of a group that will not upload says so	e2e	unit	proc	
+ForgeWorker.LinkTest	it joins its own topic, reporting what it is running and what it has	e2e	integration	proc	
+ForgeWorker.LinkTest	the join says which protocol and which release is speaking	e2e	integration	proc	
+ForgeWorker.LinkTest	a release in the Nix store is named by the first twelve characters of its hash	e2e	integration	proc	
+ForgeWorker.LinkTest	a machine that restricts itself says so	e2e	integration	proc	
+ForgeWorker.LinkTest	a machine that restricts itself in neither way says neither	e2e	integration	proc	
+ForgeWorker.LinkTest	memory is reported whatever it is	e2e	integration	proc	
+ForgeWorker.LinkTest	the harnesses it can run are offered, each with its version	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asks a real harness executable, a fake script or a path that is not there, for its version
+ForgeWorker.LinkTest	a Codex job is not given the machine's Claude model or effort	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	the update attempt's status rides the harness map	e2e	integration	proc	
+ForgeWorker.LinkTest	Codex's update attempt rides its own offer	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asks a real harness executable, a fake script or a path that is not there, for its version
+ForgeWorker.LinkTest	a codex with no host beside it is listed with its problem and no credential	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asks a real harness executable, a fake script or a path that is not there, for its version
+ForgeWorker.LinkTest	a machine that attempted no update says nothing about one	e2e	integration	proc	
+ForgeWorker.LinkTest	join and ready both name the seeds this machine holds, and where they live	e2e	integration	proc	
+ForgeWorker.LinkTest	it heartbeats on its own, saying what it is running	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	it reports how full it is on its own, and a CPU figure from the second reading	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test polls (`wait_until`) for a state of the link, or waits on a period it set short, that nothing in this BEAM drives
+ForgeWorker.LinkTest	a rejoin does not start a second heartbeat	e2e	integration	proc	
+ForgeWorker.LinkTest	an unaccepted protocol is asked about again in minutes, not seconds	e2e	integration	proc	
+ForgeWorker.LinkTest	a reconnect while refused leaves one retry, not two	e2e	integration	proc	
+ForgeWorker.LinkTest	a refused join stops what the machine is running, and reports none of it	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	a connection the platform refuses stops what the machine is running	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	a retired machine is asked about in minutes too	e2e	integration	proc	
+ForgeWorker.LinkTest	any other refusal is retried as before	e2e	integration	proc	
+ForgeWorker.LinkTest	ready reports the harness, its capabilities, and that it takes a job's credential	e2e	integration	proc	
+ForgeWorker.LinkTest	a worker whose harness binary is missing still goes ready, and says whose it is	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asks a real harness executable, a fake script or a path that is not there, for its version
+ForgeWorker.LinkTest	a harness whose probe raises does not stop this machine going ready	e2e	integration	proc	
+ForgeWorker.LinkTest	a dropped connection is retried rather than fatal	e2e	integration	proc	
+ForgeWorker.LinkTest	a transcript the store refuses does not cost the job its result	e2e	integration	proc	
+ForgeWorker.LinkTest	a branch that moved during the run reports branch_moved and keeps the work	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a transcript with no key to go to is not uploaded	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	an assignment is run, and its events and result reported	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	leaves the ticket branch where it found it, whatever the run left in the tree	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a run that ends mid-conflict fails with the paths in its reason	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	does not keep its scratch tree as the ticket's template	e2e	integration	proc	
+ForgeWorker.LinkTest	a failed run leaves the ticket branch where it found it too	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a cancelled run hibernates at the head it started from, committing nothing	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	a parked run reports the head it started from	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	runs at its commit and reports its status and log	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command's log leaves masked	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	uploads the groups of files its script wrote	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a commit that is not one is refused before anything runs	e2e	integration	proc	
+ForgeWorker.LinkTest	a commit with a trailing newline is refused as not one	e2e	integration	proc	
+ForgeWorker.LinkTest	a run the platform gave up on is stopped and reports nothing	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	a job assigned again while its given-up run stops is started once it has	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	a held assignment goes when the platform gives the job up again	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	a held assignment goes when the job's ticket is cancelled	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	a held assignment is checked like any other when it starts	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	is stopped by a cancel, and says so	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	reports each step of the run in order, the remainder last, and what did not happen as skipped	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a build that is not kept says so in its steps, and lists nothing	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a kept build says how big its ignored folders are, and they add up to its size	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	the time of each line of the log is kept beside it, one for each line	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a secret that spans lines joins them in the log, so its times are not kept	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command's lines go to the platform as they are written, from the first	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command that failed before its script says where its time went	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	an explore message is answered on the channel, as the machine that was asked	e2e	integration	proc	
+ForgeWorker.LinkTest	there are no times for a platform that sent no key for them	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	the next command finds the build, not the debris, and says where its tree came from	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	the marker names the last command that kept, and who left what the next one used	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	does not start from the copy for 	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	does not replace the copy for 	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command stopped by its timeout keeps nothing, whatever it listed	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command that is cancelled keeps nothing	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	a command killed at its memory ceiling keeps nothing, though it lists 255	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command that keeps nothing still touches the copy the ticket has	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a conversation's command keeps nothing	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command run by a platform that sends no `warm` keeps nothing, and still runs	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a build the machine cannot keep leaves the copy and the command's result as they were	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a real Mix build's dependency is not compiled again	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command sweeps what is stale, as an agent job does	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	an agent that invokes pushes its work and parks with what it asked for	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a parked run whose agent pushed itself parks at the head the worker pushed	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	says which jobs it will hibernate before it stops one, and they hibernate for the update	e2e	integration	proc	
+ForgeWorker.LinkTest	a job cancelled by its ticket while it is not pausing still says cancelled	e2e	integration	proc	
+ForgeWorker.LinkTest	ends a conversation after its turn, for the update, so the person can reopen it	e2e	integration	proc	
+ForgeWorker.LinkTest	gives a command up unreported, and does not name it among what resumes	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	does not name a job whose runner has not started among what resumes	e2e	integration	proc	
+ForgeWorker.LinkTest	takes no assignment while it pauses	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	says it is drained once nothing runs and the platform has acked what it reported	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	is drained at once when nothing was running	e2e	integration	proc	
+ForgeWorker.LinkTest	tells the update what the platform says, in the join reply and in a message	e2e	integration	proc	
+ForgeWorker.LinkTest	says nothing to a platform that gave no word, and is told even when refused	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asserts that nothing arrives in a real window (`refute_push` or `refute_receive`), which no event of this BEAM ends; polls (`wait_until`) for a state of the link, or waits on a period it set short, that nothing in this BEAM drives
+ForgeWorker.LinkTest	carries what the update has to say of itself in its join	e2e	integration	proc	
+ForgeWorker.LinkTest	says so, stops its jobs and reports none of them	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	starts nothing it is given afterwards, and reports nothing of it	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	reboots on the platform's yes when a driver made it	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test polls (`wait_until`) for a state of the link, or waits on a period it set short, that nothing in this BEAM drives
+ForgeWorker.LinkTest	does not reboot on the platform's yes when no driver made it	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asserts that nothing arrives in a real window (`refute_push` or `refute_receive`), which no event of this BEAM ends
+ForgeWorker.LinkTest	does not reboot on the platform's no	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asserts that nothing arrives in a real window (`refute_push` or `refute_receive`), which no event of this BEAM ends
+ForgeWorker.LinkTest	says so in its join, and reports it after the join	e2e	integration	proc	
+ForgeWorker.LinkTest	an unacked report goes again after a reconnect, once	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asserts that nothing arrives in a real window (`refute_push` or `refute_receive`), which no event of this BEAM ends
+ForgeWorker.LinkTest	an answered report is not made again after a reconnect	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asserts that nothing arrives in a real window (`refute_push` or `refute_receive`), which no event of this BEAM ends; polls (`wait_until`) for a state of the link, or waits on a period it set short, that nothing in this BEAM drives
+ForgeWorker.LinkTest	a new mark after an answered one is reported again	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test polls (`wait_until`) for a state of the link, or waits on a period it set short, that nothing in this BEAM drives
+ForgeWorker.LinkTest	stops a job it abandoned before the job had a runner, once it has one	e2e	integration	proc	
+ForgeWorker.LinkTest	a healthy machine's join says nothing of it	e2e	integration	proc	
+ForgeWorker.LinkTest	a workflow job is not started, and ends as an error naming the ceiling and the minimum	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	the minimum itself runs	e2e	integration	proc	
+ForgeWorker.LinkTest	a byte below it is refused, and so is a ceiling that is not a number	e2e	integration	proc	
+ForgeWorker.LinkTest	a command is refused the same way	e2e	integration	proc	
+ForgeWorker.LinkTest	a chat fails, with the same reason	e2e	integration	proc	
+ForgeWorker.LinkTest	a run uploads its session under the assignment's prefix, and says what wrote it	e2e	integration	proc	
+ForgeWorker.LinkTest	a run with nowhere to put its session keeps it to itself	e2e	integration	proc	
+ForgeWorker.LinkTest	a resume on another machine restores the carried session	e2e	integration	proc	
+ForgeWorker.LinkTest	a new attempt that came back forks its predecessor's session	e2e	integration	proc	
+ForgeWorker.LinkTest	a fork reports what it spent, not what its predecessor's session had	e2e	integration	proc	
+ForgeWorker.LinkTest	a resume dropped for another version of the CLI takes nothing off the cost	e2e	integration	proc	
+ForgeWorker.LinkTest	a fork run again where it ran before starts with nothing in out/	e2e	integration	proc	
+ForgeWorker.LinkTest	a session written by another version of the CLI is not restored	e2e	integration	proc	
+ForgeWorker.LinkTest	a file that is not the session's own is not restored	e2e	integration	proc	
+ForgeWorker.LinkTest	a session that will not download leaves the resume to the machine	e2e	integration	proc	
+ForgeWorker.LinkTest	a job's groups of files are uploaded under its prefix	e2e	integration	proc	
+ForgeWorker.LinkTest	a group with nowhere to be uploaded is reported, not lost silently	e2e	integration	proc	
+ForgeWorker.LinkTest	a resumed job is handed the logs of what it invoked	e2e	integration	proc	
+ForgeWorker.LinkTest	a result is held until the platform acks it on the channel	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a result produced while the platform is away is delivered on the next join	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	an unacked result is sent again after the connection comes back	e2e	integration	proc	
+ForgeWorker.LinkTest	a reply on a new connection cannot forget what the old one was waiting on	e2e	integration	proc	
+ForgeWorker.LinkTest	a channel the platform closed is rejoined rather than fatal	e2e	integration	proc	
+ForgeWorker.LinkTest	a run given up on is a line once, and cancelled once	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asserts that nothing arrives in a real window (`refute_push` or `refute_receive`), which no event of this BEAM ends
+ForgeWorker.LinkTest	a job accepted and a job finished are a line each, tied to the job	e2e	integration	proc	
+ForgeWorker.LinkTest	a job that failed is an error line, with the first line of why	e2e	integration	proc	
+ForgeWorker.LinkTest	a conversation is handed the changelog too	e2e	integration	proc	
+ForgeWorker.LinkTest	a chat taken on and closed is a line each	e2e	integration	proc	
+ForgeWorker.LinkTest	a chat that crashes is reported as failed	e2e	integration	proc	
+ForgeWorker.LinkTest	a crash for any reason says which	e2e	integration	proc	
+ForgeWorker.LinkTest	a chat whose harness never starts ends saying so	e2e	integration	proc	
+ForgeWorker.LinkTest	a message for a chat not running here is a line in the machine's log	e2e	integration	proc	
+ForgeWorker.LinkTest	a failure is a line of one line	e2e	integration	proc	
+ForgeWorker.LinkTest	a job assigned twice is accepted once	e2e	integration	proc	
+ForgeWorker.LinkTest	a result with no outcome says so	e2e	integration	proc	
+ForgeWorker.LinkTest	a message this release does not know is a line	e2e	integration	proc	
+ForgeWorker.LinkTest	a harness that cannot describe itself is a line	e2e	integration	proc	
+ForgeWorker.LinkTest	lines written while not joined are held, and sent at the next join	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asserts that nothing arrives in a real window (`refute_push` or `refute_receive`), which no event of this BEAM ends
+ForgeWorker.LinkTest	with the stream off, nothing is sent and nothing is held	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test asserts that nothing arrives in a real window (`refute_push` or `refute_receive`), which no event of this BEAM ends
+ForgeWorker.LinkTest	a turn it could not push is an error line, and the turn carries no commit	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a turn refused on output naming its secret logs it masked	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a history entry that would leave its folder is refused, and says so	e2e	integration	proc	
+ForgeWorker.LinkTest	history that will not be written says why	e2e	integration	proc	
+ForgeWorker.LinkTest	a conversation's transcript that will not upload says so	e2e	integration	proc	
+ForgeWorker.LinkTest	a job's transcript that will not upload says so	e2e	integration	proc	
+ForgeWorker.LinkTest	a job's transcript with nowhere to go says so	e2e	integration	proc	
+ForgeWorker.LinkTest	a command's log that will not upload says so	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command's log with nowhere to go says so	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a command's log a resumed job cannot fetch is left out, and says so	e2e	integration	proc	
+ForgeWorker.LinkTest	a message this release does not know changes nothing	e2e	integration	proc	
+ForgeWorker.LinkTest	a job already running is not started twice	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a cancelled job commits what it has and hibernates	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a cancelled run whose push is refused hibernates with its result	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a run whose push is refused fails, naming the push	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a run that fails on output naming its secret reports it masked	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a job runs on the model its spec names, over the machine's	e2e	integration	proc	
+ForgeWorker.LinkTest	a job runs at the effort its spec names, over the machine's	e2e	integration	proc	
+ForgeWorker.LinkTest	a job runs on the credential its assignment carries	e2e	integration	proc	
+ForgeWorker.LinkTest	the auto-updater is off in the environment a job's process is given	e2e	integration	proc	
+ForgeWorker.LinkTest	a job's secrets reach its environment, and what it prints of them leaves masked	e2e	integration	proc	
+ForgeWorker.LinkTest	a job whose secrets do not open fails before it runs	e2e	integration	proc	
+ForgeWorker.LinkTest	an api key is set as one	e2e	integration	proc	
+ForgeWorker.LinkTest	a runner that dies before it spawns logs no credential	e2e	integration	proc	
+ForgeWorker.LinkTest	a job with no credential runs with none, whatever the machine was configured with	e2e	integration	proc	
+ForgeWorker.LinkTest	a credential sealed for another job opens as none	e2e	integration	proc	
+ForgeWorker.LinkTest	a resumed job is told the commit its worktree is at	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	the push credential reaches the job as a secret, never as an argument	e2e	integration	proc	
+ForgeWorker.LinkTest	a job is told where the pages' door is, and a job with no token is not	e2e	integration	proc	
+ForgeWorker.LinkTest	a workflow job is given its archive, and one with no token is not	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test opens a socket; starts real `git`
+ForgeWorker.LinkTest	a finished run leaves the ticket a clean template for its next job	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a job that cannot be prepared is reported as failed, not forgotten	e2e	integration	proc	
+ForgeWorker.LinkTest	the backlog reaches the agent and its proposals come back	e2e	integration	proc	
+ForgeWorker.LinkTest	a job's git is its user's, and the user goes before the tree is kept	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	every turn is committed as the conversation's user, and it goes at the end	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`; writes global state (:persistent_term.put)
+ForgeWorker.LinkTest	a job that could not start still removes its user	e2e	integration	proc	
+ForgeWorker.LinkTest	a conversation that could not start still removes its user	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test polls (`wait_until`) for a state of the link, or waits on a period it set short, that nothing in this BEAM drives
+ForgeWorker.LinkTest	a ceiling below the minimum makes no user	e2e	integration	proc	
+ForgeWorker.LinkTest	a command's checkout is its user's	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	each turn's summary says what memory did	e2e	integration	proc	
+ForgeWorker.LinkTest	uploads its session after every turn, and says so with the turn	e2e	integration	proc	
+ForgeWorker.LinkTest	brings the folder of attached files up to the pool before the turn that reads a message	e2e	integration	proc	
+ForgeWorker.LinkTest	a message of files alone is written as the line that names them and nothing else	e2e	integration	proc	
+ForgeWorker.LinkTest	names a file as not received when the folder does not show it, and says so in the turn	e2e	integration	proc	
+ForgeWorker.LinkTest	names a file the pool does not hold as not received	e2e	integration	proc	
+ForgeWorker.LinkTest	names a file that could not be downloaded as not received, with the reason	e2e	integration	proc	
+ForgeWorker.LinkTest	a reopened conversation's turns report what the process spent, not its session's	e2e	integration	proc	
+ForgeWorker.LinkTest	a reopen resumes the carried session as a fork	e2e	integration	proc	
+ForgeWorker.LinkTest	a reopen whose session will not download starts cold, with the replay	e2e	integration	proc	
+ForgeWorker.LinkTest	a reopen with nothing waiting resumes with the person's next message	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test waits on a real timer; starts real `git`
+ForgeWorker.LinkTest	reports each turn while it goes on running	e2e	integration	proc	
+ForgeWorker.LinkTest	a turn that merged keeps both parents, and the conflict stays resolved	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a conflict it left open is reported with the turn, not only logged	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	reopened with nothing waiting, it answers nothing until the person speaks	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a prompt of nothing but whitespace is held like no prompt	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	two unacked turns both survive a rejoin	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a delivery is kept unacked, and goes again after a reconnect	e2e	integration	proc	
+ForgeWorker.LinkTest	what is unacked goes again in the order it was sent	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a turn the operator stopped is reported as interrupted, not as a failure	e2e	integration	proc	
+ForgeWorker.LinkTest	a message sent in a turn is held, and goes with the others as one message once the turn is over	e2e	integration	proc	
+ForgeWorker.LinkTest	a message sent in a turn is forced by its id, which interrupts the turn and then goes next	e2e	integration	proc	
+ForgeWorker.LinkTest	a message sent in a turn cannot be forced once it has been written: the tap stops nothing	e2e	integration	proc	
+ForgeWorker.LinkTest	a message sent in a turn is not discarded by Stop, which ends the turn and lets it go next	e2e	integration	proc	
+ForgeWorker.LinkTest	a Stop that arrives with no turn in flight leaves the next turn alone	e2e	integration	proc	
+ForgeWorker.LinkTest	the day's remaining allowance is counted, and the harness is given no ceiling	e2e	integration	proc	
+ForgeWorker.LinkTest	the transcript goes to the store and the result carries its key	e2e	integration	proc	
+ForgeWorker.LinkTest	the auto-updater is off in a chat's environment too	e2e	integration	proc	
+ForgeWorker.LinkTest	a Codex chat is not given the machine's Claude model or effort either	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	the push credential reaches a chat as a secret, never as an argument	e2e	integration	proc	
+ForgeWorker.LinkTest	a chat is given its archive	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test opens a socket; starts real `git`; writes global state (:persistent_term.put)
+ForgeWorker.LinkTest	a chat holds its secrets, and what it says of them leaves masked	e2e	integration	proc	
+ForgeWorker.LinkTest	a chat whose secrets do not open fails before it starts	e2e	integration	proc	
+ForgeWorker.LinkTest	the report a chat ends with is masked	e2e	integration	proc	
+ForgeWorker.LinkTest	closing ends it and gives the machine back	e2e	integration	proc	
+ForgeWorker.LinkTest	the spec's model reaches the harness, over the machine's	e2e	integration	proc	
+ForgeWorker.LinkTest	a spec that names no model leaves the machine's alone	e2e	integration	proc	
+ForgeWorker.LinkTest	the spec's effort reaches the harness, over the machine's	e2e	integration	proc	
+ForgeWorker.LinkTest	a spec that names no effort leaves the machine's alone	e2e	integration	proc	
+ForgeWorker.LinkTest	a conversation runs on the credential its assignment carries	e2e	integration	proc	
+ForgeWorker.LinkTest	a branch that is not there is reported as failed, not forgotten	e2e	integration	proc	
+ForgeWorker.LinkTest	a conversation whose preparation raises is reported as failed too	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a proposal written during a turn goes out with that turn	e2e	integration	proc	
+ForgeWorker.LinkTest	a page written in a turn goes out with it, and only a changed page after that	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a conversation is told where the pages' door is, as a job is	e2e	integration	proc	
+ForgeWorker.LinkTest	a page that the platform already holds, by its spec, is not uploaded or reported	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	a folder that is not a page, and the platform's library, are reported with why	e2e	integration	proc	
+ForgeWorker.LinkTest	a document written during a turn goes out with that turn, and every turn after	e2e	integration	proc	
+ForgeWorker.LinkTest	a transition asked for during a turn goes out with that turn, and only that turn	e2e	integration	proc	
+ForgeWorker.LinkTest	a request written before an interrupt is dropped, and gone for the next turn too	e2e	integration	proc	
+ForgeWorker.LinkTest	a request on a turn that ended badly is dropped, by subtype and by is_error	e2e	integration	proc	
+ForgeWorker.LinkTest	a transition file the worker cannot read goes out as invalid	e2e	integration	proc	
+ForgeWorker.LinkTest	a secret in the request's comment is masked	e2e	integration	proc	
+ForgeWorker.LinkTest	a file the worker refuses goes out with the turn, with why	e2e	integration	proc	
+ForgeWorker.LinkTest	what already ran on the ticket is laid out before the harness starts	e2e	integration	proc	
+ForgeWorker.LinkTest	a history folder that would leave the job directory is refused	e2e	integration	proc	
+ForgeWorker.LinkTest	a history folder beside the folder, sharing its name, is refused too	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LinkTest	going idle closes it without anyone asking	e2e	integration	proc	
+ForgeWorker.LinkTest	going idle waits for the turn in flight, and the messages held behind it	e2e	integration	proc	
+ForgeWorker.LinkTest	its work is on its own branch, one commit per turn	e2e	e2e	none	A worker's link run against real git on a real repository, real harness scripts and real timers: each test below does one of them itself (`git!`, a wait on a state the test does not drive, a `refute` that is a deadline, a link to a file outside the job), which is what the inventory (`docs/design/testing/inventory-95.tsv`) records for it.; this test starts real `git`
+ForgeWorker.LogTest	reaches the link with the machine's time, its type and level, and its job	e2e	integration	none	
+ForgeWorker.LogTest	about no job carries no job	e2e	integration	none	
+ForgeWorker.LogTest	with no link to hand it to, a line is only the journal's	e2e	integration	none	
+ForgeWorker.LogTest	the last hundred, oldest dropped first, and counted	e2e	integration	none	
+ForgeWorker.LogTest	the count is of what was dropped	e2e	integration	none	
+ForgeWorker.LogTest	a hundred fit, and nothing is said about dropping what was not dropped	e2e	integration	none	
+ForgeWorker.LogTest	how long a job ran, as the log says it	e2e	integration	none	
+ForgeWorker.LogTest	fetched is a line, tied to the job that fetched it	e2e	e2e	none	A seed is fetched and unpacked by the machine's own `tar`, a subprocess, and the test reads the line that tells the platform it was; this test starts the machine's `tar`; writes global state (:persistent_term.put)
+ForgeWorker.LogTest	missing is a warning, tied to the job that builds cold	e2e	integration	none	
+ForgeWorker.LogTest	every one is lower-case words and dots, so the platform keeps it	e2e	e2e	none	A seed is fetched and unpacked by the machine's own `tar`, a subprocess, and the test reads the line that tells the platform it was; this test reads the worker's source tree from disk (the integration guard refused it)
+ForgeWorker.LogTest	every one is named where it is sent, so the scan above sees it	e2e	e2e	none	A seed is fetched and unpacked by the machine's own `tar`, a subprocess, and the test reads the line that tells the platform it was; this test reads the worker's source tree from disk (the integration guard refused it)
+ForgeWorker.RuntimeConfigTest	a harness variable set to nothing configures nothing	e2e	e2e	none	`config/runtime.exs` evaluated in a VM of its own with a real system environment.; this test starts the machine's `elixir`
+ForgeWorker.RuntimeConfigTest	a harness variable that names something is configured	e2e	e2e	none	`config/runtime.exs` evaluated in a VM of its own with a real system environment.; this test starts the machine's `elixir`
+ForgeWorker.RuntimeConfigTest	no machine-wide agent credential is read, whatever the environment says	e2e	e2e	none	`config/runtime.exs` evaluated in a VM of its own with a real system environment.; this test starts the machine's `elixir`
+ForgeWorker.SliceTest	asks for a ceiling that kills rather than swaps, and a share rather than a quota	e2e	unit	none	
+ForgeWorker.SliceTest	runs as the job's own user, in the job's own worktree	e2e	unit	none	
+ForgeWorker.SliceTest	keeps the runner's stdio and waits for the process	e2e	unit	none	
+ForgeWorker.SliceTest	asks systemd not to substitute variables in the command line, secret or none	e2e	unit	none	
+ForgeWorker.SliceTest	the unit and the user are the same short name, so a stuck one is findable	e2e	unit	none	
+ForgeWorker.SliceTest	distinct ids that share a first segment get distinct users	e2e	unit	none	
+ForgeWorker.SliceTest	the user name stays within the 31-character limit useradd enforces	e2e	unit	none	
+ForgeWorker.SliceTest	carries the runner's environment across, and its secrets as a file it never names	e2e	unit	none	
+ForgeWorker.SliceTest	is asked for as a stop command, as root, whose failure fails nothing	e2e	unit	none	
+ForgeWorker.SliceTest	writes the cgroup's counters and how the main process ended	e2e	e2e	none	runs the real `sh` that reads the counters.; this test starts a real `sh`
+ForgeWorker.SliceTest	leaves out what the cgroup does not have, and still exits 0	e2e	e2e	none	runs the real `sh` that reads the counters.; this test starts a real `sh`
+ForgeWorker.SliceTest	is read when the process has ended, and removed	e2e	unit	none	
+ForgeWorker.SliceTest	the ceiling, now, the peak, the counters and full pressure	e2e	unit	none	
+ForgeWorker.SliceTest	no ceiling is nil, not a number, and a cgroup not there is nothing	e2e	unit	none	
+ForgeWorker.SliceTest	full avg10 is the figure, not some	e2e	unit	none	
+ForgeWorker.SliceTest	is each of the lines systemd prints for it	e2e	unit	none	
+ForgeWorker.SliceTest	is not an answer that said no, nor a timeout said by anybody else	e2e	unit	none	
+ForgeWorker.SliceTest	is the machine's failure only when the unit never existed	e2e	unit	none	
+ForgeWorker.SliceTest	is not believed when the unit left a last reading, whatever the output says	e2e	unit	none	
+ForgeWorker.SliceTest	a missing output is not a started unit, and says nothing	e2e	e2e	none	opens a log in a directory that is not there, which the real file system answers.
+ForgeWorker.SliceTest	is not one of systemd-run's own	e2e	unit	none	
+ForgeWorker.SliceTest	never raises, whatever it could not undo	e2e	e2e	none	runs the real `chown` and `userdel`.; this test starts the machine's `chown`
+ForgeWorker.SliceTest	a user that is already gone is not a failure	e2e	e2e	none	runs the real `userdel`.; this test starts the machine's `userdel`
+ForgeWorker.SliceTest	is setpriv to its uid and gid, with no supplementary groups and no home	e2e	unit	none	
+ForgeWorker.SliceTest	leaves the unit alone: the user is the job owner's to remove	e2e	unit	none	
+ForgeWorker.SliceTest	runs the command as it is	e2e	unit	none	
+ForgeWorker.SliceTest	is what a machine without systemd gets, and it is the default	e2e	unit	none	
+ForgeWorker.SliceTest	says only the process's last line, and has nothing to probe	e2e	unit	none	
+ForgeWorker.StatsTest	is the busy share of the time between two samples	e2e	unit	none	
+ForgeWorker.StatsTest	reads the aggregate line, not a core's	e2e	unit	none	
+ForgeWorker.StatsTest	a kernel that prints only the first four fields is read with the rest as zero	e2e	unit	none	
+ForgeWorker.StatsTest	a line with fewer than four fields is unreadable	e2e	unit	none	
+ForgeWorker.StatsTest	busy time that went backwards is not a negative share	e2e	unit	none	
+ForgeWorker.StatsTest	one sample is not an interval, and neither is a counter that did not move	e2e	unit	none	
+ForgeWorker.StatsTest	a counter that went backwards is not an interval either	e2e	unit	none	
+ForgeWorker.StatsTest	text with no aggregate line is unreadable, not zero	e2e	unit	none	
+ForgeWorker.StatsTest	used is total less what the kernel could hand out, not less what is free	e2e	unit	none	
+ForgeWorker.StatsTest	a figure that is not there is left out	e2e	unit	none	
+ForgeWorker.StatsTest	more available than there is, is none used	e2e	unit	none	
+ForgeWorker.StatsTest	total is what is used plus what a job could still write, as df's capacity counts	e2e	unit	none	
+ForgeWorker.StatsTest	a device whose name has a space is still read from the end of its line	e2e	unit	none	
+ForgeWorker.StatsTest	output that is not a filesystem line is unreadable	e2e	unit	none	
+ForgeWorker.StatsTest	the first has no CPU and the second does	e2e	e2e	none	reads the machine's real `/proc` and runs `df`: the shape of a real sample is its subject.; this test waits on a real timer; starts the machine's `df`
+ForgeWorker.StatsTest	a root that does not exist has no disk figures rather than failing	e2e	e2e	none	runs the real `df` on a path that is not there.; this test starts the machine's `df`
+ForgeWorker.StoreTest	an upload the store refused is an error, not a recorded blob	e2e	integration	none	
+ForgeWorker.StoreTest	an upload waits out a platform that is restarting	e2e	e2e	none	the code under test waits on a real timer (a retry or a deadline) that the test does not drive.; this test waits on a real timer; writes global state (:persistent_term.put)
+ForgeWorker.StoreTest	a download the store refused is an error, not an empty file	e2e	integration	none	
+ForgeWorker.StoreTest	a stream is posted chunk by chunk with the secret as a bearer, and its status is returned	e2e	integration	none	
+ForgeWorker.StoreTest	a stream the platform refused is the status it refused with, and is not retried	e2e	integration	none	
+ForgeWorker.StoreTest	a stream that cannot reach the platform is an error, not a status	e2e	integration	none	
+ForgeWorker.SystemUpdateScriptTest	downloads, checks and unpacks an image, and keeps nothing but the raw disk	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	keeps the directory to root	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses any repository but the one in its image, and downloads nothing	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses a download that is not the digest the platform named, and leaves nothing	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses a disk whose checksum or size is not the one named	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	says a failed download failed, and where	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses an image that names no repository, with nothing downloaded	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses when the boot partition is not mounted, before it downloads anything	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses on the old layout before it downloads anything	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses a disk size a release cannot have, with nothing downloaded	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses each value that is not what a release has, before anything is downloaded	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses values that are not what a release has	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	collects the Nix store once when it is short, and fails with both figures if that is not enough	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses a size no release's disk has, before it collects anything	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	does not collect anything when there is room	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	stages the new system beside the running one and does not touch the running one	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	removes the system before the running one and the fallback, so the boot partition holds three only while one is being installed	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	keeps the fallback's boot files even when the store path its root names is not there	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	sizes the new kernel and initrd inside the image, where their absolute links point	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses when the boot partition has no room for the new system's kernel	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses an image whose worker is not the build the platform named	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses a build that is not twelve lowercase letters and digits, before any mount	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses an image whose system holds two workers, even one of them the build	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses an image that holds no worker, or two	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	arms a trial entry that sorts first, and says what to fall back to	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	arm refuses a system that is not the one installed, and when the running one has no entry to go back to	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	keeps it only when it is the system running, and then moves the roots and drops the system before	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	keeps a system whose entry systemd-boot has already counted, leaving no counter	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses to install or arm when the boot partition is not mounted, writing nothing	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	refuses on the old layout without touching the boot partition	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	on the new system takes the entry out of both menus, says why, and reboots	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	takes an entry systemd-boot has counted out of the menu as well	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	of the system that is also the fallback drops the fallback root with its boot files	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	of a system that is not the fallback leaves the fallback root alone	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	on the old system, where boot counting already went back, only says so	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	with no trial is nothing at all, which is what the timer finds after a keep	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	takes no id that could name a path, so nothing is staged or removed outside the ESP	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	stages only what is a system: it must say how to boot	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	discard takes the staged system back off the boot partition and the roots	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	discard of the system that is also the fallback drops the fallback root too	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.SystemUpdateScriptTest	an unknown command is refused	e2e	e2e	none	The update script run by `sh` with a stand-in `nix`.; this test starts `bash`
+ForgeWorker.UpdateTest	records a collection of the Nix store the script had to run, for the disk report	e2e	integration	none	
+ForgeWorker.UpdateTest	a refusal is said in the script's own words	e2e	e2e	none	it runs a real script under `System.cmd`, and what a refusal looks like is how that program's merged stderr and exit status read, which no stand-in function has.; this test starts the machine's `system-update`
+ForgeWorker.UpdateTest	a failure that is not a refusal is its last line	e2e	e2e	none	it runs a real script under `System.cmd`; its last line is read from the merged stderr, and its exit status decides it failed.; this test starts the machine's `system-update`
+ForgeWorker.UpdateTest	a script that cannot be run says so	e2e	e2e	none	a path that is not an executable is the operating system's answer to an exec, which only a real `System.cmd` gives.; this test starts the machine's `no-such-script`
+ForgeWorker.VolumeTest	a copy volume is a whole tree of its own	e2e	e2e	none	`Volume.Copy.snapshot/2` copies a tree with the machine's own `cp`, and the test reads the copy back from disk: that writing in the copy does not reach the seed is the property, and only a real file system holds it.; this test starts the machine's `cp`
+ForgeWorker.VolumeTest	deleting something that is not there is not a failure	e2e	integration	none	
+ForgeWorker.VolumeTest	recreate leaves an empty volume whatever was there	e2e	integration	none	
+ForgeWorker.VolumeTest	the default is the one a machine without btrfs can run	e2e	integration	none	

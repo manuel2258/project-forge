@@ -1,0 +1,893 @@
+module	test	kind	what
+ForgeWorker.Archive.MountTest	the kernel's mount is asked for a read-only 9p mount of the socket, with the options that refuse more	subprocess	mount
+ForgeWorker.Archive.MountTest	the kernel's mount that the kernel refuses is an error with what it said	subprocess	mount
+ForgeWorker.Archive.ServerTest	a listing that stays busy is a timeout on the walk, logged once	app_env	application env
+ForgeWorker.Archive.ServerTest	a listing that stays busy is a timeout on the walk, logged once	sleep	Process.sleep
+ForgeWorker.Archive.ServerTest	a listing that stays busy is a timeout on the walk, logged once	socket	socket
+ForgeWorker.Archive.ServerTest	a read that gave up waiting is a timeout, and one line says which file and what status	app_env	application env
+ForgeWorker.Archive.ServerTest	a read that gave up waiting is a timeout, and one line says which file and what status	sleep	Process.sleep
+ForgeWorker.Archive.ServerTest	a read that gave up waiting is a timeout, and one line says which file and what status	socket	socket
+ForgeWorker.Archive.ServerTest	a refresh the platform is too busy for keeps what was listed	app_env	application env
+ForgeWorker.Archive.ServerTest	a refresh the platform is too busy for keeps what was listed	sleep	Process.sleep
+ForgeWorker.Archive.ServerTest	a refresh the platform is too busy for keeps what was listed	socket	socket
+ForgeWorker.Archive.ServerTest	a wait that ends well writes nothing	app_env	application env
+ForgeWorker.Archive.ServerTest	a wait that ends well writes nothing	sleep	Process.sleep
+ForgeWorker.Archive.ServerTest	a wait that ends well writes nothing	socket	socket
+ForgeWorker.ArchiveTest	a machine with no mount has one file saying so and no server	app_env	application env
+ForgeWorker.ArchiveTest	a mount that fails is an error and leaves no server	app_env	application env
+ForgeWorker.ArchiveTest	a mount that fails is an error and leaves no server	socket	socket
+ForgeWorker.ArchiveTest	a resume starts over: what was mounted is released first, and the socket is new	app_env	application env
+ForgeWorker.ArchiveTest	a resume starts over: what was mounted is released first, and the socket is new	socket	socket
+ForgeWorker.ArchiveTest	handing a job's files back releases the archive first	app_env	application env
+ForgeWorker.ArchiveTest	handing a job's files back releases the archive first	socket	socket
+ForgeWorker.ArchiveTest	handing the files back releases the archive before the slice is asked to	app_env	application env
+ForgeWorker.ArchiveTest	handing the files back releases the archive before the slice is asked to	socket	socket
+ForgeWorker.ArchiveTest	releases the archive of a directory it removes, and of no other	app_env	application env
+ForgeWorker.ArchiveTest	releases the archive of a directory it removes, and of no other	subprocess	du
+ForgeWorker.ArchiveTest	releasing unmounts, stops the server and takes the socket away; again is nothing	app_env	application env
+ForgeWorker.ArchiveTest	releasing unmounts, stops the server and takes the socket away; again is nothing	socket	socket
+ForgeWorker.ArchiveTest	starting leaves the attached files' folder where it is, which releasing does not	app_env	application env
+ForgeWorker.ArchiveTest	starting leaves the attached files' folder where it is, which releasing does not	socket	socket
+ForgeWorker.ArchiveTest	starting serves a socket in a private directory of its own and mounts it	app_env	application env
+ForgeWorker.ArchiveTest	starting serves a socket in a private directory of its own and mounts it	socket	socket
+ForgeWorker.ArchiveTest	sweeping unmounts a 9p mount left under the root and nothing else	app_env	application env
+ForgeWorker.ArchiveTest	the grant is the platform and the job's own token, and nothing without both	app_env	application env
+ForgeWorker.Checkout.GitContractTest	a branch made on the remote is checked out at the head it was made from	app_env	application env
+ForgeWorker.Checkout.GitContractTest	a branch made on the remote is checked out at the head it was made from	subprocess	git
+ForgeWorker.Checkout.GitContractTest	a branch that is not there, and a repository that is not, are errors	app_env	application env
+ForgeWorker.Checkout.GitContractTest	a branch that is not there, and a repository that is not, are errors	subprocess	git
+ForgeWorker.Checkout.GitContractTest	a cold ensure checks out the branch, and takes the lease	app_env	application env
+ForgeWorker.Checkout.GitContractTest	a cold ensure checks out the branch, and takes the lease	subprocess	git
+ForgeWorker.Checkout.GitContractTest	a later ensure a resume keeps the work and the lease the run began with	app_env	application env
+ForgeWorker.Checkout.GitContractTest	a later ensure a resume keeps the work and the lease the run began with	subprocess	git
+ForgeWorker.Checkout.GitContractTest	a later ensure fetches from the remote it was last pointed at	app_env	application env
+ForgeWorker.Checkout.GitContractTest	a later ensure fetches from the remote it was last pointed at	subprocess	git
+ForgeWorker.Checkout.GitContractTest	a later ensure keeps what is ignored, and what is untracked when told not to clean	app_env	application env
+ForgeWorker.Checkout.GitContractTest	a later ensure keeps what is ignored, and what is untracked when told not to clean	subprocess	git
+ForgeWorker.Checkout.GitContractTest	a later ensure resets the tree to the branch, dropping uncommitted work and what is untracked	app_env	application env
+ForgeWorker.Checkout.GitContractTest	a later ensure resets the tree to the branch, dropping uncommitted work and what is untracked	subprocess	git
+ForgeWorker.Checkout.GitContractTest	looking at it detach puts the tree on a commit it fetched, and refuses what it has not	app_env	application env
+ForgeWorker.Checkout.GitContractTest	looking at it detach puts the tree on a commit it fetched, and refuses what it has not	subprocess	git
+ForgeWorker.Checkout.GitContractTest	looking at it head and rev answer for HEAD and for a ref, and refuse what is not one	app_env	application env
+ForgeWorker.Checkout.GitContractTest	looking at it head and rev answer for HEAD and for a ref, and refuse what is not one	subprocess	git
+ForgeWorker.Checkout.GitContractTest	looking at it ignored lists what git ignores at the topmost level, and nothing it tracks	app_env	application env
+ForgeWorker.Checkout.GitContractTest	looking at it ignored lists what git ignores at the topmost level, and nothing it tracks	subprocess	git
+ForgeWorker.Checkout.GitContractTest	squashing and pushing a branch somebody moved is not written, and the work is kept aside	app_env	application env
+ForgeWorker.Checkout.GitContractTest	squashing and pushing a branch somebody moved is not written, and the work is kept aside	subprocess	git
+ForgeWorker.Checkout.GitContractTest	squashing and pushing a squash is one commit on the lease, and a push moves the branch to it	app_env	application env
+ForgeWorker.Checkout.GitContractTest	squashing and pushing a squash is one commit on the lease, and a push moves the branch to it	subprocess	git
+ForgeWorker.Checkout.GitContractTest	squashing and pushing a squash of nothing says so, and leaves the head on the lease	app_env	application env
+ForgeWorker.Checkout.GitContractTest	squashing and pushing a squash of nothing says so, and leaves the head on the lease	subprocess	git
+ForgeWorker.Checkout.GitContractTest	squashing and pushing a squash puts what a run committed itself on the lease as one change	app_env	application env
+ForgeWorker.Checkout.GitContractTest	squashing and pushing a squash puts what a run committed itself on the lease as one change	subprocess	git
+ForgeWorker.Checkout.GitContractTest	squashing and pushing adopt takes a branch the run's own history put there, and no one else's	app_env	application env
+ForgeWorker.Checkout.GitContractTest	squashing and pushing adopt takes a branch the run's own history put there, and no one else's	subprocess	git
+ForgeWorker.Checkout.GitContractTest	squashing and pushing adopt takes what an agent's own push put there, which the run holds	app_env	application env
+ForgeWorker.Checkout.GitContractTest	squashing and pushing adopt takes what an agent's own push put there, which the run holds	subprocess	git
+ForgeWorker.Checkout.GitContractTest	squashing and pushing work is not kept under a name that is not a job's	app_env	application env
+ForgeWorker.Checkout.GitContractTest	squashing and pushing work is not kept under a name that is not a job's	subprocess	git
+ForgeWorker.Checkout.GitContractTest	the default branch is fetched beside it, and the work is not on it	app_env	application env
+ForgeWorker.Checkout.GitContractTest	the default branch is fetched beside it, and the work is not on it	subprocess	git
+ForgeWorker.Checkout.GitContractTest	the token is written nowhere in the tree	app_env	application env
+ForgeWorker.Checkout.GitContractTest	the token is written nowhere in the tree	subprocess	git
+ForgeWorker.CheckoutIgnoredTest	is an error where there is no repository	app_env	application env
+ForgeWorker.CheckoutIgnoredTest	is an error where there is no repository	subprocess	git
+ForgeWorker.CheckoutIgnoredTest	is run as the user it is given	app_env	application env
+ForgeWorker.CheckoutIgnoredTest	is run as the user it is given	subprocess	git
+ForgeWorker.CheckoutIgnoredTest	lists the topmost ignored folders, a loose file and nothing that is merely untracked	app_env	application env
+ForgeWorker.CheckoutIgnoredTest	lists the topmost ignored folders, a loose file and nothing that is merely untracked	subprocess	git
+ForgeWorker.CleanupsTest	a directory a job linked to something large is not counted as that	app_env	application env
+ForgeWorker.CleanupsTest	a directory a job linked to something large is not counted as that	subprocess	du
+ForgeWorker.CleanupsTest	a job directory swept is recorded with the bytes it held	app_env	application env
+ForgeWorker.CleanupsTest	a job directory swept is recorded with the bytes it held	subprocess	du
+ForgeWorker.CleanupsTest	a sweep that removed nothing still says it ran, and freed nothing	app_env	application env
+ForgeWorker.CleanupsTest	a ticket volume swept is recorded with the bytes it held	app_env	application env
+ForgeWorker.CleanupsTest	a ticket volume swept is recorded with the bytes it held	subprocess	du
+ForgeWorker.CleanupsTest	a ticket volume swept is recorded with the bytes it held	write	:persistent_term.put
+ForgeWorker.CodexUpdateTest	a download that dies half way is failed and the old install is whole	subprocess	tar
+ForgeWorker.CodexUpdateTest	a failed fetch over a lone codex reads as failed, not as installed	subprocess	tar
+ForgeWorker.CodexUpdateTest	a fetch refused by the server is failed with what curl said	subprocess	tar
+ForgeWorker.CodexUpdateTest	a fetch that fails after sending a whole tarball is still failed	subprocess	tar
+ForgeWorker.CodexUpdateTest	a fresh machine ends with the host beside the codex its link resolves to	subprocess	tar
+ForgeWorker.CodexUpdateTest	a link a killed run left half made does not stop the next install	subprocess	tar
+ForgeWorker.CodexUpdateTest	a lone codex of the same version, as the old image left it, ends as a whole install	subprocess	tar
+ForgeWorker.CodexUpdateTest	a manifest naming a path outside the package is refused	subprocess	tar
+ForgeWorker.CodexUpdateTest	a newer release replaces the install and leaves nothing of the old one	subprocess	tar
+ForgeWorker.CodexUpdateTest	a package that is not whole is refused, and the old install is untouched whose codex does not answer --version	subprocess	tar
+ForgeWorker.CodexUpdateTest	a package that is not whole is refused, and the old install is untouched whose manifest names an absolute path, though it would resolve inside	subprocess	tar
+ForgeWorker.CodexUpdateTest	a package that is not whole is refused, and the old install is untouched with a host that is there and cannot be run	subprocess	tar
+ForgeWorker.CodexUpdateTest	a package that is not whole is refused, and the old install is untouched with no exec server	subprocess	tar
+ForgeWorker.CodexUpdateTest	a package without the host is failed, naming it, and the old install is untouched	subprocess	tar
+ForgeWorker.CodexUpdateTest	directories a killed run left behind are cleared, the one in use is not	subprocess	tar
+ForgeWorker.CodexUpdateTest	the install's directory can be walked by the job users, not only by the worker	subprocess	tar
+ForgeWorker.CodexUpdateTest	the same version again is skipped	subprocess	tar
+ForgeWorker.ConfigTest	the memory budget never offers less than nothing	app_env	application env
+ForgeWorker.ConfigTest	the memory budget with nobody saying, it is what the machine has less the reserve	app_env	application env
+ForgeWorker.DiskTest	measure/3 counts the command copies under volumes, with the ticket volumes	app_env	application env
+ForgeWorker.DiskTest	measure/3 counts the command copies under volumes, with the ticket volumes	subprocess	df
+ForgeWorker.DiskTest	measure/3 names each kind, and the rest is what the four leave	app_env	application env
+ForgeWorker.DiskTest	measure/3 names each kind, and the rest is what the four leave	subprocess	df
+ForgeWorker.DiskTest	measure/3 never reports a negative rest, however the two tools count	app_env	application env
+ForgeWorker.DiskTest	measure/3 never reports a negative rest, however the two tools count	subprocess	df
+ForgeWorker.DiskTest	measure/3 sizes the ticket volumes and the seeds one entry at a time, since each is a subvolume	app_env	application env
+ForgeWorker.DiskTest	measure/3 sizes the ticket volumes and the seeds one entry at a time, since each is a subvolume	subprocess	df
+ForgeWorker.DiskTest	size/2 does not count what a link points at	app_env	application env
+ForgeWorker.DiskTest	size/2 does not count what a link points at	subprocess	du
+ForgeWorker.DiskTest	size/2 is nothing for a path that is not there, or a du that is not	app_env	application env
+ForgeWorker.DiskTest	size/2 is nothing for a path that is not there, or a du that is not	subprocess	du
+ForgeWorker.DiskTest	sizes/3 a name that is not text travels as base64	app_env	application env
+ForgeWorker.DiskTest	sizes/3 a name that is not text travels as base64	subprocess	du
+ForgeWorker.DiskTest	sizes/3 a path through a link is dropped before du sees it, and what it holds is the rest	app_env	application env
+ForgeWorker.DiskTest	sizes/3 a path through a link is dropped before du sees it, and what it holds is the rest	subprocess	du
+ForgeWorker.DiskTest	sizes/3 is an error when du cannot be run	app_env	application env
+ForgeWorker.DiskTest	sizes/3 is an error, and not a crash, for whatever the walk raises	app_env	application env
+ForgeWorker.DiskTest	sizes/3 keeps the fifty largest folders and totals the others	app_env	application env
+ForgeWorker.DiskTest	sizes/3 keeps the fifty largest folders and totals the others	subprocess	du
+ForgeWorker.DiskTest	sizes/3 sizes each ignored folder, the loose files and the rest in one walk that adds up	app_env	application env
+ForgeWorker.DiskTest	sizes/3 sizes each ignored folder, the loose files and the rest in one walk that adds up	subprocess	du
+ForgeWorker.DiskTest	sizes/3 what it returns is what core keeps	app_env	application env
+ForgeWorker.DiskTest	sizes/3 what it returns is what core keeps	subprocess	du
+ForgeWorker.DiskTest	the process ignores a rule it does not know and a figure that is not a size	app_env	application env
+ForgeWorker.DiskTest	the process measures after the first join and sends it to the link	app_env	application env
+ForgeWorker.DiskTest	the process records a cleanup, measures again after it, and says so in the next report	app_env	application env
+ForgeWorker.DiskTest	the process remembers a cleanup across a restart of the worker	app_env	application env
+ForgeWorker.Explore.HoldsTest	a tick releases a moved-aside copy whose hold has lapsed	app_env	application env
+ForgeWorker.Explore.HoldsTest	a tick releases a moved-aside copy whose hold has lapsed	subprocess	du
+ForgeWorker.Explore.HoldsTest	a tick releases a moved-aside copy whose hold has lapsed	write	:persistent_term.put
+ForgeWorker.Explore.HoldsTest	it schedules the next tick when it is given an interval, and ignores what it is not sent	app_env	application env
+ForgeWorker.Explore.HoldsTest	it schedules the next tick when it is given an interval, and ignores what it is not sent	subprocess	du
+ForgeWorker.ExploreEdgesTest	a download is a failure when the platform cannot be reached	app_env	application env
+ForgeWorker.ExploreEdgesTest	a download is a failure when the platform cannot be reached	socket	socket
+ForgeWorker.ExploreEdgesTest	a download is a failure when the platform cannot be reached	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a download is a failure when this machine does not know the platform's address	app_env	application env
+ForgeWorker.ExploreEdgesTest	a download is a failure when this machine does not know the platform's address	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a download is a failure, and sends nothing, when tar cannot be started	app_env	application env
+ForgeWorker.ExploreEdgesTest	a download is a failure, and sends nothing, when tar cannot be started	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a download is not a download that ended when tar failed halfway	app_env	application env
+ForgeWorker.ExploreEdgesTest	a download is not a download that ended when tar failed halfway	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a download is not a download that ended when tar failed halfway	write	:persistent_term.put
+ForgeWorker.ExploreEdgesTest	a download says how far it has got and how much it sent, and renews the hold as it goes	app_env	application env
+ForgeWorker.ExploreEdgesTest	a download says how far it has got and how much it sent, and renews the hold as it goes	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a download sends something that is not a file or a folder as a tar of it	app_env	application env
+ForgeWorker.ExploreEdgesTest	a download sends something that is not a file or a folder as a tar of it	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a folder the machine cannot read is a failure the platform can word, not a crash	app_env	application env
+ForgeWorker.ExploreEdgesTest	a folder the machine cannot read is a failure the platform can word, not a crash	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a request that is malformed has a path that is not base64, or no op, or an op nobody knows	app_env	application env
+ForgeWorker.ExploreEdgesTest	a request that is malformed has a path that is not base64, or no op, or an op nobody knows	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a request that is malformed has an offset that is not a count, which is the first page	app_env	application env
+ForgeWorker.ExploreEdgesTest	a request that is malformed has an offset that is not a count, which is the first page	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	a request that is malformed that crashes while it is answered is answered `failed`, once	app_env	application env
+ForgeWorker.ExploreEdgesTest	a request that is malformed that crashes while it is answered is answered `failed`, once	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	an empty file is text with no content	app_env	application env
+ForgeWorker.ExploreEdgesTest	an empty file is text with no content	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	what is neither a file, a folder nor a link has facts and no content, is not hashed, and is not read	app_env	application env
+ForgeWorker.ExploreEdgesTest	what is neither a file, a folder nor a link has facts and no content, is not hashed, and is not read	subprocess	mkfifo
+ForgeWorker.ExploreEdgesTest	what is neither a file, a folder nor a link is listed as other, with no size and no count	app_env	application env
+ForgeWorker.ExploreEdgesTest	what is neither a file, a folder nor a link is listed as other, with no size and no count	subprocess	mkfifo
+ForgeWorker.ExploreTest	a request with no ref is not answered, and one that is not an op is	app_env	application env
+ForgeWorker.ExploreTest	a request with no ref is not answered, and one that is not an op is	subprocess	du
+ForgeWorker.ExploreTest	download is an error when the platform refuses the stream	app_env	application env
+ForgeWorker.ExploreTest	download is an error when the platform refuses the stream	subprocess	du
+ForgeWorker.ExploreTest	download is refused for a path out of the copy, and sends nothing	app_env	application env
+ForgeWorker.ExploreTest	download is refused for a path out of the copy, and sends nothing	subprocess	du
+ForgeWorker.ExploreTest	download needs a stream and a secret, and a stream id that is only what an id is	app_env	application env
+ForgeWorker.ExploreTest	download needs a stream and a secret, and a stream id that is only what an id is	subprocess	du
+ForgeWorker.ExploreTest	download renews the hold on the copy	app_env	application env
+ForgeWorker.ExploreTest	download renews the hold on the copy	subprocess	du
+ForgeWorker.ExploreTest	download sends a file as itself, with the secret as a bearer, to the stream's door	app_env	application env
+ForgeWorker.ExploreTest	download sends a file as itself, with the secret as a bearer, to the stream's door	subprocess	du
+ForgeWorker.ExploreTest	download sends a folder as a tar named from the copy's root	app_env	application env
+ForgeWorker.ExploreTest	download sends a folder as a tar named from the copy's root	subprocess	du
+ForgeWorker.ExploreTest	download sends the whole copy as a tar with a link as a link, never as what it points at	app_env	application env
+ForgeWorker.ExploreTest	download sends the whole copy as a tar with a link as a link, never as what it points at	subprocess	du
+ForgeWorker.ExploreTest	file gives a file that is not text its facts and no content	app_env	application env
+ForgeWorker.ExploreTest	file gives a file that is not text its facts and no content	subprocess	du
+ForgeWorker.ExploreTest	file gives a folder its entry count	app_env	application env
+ForgeWorker.ExploreTest	file gives a folder its entry count	subprocess	du
+ForgeWorker.ExploreTest	file gives a link its target and never its target's content	app_env	application env
+ForgeWorker.ExploreTest	file gives a link its target and never its target's content	subprocess	du
+ForgeWorker.ExploreTest	file gives a text file's facts and its content	app_env	application env
+ForgeWorker.ExploreTest	file gives a text file's facts and its content	subprocess	du
+ForgeWorker.ExploreTest	file gives the first mebibyte of a longer file and says so	app_env	application env
+ForgeWorker.ExploreTest	file gives the first mebibyte of a longer file and says so	subprocess	du
+ForgeWorker.ExploreTest	file is still text when the mebibyte ends inside a character	app_env	application env
+ForgeWorker.ExploreTest	file is still text when the mebibyte ends inside a character	subprocess	du
+ForgeWorker.ExploreTest	file is text only by the bytes: a NUL, or invalid UTF-8 in the middle, is not text	app_env	application env
+ForgeWorker.ExploreTest	file is text only by the bytes: a NUL, or invalid UTF-8 in the middle, is not text	subprocess	du
+ForgeWorker.ExploreTest	hash is for a regular file only	app_env	application env
+ForgeWorker.ExploreTest	hash is for a regular file only	subprocess	du
+ForgeWorker.ExploreTest	hash is the file's SHA-256, and its size	app_env	application env
+ForgeWorker.ExploreTest	hash is the file's SHA-256, and its size	subprocess	du
+ForgeWorker.ExploreTest	hash says how far it has got while it reads	app_env	application env
+ForgeWorker.ExploreTest	hash says how far it has got while it reads	subprocess	du
+ForgeWorker.ExploreTest	list carries a link's target as text and does not follow it	app_env	application env
+ForgeWorker.ExploreTest	list carries a link's target as text and does not follow it	subprocess	du
+ForgeWorker.ExploreTest	list is folders first and then the rest, each by name, with what each is	app_env	application env
+ForgeWorker.ExploreTest	list is folders first and then the rest, each by name, with what each is	subprocess	du
+ForgeWorker.ExploreTest	list is for a folder only	app_env	application env
+ForgeWorker.ExploreTest	list is for a folder only	subprocess	du
+ForgeWorker.ExploreTest	list is two hundred entries at a time, from the offset asked	app_env	application env
+ForgeWorker.ExploreTest	list is two hundred entries at a time, from the offset asked	subprocess	du
+ForgeWorker.ExploreTest	list lists a folder inside the copy by its path	app_env	application env
+ForgeWorker.ExploreTest	list lists a folder inside the copy by its path	subprocess	du
+ForgeWorker.ExploreTest	list names a file that is not text in base64, and lists it	app_env	application env
+ForgeWorker.ExploreTest	list names a file that is not text in base64, and lists it	subprocess	du
+ForgeWorker.ExploreTest	which copy is held from the moment it is opened	app_env	application env
+ForgeWorker.ExploreTest	which copy is held from the moment it is opened	subprocess	du
+ForgeWorker.ExploreTest	which copy is not another ticket's, nor a job that did not keep this one, nor an id that is not one	app_env	application env
+ForgeWorker.ExploreTest	which copy is not another ticket's, nor a job that did not keep this one, nor an id that is not one	subprocess	du
+ForgeWorker.ExploreTest	which copy is still answered after a keep moved it aside	app_env	application env
+ForgeWorker.ExploreTest	which copy is still answered after a keep moved it aside	subprocess	du
+ForgeWorker.ExploreTest	which copy is the ticket's own, found by the ticket's id and the job that kept it	app_env	application env
+ForgeWorker.ExploreTest	which copy is the ticket's own, found by the ticket's id and the job that kept it	subprocess	du
+ForgeWorker.ExploreTest	which path is not found when it is not there, or a file is on the way	app_env	application env
+ForgeWorker.ExploreTest	which path is not found when it is not there, or a file is on the way	subprocess	du
+ForgeWorker.ExploreTest	which path is refused when a link is on the way, whatever is on the other side of it	app_env	application env
+ForgeWorker.ExploreTest	which path is refused when a link is on the way, whatever is on the other side of it	subprocess	du
+ForgeWorker.ExploreTest	which path is refused when it leaves the copy, before anything is looked at	app_env	application env
+ForgeWorker.ExploreTest	which path is refused when it leaves the copy, before anything is looked at	subprocess	du
+ForgeWorker.FixturesTest	it kills what the directory is the job of, wherever it is	subprocess	sh
+ForgeWorker.FixturesTest	it kills what works in the directory, by where it is	subprocess	sh
+ForgeWorker.FixturesTest	it leaves alone what works in a directory whose name only starts with this one's	subprocess	sh
+ForgeWorker.FixturesTest	it leaves alone what works somewhere else	subprocess	sh
+ForgeWorker.Harness.ClaudeCodeTest	probe/1 reports the harness, its version, its aliases and its effort levels, and nothing about an account	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a codex that answers --version a `..` after a linked directory is not collapsed before the kernel resolves it	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a codex that answers --version a directory where the host should be is not a host	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a codex that answers --version a relative link, and a chain of them, are followed	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a codex that answers --version the host is looked for beside where a link leads, not beside the link	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a codex that answers --version with a host the job user cannot run has a problem	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a codex that answers --version with no host beside it has a version and says what is missing	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a codex that answers --version with the host beside it has no problem	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	a thread that cannot run commands a turn that failed or was stopped for another reason keeps its own reason	subprocess	codex
+ForgeWorker.Harness.CodexTest	a thread that cannot run commands another warning that mentions code mode is a notice and nothing more	subprocess	codex
+ForgeWorker.Harness.CodexTest	a thread that cannot run commands its turn ends as a failure carrying the warning's text, though it completed	subprocess	codex
+ForgeWorker.Harness.CodexTest	a thread that cannot run commands the first warning's text is the one a thread keeps	subprocess	codex
+ForgeWorker.Harness.CodexTest	a thread that cannot run commands the next turn, which gets no second warning, fails too	subprocess	codex
+ForgeWorker.Harness.CodexTest	a thread that cannot run commands the warning about falling back from WebSockets is a notice and nothing more	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn a failed turn is an error result, and a usage limit is the rate limit Claude's reads as	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn a message sent during a turn is held and goes when the turn completes	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn a notification repeated with nothing new is the same call, counted once	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn agent messages and tool calls become the schema's events	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn an idle conversation sends at once	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn an interrupt names the thread and the turn in flight	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn cached tokens beyond the input are not taken off twice	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn lines that are not messages are reported, never raised	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn the account's two windows are the schema's five-hour and weekly	subprocess	codex
+ForgeWorker.Harness.CodexTest	a turn usage is the last call's: fresh input is what the cache did not read	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says a refused turn ends the turn with the server's words	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says a thread that could not be started ends the run	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says a usage limit is the window that was full, with that window's reset	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says a usage limit with no report before it still has a reset to wait for	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says a usage or windows report with nothing in it is nothing	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says a window the account did not report is not drawn, and an unknown method is a notice	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says an answer to something no longer remembered, and an interrupt's own, change nothing	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says an error notification is a notice, and a limit in it is the limit report	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says an interrupted turn ends as an error result that is not a failure	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says file changes and tool calls are tool uses and results	subprocess	codex
+ForgeWorker.Harness.CodexTest	everything else the app-server says the stateless callbacks a behaviour asks for answer and raise nothing	subprocess	codex
+ForgeWorker.Harness.CodexTest	its binary is :codex_executable and never Claude Code's :executable	subprocess	a stand-in script of the test's own
+ForgeWorker.Harness.CodexTest	starting a refused initialize ends the run with a result that says so	subprocess	codex
+ForgeWorker.Harness.CodexTest	starting a thread to resume is resumed, not started	subprocess	codex
+ForgeWorker.Harness.CodexTest	starting approvals are off and the sandbox is the job's slice	subprocess	codex
+ForgeWorker.Harness.CodexTest	starting initialize, then a thread, then the turn the first message waits for	subprocess	codex
+ForgeWorker.HarnessStandInParityTest	claude: blocking	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: blocking	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: crash	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: crash	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: invalid_document	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: invalid_document	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: invokes	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: invokes	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: invokes_badly	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: invokes_badly	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: leaks_secret	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: leaks_secret	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: max_budget	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: max_budget	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: max_turns	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: max_turns	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: no_start	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: no_start	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: noeol	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: noeol	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: plan_invalid	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: plan_invalid	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: proposes	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: proposes	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: rate_limited	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: rate_limited	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: success	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: success	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: unauthenticated	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: unauthenticated	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	claude: undeclared	app_env	application env
+ForgeWorker.HarnessStandInParityTest	claude: undeclared	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	codex: limit	app_env	application env
+ForgeWorker.HarnessStandInParityTest	codex: limit	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	codex: rotates	app_env	application env
+ForgeWorker.HarnessStandInParityTest	codex: rotates	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	codex: rotates_then_fixes	app_env	application env
+ForgeWorker.HarnessStandInParityTest	codex: rotates_then_fixes	subprocess	sh
+ForgeWorker.HarnessStandInParityTest	codex: success	app_env	application env
+ForgeWorker.HarnessStandInParityTest	codex: success	subprocess	sh
+ForgeWorker.HarnessTest	a stateful driver is called through its own	subprocess	codex
+ForgeWorker.Job.CommandCopyRealTest	keep/4 two commands of one ticket keep one after the other, and the last is the copy	app_env	application env
+ForgeWorker.Job.CommandCopyRealTest	keep/4 two commands of one ticket keep one after the other, and the last is the copy	subprocess	du
+ForgeWorker.Job.CommandCopyRealTest	sizes a keep sizes the copy's ignored folders in the same walk	app_env	application env
+ForgeWorker.Job.CommandCopyRealTest	sizes a keep sizes the copy's ignored folders in the same walk	subprocess	du
+ForgeWorker.Job.CommandStepsTest	a command that is not timed runs as before	app_env	application env
+ForgeWorker.Job.CommandStepsTest	a command that is not timed runs as before	subprocess	sh
+ForgeWorker.Job.CommandStepsTest	a marker bigger than a clock reading is unmeasured, even with a good time first	app_env	application env
+ForgeWorker.Job.CommandStepsTest	a marker bigger than a clock reading is unmeasured, even with a good time first	subprocess	sh
+ForgeWorker.Job.CommandStepsTest	a marker that is a FIFO is unmeasured and does not stop the command	app_env	application env
+ForgeWorker.Job.CommandStepsTest	a marker that is a FIFO is unmeasured and does not stop the command	subprocess	sh
+ForgeWorker.Job.CommandStepsTest	a marker that is a link is unmeasured, even to a file that holds a good time	app_env	application env
+ForgeWorker.Job.CommandStepsTest	a marker that is a link is unmeasured, even to a file that holds a good time	subprocess	sh
+ForgeWorker.Job.CommandStepsTest	a script that rewrites its own marker is not believed, and the devshell is unmeasured	app_env	application env
+ForgeWorker.Job.CommandStepsTest	a script that rewrites its own marker is not believed, and the devshell is unmeasured	subprocess	sh
+ForgeWorker.Job.CommandStepsTest	the devshell is the time before the script began, and the script the time after	app_env	application env
+ForgeWorker.Job.CommandStepsTest	the devshell is the time before the script began, and the script the time after	subprocess	sh
+ForgeWorker.Job.CommandStepsTest	without an environment there is no devshell, and the script is the whole run	app_env	application env
+ForgeWorker.Job.CommandStepsTest	without an environment there is no devshell, and the script is the whole run	subprocess	sh
+ForgeWorker.Job.CommandTest	a script that ignores TERM is killed once the grace is up	app_env	application env
+ForgeWorker.Job.CommandTest	a script that ignores TERM is killed once the grace is up	subprocess	sh
+ForgeWorker.Job.CommandTest	a secret reaches the script's environment and the slice learns nothing of it	app_env	application env
+ForgeWorker.Job.CommandTest	a secret reaches the script's environment and the slice learns nothing of it	subprocess	sh
+ForgeWorker.Job.CommandTest	a timeout stops what the script started, not only the script	app_env	application env
+ForgeWorker.Job.CommandTest	a timeout stops what the script started, not only the script	subprocess	sh
+ForgeWorker.Job.CommandTest	names the checkout, the job directory and the output directory to the script	app_env	application env
+ForgeWorker.Job.CommandTest	names the checkout, the job directory and the output directory to the script	subprocess	sh
+ForgeWorker.Job.CommandTest	runs inside the project's environment when the spec names one	app_env	application env
+ForgeWorker.Job.CommandTest	runs inside the project's environment when the spec names one	subprocess	sh
+ForgeWorker.Job.CommandTest	runs the spec's script in the worktree, with each argument as one argument	app_env	application env
+ForgeWorker.Job.CommandTest	runs the spec's script in the worktree, with each argument as one argument	subprocess	sh
+ForgeWorker.Job.CommandTest	sees a clean environment, not the worker's	app_env	application env
+ForgeWorker.Job.CommandTest	sees a clean environment, not the worker's	subprocess	sh
+ForgeWorker.Job.CommandTest	writes its log where the script cannot reach, and uploads what it printed	app_env	application env
+ForgeWorker.Job.CommandTest	writes its log where the script cannot reach, and uploads what it printed	subprocess	sh
+ForgeWorker.Job.DirTest	a conversation's documents in out/ a FIFO is refused without being opened	subprocess	mkfifo
+ForgeWorker.Job.DirTest	sweep/2 removes what nothing has touched, and keeps what something has	app_env	application env
+ForgeWorker.Job.DirTest	sweep/2 removes what nothing has touched, and keeps what something has	subprocess	du
+ForgeWorker.Job.ExecTest	the secrets file is loaded into the process's environment exactly, and is nowhere in its argv	subprocess	sh
+ForgeWorker.Job.ExecTest	the secrets file is read from the unit's credentials where there are any	subprocess	sh
+ForgeWorker.Job.ExecTest	the secrets file that cannot be read stops the process before it runs	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	KILL ends one that will not end, with its own	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	KILL ends one that will not end, with its own	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	TERM ends a program that waits, with the status a signal gives	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	TERM ends a program that waits, with the status a signal gives	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	a harness run sees the environment it was given, and nothing the worker held	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	a harness run's lines come in order, its unterminated end last, then eof and the status	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	a harness run's lines come in order, its unterminated end last, then eof and the status	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	a harness run's stderr is kept in the file it was given, beside none of its lines	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	a harness run's stderr is kept in the file it was given, beside none of its lines	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	a line longer than the limit comes in chunks, and its end as a line	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	a line longer than the limit comes in chunks, and its end as a line	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	a pipe is written to, and the program ends when it is closed	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	a pipe is written to, and the program ends when it is closed	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	a program that says nothing ends with 0 and leaves the log as it was	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	a program that says nothing ends with 0 and leaves the log as it was	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	a prompt file is the program's stdin, to its end	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	a prompt file is the program's stdin, to its end	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	a secret reaches it byte for byte, and only through the file	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	a secret reaches it byte for byte, and only through the file	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	each argument is one argument, whatever is in it	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	each argument is one argument, whatever is in it	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	it starts in its working directory, which it may write in	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	it starts in its working directory, which it may write in	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	the output goes to the log in order, and the status comes after it	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	the output goes to the log in order, and the status comes after it	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	the output is appended to what the log held	app_env	application env
+ForgeWorker.Job.ProcPortContractTest	the output is appended to what the log held	subprocess	sh
+ForgeWorker.Job.ProcPortContractTest	the program sees the environment it was given, and nothing the worker held	subprocess	sh
+ForgeWorker.Job.RunnerCodexE2ETest	what the run leaves of its login a link in place of the login's directory is not followed either	app_env	application env
+ForgeWorker.Job.RunnerCodexE2ETest	what the run leaves of its login a link in place of the login's directory is not followed either	subprocess	sh
+ForgeWorker.Job.RunnerCodexE2ETest	what the run leaves of its login a link in the login's place is not followed	app_env	application env
+ForgeWorker.Job.RunnerCodexE2ETest	what the run leaves of its login a link in the login's place is not followed	subprocess	sh
+ForgeWorker.Job.RunnerE2ETest	the archive does not take the attached files' folder down when it starts	app_env	application env
+ForgeWorker.Job.RunnerE2ETest	the archive does not take the attached files' folder down when it starts	socket	socket
+ForgeWorker.Job.RunnerE2ETest	the archive does not take the attached files' folder down when it starts	subprocess	sh
+ForgeWorker.Job.RunnerE2ETest	the archive is mounted after the slice is made and before it is released, never before	app_env	application env
+ForgeWorker.Job.RunnerE2ETest	the archive is mounted after the slice is made and before it is released, never before	socket	socket
+ForgeWorker.Job.RunnerE2ETest	the archive is mounted after the slice is made and before it is released, never before	subprocess	sh
+ForgeWorker.Job.RunnerE2ETest	the archive is mounted before the harness starts and released when the job ends	app_env	application env
+ForgeWorker.Job.RunnerE2ETest	the archive is mounted before the harness starts and released when the job ends	socket	socket
+ForgeWorker.Job.RunnerE2ETest	the archive is mounted before the harness starts and released when the job ends	subprocess	sh
+ForgeWorker.Job.RunnerE2ETest	the archive is not made for a job with no grant	app_env	application env
+ForgeWorker.Job.RunnerE2ETest	the archive is not made for a job with no grant	subprocess	sh
+ForgeWorker.Job.RunnerE2ETest	the archive that cannot be mounted ends the job with nothing started	app_env	application env
+ForgeWorker.Job.RunnerE2ETest	the archive that cannot be mounted ends the job with nothing started	socket	socket
+ForgeWorker.Job.RunnerE2ETest	the archive the attached files' folder is bound after the slice is made, never before	app_env	application env
+ForgeWorker.Job.RunnerE2ETest	the archive the attached files' folder is bound after the slice is made, never before	socket	socket
+ForgeWorker.Job.RunnerE2ETest	the archive the attached files' folder is bound after the slice is made, never before	subprocess	sh
+ForgeWorker.Job.RunnerE2ETest	with nix_env the harness runs inside the project's environment	app_env	application env
+ForgeWorker.Job.RunnerE2ETest	with nix_env the harness runs inside the project's environment	subprocess	sh
+ForgeWorker.Job.RunnerE2ETest	without it the harness is run as it is	app_env	application env
+ForgeWorker.Job.RunnerE2ETest	without it the harness is run as it is	subprocess	sh
+ForgeWorker.Job.RunnerStreamingE2ETest	a harness that exits without reading ends the run at once, and says why	app_env	application env
+ForgeWorker.Job.RunnerStreamingE2ETest	a harness that exits without reading ends the run at once, and says why	subprocess	sh
+ForgeWorker.Job.RunnerStreamingE2ETest	a held prompt whose harness exits ends the run too	app_env	application env
+ForgeWorker.Job.RunnerStreamingE2ETest	a held prompt whose harness exits ends the run too	subprocess	sh
+ForgeWorker.Job.RunnerStreamingE2ETest	the first message reaches the harness through the port, not a redirect	app_env	application env
+ForgeWorker.Job.RunnerStreamingE2ETest	the first message reaches the harness through the port, not a redirect	subprocess	sh
+ForgeWorker.Job.WorkspaceLfsTest	GIT_LFS_SKIP_SMUDGE in the worker's environment is ignored	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	GIT_LFS_SKIP_SMUDGE in the worker's environment is ignored	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	a .lfsconfig in the repository cannot make a failed download pass	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	a .lfsconfig in the repository cannot make a failed download pass	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	a .lfsconfig in the repository cannot move an upload anywhere else	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	a .lfsconfig in the repository cannot move an upload anywhere else	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	a .lfsconfig in the repository changes nothing about what is downloaded	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	a .lfsconfig in the repository changes nothing about what is downloaded	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	a cold clone holds the real bytes, not a pointer	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	a cold clone holds the real bytes, not a pointer	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	a command's checkout at an older commit holds that commit's bytes	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	a command's checkout at an older commit holds that commit's bytes	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	a download that fails fails the checkout, and says so	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	a download that fails fails the checkout, and says so	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	a snapshot of the ticket's volume holds them too, and downloads only what it lacks	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	a snapshot of the ticket's volume holds them too, and downloads only what it lacks	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	a template from before is put right on its next use	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	a template from before is put right on its next use	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	so does a plain git push, as the agent would run it	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	so does a plain git push, as the agent would run it	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper a helper from the worker's own git config answers for no host	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper a helper from the worker's own git config answers for no host	socket	socket
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper a helper from the worker's own git config answers for no host	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper answers an IPv6 platform and a name with an underscore, and still only them	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper answers the platform's host and no other	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper configure replaces a helper a seed or template already had	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper configure replaces a helper a seed or template already had	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper hands a host an agent pointed git-lfs at no token	socket	socket
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper hands a host an agent pointed git-lfs at no token	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	the credential helper is none for a URL with no host a shell may be given	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	the endpoint git-lfs derives from an http(s) URL, with and without .git, and from a local path	subprocess	git
+ForgeWorker.Job.WorkspaceLfsTest	the squash commits a new LFS file as a pointer, and the push puts its object on the origin	app_env	application env
+ForgeWorker.Job.WorkspaceLfsTest	the squash commits a new LFS file as a pointer, and the push puts its object on the origin	subprocess	git
+ForgeWorker.Job.WorkspaceSeedTest	seeds a new seed supersedes the old one rather than joining it	app_env	application env
+ForgeWorker.Job.WorkspaceSeedTest	seeds a new seed supersedes the old one rather than joining it	subprocess	git
+ForgeWorker.Job.WorkspaceSeedTest	seeds a new seed supersedes the old one rather than joining it	write	:persistent_term.put
+ForgeWorker.Job.WorkspaceSeedTest	seeds a project with no seed clones and builds cold	app_env	application env
+ForgeWorker.Job.WorkspaceSeedTest	seeds a project with no seed clones and builds cold	subprocess	git
+ForgeWorker.Job.WorkspaceSeedTest	seeds a resume onto a fresh snapshot is the branch, not the seed	app_env	application env
+ForgeWorker.Job.WorkspaceSeedTest	seeds a resume onto a fresh snapshot is the branch, not the seed	subprocess	git
+ForgeWorker.Job.WorkspaceSeedTest	seeds a seed that will not fetch is slow, not fatal	app_env	application env
+ForgeWorker.Job.WorkspaceSeedTest	seeds a seed that will not fetch is slow, not fatal	subprocess	git
+ForgeWorker.Job.WorkspaceSeedTest	seeds a worktree starts from the seed, warm build and all	app_env	application env
+ForgeWorker.Job.WorkspaceSeedTest	seeds a worktree starts from the seed, warm build and all	subprocess	git
+ForgeWorker.Job.WorkspaceSeedTest	seeds the seed is fetched once and snapshotted per job	app_env	application env
+ForgeWorker.Job.WorkspaceSeedTest	seeds the seed is fetched once and snapshotted per job	subprocess	git
+ForgeWorker.Job.WorkspaceSeedTest	seeds the seeds a machine holds are what it reports	app_env	application env
+ForgeWorker.Job.WorkspaceSeedTest	seeds the seeds a machine holds are what it reports	subprocess	git
+ForgeWorker.Job.WorkspaceSeedTest	seeds the worktree is thrown away when the job ends	app_env	application env
+ForgeWorker.Job.WorkspaceSeedTest	seeds the worktree is thrown away when the job ends	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a branch someone rewound is not taken for the run's own push	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a branch someone rewound is not taken for the run's own push	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a branch that is gone from the platform is reported moved, not crashed on	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a branch that is gone from the platform is reported moved, not crashed on	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a commit someone else put on top of the agent's push is not overwritten	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a commit someone else put on top of the agent's push is not overwritten	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a foreign commit is not overwritten: the work is kept and the move reported	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a foreign commit is not overwritten: the work is kept and the move reported	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a foreign commit the agent merged into its history is pushed over	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a foreign commit the agent merged into its history is pushed over	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a refusal that is not a moved branch is the error it is	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a refusal that is not a moved branch is the error it is	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a resume keeps the lease it started with, a cold start takes the new one	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a resume keeps the lease it started with, a cold start takes the new one	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a run that amended its own commits still pushes	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a run that amended its own commits still pushes	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a run that pushed and then changed nothing reports what it pushed	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a run that pushed and then changed nothing reports what it pushed	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a run whose agent pushed its own commit pushes on top of it	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a run whose agent pushed its own commit pushes on top of it	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a second push in the same run leases on the first	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved a second push in the same run leases on the first	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved after the agent fetches, the squash still sits on the lease	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved after the agent fetches, the squash still sits on the lease	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved the lease is the commit the run fetched	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved the lease is the commit the run fetched	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved the lookup of the branch is waited for when the platform is not there	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a branch somebody else moved the lookup of the branch is waited for when the platform is not there	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a cold start checks out the ticket branch	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a cold start checks out the ticket branch	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a cold start discards what a dead run left uncommitted	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a cold start discards what a dead run left uncommitted	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a cold start onto an existing worktree keeps the ignored build output	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a cold start onto an existing worktree keeps the ignored build output	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a resume keeps the work in progress	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a resume keeps the work in progress	subprocess	git
+ForgeWorker.Job.WorkspaceTest	a run that changed nothing pushes nothing	app_env	application env
+ForgeWorker.Job.WorkspaceTest	a run that changed nothing pushes nothing	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an agent that commits its own work still reaches the branch	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an agent that commits its own work still reaches the branch	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a binary conflict is unresolved until it is staged	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a binary conflict is unresolved until it is staged	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a cherry-pick resolved and staged is squashed, with one parent	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a cherry-pick resolved and staged is squashed, with one parent	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a cold start on its own worktree is the ticket's branch, not the default	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a cold start on its own worktree is the ticket's branch, not the default	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflict staged without being resolved is still unresolved	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflict staged without being resolved is still unresolved	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflict the run committed itself is still refused	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflict the run committed itself is still refused	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflicted cherry-pick is refused, not run into a git error	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflicted cherry-pick is refused, not run into a git error	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflicted path with a newline in its name is named whole	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflicted path with a newline in its name is named whole	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflicted rebase is refused, not run into a git error	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflicted rebase is refused, not run into a git error	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflicted revert is refused, not run into a git error	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a conflicted revert is refused, not run into a git error	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a default branch that is not a branch name is refused	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a default branch that is not a branch name is refused	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a file that shows a conflict is no business of a run that merged nothing	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a file that shows a conflict is no business of a run that merged nothing	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a git that fails the question fails the run	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a git that fails the question fails the run	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a later run on its own worktree fetches the default branch again	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a later run on its own worktree fetches the default branch again	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a later run that merged nothing new keeps one parent	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a later run that merged nothing new keeps one parent	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a line of seven equals signs on its own is not a conflict	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a line of seven equals signs on its own is not a conflict	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a merge resolved but not committed is finished and kept	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a merge resolved but not committed is finished and kept	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a rebase that finished is not an operation in progress	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a rebase that finished is not an operation in progress	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a repository that chatters on stderr is still read correctly	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a repository that chatters on stderr is still read correctly	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a repository's own grep config cannot switch the question off	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a repository's own grep config cannot switch the question off	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a resolution the run never staged is refused, and the tree is left alone	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a resolution the run never staged is refused, and the tree is left alone	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a resumed run keeps what it merged, after the default branch moved	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a resumed run keeps what it merged, after the default branch moved	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a run that did not merge keeps one parent	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a run that did not merge keeps one parent	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job a run that rebased is squashed into a merge all the same	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job a run that rebased is squashed into a merge all the same	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job an attribute that calls a path binary does not hide its conflict	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job an attribute that calls a path binary does not hide its conflict	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job an unresolved conflict commits nothing and names the paths	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job an unresolved conflict commits nothing and names the paths	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job any other job neither fetches the default branch nor keeps a second parent	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job any other job neither fetches the default branch nor keeps a second parent	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job has the default branch beside its own	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job has the default branch beside its own	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job squashes its merge into one commit that keeps both parents	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job squashes its merge into one commit that keeps both parents	subprocess	git
+ForgeWorker.Job.WorkspaceTest	an integrating job what git warns about is kept out of the paths a person reads	app_env	application env
+ForgeWorker.Job.WorkspaceTest	an integrating job what git warns about is kept out of the paths a person reads	subprocess	git
+ForgeWorker.Job.WorkspaceTest	one commit per run, not one per file	app_env	application env
+ForgeWorker.Job.WorkspaceTest	one commit per run, not one per file	subprocess	git
+ForgeWorker.Job.WorkspaceTest	pushing to a platform that is not there a refusal is not waited on	subprocess	git
+ForgeWorker.Job.WorkspaceTest	pushing to a platform that is not there gives up once its patience is spent	subprocess	git
+ForgeWorker.Job.WorkspaceTest	pushing to a platform that is not there waits, backing off, and pushes once the platform is back	subprocess	git
+ForgeWorker.Job.WorkspaceTest	pushing to a platform that is not there what counts as the platform not being there	subprocess	git
+ForgeWorker.Job.WorkspaceTest	the base errors when the branch has no fetched head	app_env	application env
+ForgeWorker.Job.WorkspaceTest	the base errors when the branch has no fetched head	subprocess	git
+ForgeWorker.Job.WorkspaceTest	the base is the fetched branch head, not the agent's own commits	app_env	application env
+ForgeWorker.Job.WorkspaceTest	the base is the fetched branch head, not the agent's own commits	subprocess	git
+ForgeWorker.Job.WorkspaceTest	the credential never lands in the repository	app_env	application env
+ForgeWorker.Job.WorkspaceTest	the credential never lands in the repository	subprocess	git
+ForgeWorker.Job.WorkspaceTest	the work is committed and pushed to the ticket branch	app_env	application env
+ForgeWorker.Job.WorkspaceTest	the work is committed and pushed to the ticket branch	subprocess	git
+ForgeWorker.Job.WorkspaceTest	ticket volumes a template with no origin still becomes this job's checkout	app_env	application env
+ForgeWorker.Job.WorkspaceTest	ticket volumes a template with no origin still becomes this job's checkout	subprocess	git
+ForgeWorker.Job.WorkspaceTest	ticket volumes the template carries nothing but the checkout and its ignored output	app_env	application env
+ForgeWorker.Job.WorkspaceTest	ticket volumes the template carries nothing but the checkout and its ignored output	subprocess	git
+ForgeWorker.Job.WorkspaceUserTest	a clone is the worker's, and the tree is the user's the moment it exists	app_env	application env
+ForgeWorker.Job.WorkspaceUserTest	a clone is the worker's, and the tree is the user's the moment it exists	subprocess	git
+ForgeWorker.Job.WorkspaceUserTest	a ticket's template is the user's before any git runs in it	app_env	application env
+ForgeWorker.Job.WorkspaceUserTest	a ticket's template is the user's before any git runs in it	subprocess	git
+ForgeWorker.Job.WorkspaceUserTest	a tree left by an earlier attempt is the user's before any git runs in it	app_env	application env
+ForgeWorker.Job.WorkspaceUserTest	a tree left by an earlier attempt is the user's before any git runs in it	subprocess	git
+ForgeWorker.Job.WorkspaceUserTest	the commit, the push and the head are the user's	app_env	application env
+ForgeWorker.Job.WorkspaceUserTest	the commit, the push and the head are the user's	subprocess	git
+ForgeWorker.Job.WorkspaceUserTest	the head alone is read as the user	app_env	application env
+ForgeWorker.Job.WorkspaceUserTest	the head alone is read as the user	subprocess	git
+ForgeWorker.Job.WorkspaceVolumeTest	a cold clone leaves the ticket a template its next job starts from	app_env	application env
+ForgeWorker.Job.WorkspaceVolumeTest	a cold clone leaves the ticket a template its next job starts from	subprocess	git
+ForgeWorker.JobLinesE2ETest	the process a job's files not taken back, and its user not removed, say so	subprocess	chown
+ForgeWorker.JobLinesE2ETest	the worktree a ticket volume that will not become the worktree starts it colder, and says so	app_env	application env
+ForgeWorker.JobLinesE2ETest	the worktree a ticket volume that will not become the worktree starts it colder, and says so	subprocess	git
+ForgeWorker.JobLinesE2ETest	the worktree a worktree that cannot be made a volume says so, and the job runs anyway	app_env	application env
+ForgeWorker.JobLinesE2ETest	the worktree a worktree that cannot be made a volume says so, and the job runs anyway	subprocess	git
+ForgeWorker.JobLinesE2ETest	the worktree a worktree that will not become the ticket's template says so	app_env	application env
+ForgeWorker.JobLinesE2ETest	the worktree a worktree that will not become the ticket's template says so	subprocess	git
+ForgeWorker.JobLinesE2ETest	the worktree a worktree that will not go says so	subprocess	git
+ForgeWorker.LinkE2ETest	a branch that moved during the run reports branch_moved and keeps the work	app_env	application env
+ForgeWorker.LinkE2ETest	a branch that moved during the run reports branch_moved and keeps the work	subprocess	git
+ForgeWorker.LinkE2ETest	a cancelled job commits what it has and hibernates	app_env	application env
+ForgeWorker.LinkE2ETest	a cancelled job commits what it has and hibernates	subprocess	git
+ForgeWorker.LinkE2ETest	a cancelled run whose push is refused hibernates with its result	app_env	application env
+ForgeWorker.LinkE2ETest	a cancelled run whose push is refused hibernates with its result	subprocess	git
+ForgeWorker.LinkE2ETest	a ceiling below the minimum a workflow job is not started, and ends as an error naming the ceiling and the minimum	app_env	application env
+ForgeWorker.LinkE2ETest	a ceiling below the minimum a workflow job is not started, and ends as an error naming the ceiling and the minimum	subprocess	git
+ForgeWorker.LinkE2ETest	a command a command's log leaves masked	app_env	application env
+ForgeWorker.LinkE2ETest	a command a command's log leaves masked	subprocess	git
+ForgeWorker.LinkE2ETest	a command a held assignment goes when the job's ticket is cancelled	app_env	application env
+ForgeWorker.LinkE2ETest	a command a held assignment goes when the job's ticket is cancelled	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a command a held assignment goes when the job's ticket is cancelled	subprocess	git
+ForgeWorker.LinkE2ETest	a command a held assignment goes when the platform gives the job up again	app_env	application env
+ForgeWorker.LinkE2ETest	a command a held assignment goes when the platform gives the job up again	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a command a held assignment goes when the platform gives the job up again	subprocess	git
+ForgeWorker.LinkE2ETest	a command a held assignment is checked like any other when it starts	app_env	application env
+ForgeWorker.LinkE2ETest	a command a held assignment is checked like any other when it starts	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a command a held assignment is checked like any other when it starts	subprocess	git
+ForgeWorker.LinkE2ETest	a command a job assigned again while its given-up run stops is started once it has	app_env	application env
+ForgeWorker.LinkE2ETest	a command a job assigned again while its given-up run stops is started once it has	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a command a job assigned again while its given-up run stops is started once it has	subprocess	git
+ForgeWorker.LinkE2ETest	a command a run the platform gave up on is stopped and reports nothing	app_env	application env
+ForgeWorker.LinkE2ETest	a command a run the platform gave up on is stopped and reports nothing	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a command a run the platform gave up on is stopped and reports nothing	subprocess	git
+ForgeWorker.LinkE2ETest	a command is stopped by a cancel, and says so	app_env	application env
+ForgeWorker.LinkE2ETest	a command is stopped by a cancel, and says so	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a command is stopped by a cancel, and says so	subprocess	git
+ForgeWorker.LinkE2ETest	a command runs at its commit and reports its status and log	app_env	application env
+ForgeWorker.LinkE2ETest	a command runs at its commit and reports its status and log	subprocess	git
+ForgeWorker.LinkE2ETest	a command uploads the groups of files its script wrote	app_env	application env
+ForgeWorker.LinkE2ETest	a command uploads the groups of files its script wrote	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a build that is not kept says so in its steps, and lists nothing	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a build that is not kept says so in its steps, and lists nothing	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a build the machine cannot keep leaves the copy and the command's result as they were	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a build the machine cannot keep leaves the copy and the command's result as they were	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a command killed at its memory ceiling keeps nothing, though it lists 255	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a command killed at its memory ceiling keeps nothing, though it lists 255	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a command run by a platform that sends no `warm` keeps nothing, and still runs	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a command run by a platform that sends no `warm` keeps nothing, and still runs	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a command stopped by its timeout keeps nothing, whatever it listed	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a command stopped by its timeout keeps nothing, whatever it listed	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a command sweeps what is stale, as an agent job does	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a command sweeps what is stale, as an agent job does	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a command that failed before its script says where its time went	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a command that failed before its script says where its time went	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a command that is cancelled keeps nothing	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a command that is cancelled keeps nothing	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a command's warm build a command that is cancelled keeps nothing	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a command that keeps nothing still touches the copy the ticket has	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a command that keeps nothing still touches the copy the ticket has	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a command's lines go to the platform as they are written, from the first	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a command's lines go to the platform as they are written, from the first	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a conversation's command keeps nothing	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a conversation's command keeps nothing	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a kept build says how big its ignored folders are, and they add up to its size	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a kept build says how big its ignored folders are, and they add up to its size	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a real Mix build's dependency is not compiled again	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a real Mix build's dependency is not compiled again	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build a secret that spans lines joins them in the log, so its times are not kept	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build a secret that spans lines joins them in the log, so its times are not kept	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build does not replace the copy for a command that keeps nothing	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build does not replace the copy for a command that keeps nothing	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build does not replace the copy for an exit status it does not list	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build does not replace the copy for an exit status it does not list	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build does not start from the copy for a command that turns the copy off	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build does not start from the copy for a command that turns the copy off	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build does not start from the copy for a copy kept before a clear	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build does not start from the copy for a copy kept before a clear	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build does not start from the copy for another ticket with the same branch name	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build does not start from the copy for another ticket with the same branch name	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build reports each step of the run in order, the remainder last, and what did not happen as skipped	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build reports each step of the run in order, the remainder last, and what did not happen as skipped	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build the marker names the last command that kept, and who left what the next one used	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build the marker names the last command that kept, and who left what the next one used	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build the next command finds the build, not the debris, and says where its tree came from	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build the next command finds the build, not the debris, and says where its tree came from	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build the time of each line of the log is kept beside it, one for each line	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build the time of each line of the log is kept beside it, one for each line	subprocess	git
+ForgeWorker.LinkE2ETest	a command's warm build there are no times for a platform that sent no key for them	app_env	application env
+ForgeWorker.LinkE2ETest	a command's warm build there are no times for a platform that sent no key for them	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a Codex chat is not given the machine's Claude model or effort either	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a Codex chat is not given the machine's Claude model or effort either	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a chat is given its archive	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a chat is given its archive	socket	socket
+ForgeWorker.LinkE2ETest	a conversation a chat is given its archive	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a chat is given its archive	write	:persistent_term.put
+ForgeWorker.LinkE2ETest	a conversation a conflict it left open is reported with the turn, not only logged	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a conflict it left open is reported with the turn, not only logged	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a conversation whose preparation raises is reported as failed too	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a conversation whose preparation raises is reported as failed too	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a history folder beside the folder, sharing its name, is refused too	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a history folder beside the folder, sharing its name, is refused too	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a page that the platform already holds, by its spec, is not uploaded or reported	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a page that the platform already holds, by its spec, is not uploaded or reported	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a page written in a turn goes out with it, and only a changed page after that	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a page written in a turn goes out with it, and only a changed page after that	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a prompt of nothing but whitespace is held like no prompt	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a prompt of nothing but whitespace is held like no prompt	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a reopen with nothing waiting resumes with the person's next message	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a reopen with nothing waiting resumes with the person's next message	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a conversation a reopen with nothing waiting resumes with the person's next message	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation a turn that merged keeps both parents, and the conflict stays resolved	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation a turn that merged keeps both parents, and the conflict stays resolved	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation its work is on its own branch, one commit per turn	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation its work is on its own branch, one commit per turn	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation reopened with nothing waiting, it answers nothing until the person speaks	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation reopened with nothing waiting, it answers nothing until the person speaks	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation two unacked turns both survive a rejoin	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation two unacked turns both survive a rejoin	subprocess	git
+ForgeWorker.LinkE2ETest	a conversation what is unacked goes again in the order it was sent	app_env	application env
+ForgeWorker.LinkE2ETest	a conversation what is unacked goes again in the order it was sent	subprocess	git
+ForgeWorker.LinkE2ETest	a finished run leaves the ticket a clean template for its next job	app_env	application env
+ForgeWorker.LinkE2ETest	a finished run leaves the ticket a clean template for its next job	subprocess	git
+ForgeWorker.LinkE2ETest	a job already running is not started twice	app_env	application env
+ForgeWorker.LinkE2ETest	a job already running is not started twice	subprocess	git
+ForgeWorker.LinkE2ETest	a parked run whose agent pushed itself parks at the head the worker pushed	app_env	application env
+ForgeWorker.LinkE2ETest	a parked run whose agent pushed itself parks at the head the worker pushed	subprocess	git
+ForgeWorker.LinkE2ETest	a platform that refuses it a connection the platform refuses stops what the machine is running	app_env	application env
+ForgeWorker.LinkE2ETest	a platform that refuses it a connection the platform refuses stops what the machine is running	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a platform that refuses it a connection the platform refuses stops what the machine is running	subprocess	git
+ForgeWorker.LinkE2ETest	a platform that refuses it a refused join stops what the machine is running, and reports none of it	app_env	application env
+ForgeWorker.LinkE2ETest	a platform that refuses it a refused join stops what the machine is running, and reports none of it	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a platform that refuses it a refused join stops what the machine is running, and reports none of it	subprocess	git
+ForgeWorker.LinkE2ETest	a result is held until the platform acks it on the channel	app_env	application env
+ForgeWorker.LinkE2ETest	a result is held until the platform acks it on the channel	subprocess	git
+ForgeWorker.LinkE2ETest	a result produced while the platform is away is delivered on the next join	app_env	application env
+ForgeWorker.LinkE2ETest	a result produced while the platform is away is delivered on the next join	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a result produced while the platform is away is delivered on the next join	subprocess	git
+ForgeWorker.LinkE2ETest	a resumed job is told the commit its worktree is at	app_env	application env
+ForgeWorker.LinkE2ETest	a resumed job is told the commit its worktree is at	subprocess	git
+ForgeWorker.LinkE2ETest	a run that fails on output naming its secret reports it masked	app_env	application env
+ForgeWorker.LinkE2ETest	a run that fails on output naming its secret reports it masked	subprocess	git
+ForgeWorker.LinkE2ETest	a run whose push is refused fails, naming the push	app_env	application env
+ForgeWorker.LinkE2ETest	a run whose push is refused fails, naming the push	subprocess	git
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a cancelled run hibernates at the head it started from, committing nothing	app_env	application env
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a cancelled run hibernates at the head it started from, committing nothing	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a cancelled run hibernates at the head it started from, committing nothing	subprocess	git
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a failed run leaves the ticket branch where it found it too	app_env	application env
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a failed run leaves the ticket branch where it found it too	subprocess	git
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a parked run reports the head it started from	app_env	application env
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a parked run reports the head it started from	subprocess	git
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a run that ends mid-conflict fails with the paths in its reason	app_env	application env
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset a run that ends mid-conflict fails with the paths in its reason	subprocess	git
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset leaves the ticket branch where it found it, whatever the run left in the tree	app_env	application env
+ForgeWorker.LinkE2ETest	a state whose produces holds no changeset leaves the ticket branch where it found it, whatever the run left in the tree	subprocess	git
+ForgeWorker.LinkE2ETest	a transcript with no key to go to is not uploaded	app_env	application env
+ForgeWorker.LinkE2ETest	a transcript with no key to go to is not uploaded	subprocess	git
+ForgeWorker.LinkE2ETest	a worker whose harness binary is missing still goes ready, and says whose it is	app_env	application env
+ForgeWorker.LinkE2ETest	a worker whose harness binary is missing still goes ready, and says whose it is	subprocess	git
+ForgeWorker.LinkE2ETest	a workflow job is given its archive, and one with no token is not	app_env	application env
+ForgeWorker.LinkE2ETest	a workflow job is given its archive, and one with no token is not	socket	socket
+ForgeWorker.LinkE2ETest	a workflow job is given its archive, and one with no token is not	subprocess	git
+ForgeWorker.LinkE2ETest	an agent that invokes pushes its work and parks with what it asked for	app_env	application env
+ForgeWorker.LinkE2ETest	an agent that invokes pushes its work and parks with what it asked for	subprocess	git
+ForgeWorker.LinkE2ETest	an assignment is run, and its events and result reported	app_env	application env
+ForgeWorker.LinkE2ETest	an assignment is run, and its events and result reported	subprocess	git
+ForgeWorker.LinkE2ETest	an unhealthy machine a new mark after an answered one is reported again	app_env	application env
+ForgeWorker.LinkE2ETest	an unhealthy machine a new mark after an answered one is reported again	subprocess	git
+ForgeWorker.LinkE2ETest	an unhealthy machine an answered report is not made again after a reconnect	app_env	application env
+ForgeWorker.LinkE2ETest	an unhealthy machine an answered report is not made again after a reconnect	subprocess	git
+ForgeWorker.LinkE2ETest	an unhealthy machine an unacked report goes again after a reconnect, once	app_env	application env
+ForgeWorker.LinkE2ETest	an unhealthy machine an unacked report goes again after a reconnect, once	subprocess	git
+ForgeWorker.LinkE2ETest	an unhealthy machine does not reboot on the platform's no	app_env	application env
+ForgeWorker.LinkE2ETest	an unhealthy machine does not reboot on the platform's no	subprocess	git
+ForgeWorker.LinkE2ETest	an unhealthy machine does not reboot on the platform's yes when no driver made it	app_env	application env
+ForgeWorker.LinkE2ETest	an unhealthy machine does not reboot on the platform's yes when no driver made it	subprocess	git
+ForgeWorker.LinkE2ETest	an unhealthy machine reboots on the platform's yes when a driver made it	app_env	application env
+ForgeWorker.LinkE2ETest	an unhealthy machine reboots on the platform's yes when a driver made it	subprocess	git
+ForgeWorker.LinkE2ETest	an unhealthy machine says so, stops its jobs and reports none of them	app_env	application env
+ForgeWorker.LinkE2ETest	an unhealthy machine says so, stops its jobs and reports none of them	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	an unhealthy machine says so, stops its jobs and reports none of them	subprocess	git
+ForgeWorker.LinkE2ETest	an unhealthy machine starts nothing it is given afterwards, and reports nothing of it	app_env	application env
+ForgeWorker.LinkE2ETest	an unhealthy machine starts nothing it is given afterwards, and reports nothing of it	subprocess	git
+ForgeWorker.LinkE2ETest	it heartbeats on its own, saying what it is running	app_env	application env
+ForgeWorker.LinkE2ETest	it heartbeats on its own, saying what it is running	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	it heartbeats on its own, saying what it is running	subprocess	git
+ForgeWorker.LinkE2ETest	it reports how full it is on its own, and a CPU figure from the second reading	app_env	application env
+ForgeWorker.LinkE2ETest	it reports how full it is on its own, and a CPU figure from the second reading	subprocess	git
+ForgeWorker.LinkE2ETest	stopping for an update gives a command up unreported, and does not name it among what resumes	app_env	application env
+ForgeWorker.LinkE2ETest	stopping for an update gives a command up unreported, and does not name it among what resumes	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	stopping for an update gives a command up unreported, and does not name it among what resumes	subprocess	git
+ForgeWorker.LinkE2ETest	stopping for an update says it is drained once nothing runs and the platform has acked what it reported	app_env	application env
+ForgeWorker.LinkE2ETest	stopping for an update says it is drained once nothing runs and the platform has acked what it reported	subprocess	git
+ForgeWorker.LinkE2ETest	stopping for an update says nothing to a platform that gave no word, and is told even when refused	app_env	application env
+ForgeWorker.LinkE2ETest	stopping for an update says nothing to a platform that gave no word, and is told even when refused	subprocess	git
+ForgeWorker.LinkE2ETest	stopping for an update takes no assignment while it pauses	app_env	application env
+ForgeWorker.LinkE2ETest	stopping for an update takes no assignment while it pauses	subprocess	git
+ForgeWorker.LinkE2ETest	the job's user a command's checkout is its user's	app_env	application env
+ForgeWorker.LinkE2ETest	the job's user a command's checkout is its user's	subprocess	git
+ForgeWorker.LinkE2ETest	the job's user a conversation that could not start still removes its user	app_env	application env
+ForgeWorker.LinkE2ETest	the job's user a conversation that could not start still removes its user	sleep	Process.sleep
+ForgeWorker.LinkE2ETest	the job's user a conversation that could not start still removes its user	subprocess	git
+ForgeWorker.LinkE2ETest	the job's user a job's git is its user's, and the user goes before the tree is kept	app_env	application env
+ForgeWorker.LinkE2ETest	the job's user a job's git is its user's, and the user goes before the tree is kept	subprocess	git
+ForgeWorker.LinkE2ETest	the job's user every turn is committed as the conversation's user, and it goes at the end	app_env	application env
+ForgeWorker.LinkE2ETest	the job's user every turn is committed as the conversation's user, and it goes at the end	subprocess	git
+ForgeWorker.LinkE2ETest	the job's user every turn is committed as the conversation's user, and it goes at the end	write	:persistent_term.put
+ForgeWorker.LinkE2ETest	the machine's log a command's log that will not upload says so	app_env	application env
+ForgeWorker.LinkE2ETest	the machine's log a command's log that will not upload says so	subprocess	git
+ForgeWorker.LinkE2ETest	the machine's log a command's log with nowhere to go says so	app_env	application env
+ForgeWorker.LinkE2ETest	the machine's log a command's log with nowhere to go says so	subprocess	git
+ForgeWorker.LinkE2ETest	the machine's log a run given up on is a line once, and cancelled once	app_env	application env
+ForgeWorker.LinkE2ETest	the machine's log a run given up on is a line once, and cancelled once	subprocess	git
+ForgeWorker.LinkE2ETest	the machine's log a turn it could not push is an error line, and the turn carries no commit	app_env	application env
+ForgeWorker.LinkE2ETest	the machine's log a turn it could not push is an error line, and the turn carries no commit	subprocess	git
+ForgeWorker.LinkE2ETest	the machine's log a turn refused on output naming its secret logs it masked	app_env	application env
+ForgeWorker.LinkE2ETest	the machine's log a turn refused on output naming its secret logs it masked	subprocess	git
+ForgeWorker.LinkE2ETest	the machine's log lines written while not joined are held, and sent at the next join	app_env	application env
+ForgeWorker.LinkE2ETest	the machine's log lines written while not joined are held, and sent at the next join	subprocess	git
+ForgeWorker.LinkE2ETest	the machine's log with the stream off, nothing is sent and nothing is held	app_env	application env
+ForgeWorker.LinkE2ETest	the machine's log with the stream off, nothing is sent and nothing is held	subprocess	git
+ForgeWorker.LinkE2ETest	what ready says about the gate's other two dimensions Codex's update attempt rides its own offer	app_env	application env
+ForgeWorker.LinkE2ETest	what ready says about the gate's other two dimensions Codex's update attempt rides its own offer	subprocess	git
+ForgeWorker.LinkE2ETest	what ready says about the gate's other two dimensions a Codex job is not given the machine's Claude model or effort	app_env	application env
+ForgeWorker.LinkE2ETest	what ready says about the gate's other two dimensions a Codex job is not given the machine's Claude model or effort	subprocess	git
+ForgeWorker.LinkE2ETest	what ready says about the gate's other two dimensions a codex with no host beside it is listed with its problem and no credential	app_env	application env
+ForgeWorker.LinkE2ETest	what ready says about the gate's other two dimensions a codex with no host beside it is listed with its problem and no credential	subprocess	git
+ForgeWorker.LinkE2ETest	what ready says about the gate's other two dimensions the harnesses it can run are offered, each with its version	app_env	application env
+ForgeWorker.LinkE2ETest	what ready says about the gate's other two dimensions the harnesses it can run are offered, each with its version	subprocess	git
+ForgeWorker.LogTest	a seed fetched is a line, tied to the job that fetched it	app_env	application env
+ForgeWorker.LogTest	a seed fetched is a line, tied to the job that fetched it	subprocess	tar
+ForgeWorker.LogTest	a seed fetched is a line, tied to the job that fetched it	write	:persistent_term.put
+ForgeWorker.LogTest	a seed missing is a warning, tied to the job that builds cold	app_env	application env
+ForgeWorker.RuntimeConfigTest	a harness variable set to nothing configures nothing	subprocess	elixir
+ForgeWorker.RuntimeConfigTest	a harness variable that names something is configured	subprocess	elixir
+ForgeWorker.RuntimeConfigTest	no machine-wide agent credential is read, whatever the environment says	subprocess	elixir
+ForgeWorker.SliceTest	leaving a user that is already gone is not a failure	subprocess	userdel
+ForgeWorker.SliceTest	leaving never raises, whatever it could not undo	app_env	application env
+ForgeWorker.SliceTest	leaving never raises, whatever it could not undo	subprocess	chown
+ForgeWorker.SliceTest	the unit's last reading leaves out what the cgroup does not have, and still exits 0	subprocess	sh
+ForgeWorker.SliceTest	the unit's last reading writes the cgroup's counters and how the main process ended	subprocess	sh
+ForgeWorker.StatsTest	a sample of this machine a root that does not exist has no disk figures rather than failing	subprocess	df
+ForgeWorker.StatsTest	a sample of this machine the first has no CPU and the second does	sleep	Process.sleep
+ForgeWorker.StatsTest	a sample of this machine the first has no CPU and the second does	subprocess	df
+ForgeWorker.StoreTest	an upload waits out a platform that is restarting	app_env	application env
+ForgeWorker.StoreTest	an upload waits out a platform that is restarting	sleep	Process.sleep
+ForgeWorker.StoreTest	an upload waits out a platform that is restarting	write	:persistent_term.put
+ForgeWorker.SystemUpdateScriptTest	an unknown command is refused	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	discard of the system that is also the fallback drops the fallback root too	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	discard takes the staged system back off the boot partition and the roots	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fallback of a system that is not the fallback leaves the fallback root alone	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fallback of the system that is also the fallback drops the fallback root with its boot files	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fallback on the new system takes the entry out of both menus, says why, and reboots	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fallback on the old system, where boot counting already went back, only says so	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fallback takes an entry systemd-boot has counted out of the menu as well	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fallback with no trial is nothing at all, which is what the timer finds after a keep	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch downloads, checks and unpacks an image, and keeps nothing but the raw disk	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch keeps the directory to root	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses a disk size a release cannot have, with nothing downloaded	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses a disk whose checksum or size is not the one named	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses a download that is not the digest the platform named, and leaves nothing	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses an image that names no repository, with nothing downloaded	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses any repository but the one in its image, and downloads nothing	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses each value that is not what a release has, before anything is downloaded	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses on the old layout before it downloads anything	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses values that are not what a release has	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch refuses when the boot partition is not mounted, before it downloads anything	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	fetch says a failed download failed, and where	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep arm refuses a system that is not the one installed, and when the running one has no entry to go back to	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep arms a trial entry that sorts first, and says what to fall back to	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep keeps a system whose entry systemd-boot has already counted, leaving no counter	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep keeps it only when it is the system running, and then moves the roots and drops the system before	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep keeps the fallback's boot files even when the store path its root names is not there	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep refuses a build that is not twelve lowercase letters and digits, before any mount	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep refuses an image that holds no worker, or two	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep refuses an image whose system holds two workers, even one of them the build	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep refuses an image whose worker is not the build the platform named	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep refuses on the old layout without touching the boot partition	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep refuses to install or arm when the boot partition is not mounted, writing nothing	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep refuses when the boot partition has no room for the new system's kernel	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep removes the system before the running one and the fallback, so the boot partition holds three only while one is being installed	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep sizes the new kernel and initrd inside the image, where their absolute links point	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	install, arm, keep stages the new system beside the running one and does not touch the running one	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	space collects the Nix store once when it is short, and fails with both figures if that is not enough	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	space does not collect anything when there is room	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	space refuses a size no release's disk has, before it collects anything	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	the boot menu's own refusals stages only what is a system: it must say how to boot	subprocess	bash
+ForgeWorker.SystemUpdateScriptTest	the boot menu's own refusals takes no id that could name a path, so nothing is staged or removed outside the ESP	subprocess	bash
+ForgeWorker.UpdateTest	the script on disk a failure that is not a refusal is its last line	app_env	application env
+ForgeWorker.UpdateTest	the script on disk a failure that is not a refusal is its last line	subprocess	system-update
+ForgeWorker.UpdateTest	the script on disk a refusal is said in the script's own words	app_env	application env
+ForgeWorker.UpdateTest	the script on disk a refusal is said in the script's own words	subprocess	system-update
+ForgeWorker.UpdateTest	the script on disk a script that cannot be run says so	app_env	application env
+ForgeWorker.UpdateTest	the script on disk a script that cannot be run says so	subprocess	no-such-script
+ForgeWorker.Volume.BtrfsContractTest	a create over a path that exists is refused, and leaves what was there	subprocess	btrfs
+ForgeWorker.Volume.BtrfsContractTest	a created volume is empty, and its parent is made	subprocess	btrfs
+ForgeWorker.Volume.BtrfsContractTest	a snapshot is itself a volume, and so is a volume that was renamed	subprocess	btrfs
+ForgeWorker.Volume.BtrfsContractTest	a snapshot is the whole tree, with its modes and its links	subprocess	btrfs
+ForgeWorker.Volume.BtrfsContractTest	a snapshot of a plain directory is refused, and makes nothing	subprocess	btrfs
+ForgeWorker.Volume.BtrfsContractTest	recreate leaves an empty volume where a full one was	subprocess	btrfs
+ForgeWorker.Volume.BtrfsContractTest	writing a snapshot leaves its source alone, and deleting it leaves the source there	subprocess	btrfs
+ForgeWorker.Volume.CopyContractTest	a snapshot is the whole tree, with its modes and its links	subprocess	cp
+ForgeWorker.Volume.CopyContractTest	writing a snapshot leaves its source alone, and deleting it leaves the source there	subprocess	cp
+ForgeWorker.VolumeTest	a copy volume is a whole tree of its own	subprocess	cp
+ForgeWorker.VolumeTest	the default is the one a machine without btrfs can run	app_env	application env

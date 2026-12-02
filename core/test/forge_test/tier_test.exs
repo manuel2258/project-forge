@@ -1,7 +1,7 @@
 defmodule ForgeTest.TierTest do
   @moduledoc """
   What a `use` line is refused for at compile time (`docs/design/testing.md` § Declaring a tier).
-  `ForgeTest.Tier.parse!/4` is called as the template's macro calls it, with the caller's module and
+  `ForgeTest.Tier.parse!/3` is called as the template's macro calls it, with the caller's module and
   position, so nothing is compiled and no module is registered with ExUnit.
   """
 
@@ -12,8 +12,7 @@ defmodule ForgeTest.TierTest do
   @caller %{module: Some.TestModule, file: "some_test.exs", line: 3}
   @all [:unit, :integration, :e2e]
 
-  defp parse(opts, allowed \\ @all, legacy \\ false),
-    do: Tier.parse!(opts, @caller, allowed, legacy)
+  defp parse(opts, allowed \\ @all), do: Tier.parse!(opts, @caller, allowed)
 
   test "a declared tier is async by default" do
     assert parse(tier: :unit) == {:unit, true}
@@ -50,28 +49,22 @@ defmodule ForgeTest.TierTest do
     assert error.description =~ "cannot be tier :integration"
   end
 
-  test "a sync module is refused unless it is on the legacy list" do
+  test "a sync module is refused" do
     error = assert_raise CompileError, fn -> parse([{:tier, :e2e}, {:async, false}]) end
     assert error.description =~ "async:" <> " false"
-  end
-
-  test "a legacy module may stay sync" do
-    assert parse([{:tier, :e2e}, {:async, false}], @all, true) == {:e2e, false}
   end
 
   test "async: true is the same as no option" do
     assert parse(tier: :unit, async: true) == {:unit, true}
   end
 
-  test "a group is refused whoever asks" do
-    for legacy <- [false, true] do
-      error =
-        assert_raise CompileError, fn ->
-          parse([{:tier, :unit}, {String.to_atom("gro" <> "up"), :x}], @all, legacy)
-        end
+  test "a group is refused" do
+    error =
+      assert_raise CompileError, fn ->
+        parse([{:tier, :unit}, {String.to_atom("gro" <> "up"), :x}])
+      end
 
-      assert error.description =~ "gro" <> "up:"
-    end
+    assert error.description =~ "gro" <> "up:"
   end
 
   test "an option nobody knows is refused" do
@@ -102,9 +95,5 @@ defmodule ForgeTest.TierTest do
 
     assert %CompileError{description: description} = module.error()
     assert description =~ "declares a tier twice"
-  end
-
-  test "the legacy list is read as a list of module names" do
-    assert is_list(Tier.legacy_modules())
   end
 end

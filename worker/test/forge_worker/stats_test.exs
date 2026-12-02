@@ -4,11 +4,9 @@ defmodule ForgeWorker.StatsTest do
   suite's own machine, because what these assert is arithmetic about that text, and the machine
   running the suite could make any figure plausible (`docs/design/worker-channel.md` § Live
   figures).
-
-  **Why end to end.** The machine's own `/proc` and disk figures.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Stats
 
@@ -146,6 +144,8 @@ defmodule ForgeWorker.StatsTest do
     # The one part that touches `/proc` and runs `df`. What it can assert about a machine it does
     # not know is only the shape: the first sample has no CPU, the second does, and every figure
     # is a number rather than a zero standing in for one it could not read.
+    # Why end to end: reads the machine's real `/proc` and runs `df`: the shape of a real sample is its subject.
+    @tag tier: :e2e
     test "the first has no CPU and the second does" do
       root = System.tmp_dir!()
 
@@ -162,6 +162,8 @@ defmodule ForgeWorker.StatsTest do
       assert second["disk_used"] <= second["disk_total"]
     end
 
+    # Why end to end: runs the real `df` on a path that is not there.
+    @tag tier: :e2e
     test "a root that does not exist has no disk figures rather than failing" do
       {stats, _cpu} = Stats.sample("/nonexistent/forge-root", nil)
 

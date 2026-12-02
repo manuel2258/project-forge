@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# forge-stand-in: codex
 # A stand-in for `codex app-server`: JSON-RPC over stdio, as OpenAI describes it. **Written to that
 # description and not captured from an installed codex** (docs/design/codex.md § Not verified
 # here). Answers `initialize`, `thread/start` and `thread/resume`, and runs one turn per

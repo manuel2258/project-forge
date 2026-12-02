@@ -1,9 +1,9 @@
 defmodule ForgeWorker.Harness.ClaudeCodeTest do
   @moduledoc """
-  **Why end to end.** The stand-in Claude Code process, run.
+  The Claude Code driver: what it reads from the harness stream.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   import ForgeWorker.Fixtures
 
@@ -369,6 +369,8 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
     # token could use and whether it logged in; a machine holds no token now, and both questions
     # are the platform's, asked once per credential when it is saved (`docs/design/credentials.md`
     # § Checked on save). What is left makes no request and so cannot fail on the network.
+    # Why end to end: runs the stand-in `claude --version` as the real probe does.
+    @tag tier: :e2e
     test "reports the harness, its version, its aliases and its effort levels, and nothing about an account" do
       offer = ClaudeCode.probe(executable: fake_executable(), credential: {:oauth, "tok"})
 
@@ -383,6 +385,9 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
 
     # A worker that cannot describe itself is still a worker that can run work, so this answers
     # rather than raising.
+    # Why end to end: the probe starts the executable it is given, which is a subprocess even when
+    # there is nothing at the path (`System.cmd` opens its port first).
+    @tag tier: :e2e
     test "a missing binary still answers" do
       offer = ClaudeCode.probe(executable: "/nonexistent/claude")
 

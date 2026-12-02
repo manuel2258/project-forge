@@ -3,22 +3,24 @@ defmodule ForgeWorker.Job.CommandCopyTest do
   A ticket's command copy (`docs/design/worker-tier.md` § The command copy): what may be kept and
   used, under one lock per ticket, and swept like a ticket volume.
 
-  Not async: the volume implementation is one application environment key for the node.
-
-  **Why end to end.** A command run in a real copy of a checkout on disk.
+  **The volume is the seam's in-memory one and the sizes are canned**
+  (`ForgeWorker.Volume.Memory`, `ForgeWorker.Disk.Canned`): the subject is what is kept, used and
+  swept, not what `cp` or `du` do. The two tests that need a real lock held by another process and
+  a real `du` are `ForgeWorker.Job.CommandCopyRealTest`'s.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   import ForgeWorker.Fixtures
 
   alias ForgeWorker.Job.CommandCopy
-  alias ForgeWorker.RefusingVolume
+  alias ForgeWorker.Volume.Memory
 
   @ticket "5f0a6d1e-0000-4000-8000-000000000001"
 
   setup do
-    ForgeTest.Config.put(:forge_worker, :volume, RefusingVolume)
+    Memory.install()
+    ForgeWorker.Disk.Canned.install()
 
     on_exit(fn ->
       ForgeTest.Config.delete(:forge_worker, :volume)
@@ -27,9 +29,17 @@ defmodule ForgeWorker.Job.CommandCopyTest do
     end)
 
     root = tmp_dir("copy-root")
-    worktree = tmp_dir("copy-worktree")
+    worktree = volume("copy-worktree")
     File.write!(Path.join(worktree, "built"), "first")
     %{root: root, worktree: worktree, key: %{ticket: @ticket, epoch: 0}}
+  end
+
+  # A worktree is a volume, as the worker makes it: the strict volume refuses to snapshot a plain
+  # directory a test made with `mkdir`, as btrfs does.
+  defp volume(name) do
+    path = Path.join(tmp_dir(name), "tree")
+    :ok = Memory.create(path)
+    path
   end
 
   defp assignment(overrides \\ %{}) do
@@ -202,38 +212,6 @@ defmodule ForgeWorker.Job.CommandCopyTest do
       assert {:error, :refused} = CommandCopy.keep(root, key, worktree, facts("j2"))
 
       assert [] = Path.wildcard(Path.join([root, "volumes", "command", "*.keeping.*"]))
-    end
-
-    test "two commands of one ticket keep one after the other, and the last is the copy",
-         %{root: root, key: key} do
-      # The first holds the lock while the second asks for it: the order is the first's keep, then
-      # the second's, not an interleaving that could leave a marker naming another copy's tree.
-      test = self()
-      second_tree = tmp_dir("second-tree")
-      File.write!(Path.join(second_tree, "built"), "second")
-
-      holder =
-        spawn_link(fn ->
-          :global.trans({{CommandCopy, key.ticket}, self()}, fn ->
-            send(test, :holding)
-
-            receive do
-              :release -> :ok
-            end
-          end)
-        end)
-
-      assert_receive :holding
-
-      keeper =
-        Task.async(fn -> CommandCopy.keep(root, key, second_tree, facts("late")) end)
-
-      refute Task.yield(keeper, 200)
-      refute File.exists?(CommandCopy.marker_path(root, key))
-
-      send(holder, :release)
-      assert {:ok, _size, _folders} = Task.await(keeper)
-      assert {:ok, %{"job_id" => "late"}} = CommandCopy.take(root, key, Path.join(root, "w"))
     end
   end
 
@@ -447,18 +425,6 @@ defmodule ForgeWorker.Job.CommandCopyTest do
       send(sizer, :go)
       assert {:ok, 7, nil} = Task.await(keeper)
     end
-
-    test "a keep sizes the copy's ignored folders in the same walk",
-         %{root: root, worktree: worktree, key: key} do
-      File.mkdir_p!(Path.join(worktree, "target"))
-      File.write!(Path.join(worktree, "target/obj"), :binary.copy("x", 20_000))
-
-      assert {:ok, total, %{"folders" => [%{"path" => "target", "bytes" => bytes}]} = folders} =
-               CommandCopy.keep(root, key, worktree, facts(@first), [{"target", :dir}])
-
-      assert bytes >= 20_000
-      assert total == bytes + folders["rest"]
-    end
   end
 
   describe "a copy someone is looking at, when the machine will not cooperate" do
@@ -516,7 +482,7 @@ defmodule ForgeWorker.Job.CommandCopyTest do
     test "the sweep takes a stale directory that is not a ticket's, which no one can hold",
          %{root: root} do
       junk = Path.join([root, "volumes", "command", "not-a-ticket"])
-      File.mkdir_p!(junk)
+      :ok = Memory.create(junk)
       File.write!(Path.join(junk, "x"), "x")
       File.touch!(junk, {{2020, 1, 1}, {0, 0, 0}})
 
@@ -526,7 +492,7 @@ defmodule ForgeWorker.Job.CommandCopyTest do
 
     test "a copy whose marker is for a job that is not an id is never held", %{root: root} do
       copy = Path.join([root, "volumes", "command", @ticket])
-      File.mkdir_p!(copy)
+      :ok = Memory.create(copy)
       File.write!(Path.join(copy, "built"), String.duplicate("x", 8192))
       File.write!(copy <> ".json", ~s({"job_id": "j1", "epoch": 0}))
       File.touch!(copy, {{2020, 1, 1}, {0, 0, 0}})

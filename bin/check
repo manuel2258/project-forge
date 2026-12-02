@@ -23,6 +23,17 @@ shellcheck -x bin/check bin/measure bin/release bin/worker-update bin/e2e-chat b
   platform/priv/git-hooks/* platform/priv/hetzner/*.sh worker/test/support/*.sh nix/codex-update.sh nix/boot-menu.sh nix/system-update.sh nix/worker-health/*.sh nix/worker-health/jobs/*.sh nix/worker-update-boots/*.sh
 shfmt -d -i 2 -ci -sr bin measure .forge/commands platform/priv/git-hooks platform/priv/hetzner worker/test/support nix/codex-update.sh nix/boot-menu.sh nix/system-update.sh nix/worker-health nix/worker-update-boots
 
+# A mutation campaign is asked for by a `<project>/test/mutation.flag` (`docs/design/testing.md` §
+# Mutation runner), and a run that finds one runs the campaign in its e2e tier. The file is ignored so
+# that `git add -A` never sweeps one in; a commit that holds one on purpose (`git add -f`, to run a
+# campaign as a forge command) is refused here, so the gate never runs a campaign.
+for flag in core/test/mutation.flag worker/test/mutation.flag platform/test/mutation.flag; do
+  if [ -e "$flag" ]; then
+    echo "refused: $flag asks for a mutation campaign; remove it before the gate (git rm, then commit)" >&2
+    exit 1
+  fi
+done
+
 # Mix's caches live in ignored directories inside the checkout, so a ticket's next agent job
 # inherits them instead of reinstalling Hex and refetching the registry. This script owns them:
 # it creates them when they are cold, which is the one thing `bin/e2e-chat` must not do.
@@ -137,8 +148,7 @@ run_tier worker unit+integration
 run_tier platform unit+integration
 
 # The platform's e2e tier is most of the gate's time, and it is bound by CPU, not by being serial.
-# While the tier still holds the suite's sync modules (`platform/test/legacy_modules.txt`) it runs as
-# three partitions of the same suite (`mix test --partitions 3`) side by side, each against a
+# It runs as three partitions of the same suite (`mix test --partitions 3`) side by side, each against a
 # database and a directory of its own (`platform/config/test.exs`), a temporary directory
 # (`TMPDIR`) and a port the kernel picks (`Forge.TestEndpoint`). Ticket 52 measured that without
 # coverage on two cores: 522 s in one process, 365 s as two partitions, 322 s as three; ticket 68

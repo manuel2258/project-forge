@@ -58,6 +58,34 @@ defmodule Forge.Config do
     end
   end
 
+  # The process a caller talks to for `module`, one of `Forge.Server`'s: its registered name, which
+  # is the module's own (a release). In `:test` the server the calling test started for itself,
+  # kept in the overlay's cache under `{:server, module}` (`Forge.TestServers`), and the name when
+  # there is none. **Not read from the application environment under the module's name**: that is
+  # the key the module's *configuration* lives under (`config :forge, Forge.Jobs.Scheduler, …`), and
+  # it would come back as a keyword list.
+  if @overlay do
+    @doc "The server to talk to for `module`: the calling test's own, or `module`'s registered name."
+    @spec server(module()) :: GenServer.server()
+    def server(module) do
+      case @overlay.get_cache({:server, module}) do
+        {:ok, server} -> server
+        _unset_or_global -> module
+      end
+    end
+
+    @doc "Makes `server` the one `server/1` answers for `module`, for the calling test only."
+    @spec put_server(module(), pid()) :: :ok
+    def put_server(module, server) do
+      @overlay.put_cache({:server, module}, server)
+      :ok
+    end
+  else
+    @doc "The server to talk to for `module`: its registered name."
+    @spec server(module()) :: GenServer.server()
+    def server(module), do: module
+  end
+
   if @overlay do
     @doc "One scope of `:forge`'s application environment, as `Application.get_env/3` gives it."
     def get_env(scope, default \\ nil) do

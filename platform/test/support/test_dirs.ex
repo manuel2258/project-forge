@@ -1,14 +1,13 @@
 defmodule Forge.TestDirs do
   @moduledoc """
-  Points the store and the jobs' directories at a test's own temporary directory, for a test that
-  is not on the legacy list (`docs/design/testing.md` § No global state).
+  Points the store and the jobs' directories at a test's own temporary directory, for every test
+  (`docs/design/testing.md` § No global state).
 
   The suite's configuration names one directory for the store and one for the jobs' data and
   repositories, which every test in a BEAM shares. A test that is held to its tier may touch only
   its own directory (`ForgeTest.Guard`), and a test that runs beside others must not share one, so
   each such test gets its own through the overlay (`ForgeTest.Config`): the processes it starts
-  find them, and no other test does. A module on the legacy list keeps the shared directories, as
-  it always had; so does a test that sets its own.
+  find them, and no other test does. A test that sets its own keeps what it set.
   """
 
   alias ForgeTest.{Config, Owner}
@@ -16,17 +15,17 @@ defmodule Forge.TestDirs do
   @doc "Called from the case templates' `setup`."
   def own do
     case Owner.info(self()) do
-      %{legacy: false, tier: tier} ->
+      %{tier: tier} ->
         dir = ForgeTest.Case.tmp_dir()
         point_at(dir)
 
         if tier == :e2e,
-          do: Config.put(:forge, :git_env, Forge.TestOwnerPlug.git_env()),
+          do: Config.put(:forge, :git_env, Forge.TestOwnerPlug.git_env(self(), dir)),
           else: git_in_memory(dir)
 
         :ok
 
-      _legacy_or_unowned ->
+      _unowned ->
         :ok
     end
   end

@@ -1252,16 +1252,13 @@ defmodule Forge.CredentialsLogTest do
   That nothing the credential paths log carries the secret — at debug too, which is where request
   parameters go.
 
-  **Its own module, and not async**, because the only way to see a debug line in this suite is to
-  lower the node's log level, and `Logger.configure/1` is node-global. `Logger.put_process_level/2`
-  does not reach below the primary level for a line another process logs, which was tried again in
-  ticket 86: the control below (the capture saw a `[debug]` line at all) failed under it. It is on
-  the list of modules that run alone, after every async one (`test/legacy_modules.txt`).
-
-  **Why end to end.** The node's real logger, lowered to debug.
+  **Its own module**, because the suite prints from `:warning` and a debug line is only kept from a
+  process that asked to be watched (`ForgeTest.Log.watch/0`): every path below runs in the test's own
+  process, so lowering the node's level (`Logger.configure/1`, global) is not needed. The control
+  below, that the capture saw a `[debug]` line at all, is what shows it reached.
   """
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :integration
   import ExUnit.CaptureLog
   import Forge.AccountsFixtures
 
@@ -1272,9 +1269,7 @@ defmodule Forge.CredentialsLogTest do
   @token "sk-ant-api03-must-never-be-logged"
 
   setup do
-    previous = Logger.level()
-    Logger.configure(level: :debug)
-    on_exit(fn -> Logger.configure(level: previous) end)
+    ForgeTest.Log.watch()
     %{user: user_fixture()}
   end
 

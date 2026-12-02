@@ -9,7 +9,8 @@ defmodule ForgeWorker.Job.WorkspaceSeedTest do
   async test happened to be fetching from a platform meanwhile, and a test that is given another's
   store fails for a reason that has nothing to do with it. A module that is not async runs alone.
 
-  **Why end to end.** Real git seeding of a checkout.
+  **Why end to end.** Real git seeding of a checkout, from a real `tar` archive, on the strict
+  in-memory volume: the seed's recreate, unpack and rename install, and the snapshot of what was installed.
   """
 
   use ForgeTest.Case, tier: :e2e
@@ -21,6 +22,11 @@ defmodule ForgeWorker.Job.WorkspaceSeedTest do
   @direct {ForgeWorker.Slice.Direct, %{kind: :direct}}
 
   setup do
+    # The strict volume: the seed's `recreate`, unpack and rename-to-install, and the job's snapshot
+    # of the installed seed, which a volume that is not strict would let a plain directory through
+    # (`docs/design/testing.md` § The worker's seams).
+    ForgeWorker.Volume.Memory.install()
+
     origin = Path.join(tmp_dir("origin"), "project.git")
     seed = tmp_dir("seed")
     git!(nil, ["init", "--bare", "--quiet", origin])

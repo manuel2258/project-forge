@@ -17,11 +17,6 @@ defmodule ForgeTest.Config do
   | the same, nothing set | **nothing: the code's default** | unit (a unit test reads no environment) |
   | a process no test owns | the application's value | — |
 
-  **A module still on the legacy list** (it runs sync, and may be read by processes no test owns)
-  gets the value in the application environment as well, and gets the old value back when its test
-  ends, which is exactly what it did before: `Application.put_env` and an `on_exit` that restores
-  it. Taking a module off the list is what turns the application environment off for it.
-
   It does nothing in a release: the hook that calls it is compiled only where
   `config :forge, :test_overlay, ForgeTest.Config` says so (`config/test.exs`).
   """
@@ -44,7 +39,6 @@ defmodule ForgeTest.Config do
 
       info ->
         :ets.insert(@table, {{:config, info.pid, app, scope}, value})
-        if info.legacy, do: write_through(info, app, scope, value)
         :ok
     end
   end
@@ -57,7 +51,7 @@ defmodule ForgeTest.Config do
   @spec put_cache(term(), term()) :: :ok | :global
   def put_cache(key, value) do
     case Owner.info(self()) do
-      info when info == nil or info.legacy ->
+      nil ->
         :global
 
       info ->
@@ -70,7 +64,7 @@ defmodule ForgeTest.Config do
   @spec get_cache(term()) :: {:ok, term()} | :unset | :global
   def get_cache(key) do
     case Owner.info(self()) do
-      info when info == nil or info.legacy ->
+      nil ->
         :global
 
       info ->
@@ -85,7 +79,7 @@ defmodule ForgeTest.Config do
   @spec erase_cache(term()) :: :ok | :global
   def erase_cache(key) do
     case Owner.info(self()) do
-      info when info == nil or info.legacy ->
+      nil ->
         :global
 
       info ->
@@ -103,7 +97,6 @@ defmodule ForgeTest.Config do
 
       info ->
         :ets.delete(@table, {:config, info.pid, app, scope})
-        if info.legacy, do: write_through(info, app, scope, :__delete__)
         :ok
     end
   end
@@ -142,40 +135,9 @@ defmodule ForgeTest.Config do
   end
 
   @doc false
-  # Called when a test ends: gives the application environment back what a legacy module changed.
+  # Called when a test ends: what it set goes with it.
   def finish(info) do
-    for {{:config_was, pid, app, scope} = key, previous} <-
-          :ets.match_object(@table, {{:config_was, info.pid, :_, :_}, :_}) do
-      case previous do
-        :__unset__ -> Application.delete_env(app, scope)
-        value -> Application.put_env(app, scope, value)
-      end
-
-      :ets.delete(@table, key)
-      pid
-    end
-
     :ets.match_delete(@table, {{:config, info.pid, :_, :_}, :_})
     :ok
-  end
-
-  # What a sync module always did, remembered so that it can be undone: the first value there was
-  # is the one to give back, whatever the test set in between.
-  defp write_through(info, app, scope, value) do
-    key = {:config_was, info.pid, app, scope}
-
-    if :ets.lookup(@table, key) == [] do
-      previous =
-        case Application.fetch_env(app, scope) do
-          {:ok, v} -> v
-          :error -> :__unset__
-        end
-
-      :ets.insert(@table, {key, previous})
-    end
-
-    if value == :__delete__,
-      do: Application.delete_env(app, scope),
-      else: Application.put_env(app, scope, value)
   end
 end

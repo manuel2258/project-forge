@@ -14,7 +14,7 @@ defmodule Forge.Look.InstalledAppTest do
   offline page.
   """
 
-  use Forge.DataCase, tier: :e2e, async: false
+  use Forge.DataCase, tier: :e2e
 
   import ExUnit.CaptureIO
   import Forge.Look.Device
@@ -588,6 +588,7 @@ defmodule Forge.Look.InstalledAppTest do
 
                        # Try again with no way back stays where it is, and submits nothing
                        Wallaby.Browser.click(session, Wallaby.Query.css("#try-again"))
+                       # outside: Chromium
                        Process.sleep(500)
                        on_offline_page(session, "the offline page again while still offline")
 
@@ -796,6 +797,7 @@ defmodule Forge.Look.InstalledAppTest do
         flunk("notifications are #{inspect(tags(session))}, not #{inspect(want)}")
 
       true ->
+        # outside: Chromium
         Process.sleep(100) && do_until_tags(session, want, deadline)
     end
   end
@@ -829,6 +831,7 @@ defmodule Forge.Look.InstalledAppTest do
       )
 
   # The debounce is 300 ms, so what must not have been asked is looked for after a longer wait.
+  # outside: Chromium
   defp settle, do: Process.sleep(700)
 
   defp badge_calls(session),
@@ -1120,6 +1123,7 @@ defmodule Forge.Look.InstalledAppTest do
                              {:halt, []}
 
                            found ->
+                             # outside: Chromium
                              Process.sleep(150)
                              {:cont, found}
                          end
@@ -1139,6 +1143,10 @@ defmodule Forge.Look.InstalledAppTest do
 
   @ipad "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " <>
           "(KHTML, like Gecko) Version/17.4 Safari/605.1.15"
+
+  # What the page's own agent is overridden to still carries the test's token (`Forge.TestOwnerPlug`):
+  # a request made after the override, a reconnect's included, is still this test's.
+  defp owned(agent), do: Forge.TestOwnerPlug.user_agent(agent, Forge.TestOwnerPlug.test_pid())
 
   test "an iPhone not on the Home Screen is told to add forge there; elsewhere keeps its words",
        %{
@@ -1189,7 +1197,7 @@ defmodule Forge.Look.InstalledAppTest do
 
                      refute message =~ "Home Screen"
 
-                     cdp(session, "Emulation.setUserAgentOverride", %{userAgent: @iphone})
+                     cdp(session, "Emulation.setUserAgentOverride", %{userAgent: owned(@iphone)})
                      message = press.()
                      assert message =~ home
 
@@ -1200,7 +1208,7 @@ defmodule Forge.Look.InstalledAppTest do
 
                      # An iPad says it is a Mac, and has a touch screen: only that is told to add forge.
                      cdp(session, "Emulation.setUserAgentOverride", %{
-                       userAgent: @ipad,
+                       userAgent: owned(@ipad),
                        platform: "MacIntel"
                      })
 
@@ -1219,7 +1227,7 @@ defmodule Forge.Look.InstalledAppTest do
                      cdp(session, "Emulation.setTouchEmulationEnabled", %{enabled: false})
 
                      cdp(session, "Emulation.setUserAgentOverride", %{
-                       userAgent: @iphone,
+                       userAgent: owned(@iphone),
                        platform: "iPhone"
                      })
 

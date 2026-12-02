@@ -37,6 +37,11 @@ defmodule Forge.Look.Guard do
   @doc "Whether `conn` may be served."
   @spec allowed?(Plug.Conn.t()) :: boolean
   def allowed?(conn) do
+    # The endpoint's own owner plug runs after this wrapper, and what token is required is the
+    # test's own (`put_token/1`): say whose request this is first, for a request that says (a
+    # `git` or a test's HTTP client sends the header; a browser sends none, and meets the node's).
+    Forge.TestOwnerPlug.call(conn, [])
+
     case ForgeTest.Config.get_env(:forge, __MODULE__, [])[:token] do
       nil ->
         true

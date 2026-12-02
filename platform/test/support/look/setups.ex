@@ -58,6 +58,20 @@ defmodule Forge.Look.Setups do
     "explore" => Forge.Look.Setups.Explore
   }
 
+  @doc """
+  A project name for a setup's project. The look tool builds one setup into a database of its own,
+  so it names the project as it likes and a screenshot shows that name; a test builds into the
+  suite's shared database inside its own transaction, where a second test building the same name
+  waits on the first's uncommitted row for as long as that test runs. In the suite the name is
+  made unique.
+  """
+  @spec name(String.t()) :: String.t()
+  def name(base) do
+    if Application.get_env(:forge, :look_suite_browser, false),
+      do: base <> "-" <> Integer.to_string(System.unique_integer([:positive])),
+      else: base
+  end
+
   @doc "The registered setups, by name."
   @spec all() :: %{String.t() => module}
   def all, do: @setups

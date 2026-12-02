@@ -234,7 +234,23 @@ defmodule Forge.Git.Cli do
   def spawn_cmd(name, args, opts \\ []) do
     path = executable(name)
     :telemetry.execute([:forge, :git, :spawn], %{}, %{executable: path, args: args})
-    System.cmd(path, args, opts)
+    System.cmd(path, args, with_spawn_env(opts))
+  end
+
+  # What the node's own environment holds, for a child to inherit (`System.cmd/3` hands a child the
+  # VM's environment plus its `:env`). **Nothing sets `:spawn_env` outside a test**: a test says
+  # "the VM had this variable" for its own processes (`ForgeTest.Config`) without writing the VM's.
+  # What the call itself puts in `:env` wins, as it does over the VM's own.
+  defp with_spawn_env(opts) do
+    case Forge.Config.get_env(:spawn_env, []) do
+      [] ->
+        opts
+
+      inherited ->
+        Keyword.update(opts, :env, inherited, fn env ->
+          Enum.uniq_by(env ++ inherited, &elem(&1, 0))
+        end)
+    end
   end
 
   @doc "Resolves a ref to a commit sha."

@@ -37,42 +37,6 @@ defmodule ForgeWorker.Job.CommandTest.WrapReportingSlice do
   defdelegate probe(), to: ForgeWorker.Slice.Direct
 end
 
-defmodule ForgeWorker.Job.CommandTest.RefusingSlice do
-  @moduledoc "A slice that cannot be made."
-
-  @behaviour ForgeWorker.Slice
-
-  @impl ForgeWorker.Slice
-  def prepare(_opts), do: {:error, :no_such_user}
-
-  @impl ForgeWorker.Slice
-  def wrap(executable, args, _context), do: {executable, args}
-
-  @impl ForgeWorker.Slice
-  def cleanup(_context), do: :ok
-
-  @impl ForgeWorker.Slice
-  defdelegate enter(job_id), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate own(owner, paths), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate run_as(owner, executable, args), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate leave(owner, paths), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate memory(context), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate ended(context, output), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate probe(), to: ForgeWorker.Slice.Direct
-end
-
 defmodule ForgeWorker.Job.CommandTest.PrepareReportingSlice do
   @moduledoc "Reports what it was asked to prepare — the environment and the secrets' names — and runs it as `Direct` would."
 
@@ -114,20 +78,25 @@ end
 
 defmodule ForgeWorker.Job.CommandTest do
   @moduledoc """
-  One command job on the worker (`docs/design/commands.md`): the spec's script, the argument
-  vector as a vector, the log, the status, and the three ways a command ends without one.
+  One command job on the worker (`docs/design/commands.md`), **with a real process**: what a shell
+  and the kernel do with it. How a command ends and what it says of it (the status, the log, the
+  staged files, the health) is `ForgeWorker.Job.CommandOutcomeTest`, on the process seam's
+  in-memory process.
 
-  **Why end to end.** Real shell commands run as a job: their exit statuses and the environment
-  they see.
+  **Why end to end.** The wrapper's guarantees need a real `sh` and a real process group: the
+  environment a script sees under `env -i`, the argument vector reaching it unsplit, a secret that
+  arrives through a file and nowhere else, a log the script cannot swap, a signal that reaches what
+  the script started in the background and one it ignores until the grace is up, and the
+  `nix develop` wrap.
   """
 
-  use ForgeTest.Case, tier: :e2e, async: false
+  use ForgeTest.Case, tier: :e2e
 
   import ForgeWorker.Fixtures, only: [sealed_secrets: 2, tmp_dir: 1, uuid: 0]
 
   alias ForgeCore.Job.{Result, Spec}
   alias ForgeWorker.Job.Command
-  alias ForgeWorker.Job.CommandTest.{PrepareReportingSlice, RefusingSlice, WrapReportingSlice}
+  alias ForgeWorker.Job.CommandTest.{PrepareReportingSlice, WrapReportingSlice}
 
   setup do
     %{root: tmp_dir("command-root"), worktree: tmp_dir("command-worktree")}
@@ -162,16 +131,6 @@ defmodule ForgeWorker.Job.CommandTest do
 
   defp log(job_dir), do: File.read!(Command.log_path(job_dir))
 
-  defp run_ending(context, spec, opts \\ []) do
-    {:ok, pid} =
-      Command.start_link(
-        [spec: spec, root: context.root, worktree: context.worktree, grace_ms: 100] ++ opts
-      )
-
-    {:ok, result, ending} = Command.await_ending(pid, 10_000)
-    {result, ending, Path.join(context.root, spec.job_id)}
-  end
-
   # Dead or a zombie: an orphan is reparented to whatever PID 1 is, which in a container may never
   # reap it, and `kill -0` answers for a zombie too.
   defp alive?(os_pid) do
@@ -185,6 +144,7 @@ defmodule ForgeWorker.Job.CommandTest do
     cond do
       check.() -> true
       tries == 0 -> false
+      # outside: a real script's pace, which nothing in this BEAM announces.
       true -> Process.sleep(20) && eventually(check, tries - 1)
     end
   end
@@ -234,139 +194,6 @@ defmodule ForgeWorker.Job.CommandTest do
     refute File.exists?(prepared.secrets_file)
   end
 
-  # `systemd-run` reports a script killed by a signal as 255, which says nothing; the unit's last
-  # reading says it was SIGKILL and counted an OOM kill, and the reason says so in words. It ran to a
-  # status, so it stays `converged` (`docs/design/commands.md` § What the row holds).
-  test "a script killed at its ceiling says so, and still ran to a status", context do
-    {:ok, readings} = Agent.start_link(fn -> [nil] end)
-
-    ending = %{
-      exit: %{code: "killed", status: "KILL", result: "signal"},
-      memory: %{peak: 1_073_741_824, oom_kills: 1}
-    }
-
-    opts = [
-      slice: ForgeWorker.ScriptedSlice,
-      slice_opts: %{memory_max: 1_073_741_824, readings: readings, ending: ending}
-    ]
-
-    {result, _job_dir} = run(context, spec("#!/bin/sh\nexit 255\n"), opts)
-
-    assert %Result{outcome: :converged, exit_status: 255} = result
-    assert result.reason == "the script was killed at its 1 GiB memory ceiling"
-
-    # And a status of its own is only a status: with no kill counted, or with a kill of some other
-    # process in its tree while the script itself exited.
-    for ending <- [
-          %{ending | memory: %{peak: 1, oom_kills: 0}},
-          %{ending | exit: %{code: "exited", status: "255", result: "exit-code"}}
-        ] do
-      opts = put_in(opts, [:slice_opts, :ending], ending)
-      {result, _job_dir} = run(context, spec("#!/bin/sh\nexit 255\n"), opts)
-      assert result.reason == nil, inspect(ending)
-    end
-  end
-
-  # `ForgeWorker.Link` keeps a build by how the script ended, and not by the words of `reason`:
-  # an exit status of 255 is a script's own answer or a kill at the ceiling, and only the slice's
-  # reading can tell them apart.
-  describe "how the script ended" do
-    test "on its own, whatever its status", context do
-      assert {%Result{exit_status: 3}, :own, _dir} =
-               run_ending(context, spec("#!/bin/sh\nexit 3\n"))
-    end
-
-    test "at its memory ceiling, with the status 255 a kill gives", context do
-      {:ok, readings} = Agent.start_link(fn -> [nil] end)
-
-      ending = %{
-        exit: %{code: "killed", status: "KILL", result: "signal"},
-        memory: %{peak: 1_073_741_824, oom_kills: 1}
-      }
-
-      opts = [
-        slice: ForgeWorker.ScriptedSlice,
-        slice_opts: %{memory_max: 1_073_741_824, readings: readings, ending: ending}
-      ]
-
-      assert {%Result{exit_status: 255, outcome: :converged}, :memory, _dir} =
-               run_ending(context, spec("#!/bin/sh\nexit 255\n"), opts)
-    end
-
-    test "by its timeout", context do
-      assert {%Result{killed: :wall_clock}, :timeout, _dir} =
-               run_ending(context, spec("#!/bin/sh\nexec sleep 30\n", %{timeout_ms: 200}))
-    end
-
-    test "by a cancel", context do
-      {:ok, pid} =
-        Command.start_link(
-          spec: spec("#!/bin/sh\nexec sleep 30\n"),
-          root: context.root,
-          worktree: context.worktree,
-          grace_ms: 100
-        )
-
-      Command.cancel(pid)
-      assert {:ok, %Result{killed: :operator}, :cancelled} = Command.await_ending(pid, 5_000)
-    end
-
-    test "never, when it could not be confined", context do
-      assert {%Result{exit_status: nil}, :never, _dir} =
-               run_ending(context, spec("#!/bin/sh\necho ran\n"), slice: RefusingSlice)
-    end
-
-    test "a caller that asks after the end hears it too", context do
-      {:ok, pid} =
-        Command.start_link(
-          spec: spec("#!/bin/sh\nexit 0\n"),
-          root: context.root,
-          worktree: context.worktree
-        )
-
-      Process.sleep(300)
-      assert {:ok, %Result{exit_status: 0}, :own} = Command.await_ending(pid, 5_000)
-    end
-  end
-
-  test "a head line is written before the script's output, which is appended to it", context do
-    {_result, _ending, job_dir} =
-      run_ending(context, spec("#!/bin/sh\necho from the script\n"), head: "forge: the head")
-
-    assert log(job_dir) == "forge: the head\nfrom the script\n"
-  end
-
-  # A command whose `systemd-run` could not reach PID 1 never ran: the machine's health hears of it
-  # before the result, which the link then withholds.
-  test "a command whose slice supervisor did not answer makes the machine unhealthy", context do
-    name = :"health-#{System.unique_integer([:positive])}"
-    {:ok, _pid} = ForgeWorker.Health.start_link(name: name, link: self(), probe_ms: nil)
-    {:ok, readings} = Agent.start_link(fn -> [nil] end)
-    reason = "systemd-run could not reach PID 1: Failed to connect to bus: Connection timed out"
-
-    opts = [
-      slice: ForgeWorker.ScriptedSlice,
-      slice_opts: %{readings: readings, ending: %{unreachable: reason}},
-      health: name
-    ]
-
-    {_result, _job_dir} = run(context, spec("#!/bin/sh\nexit 1\n"), opts)
-
-    assert_received {:unhealthy, ^reason}
-    assert ForgeWorker.Health.unhealthy(name) == reason
-  end
-
-  # A build that sizes its own parallelism by what it may use needs to be told it.
-  test "tells the script its memory ceiling", context do
-    script = "#!/bin/sh\necho \"ceiling ${FORGE_MEMORY_MAX-none}\"\n"
-
-    {_result, job_dir} = run(context, spec(script), slice_opts: %{memory_max: 1_073_741_824})
-    assert log(job_dir) == "ceiling 1073741824\n"
-
-    {_result, job_dir} = run(context, spec(script))
-    assert log(job_dir) == "ceiling none\n"
-  end
-
   test "runs the spec's script in the worktree, with each argument as one argument", context do
     File.write!(Path.join(context.worktree, "marker"), "in the worktree\n")
 
@@ -410,33 +237,13 @@ defmodule ForgeWorker.Job.CommandTest do
     assert Bitwise.band(mode, 0o777) == 0o700
   end
 
-  # "Read at the pinned base commit": the checkout is the invocation's commit, and an agent that
-  # edited the script there has not changed what the command does.
-  test "runs the script it was given, never the one on the branch", context do
-    File.mkdir_p!(Path.join([context.worktree, ".forge", "commands"]))
-    File.write!(Path.join([context.worktree, ".forge", "commands", "build.sh"]), "echo branch\n")
-
-    {result, job_dir} = run(context, spec("#!/bin/sh\necho pinned\n"))
-
-    assert result.exit_status == 0
-    assert log(job_dir) == "pinned\n"
-  end
-
   test "sees a clean environment, not the worker's", context do
-    System.put_env("FORGE_TEST_WORKER_SECRET", "hunter2")
-    on_exit(fn -> System.delete_env("FORGE_TEST_WORKER_SECRET") end)
+    ForgeTest.Config.put(:forge_worker, :spawn_env, [{"FORGE_TEST_WORKER_SECRET", "hunter2"}])
 
     {_result, job_dir} =
       run(context, spec("#!/bin/sh\necho \"secret=$FORGE_TEST_WORKER_SECRET home=$HOME\"\n"))
 
     assert log(job_dir) == "secret= home=#{Path.join(job_dir, "home")}\n"
-  end
-
-  test "a command that outlives its timeout ends with no status", context do
-    {result, _job_dir} = run(context, spec("#!/bin/sh\nexec sleep 30\n", %{timeout_ms: 200}))
-
-    assert %Result{outcome: :error, exit_status: nil, killed: :wall_clock} = result
-    assert result.reason == "outlived its timeout"
   end
 
   # The signal goes to the process group: what the script started in the background is stopped
@@ -464,28 +271,6 @@ defmodule ForgeWorker.Job.CommandTest do
     assert %Result{outcome: :error, exit_status: nil, reason: "outlived its timeout"} = result
   end
 
-  test "cancel stops it, and it says it was cancelled", context do
-    {:ok, pid} =
-      Command.start_link(
-        spec: spec("#!/bin/sh\nexec sleep 30\n"),
-        root: context.root,
-        worktree: context.worktree,
-        grace_ms: 100
-      )
-
-    Command.cancel(pid)
-
-    assert {:ok, %Result{outcome: :cancelled, exit_status: nil, killed: :operator}} =
-             Command.await(pid, 5_000)
-  end
-
-  test "a command that cannot be confined is not run", context do
-    {result, job_dir} = run(context, spec("#!/bin/sh\necho ran\n"), slice: RefusingSlice)
-
-    assert %Result{outcome: :error, exit_status: nil, reason: "could not be confined"} = result
-    refute File.exists?(Command.log_path(job_dir))
-  end
-
   test "runs inside the project's environment when the spec names one", context do
     {_result, job_dir} =
       run(context, spec("#!/bin/sh\n", %{env: "build", args: ["--all"]}),
@@ -496,45 +281,5 @@ defmodule ForgeWorker.Job.CommandTest do
 
     script = Path.join(job_dir, "command")
     assert_receive {:wrapped, "nix", ["develop", ".#build", "--command", ^script, "--all"]}
-  end
-
-  # `produces: [build.log, pkg/*]`: the script writes into `$FORGE_OUT/pkg/`.
-  test "stages the groups of files its script wrote, whatever its status", context do
-    script =
-      "#!/bin/sh\nmkdir -p \"$FORGE_OUT/pkg\"\nprintf built > \"$FORGE_OUT/pkg/app.bin\"\nexit 1\n"
-
-    spec = spec(script)
-    spec = %{spec | command: Map.put(spec.command, "outputs", ["pkg/*"])}
-
-    {result, job_dir} = run(context, spec)
-
-    assert %Result{exit_status: 1, blobs: %{"pkg/app.bin" => %{"path" => path}}} = result
-    assert File.read!(path) == "built"
-    assert Path.dirname(path) == ForgeWorker.Job.Dir.blobs_dir(job_dir)
-  end
-
-  test "stages nothing for a command that outlived its timeout", context do
-    spec =
-      spec(
-        ~s(#!/bin/sh\nmkdir -p "$FORGE_OUT/pkg"\ntouch "$FORGE_OUT/pkg/x"\nexec sleep 30\n),
-        %{timeout_ms: 300}
-      )
-
-    spec = %{spec | command: Map.put(spec.command, "outputs", ["pkg/*"])}
-
-    {result, _job_dir} = run(context, spec)
-    assert %Result{outcome: :error, blobs: blobs} = result
-    assert blobs == %{}
-  end
-
-  test "refuses a job id that is not a UUID", context do
-    Process.flag(:trap_exit, true)
-
-    assert {:error, {%ArgumentError{}, _stack}} =
-             Command.start_link(
-               spec: %{spec("#!/bin/sh\n") | job_id: "../x"},
-               root: context.root,
-               worktree: context.worktree
-             )
   end
 end

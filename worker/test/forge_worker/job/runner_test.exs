@@ -37,45 +37,6 @@ defmodule ForgeWorker.Job.RunnerTest.RecordingSlice do
   defdelegate probe(), to: ForgeWorker.Slice.Direct
 end
 
-defmodule ForgeWorker.Job.RunnerTest.WrapReportingSlice do
-  @moduledoc "Reports the command it was asked to confine, and runs it unchanged."
-
-  @behaviour ForgeWorker.Slice
-
-  @impl ForgeWorker.Slice
-  def prepare(opts), do: {:ok, opts}
-
-  @impl ForgeWorker.Slice
-  def wrap(executable, args, context) do
-    send(context.reply_to, {:wrapped, executable, args})
-    {executable, args}
-  end
-
-  @impl ForgeWorker.Slice
-  def cleanup(_context), do: :ok
-
-  @impl ForgeWorker.Slice
-  defdelegate enter(job_id), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate own(owner, paths), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate run_as(owner, executable, args), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate leave(owner, paths), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate memory(context), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate ended(context, output), to: ForgeWorker.Slice.Direct
-
-  @impl ForgeWorker.Slice
-  defdelegate probe(), to: ForgeWorker.Slice.Direct
-end
-
 defmodule ForgeWorker.Job.RunnerTest.RefusingSlice do
   @moduledoc "A slice that cannot be made: no such user, no cgroup, a systemd that said no."
 
@@ -114,13 +75,17 @@ end
 
 defmodule ForgeWorker.Job.RunnerTest do
   @moduledoc """
-  **Why end to end.** Stand-in harness processes run by the runner: their signals, exits and
-  environment.
+  The runner and what it makes of a harness run: its accounting, its documents, its budgets and
+  its corrections. The harness is `ForgeWorker.FakeClaude`, the Elixir twin of `test/support/fake_claude.sh`,
+  run as the seam's in-memory process (`ForgeWorker.Job.Proc.Memory`), and starts nothing.
+  What needs a real process (a signal reaching a process group, a clean environment, `nix develop`)
+  is in `ForgeWorker.Job.RunnerE2ETest`, and `ForgeWorker.HarnessStandInParityTest` holds the two
+  models of the harness to one another.
   """
 
-  use ForgeTest.Case, tier: :e2e, async: false
+  use ForgeTest.Case, tier: :unit
 
-  alias ForgeWorker.Job.RunnerTest.{RecordingSlice, RefusingSlice, WrapReportingSlice}
+  alias ForgeWorker.Job.RunnerTest.{RecordingSlice, RefusingSlice}
   alias ForgeWorker.ScriptedSlice
 
   import ForgeWorker.Fixtures
@@ -130,6 +95,7 @@ defmodule ForgeWorker.Job.RunnerTest do
   alias ForgeWorker.Job.{Dir, Runner}
 
   setup do
+    ForgeWorker.Job.Proc.Memory.install()
     %{root: tmp_dir("root"), worktree: tmp_dir("worktree")}
   end
 
@@ -144,7 +110,7 @@ defmodule ForgeWorker.Job.RunnerTest do
         sink: fn event -> send(test_pid, {:event, event}) end,
         harness_opts:
           Keyword.get(extra, :harness_opts,
-            executable: fake_executable(),
+            executable: stand_in_executable(:claude),
             credential: {:api_key, "secret-key"}
           ),
         # Merged, not appended: a second `:extra_env` key is one `Keyword.get/2` never reads, and a
@@ -186,15 +152,17 @@ defmodule ForgeWorker.Job.RunnerTest do
     assert_receive {:event, %{type: "job.harness.started"}}, 30_000
   end
 
-  defp await_stderr(pid, text, attempts \\ 3_000) do
+  defp await_stderr(pid, text) do
+    # The program answers a ping only where it waits for a signal, after everything it has written
+    # before it: asking is how the test sees the stand-in has written what it holds.
+    ForgeWorker.Job.Proc.Memory.signals(handle(pid))
     path = Dir.stderr_path(:sys.get_state(pid).job_dir)
-
-    cond do
-      File.exists?(path) and File.read!(path) =~ text -> :ok
-      attempts == 0 -> flunk("the harness never wrote #{inspect(text)} to stderr")
-      true -> Process.sleep(10) && await_stderr(pid, text, attempts - 1)
-    end
+    assert File.read!(path) =~ text
   end
+
+  # The runner's process, once it has started it: a call to the runner is answered after the
+  # `continue` that started it.
+  defp handle(pid), do: :sys.get_state(pid).port
 
   # Every event up to and including the first that `fun` accepts, in order, and waiting for it.
   # What comes after is for `events/0`, which a test appends: this does not consume the rest.
@@ -207,15 +175,14 @@ defmodule ForgeWorker.Job.RunnerTest do
     end
   end
 
-  # The runner has spawned its harness and is timing how long it takes to start.
+  # The runner has spawned its harness and is timing how long it takes to start: a call to it is
+  # answered after the `continue` that did both.
   defp waiting_to_start(pid) do
-    if :sys.get_state(pid).waiting_since == nil do
-      Process.sleep(5)
-      waiting_to_start(pid)
-    end
+    assert :sys.get_state(pid).waiting_since != nil
   end
 
   test "the slice is told the environment the process will need", context do
+    ForgeTest.Config.put(:forge_worker, :system_env, %{"PATH" => "/the/path"})
     pid = run(context, "success", slice: RecordingSlice, slice_opts: %{reply_to: self()})
 
     assert_receive {:slice_prepared, opts}
@@ -301,8 +268,7 @@ defmodule ForgeWorker.Job.RunnerTest do
 
   test "the harness sees an allowlisted environment, a private HOME and no worker secrets",
        context do
-    System.put_env("FORGE_TEST_LEAK", "must-not-leak")
-    on_exit(fn -> System.delete_env("FORGE_TEST_LEAK") end)
+    ForgeTest.Config.put(:forge_worker, :spawn_env, [{"FORGE_TEST_LEAK", "must-not-leak"}])
 
     {:ok, result} = context |> run("success") |> Runner.await(30_000)
     job_dir = job_dir(result)
@@ -311,7 +277,8 @@ defmodule ForgeWorker.Job.RunnerTest do
     refute env =~ "FORGE_TEST_LEAK"
     assert env =~ "HOME=#{Path.join(job_dir, "home")}\n"
     assert env =~ "FORGE_JOB=#{job_dir}\n"
-    assert env =~ "PATH="
+    # No `PATH=` is asserted: the script's own shell supplies one when it is given none, which is
+    # the shell's and not the runner's.
     assert env =~ "ANTHROPIC_API_KEY=secret-key"
     # Secrets travel through the environment, never through argv.
     refute File.read!(Path.join(job_dir, "fake-args.txt")) =~ "secret-key"
@@ -332,7 +299,13 @@ defmodule ForgeWorker.Job.RunnerTest do
   end
 
   test "a credential given as a function is resolved at spawn time", context do
-    opts = [harness_opts: [executable: fake_executable(), credential: fn -> {:oauth, "tok"} end]]
+    opts = [
+      harness_opts: [
+        executable: stand_in_executable(:claude),
+        credential: fn -> {:oauth, "tok"} end
+      ]
+    ]
+
     {:ok, result} = context |> run("success", opts) |> Runner.await(30_000)
     job_dir = job_dir(result)
 
@@ -471,7 +444,7 @@ defmodule ForgeWorker.Job.RunnerTest do
       run(context, "max_turns",
         spec: spec,
         harness_opts: [
-          executable: fake_executable(),
+          executable: stand_in_executable(:claude),
           credential: {:api_key, "secret-key"},
           resume_session: "sess-42"
         ]
@@ -505,7 +478,7 @@ defmodule ForgeWorker.Job.RunnerTest do
           spec: spec,
           head: "c0ffee",
           harness_opts: [
-            executable: fake_executable(),
+            executable: stand_in_executable(:claude),
             credential: {:api_key, "secret-key"},
             resume_session: "sess-42"
           ]
@@ -555,7 +528,7 @@ defmodule ForgeWorker.Job.RunnerTest do
           spec: spec,
           head: "c0ffee",
           harness_opts: [
-            executable: fake_executable(),
+            executable: stand_in_executable(:claude),
             credential: {:api_key, "secret-key"},
             resume_session: "sess-42"
           ]
@@ -786,7 +759,7 @@ defmodule ForgeWorker.Job.RunnerTest do
       context
       |> run("session",
         harness_opts: [
-          executable: fake_executable(),
+          executable: stand_in_executable(:claude),
           credential: {:api_key, "k"},
           resume_session: "sess-nowhere"
         ]
@@ -1003,9 +976,9 @@ defmodule ForgeWorker.Job.RunnerTest do
   # PID 1 is the machine's failure, and the machine's health hears of it before the run reports.
   describe "a slice supervisor that did not answer" do
     defp health do
-      name = :"health-#{System.unique_integer([:positive])}"
-      {:ok, _pid} = ForgeWorker.Health.start_link(name: name, link: self(), probe_ms: nil)
-      name
+      # Unnamed, and found through its pid: a registered name is global state.
+      {:ok, pid} = ForgeWorker.Health.start_link(name: nil, link: self(), probe_ms: nil)
+      pid
     end
 
     test "makes the machine unhealthy, before the run's result", context do
@@ -1255,7 +1228,7 @@ defmodule ForgeWorker.Job.RunnerTest do
     # reports only what it spent itself, with the session's total beside it for the next resume.
     defp resumed(baseline) do
       [
-        executable: fake_executable(),
+        executable: stand_in_executable(:claude),
         credential: {:api_key, "secret-key"},
         resume_session: "sess-42",
         session_cost_usd: baseline
@@ -1472,47 +1445,6 @@ defmodule ForgeWorker.Job.RunnerTest do
     assert result.outcome == :cancelled
   end
 
-  # `docs/decisions.md`: the environment is entered through `nix develop` on the project's own
-  # flake, and the spec names which one. Nothing asserted the command that produces, so a
-  # machine with `nix_env` on could have been running the harness outside the environment its
-  # build needs and the job would only have failed later, in the build.
-  # Both await the run before ending: the harness writes under `root`, which `on_exit` removes,
-  # and a removal racing those writes fails the test for nothing it asserts.
-  test "with nix_env the harness runs inside the project's environment", context do
-    pid =
-      run(context, "success",
-        nix_env: true,
-        slice: WrapReportingSlice,
-        slice_opts: %{reply_to: self()}
-      )
-
-    # The secrets' loader is innermost, inside the environment: `nix develop` never holds them.
-    assert_receive {:wrapped, "nix", ["develop", ".#implement", "--command" | rest]}
-    assert ["/bin/sh", "-c", _loader, "forge-secrets", _file, executable | _flags] = rest
-    assert executable == fake_executable()
-    {:ok, _result} = Runner.await(pid, 30_000)
-  end
-
-  test "without it the harness is run as it is", context do
-    pid = run(context, "success", slice: WrapReportingSlice, slice_opts: %{reply_to: self()})
-
-    assert_receive {:wrapped, "/bin/sh", ["-c", _loader, "forge-secrets", _file, executable | _]}
-    assert executable == fake_executable()
-    {:ok, _result} = Runner.await(pid, 30_000)
-
-    # A harness given no secret at all is started as it is.
-    pid =
-      run(context, "success",
-        slice: WrapReportingSlice,
-        slice_opts: %{reply_to: self()},
-        harness_opts: [executable: fake_executable()]
-      )
-
-    assert_receive {:wrapped, executable, _args}
-    assert executable == fake_executable()
-    {:ok, _result} = Runner.await(pid, 30_000)
-  end
-
   # A slice that cannot be made is a job that cannot run. The alternative — starting the
   # harness anyway — is an agent running unconfined as the worker's own user, which is the one
   # thing the slice exists to prevent, so this concludes with nothing started.
@@ -1543,9 +1475,10 @@ defmodule ForgeWorker.Job.RunnerTest do
   test "a run that ended before anyone asked still answers the caller", context do
     pid = run(context, "success", slice: RefusingSlice)
 
-    Enum.find_value(1..200, fn _ ->
-      :sys.get_state(pid).result || Process.sleep(5)
-    end)
+    # The refused slice concludes in a message the runner sent itself during its start: the second
+    # call is answered after it, which the first may not be.
+    _ = :sys.get_state(pid)
+    assert :sys.get_state(pid).result != nil
 
     ref = Process.monitor(pid)
     assert {:ok, %{outcome: :error}} = Runner.await(pid)
@@ -1558,139 +1491,5 @@ defmodule ForgeWorker.Job.RunnerTest do
     ref = Process.monitor(pid)
     {:ok, _} = Runner.await(pid, 30_000)
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
-  end
-
-  # `docs/design/archive.md` § The worker's side: the folder is there before the harness starts and
-  # gone when the job ends, and a job that is promised one and cannot have it does not start.
-  describe "the archive" do
-    setup context do
-      # Told of this test's own folders only: the mount is the suite's one, routed by root, and
-      # nothing is written to the application environment for another test's runner to read.
-      ForgeWorker.RecordingMount.watch(context.root)
-    end
-
-    @grant %{url: "http://platform.test", token: "secret-token"}
-
-    test "is mounted before the harness starts and released when the job ends", context do
-      pid = run(context, "success", archive: @grant)
-      assert {:ok, %Result{} = result} = Runner.await(pid, 30_000)
-
-      # Released as the job starts (what an earlier run left), mounted, and released as it ends.
-      folder = Path.join(job_dir(result), "archive")
-
-      assert [{:unmounted, ^folder}, {:mounted, _socket, ^folder}, {:unmounted, ^folder}] =
-               mounts()
-
-      assert result.outcome == :converged
-    end
-
-    # What happened, in order, as this test's mailbox has it: the mount tells only of the folders
-    # under this test's own root (`ForgeWorker.RecordingMount`), so every message here is its own.
-    defp lifecycle do
-      receive do
-        {:slice_prepared, _} -> [:slice | lifecycle()]
-        {:mounted, _, _folder} -> [:mounted | lifecycle()]
-        {:unmounted, _folder} -> [:unmounted | lifecycle()]
-      after
-        0 -> []
-      end
-    end
-
-    defp mounts do
-      receive do
-        {:mounted, _, _folder} = message -> [message | mounts()]
-        {:unmounted, _folder} = message -> [message | mounts()]
-      after
-        0 -> []
-      end
-    end
-
-    # `Slice.Systemd.prepare/1` hands the job directory to the job's user with a recursive `chown`,
-    # which on a directory that already held the mount would walk it and fail on every file.
-    test "is mounted after the slice is made and before it is released, never before", context do
-      pid =
-        run(context, "success",
-          slice: RecordingSlice,
-          slice_opts: %{reply_to: self()},
-          archive: @grant
-        )
-
-      assert {:ok, _result} = Runner.await(pid, 30_000)
-      assert lifecycle() == [:slice, :unmounted, :mounted, :unmounted]
-    end
-
-    # The attached files' folder is bound before the archive starts, and the archive's start used to
-    # release it: the harness began on an empty directory (ticket 75). Everything the runner does to
-    # the two mounts comes to this mailbox, in order, before the harness's first event.
-    test "does not take the attached files' folder down when it starts", context do
-      ForgeWorker.RecordingBind.watch(context.root)
-      spec = spec()
-      folder = Path.join([context.root, spec.job_id, "attachments"])
-
-      pid = run(context, "success", spec: spec, archive: @grant, attachments: [])
-      assert {:ok, _result} = Runner.await(pid, 30_000)
-
-      assert bound_at_harness_start(folder) == :bound
-      # And it is released when the job ends, with the archive.
-      refute ForgeWorker.RecordingBind.bound?(folder)
-    end
-
-    # The same reason as the archive's: the slice's recursive `chown` would walk the bind.
-    test "the attached files' folder is bound after the slice is made, never before", context do
-      ForgeWorker.RecordingBind.watch(context.root)
-
-      pid =
-        run(context, "success",
-          slice: RecordingSlice,
-          slice_opts: %{reply_to: self()},
-          archive: @grant,
-          attachments: []
-        )
-
-      assert {:ok, _result} = Runner.await(pid, 30_000)
-      assert lifecycle_with_binds() == [:slice, :unbound, :bound, :unbound]
-    end
-
-    defp lifecycle_with_binds do
-      receive do
-        {:slice_prepared, _} -> [:slice | lifecycle_with_binds()]
-        {:bound, _, _} -> [:bound | lifecycle_with_binds()]
-        {:unbound, _} -> [:unbound | lifecycle_with_binds()]
-        {:mounted, _, _} -> lifecycle_with_binds()
-        {:unmounted, _} -> lifecycle_with_binds()
-      after
-        0 -> []
-      end
-    end
-
-    # What the folder was when the harness's first event came, from the mailbox's order.
-    defp bound_at_harness_start(folder, state \\ :never) do
-      receive do
-        {:bound, _source, ^folder} -> bound_at_harness_start(folder, :bound)
-        {:unbound, ^folder} -> bound_at_harness_start(folder, :unbound)
-        {:event, %{type: "job.harness.started"}} -> state
-        _other -> bound_at_harness_start(folder, state)
-      after
-        0 -> flunk("the harness never started")
-      end
-    end
-
-    test "is not made for a job with no grant", context do
-      pid = run(context, "success")
-      assert {:ok, _result} = Runner.await(pid, 30_000)
-
-      refute_received {:mounted, _, _}
-      refute File.exists?(Path.join([context.root, spec().job_id, "archive"]))
-    end
-
-    test "that cannot be mounted ends the job with nothing started", context do
-      ForgeWorker.RecordingMount.watch(context.root, mount: {:error, :boom})
-      pid = run(context, "success", archive: @grant)
-
-      assert {:ok, result} = Runner.await(pid, 30_000)
-      assert result.outcome == :error
-      assert result.exit_status == nil
-      assert events() == []
-    end
   end
 end

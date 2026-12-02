@@ -20,6 +20,9 @@ defmodule ForgeTest.Case do
   end
 
   # The project being compiled, when there is one: a suite a test starts in a VM of its own has no Mix.
+  # That `nil` allows every tier is tested: `ForgeTest.ChildSuiteTest` compiles a `tier: :integration`
+  # module with no Mix, which fails to compile if this answers `:forge_core` (the campaign entry
+  # `project-app-nil-takes-core-tiers`, `test/mutations/kit.exs`, makes exactly that change).
   defp project_app do
     if Process.whereis(Mix.ProjectStack), do: Mix.Project.config()[:app]
   end
@@ -35,7 +38,7 @@ defmodule ForgeTest.Case do
 
   @doc false
   # The `setup` every tiered template installs: register the test, and judge it when it is over.
-  def begin(context, module_tier, legacy) do
+  def begin(context, module_tier) do
     probe = Guard.probe?()
 
     # A test may say it is end to end inside a lower module (`@tag tier: :e2e`, with a comment
@@ -49,7 +52,6 @@ defmodule ForgeTest.Case do
         declared: tier,
         module: context.module,
         test: context.test,
-        legacy: legacy and not probe,
         probe: probe
       )
 

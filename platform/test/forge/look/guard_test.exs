@@ -3,9 +3,10 @@ defmodule Forge.Look.GuardTest do
   **Why end to end.** The look tool's refusals, made by the real HTTP server.
   """
 
-  # Sync: the token is application environment, which the whole endpoint reads.
+  # The token is the test's own (`ForgeTest.Config`), and each request says whose it is
+  # (`Forge.TestOwnerPlug`), so the endpoint reads this test's and no other's.
 
-  use ForgeTest.Case, tier: :e2e, async: false
+  use ForgeTest.Case, tier: :e2e
 
   alias Forge.Look.Guard
 
@@ -17,6 +18,7 @@ defmodule Forge.Look.GuardTest do
   end
 
   defp get(path, cookie \\ nil, headers \\ []) do
+    headers = [{"x-forge-test-owner", Forge.TestOwnerPlug.value()} | headers]
     headers = if cookie, do: [{"cookie", "#{Guard.cookie()}=#{cookie}"} | headers], else: headers
     # A fresh connection each time: a pooled one the server closed after a refusal is reused and
     # reads as a transport error that says nothing about the guard.

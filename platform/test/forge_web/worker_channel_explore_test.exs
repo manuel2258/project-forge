@@ -83,11 +83,11 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
       # Unacked: a message the same channel handles next is one it handled the forged lines before.
       ref = push(ctx.other, "heartbeat", %{})
-      assert_reply ref, :ok, %{}, @wait
+      assert_reply(ref, :ok, %{}, @wait)
 
       push(ctx.socket, "lines", %{"job_id" => id, "from" => 0, "lines" => [[1, "real"]]})
       ref = push(ctx.socket, "heartbeat", %{})
-      assert_reply ref, :ok, %{}, @wait
+      assert_reply(ref, :ok, %{}, @wait)
 
       assert %{lines: [[1, "real"]]} = Lines.all(id)
     end
@@ -117,7 +117,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
       push(ctx.socket, "lines", %{"job_id" => "nonsense", "from" => 0, "lines" => [[1, "x"]]})
       # A message the channel handles after those two is a message they were handled before.
       ref = push(ctx.socket, "heartbeat", %{})
-      assert_reply ref, :ok, %{}, @wait
+      assert_reply(ref, :ok, %{}, @wait)
 
       assert Lines.all(finished.id) == nil
       assert Lines.all(agent.id) == nil
@@ -128,7 +128,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
       before = length(Forge.Events.for_job(id))
       push(ctx.socket, "lines", %{"job_id" => id, "from" => 0, "lines" => [[1, "x"], [2, "y"]]})
       ref = push(ctx.socket, "heartbeat", %{})
-      assert_reply ref, :ok, %{}, @wait
+      assert_reply(ref, :ok, %{}, @wait)
       assert Lines.all(id) != nil
 
       assert length(Forge.Events.for_job(id)) == before
@@ -148,7 +148,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
     ref =
       push(socket, "failed", %{"job_id" => command.id, "reason" => "no fetch", "steps" => steps})
 
-    assert_reply ref, :ok, %{}, @wait
+    assert_reply(ref, :ok, %{}, @wait)
 
     assert {:steps, ^steps} = Jobs.command_steps(command.id)
   end
@@ -173,7 +173,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
          ctx do
       task = ask(fn -> Explore.list(ctx.copy, "src", 400) end)
 
-      assert_push "explore", %{"ref" => ref, "op" => "list"} = payload, @wait
+      assert_push("explore", %{"ref" => ref, "op" => "list"} = payload, @wait)
       assert payload["ticket"] == ctx.ticket.id
       assert payload["copy"] == ctx.kept.id
       assert payload["path_b64"] == Base.encode64("src")
@@ -198,13 +198,13 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
     test "an answer from a machine that was not asked is ignored", ctx do
       task = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", %{"ref" => ref}, @wait
+      assert_push("explore", %{"ref" => ref}, @wait)
 
       push(ctx.other, "explored", %{"ref" => ref, "ok" => %{"kind" => "file", "size" => 666}})
       # The other machine's channel has handled it once it answers what came after; had it passed
       # the answer on, the task would end on 666 and not on the answer below.
       heartbeat = push(ctx.other, "heartbeat", %{})
-      assert_reply heartbeat, :ok, %{}, @wait
+      assert_reply(heartbeat, :ok, %{}, @wait)
       assert Task.yield(task, 0) == nil
 
       push(ctx.socket, "explored", %{"ref" => ref, "ok" => %{"kind" => "file", "size" => 1}})
@@ -213,12 +213,12 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
     test "an error word is the asker's error, and one it does not know is a failure", ctx do
       task = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", %{"ref" => ref}, @wait
+      assert_push("explore", %{"ref" => ref}, @wait)
       push(ctx.socket, "explored", %{"ref" => ref, "error" => "path_not_found"})
       assert Task.await(task) == {:error, :path_not_found}
 
       task = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", %{"ref" => ref}, @wait
+      assert_push("explore", %{"ref" => ref}, @wait)
       push(ctx.socket, "explored", %{"ref" => ref, "error" => "the moon is full"})
       assert Task.await(task) == {:error, :failed}
     end
@@ -241,7 +241,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
           Explore.hash(ctx.copy, "big", fn done, total -> send(test, {:progress, done, total}) end)
         end)
 
-      assert_push "explore", %{"ref" => ref}, @wait
+      assert_push("explore", %{"ref" => ref}, @wait)
 
       for done <- [10, 20] do
         # to be converted: the answer time's clock, which the test does not drive
@@ -267,7 +267,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
       assert sha == String.duplicate("a", 64)
 
       silent = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", %{"ref" => _silent_ref}, @wait
+      assert_push("explore", %{"ref" => _silent_ref}, @wait)
       assert Task.await(silent) == {:error, :machine_not_answering}
     end
 
@@ -282,7 +282,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
             fn -> Explore.hash(ctx.copy, "a", nil) end
           ] do
         task = ask(request)
-        assert_push "explore", %{"ref" => _ref}, @wait
+        assert_push("explore", %{"ref" => _ref}, @wait)
         assert Task.await(task) == {:error, :machine_not_answering}
       end
     end
@@ -300,7 +300,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
     test "a machine that leaves while it is asked is not connected", ctx do
       task = ask(fn -> Explore.file(ctx.copy, "a") end)
-      assert_push "explore", _payload, @wait
+      assert_push("explore", _payload, @wait)
       Process.unlink(ctx.socket.channel_pid)
       GenServer.stop(ctx.socket.channel_pid)
 

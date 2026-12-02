@@ -149,7 +149,12 @@ defmodule ForgeWorker.Harness.ClaudeCode do
     %{
       driver: driver(),
       name: "Claude Code",
-      version: version(Keyword.get(opts, :executable, "claude")),
+      # `:claude_version` says what `claude --version` would, so that a test of the offer starts
+      # nothing to ask; a machine's own options never carry it.
+      version:
+        Keyword.get_lazy(opts, :claude_version, fn ->
+          version(Keyword.get(opts, :executable, "claude"))
+        end),
       aliases: @aliases,
       efforts: @efforts
     }

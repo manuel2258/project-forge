@@ -20,6 +20,7 @@ defmodule Forge.Look do
 
   @max_height 12_000
   @connect_ms 5_000
+  @login_connect_ms 15_000
 
   @type result ::
           :ok
@@ -98,12 +99,37 @@ defmodule Forge.Look do
 
     with {:ok, chromium} <- chromium,
          {:ok, driver} <- driver do
-      configure(chromium, driver, opts)
-      start_session()
+      capabilities = capabilities(chromium, opts)
+      unless suite?(), do: configure(chromium, driver, capabilities, opts)
+      start_session(capabilities)
     else
       {:error, reason} -> {:could_not_run, reason}
     end
   end
+
+  @doc """
+  Makes the suite's one browser configuration, before any test starts (`test_helper.exs`): Wallaby
+  reads where chromedriver is, how long a query may take and what its logger prints from the
+  application environment, which every test shares, so no test writes it. What differs per test is
+  what a session is started with: its capabilities (`capabilities/2`), whose user agent names the test.
+  Returns `:ok`, or `:no_browser` where this machine has no Chromium (the tests then say so).
+  """
+  @spec install_for_suite(String.t()) :: :ok | :no_browser
+  def install_for_suite(base_url) do
+    opts = [base_url: base_url]
+
+    with {:ok, chromium} <- executable(nil, "FORGE_CHROMIUM", "chromium"),
+         {:ok, driver} <- executable(nil, "FORGE_CHROMEDRIVER", "chromedriver") do
+      configure(chromium, driver, capabilities(chromium, opts), opts)
+      Application.put_env(:forge, :look_suite_browser, true)
+    else
+      {:error, _reason} -> :no_browser
+    end
+  end
+
+  # True once `install_for_suite/1` has run: the application's environment is then the suite's, and
+  # a look started inside a test leaves it alone.
+  defp suite?, do: Application.get_env(:forge, :look_suite_browser, false)
 
   # An explicit path, then the devshell's variable, then `PATH`: and it has to exist.
   defp executable(given, variable, name) do
@@ -114,7 +140,10 @@ defmodule Forge.Look do
       else: {:error, "no #{name}: #{variable} names #{inspect(path)}"}
   end
 
-  defp configure(chromium, driver, opts) do
+  # What a session is started with. In the suite the browser says which test it is the browser of,
+  # in its user agent, which every request it makes carries — a service worker's and a socket's
+  # included, which a header set over the DevTools protocol is not (`Forge.TestOwnerPlug`).
+  defp capabilities(chromium, opts) do
     %URI{host: host, port: port} = URI.parse(Keyword.fetch!(opts, :base_url))
 
     args =
@@ -129,16 +158,33 @@ defmodule Forge.Look do
         # loopback, so other loopback ports (another job's) are refused too.
         "--proxy-server=127.0.0.1:1",
         "--proxy-bypass-list=<-loopback>;#{host}:#{port}"
-      ] ++ sandbox_args()
+      ] ++ sandbox_args() ++ owner_args()
 
+    %{
+      unhandledPromptBehavior: "accept",
+      loggingPrefs: %{browser: "ALL"},
+      chromeOptions: %{args: args, binary: chromium}
+    }
+  end
+
+  defp owner_args do
+    if suite?(), do: ["--user-agent=" <> suite_user_agent()], else: []
+  end
+
+  # Headless Chromium's own agent with the test's token on the end, so a page that reads the agent
+  # reads what it would anyway.
+  defp suite_user_agent do
+    Forge.TestOwnerPlug.user_agent(
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36",
+      Forge.TestOwnerPlug.test_pid()
+    )
+  end
+
+  defp configure(chromium, driver, capabilities, opts) do
     Application.put_env(:wallaby, :chromedriver,
       path: driver,
       binary: chromium,
-      capabilities: %{
-        unhandledPromptBehavior: "accept",
-        loggingPrefs: %{browser: "ALL"},
-        chromeOptions: %{args: args, binary: chromium}
-      }
+      capabilities: capabilities
     )
 
     Application.put_env(:wallaby, :max_wait_time, Keyword.get(opts, :wait, 5_000))
@@ -154,11 +200,11 @@ defmodule Forge.Look do
   defp sandbox_args,
     do: if(System.get_env("FORGE_LOOK_NO_SANDBOX") == "1", do: ["--no-sandbox"], else: [])
 
-  defp start_session do
+  defp start_session(capabilities) do
     case Application.ensure_all_started(:wallaby) do
       {:ok, _} ->
         try do
-          case Wallaby.start_session() do
+          case Wallaby.start_session(capabilities: capabilities) do
             {:ok, session} ->
               {:ok, session}
 
@@ -194,6 +240,7 @@ defmodule Forge.Look do
 
       if opts[:login_token] do
         session |> Browser.visit(base <> "/users/log-in/" <> opts[:login_token])
+        await_login_page(session)
         session |> Browser.click(Query.css("#login_form button", at: 0, count: nil, minimum: 1))
         wait_for_path(session, "/users/log-in/", false)
       end
@@ -227,7 +274,20 @@ defmodule Forge.Look do
     e -> "a page that would not say (#{Exception.message(e) |> String.slice(0, 200)})"
   end
 
-  defp wait_for_path(session, prefix, expect_on, tries \\ 50) do
+  # **A click before the page's LiveView has joined is lost**: its `phx-submit` is pushed over a
+  # socket that is not there yet and the page stays on the link for good. On a machine running
+  # several browsers at once (the suite's browser tests are async) the join can take longer than the
+  # click does to arrive, which is the likely cause of "the login did not complete" failing a
+  # different browser test in each of three gate runs (not reproduced by hand: this is a reading).
+  # A step waits for the join (`connected/2`); the login now does too.
+  defp await_login_page(session) do
+    case await_connected(session, @login_connect_ms) do
+      :ok -> :ok
+      {:error, reason} -> raise reason
+    end
+  end
+
+  defp wait_for_path(session, prefix, expect_on, tries \\ 150) do
     on? = session |> Browser.current_path() |> String.starts_with?(prefix)
 
     cond do
@@ -375,7 +435,14 @@ defmodule Forge.Look do
   # A relative path is relative to where `bin/look` was run, which `bin/look` says in
   # `FORGE_LOOK_CALLER_DIR` because the task itself runs in `platform/`.
   defp write_png(file, png) do
-    file = Path.expand(file, System.get_env("FORGE_LOOK_CALLER_DIR") || File.cwd!())
+    file =
+      Path.expand(
+        file,
+        ForgeTest.Config.get_env(:forge, :look_caller_dir) ||
+          System.get_env("FORGE_LOOK_CALLER_DIR") ||
+          File.cwd!()
+      )
+
     File.mkdir_p!(Path.dirname(file))
     File.write!(file, png)
   end

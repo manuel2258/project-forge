@@ -54,7 +54,7 @@ defmodule ForgeWorker.Harness.Codex do
   @impl true
   def probe(opts) do
     executable = executable(opts)
-    version = version(executable)
+    version = Keyword.get_lazy(opts, :codex_version, fn -> version(executable) end)
 
     offer = %{
       driver: driver(),
@@ -158,6 +158,12 @@ defmodule ForgeWorker.Harness.Codex do
     end
   end
 
+  @doc false
+  # The shell prefix `command/3` starts Codex with, for the in-memory process
+  # (`ForgeWorker.Job.Proc.Memory`), which does in Elixir what it does and must know it by its text.
+  @spec shell_prefix() :: String.t()
+  def shell_prefix, do: @prefix
+
   # -- invocation -------------------------------------------------------------------------------
 
   @impl true
@@ -169,6 +175,9 @@ defmodule ForgeWorker.Harness.Codex do
      [{"FORGE_JOB", job_dir}] ++ credential_env(resolve(Keyword.get(opts, :credential)))}
   end
 
+  # `:codex_version` says what `codex --version` would, so that a test of a run or of the offer starts
+  # nothing to ask (`probe/1`, `init/1`); a machine's own options never carry it.
+  #
   # Only Codex's own key: `:executable` is Claude Code's (`FORGE_CLAUDE_EXECUTABLE`), and reading it
   # here ran `claude app-server` on the image (`ForgeWorker.Harness.machine_opts/2`).
   defp executable(opts), do: Keyword.get(opts, :codex_executable, "codex")
@@ -196,7 +205,7 @@ defmodule ForgeWorker.Harness.Codex do
       # What wrote the rollout this run leaves: recorded with the session and compared with the
       # machine's before a resume, **and a session recorded with none is never resumed**
       # (`ForgeWorker.Job.Session`).
-      version: version(executable(opts)),
+      version: Keyword.get_lazy(opts, :codex_version, fn -> version(executable(opts)) end),
       thread: Keyword.get(opts, :resume_session),
       resume?: is_binary(Keyword.get(opts, :resume_session)),
       model: blank_to_nil(Keyword.get(opts, :model)),

@@ -8,8 +8,7 @@ defmodule ForgeTest.Formatter do
 
   - a module with no `__forge_tier__/0` (it used `ExUnit.Case` directly);
   - a test whose `tier` tag is not its module's (an `@tag tier:` override);
-  - a module whose configuration is not `async?: true` with no group, unless it is on the
-    project's legacy list.
+  - a module whose configuration is not `async?: true` with no group.
 
   It prints a line a tier: how many tests ran and how long they took. With `FORGE_TEST_LIST=<file>`
   it also writes `module<TAB>test<TAB>tier<TAB>state` for every test, which is how the ticket's
@@ -95,13 +94,12 @@ defmodule ForgeTest.Formatter do
 
       true ->
         # Forcing this check true, or dropping its `group == nil` clause, changes nothing a test can
-        # see: an equivalent mutant (`CLAUDE.md` § Testing). `ForgeTest.Tier.parse!/4` refuses `group:`
-        # in every module and `async: false` in any module not on the legacy list, and a legacy module
-        # is let through here by the other half of the condition, so no module made by the case template
-        # arrives here with another configuration. It stays as the second line of defence for one that is not.
+        # see: an equivalent mutant (`CLAUDE.md` § Testing). `ForgeTest.Tier.parse!/3` refuses `group:`
+        # and `async: false` in every module, so no module made by the case template arrives here with
+        # another configuration. It stays as the second line of defence for one that is not.
         config = module.__ex_unit__(:config)
 
-        if (config.async? and config.group == nil) or ForgeTest.Tier.legacy?(module),
+        if config.async? and config.group == nil,
           do: state,
           else:
             bad(

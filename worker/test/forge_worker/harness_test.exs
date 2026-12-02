@@ -4,10 +4,9 @@ defmodule ForgeWorker.HarnessTest do
   ones for a driver that keeps no conversation of its own (Claude Code), and which driver an
   assignment asks for.
 
-  **Why end to end.** A driver is probed by running a stand-in executable.
   """
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :unit
 
   alias ForgeWorker.Harness
   alias ForgeWorker.Harness.{ClaudeCode, Codex}
@@ -24,16 +23,6 @@ defmodule ForgeWorker.HarnessTest do
 
     assert {bytes, nil} = Harness.interrupt(ClaudeCode, "r1", nil)
     assert bytes == ClaudeCode.encode_interrupt("r1")
-  end
-
-  test "a stateful driver is called through its own" do
-    assert {first, state} = Harness.init(Codex, [])
-    assert IO.iodata_to_binary(first) =~ "initialize"
-
-    assert {[], [_ | _] = reply, _state} =
-             Harness.handle_line(Codex, ~s({"id":0,"result":{}}), state)
-
-    assert IO.iodata_to_binary(reply) =~ "thread/start"
   end
 
   test "the drivers this release can run are named as the platform names them" do
@@ -62,5 +51,15 @@ defmodule ForgeWorker.HarnessTest do
     assert Harness.for_assignment(%{"harness" => "opencode"}, ClaudeCode) == nil
     assert Harness.for_assignment(%{"harness" => nil}, ClaudeCode) == ClaudeCode
     assert Harness.for_assignment(%{}, Codex) == Codex
+  end
+
+  test "a stateful driver is called through its own" do
+    assert {first, state} = Harness.init(Codex, codex_version: "9.9.9")
+    assert IO.iodata_to_binary(first) =~ "initialize"
+
+    assert {[], [_ | _] = reply, _state} =
+             Harness.handle_line(Codex, ~s({"id":0,"result":{}}), state)
+
+    assert IO.iodata_to_binary(reply) =~ "thread/start"
   end
 end

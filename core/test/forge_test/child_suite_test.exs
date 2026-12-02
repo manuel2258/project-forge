@@ -75,24 +75,12 @@ defmodule ForgeTest.ChildSuiteTest do
   end
   """
 
-  # A module on the project's legacy list writes the application environment through the overlay and
-  # gets the old value back when its test ends. Run in order (`seed: 0`), so that the second test
-  # follows the first.
-  @legacy """
-  ForgeTest.start(seed: 0)
-
-  defmodule LegacyWrites do
+  # A sync module is refused when it compiles: there is no list of modules it is let through for.
+  @sync """
+  defmodule WantsToRunAlone do
     use ForgeTest.Case, tier: :e2e, async: false
 
-    test "puts the application environment as well" do
-      ForgeTest.Config.put(:forge_child, Scope, 1)
-      assert Application.get_env(:forge_child, Scope) == 1
-      assert ForgeTest.Config.lookup(:forge_child, Scope) == {:ok, 1}
-    end
-
-    test "has it back as it was when the test is over" do
-      assert Application.get_env(:forge_child, Scope) == nil
-    end
+    test "is sync", do: :ok
   end
   """
 
@@ -146,20 +134,80 @@ defmodule ForgeTest.ChildSuiteTest do
   end
   """
 
-  defp run(source, legacy \\ []) do
+  # A name is global state: whoever registers one in a test makes the next test that wants it fail
+  # (`:erlang.register/2`, which `Process.register/2` and every `name:` option reach, and
+  # `:global.register_name/2`).
+  @registering """
+  ForgeTest.start()
+
+  defmodule RegistersLocalName do
+    use ForgeTest.Case, tier: :unit
+    test "registers a name", do: Process.register(self(), :child_suite_local_name)
+  end
+
+  defmodule RegistersThroughAnAgent do
+    use ForgeTest.Case, tier: :unit
+    test "starts a named agent" do
+      Agent.start_link(fn -> 1 end, name: :child_suite_agent)
+      # The agent is linked and ends with the test, before the judging; the tracer reads whose it is
+      # while it lives.
+      ForgeTest.Guard.settle()
+    end
+  end
+
+  defmodule RegistersGlobalName do
+    use ForgeTest.Case, tier: :unit
+    test "registers a global name", do: :global.register_name(:child_suite_global_name, self())
+  end
+
+  defmodule ReRegistersGlobalName do
+    use ForgeTest.Case, tier: :unit
+    test "re-registers a global name", do: :global.re_register_name(:child_suite_global_again, self())
+  end
+
+  defmodule RegistersNothing do
+    use ForgeTest.Case, tier: :unit
+    test "starts an unnamed agent", do: {:ok, _} = Agent.start_link(fn -> 1 end)
+  end
+  """
+
+  # Work an application starts under a supervisor is not a child of the test that asked for it, so
+  # the guard never saw it; a followed supervisor's children are traced, and each is attributed to
+  # its test through `$callers`. The supervisor is running before the kit starts, as an application's is.
+  defp following(follow, body) do
+    """
+    {:ok, sup} = Task.Supervisor.start_link(name: ChildTasks)
+    # Unlinked: it would go with the script's process, which ends before ExUnit runs the tests.
+    Process.unlink(sup)
+    ForgeTest.start(follow: #{follow})
+
+    defmodule StartsAProgramUnderASupervisor do
+      use ForgeTest.Case, tier: :unit
+      #{body}
+    end
+    """
+  end
+
+  @task_runs_a_program """
+  test "a followed supervisor's task starts a program" do
+        Task.Supervisor.async(ChildTasks, fn -> System.cmd("true", []) end) |> Task.await()
+      end
+  """
+
+  defp run(source) do
     dir = ForgeTest.Case.tmp_dir()
     path = Path.join(dir, "suite.exs")
     File.write!(path, source)
 
-    unless legacy == [] do
-      File.mkdir_p!(Path.join(dir, "test"))
-      File.write!(Path.join([dir, "test", "legacy_modules.txt"]), Enum.join(legacy, "\n") <> "\n")
-    end
-
     System.cmd("elixir", ["-pa", @ebin, path],
       cd: dir,
       stderr_to_stdout: true,
-      env: [{"MIX_ENV", "test"}, {"FORGE_TEST_LIST", ""}]
+      env: [
+        {"MIX_ENV", "test"},
+        {"FORGE_TEST_LIST", ""},
+        # Where the kit's source is, for a campaign that mutates it (`ForgeTest.Mutation`).
+        {"FORGE_MUTATE_ROOT", File.cwd!()}
+      ]
     )
   end
 
@@ -189,13 +237,8 @@ defmodule ForgeTest.ChildSuiteTest do
     assert output =~ "read the application environment of :forge_worker"
   end
 
-  test "a legacy module's overlay value is written through, and given back when its test ends" do
-    assert {output, 0} = run(@legacy, ["LegacyWrites"])
-    assert output =~ "2 tests, 0 failures"
-  end
-
-  test "the same module not on the legacy list is refused its sync run" do
-    {output, status} = run(@legacy)
+  test "a sync module is refused, and no list lets one through" do
+    {output, status} = run(@sync)
     assert status != 0
     assert output =~ "async:" <> " false"
   end
@@ -219,6 +262,39 @@ defmodule ForgeTest.ChildSuiteTest do
     assert output =~ "2 tests, 0 failures"
 
     {output, status} = run(String.replace(@override, "@" <> "tag tier: :e2e\n", ""))
+    assert status != 0
+    assert output =~ "started a subprocess"
+  end
+
+  test "a name registered in a test is refused, through every way to register one" do
+    {output, status} = run(@registering)
+
+    assert status != 0
+
+    for module <-
+          ~w(RegistersLocalName RegistersThroughAnAgent RegistersGlobalName ReRegistersGlobalName) do
+      assert output =~ module <> " is unit", module
+    end
+
+    assert output =~ "wrote global state (:erlang.register)"
+    assert output =~ "wrote global state (:global.register_name)"
+    assert output =~ "wrote global state (:global.re_register_name)"
+    refute output =~ "RegistersNothing is"
+  end
+
+  test "a program a followed supervisor's task starts is the test's that asked for it" do
+    {output, status} = run(following("[ChildTasks]", @task_runs_a_program))
+
+    assert status != 0
+    assert output =~ "StartsAProgramUnderASupervisor is unit"
+    assert output =~ "started a subprocess"
+  end
+
+  test "a supervisor that is not followed starts what the guard does not see, and a missing name is skipped" do
+    assert {output, 0} = run(following("[]", @task_runs_a_program))
+    assert output =~ "1 test, 0 failures"
+
+    assert {output, status} = run(following("[NotRunning, ChildTasks]", @task_runs_a_program))
     assert status != 0
     assert output =~ "started a subprocess"
   end

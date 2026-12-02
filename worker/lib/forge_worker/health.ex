@@ -30,8 +30,9 @@ defmodule ForgeWorker.Health do
   # `timeout` that did not do its job.
   @probe_deadline_ms :timer.seconds(20)
 
+  # `name: nil` registers nothing: a test's own, found through its pid (`Config.gen_opts/2`).
   def start_link(opts \\ []),
-    do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+    do: GenServer.start_link(__MODULE__, opts, Config.gen_opts(opts, __MODULE__))
 
   @doc """
   The health process this worker asks: the one the application starts, unless configured — which

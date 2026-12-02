@@ -39,8 +39,14 @@ defmodule ForgeWeb.Endpoint do
     websocket: [connect_info: [:x_headers]],
     longpoll: false
 
+  # In the test environment the socket also says which browser it came from, whose user agent ends in
+  # the test's token (`Forge.TestOwnerPlug`).
+  @live_connect_info if Mix.env() == :test,
+                       do: [:user_agent, session: @session_options],
+                       else: [session: @session_options]
+
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [session: @session_options]],
+    websocket: [connect_info: @live_connect_info],
     longpoll: [connect_info: [session: @session_options]]
 
   # Serve at "/" the static files from "priv/static" directory.

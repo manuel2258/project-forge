@@ -9,13 +9,11 @@ defmodule ForgeWorker.StoreTest do
   what arrived, `Conversation.fetch_transcript/3` writes a `.missing` note instead — so a
   module that called every status a success would have each of them record a blob that is
   not there.
-
-  **Why end to end.** A real HTTP exchange with a store endpoint over a socket.
   """
 
   # The Req plug is configured through the application environment, which is global.
 
-  use ForgeTest.Case, tier: :e2e
+  use ForgeTest.Case, tier: :integration
 
   import ForgeWorker.Fixtures
 
@@ -57,6 +55,8 @@ defmodule ForgeWorker.StoreTest do
   # `docs/design/worker-channel.md` § A platform restart: a run that ends during a deploy uploads
   # to a platform that is not there for a minute or two, and three retries over seven seconds gave
   # up long before it was back. A transient failure is waited out; the delay is shortened here.
+  # Why end to end: the code under test waits on a real timer (a retry or a deadline) that the test does not drive.
+  @tag tier: :e2e
   test "an upload waits out a platform that is restarting", %{path: path} do
     ForgeTest.Config.put(:forge_worker, :upload_retry_base_ms, 1)
     on_exit(fn -> ForgeTest.Config.delete(:forge_worker, :upload_retry_base_ms) end)

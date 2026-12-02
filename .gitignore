@@ -37,3 +37,8 @@ erl_crash.dump
 # 160000, no `.gitmodules` beside it — which breaks `git clone --recurse-submodules` and shows
 # as a permanently dirty entry in every checkout.
 .claude/worktrees/
+
+# A mutation campaign is asked for by this file; it is never swept in (git add -f, to run one).
+/core/test/mutation.flag
+/worker/test/mutation.flag
+/platform/test/mutation.flag

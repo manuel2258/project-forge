@@ -10,6 +10,10 @@ until it changes) or **may adopt** (new and optional). A project records the rel
 brought up to in `.forge/forge-release`; `platform.md` § Upgrading to a newer forge says how an
 upgrade goes.
 
+## 0.30.0
+
+- **may adopt** — tokens are now one kind, owned by a person or by a project, with a reach (every project, chosen projects, the one project, or chosen tickets), seven API areas each *none*, *read* or *write* (Tickets, Decisions, Documents, Pages, Build copies, Milestones, Schedules), a git access level, a name and an optional expiry. A token is never changed after issue: to change what it may do, revoke it and issue another. A project's admins issue a project's tokens on project settings; a person issues their own. Anything that moves a ticket to another step (`transition`, or a hand-back to a step other than where the ticket rests) needs Decisions *write*, so a script that files tickets can be kept from approving. A request outside a token's reach answers 404, and one lacking an area answers 403. A token held before this release was converted and keeps what it could do, so nothing needs changing; a script that wants less may use a narrower new token. No token reaches settings, members, secrets, mirrors, credentials, workers, conversations or other tokens. A job's own token is not one of these and never opens the API. (The routes are in forge's repository, `docs/design/tokens.md`; `platform.md` does not cover them.)
+
 ## 0.29.1
 
 Nothing for projects in this release.

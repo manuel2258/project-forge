@@ -232,6 +232,17 @@ defmodule ForgeWeb.Api.FallbackController do
       when reason in [:schedule_gone, :schedule_unreadable, :already_on, :already_off, :no_alert],
       do: error(conn, :conflict, Atom.to_string(reason), ForgeWeb.SchedulesView.explain(reason))
 
+  # A token without the area an operation needs (`Forge.Tokens.Guard.area/2`), in the words of
+  # `docs/design/tokens.md`: what was missing, so the person issuing the next one knows. The same
+  # body for the plug before the lookup, the operation behind it and an MCP tool.
+  def call(conn, {:error, {:forbidden, need}}) do
+    words = Forge.Tokens.Guard.words(need)
+
+    conn
+    |> put_status(:forbidden)
+    |> json(%{error: %{reason: "forbidden", detail: "this token needs #{words}", need: words}})
+  end
+
   # What the operation refused a caller who may reach the project but not do this: a schedule's
   # switch, or the one who may not withdraw a file (`Forge.Attachments.withdraw/5`).
   def call(conn, {:error, :forbidden}),
@@ -477,6 +488,7 @@ defmodule ForgeWeb.Api.FallbackController do
 
   defp holder({:api, _id, name}), do: "the token #{name}"
   defp holder({:user, id}), do: "user #{id}"
+  defp holder({:user, id, {:via, _token_id, name}}), do: "user #{id} via the token #{name}"
   defp holder(_gone), do: "someone no longer here"
 
   defp limit_words(limit) when limit in [:file_bytes, :per_act, :pool_files, :pool_bytes],

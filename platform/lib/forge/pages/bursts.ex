@@ -103,6 +103,9 @@ defmodule Forge.Pages.Bursts do
     end
   end
 
+  defp actor(%{"kind" => "user", "id" => id, "via" => %{"id" => tid, "name" => name}}),
+    do: {:user, id, {:via, tid, name || "token"}}
+
   defp actor(%{"kind" => "user", "id" => id}), do: {:user, id}
   defp actor(%{"kind" => "job", "id" => id}), do: {:job, id}
   defp actor(%{"kind" => "api", "id" => id, "name" => name}), do: {:api, id, name || "token"}

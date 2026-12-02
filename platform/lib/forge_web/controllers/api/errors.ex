@@ -22,10 +22,9 @@ defmodule ForgeWeb.Api.Errors do
   @spec of_page(term()) :: t()
   def of_page(reason), do: answered(ForgeWeb.PageData.error(blank(), reason))
 
-  @doc "A refusal with no operation behind it: a token that may not write."
-  @spec forbidden(String.t()) :: t()
-  def forbidden(detail),
-    do: %{status: 403, body: %{"error" => %{"reason" => "forbidden", "detail" => detail}}}
+  @doc "A refusal with no operation behind it: a token without the area a tool needs."
+  @spec missing_area(Forge.Tokens.Guard.need()) :: t()
+  def missing_area(need), do: of({:forbidden, need})
 
   # A connection that goes nowhere: Plug's test adapter keeps what is sent instead of sending it.
   defp blank, do: Plug.Test.conn(:post, "/")

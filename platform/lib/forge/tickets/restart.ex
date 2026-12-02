@@ -23,6 +23,7 @@ defmodule Forge.Tickets.Restart do
     belongs_to :ticket, Forge.Tickets.Ticket
     belongs_to :user, Forge.Accounts.User
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
 
     timestamps(type: :utc_datetime, updated_at: false)
   end
@@ -30,7 +31,7 @@ defmodule Forge.Tickets.Restart do
   @doc false
   def changeset(restart, attrs) do
     restart
-    |> cast(attrs, [:ticket_id, :state, :user_id, :token_id, :note])
+    |> cast(attrs, [:ticket_id, :state, :user_id, :token_id, :via_token_id, :note])
     |> validate_required([:ticket_id, :state])
     # Equivalent to `Extensions.parse_restart/1`, which refuses a note over the limit before a
     # record is built, counting the same codepoints; kept as the schema's own statement of the

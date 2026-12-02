@@ -8,6 +8,8 @@ defmodule ForgeWeb.ReleaseLiveTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
+  import Forge.AccountsFixtures, only: [api_token_fixture: 2]
+
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -524,7 +526,7 @@ defmodule ForgeWeb.ReleaseLiveTest do
 
   describe "the other doors" do
     setup %{user: user} do
-      %{token: Forge.Accounts.create_api_token(user, "test")}
+      %{token: api_token_fixture(user, "test")}
     end
 
     test "the API refuses the release type with the sentence", %{

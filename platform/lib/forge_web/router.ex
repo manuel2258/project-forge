@@ -47,7 +47,7 @@ defmodule ForgeWeb.Router do
 
   pipeline :api do
     plug :accepts, ["json"]
-    plug ForgeWeb.Plugs.ApiAuth
+    plug ForgeWeb.Plugs.ApiAuth, door: :api
   end
 
   # The MCP endpoint (`docs/design/api-and-ui.md` § MCP): the API's bearers, and no `accepts` — an MCP
@@ -55,7 +55,7 @@ defmodule ForgeWeb.Router do
   # `Origin` is refused before any credential is read.
   pipeline :mcp do
     plug ForgeWeb.Plugs.McpOrigin
-    plug ForgeWeb.Plugs.ApiAuth
+    plug ForgeWeb.Plugs.ApiAuth, door: :mcp
   end
 
   scope "/", ForgeWeb do
@@ -177,7 +177,7 @@ defmodule ForgeWeb.Router do
     get "/tickets/:project/:number/jobs/:job_id/log", TicketController, :log
 
     # A ticket's kept command copies, looked into on the machine that holds them: every one a read,
-    # for a token of either access (`ForgeWeb.Api.BuildController`).
+    # for a token holding Build copies *read* (`ForgeWeb.Api.BuildController`).
     get "/tickets/:project/:number/builds", BuildController, :index
     get "/tickets/:project/:number/builds/:job_id/folder", BuildController, :folder
     get "/tickets/:project/:number/builds/:job_id/file", BuildController, :file

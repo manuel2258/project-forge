@@ -12,7 +12,11 @@ defmodule Forge.Events do
   alias Forge.Repo
 
   @type actor ::
-          :system | {:user, String.t()} | {:job, String.t()} | {:api, String.t(), String.t()}
+          :system
+          | {:user, String.t()}
+          | {:user, String.t(), Forge.Actor.via()}
+          | {:job, String.t()}
+          | {:api, String.t(), String.t()}
 
   @doc """
   Adds an event insert to `multi` under `name`. `attrs` may hold `:project_id`, `:ticket_id`,
@@ -984,6 +988,12 @@ defmodule Forge.Events do
   @spec encode_actor(actor()) :: map()
   def encode_actor(:system), do: %{"kind" => "system", "id" => nil}
   def encode_actor({:user, id}), do: %{"kind" => "user", "id" => id}
+
+  # A person through one of their tokens (`docs/design/tokens.md` § Who did it): the person, and
+  # the token's id and name as they were, so a revoked or renamed row reads the same.
+  def encode_actor({:user, id, {:via, token_id, name}}),
+    do: %{"kind" => "user", "id" => id, "via" => %{"id" => token_id, "name" => name}}
+
   def encode_actor({:job, id}), do: %{"kind" => "job", "id" => id}
 
   def encode_actor({:api, id, name}), do: %{"kind" => "api", "id" => id, "name" => name}

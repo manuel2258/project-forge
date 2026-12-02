@@ -40,6 +40,7 @@ defmodule Forge.Jobs.Extension do
     belongs_to :ticket, Forge.Tickets.Ticket
     belongs_to :user, Forge.Accounts.User
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
 
     timestamps(type: :utc_datetime_usec, updated_at: false)
   end
@@ -56,6 +57,7 @@ defmodule Forge.Jobs.Extension do
       :ticket_id,
       :user_id,
       :token_id,
+      :via_token_id,
       :tokens,
       :turns,
       :timeout_ms,

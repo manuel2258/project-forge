@@ -62,12 +62,12 @@ defmodule ForgeWeb.TicketViews do
 
   @doc """
   Who made a jump, as the product says it (`docs/design/ui.md` § Activity): the viewer as *you*, the
-  API token by its name, another member as *a member* (their address is not shown to the other
+  API token by its name, a person through a token as *you · via token <name>*, another member as *a member* (their address is not shown to the other
   members), and the merge line's own move as *the engine*. Steps and Activity both say it this way.
   """
   @spec jumper(map(), String.t()) :: String.t() | nil
-  def jumper(%{"kind" => "user", "id" => me}, me), do: "you"
-  def jumper(%{"kind" => "user"}, _me), do: "a member"
+  def jumper(%{"kind" => "user", "id" => me} = actor, me), do: Format.with_via("you", actor)
+  def jumper(%{"kind" => "user"} = actor, _me), do: Format.with_via("a member", actor)
   def jumper(%{"kind" => "api"} = actor, _me), do: Format.author(actor)
   def jumper(_system, _me), do: "the engine"
 
@@ -89,7 +89,7 @@ defmodule ForgeWeb.TicketViews do
     end
   end
 
-  def written_by(%{"kind" => "user"}, _jobs), do: "a person"
+  def written_by(%{"kind" => "user"} = author, _jobs), do: Format.with_via("a person", author)
   def written_by(author, _jobs), do: Format.author(author)
 
   # -- the strip -----------------------------------------------------------------------------

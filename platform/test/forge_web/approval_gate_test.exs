@@ -55,7 +55,7 @@ defmodule ForgeWeb.ApprovalGateTest do
     end
 
     test "is refused on the API", %{conn: conn, user: user} do
-      token = Accounts.create_api_token(user, "test")
+      token = api_token_fixture(user, "test")
 
       conn =
         conn
@@ -116,7 +116,7 @@ defmodule ForgeWeb.ApprovalGateTest do
     test "is refused on the API", %{conn: conn} do
       admin = node_admin_fixture()
       user = user_fixture()
-      token = Accounts.create_api_token(user, "test")
+      token = api_token_fixture(user, "test")
 
       {:ok, _user} = Accounts.suspend_user(user, admin)
 

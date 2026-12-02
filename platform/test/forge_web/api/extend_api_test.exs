@@ -11,7 +11,7 @@ defmodule ForgeWeb.ExtendApiTest do
   import Forge.ForgeFixtures
   import Forge.GitFixtures
 
-  alias Forge.{Accounts, FakeWorker, Jobs, Projects, Repo, Tickets}
+  alias Forge.{FakeWorker, Jobs, Projects, Repo, Tickets}
   alias Forge.Git.Tokens
   alias Forge.Jobs.Extensions
 
@@ -33,7 +33,7 @@ defmodule ForgeWeb.ExtendApiTest do
 
   setup %{conn: conn} do
     user = user_fixture()
-    bearer = Accounts.create_api_token(user, "test")
+    bearer = api_token_fixture(user, "test")
 
     {:ok, project} =
       Projects.register(
@@ -275,7 +275,7 @@ defmodule ForgeWeb.ExtendApiTest do
 
   test "a person who is not a member finds nothing", ctx do
     %{project: project, ticket: ticket, job: job} = ctx
-    stranger = Accounts.create_api_token(user_fixture(), "other")
+    stranger = api_token_fixture(user_fixture(), "other")
 
     assert %{"error" => %{"reason" => "not_found"}} =
              build_conn()

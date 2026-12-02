@@ -226,6 +226,16 @@ defmodule Forge.Jobs.Extensions do
   def author(%{token_id: token_id}) when is_binary(token_id),
     do: %{kind: "api", id: token_id, name: Repo.get!(Forge.Git.Token, token_id).name}
 
+  # A person through one of their tokens says so: `via` is the token's id and name
+  # (`docs/design/tokens.md` § Who did it).
+  def author(%{user_id: user_id, via_token_id: via}) when is_binary(via),
+    do: %{
+      kind: "user",
+      id: user_id,
+      name: nil,
+      via: %{id: via, name: Repo.get!(Forge.Git.Token, via).name}
+    }
+
   def author(%{user_id: user_id}), do: %{kind: "user", id: user_id, name: nil}
 
   @doc "Which extension of its job this is: 1 for the first."

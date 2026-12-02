@@ -188,7 +188,8 @@ These decisions are settled. They are not to be reopened.
   secret is readable by every member. Delivered values are masked in what the worker uploads where
   that is easy — the exact value and its JSON-escaped form — and nothing more is claimed. See
   `design/secrets.md`.
-- *MCP is a second door with the API's permissions (ticket 79).* `POST /mcp` takes the JSON API's bearers and asks `Forge.Operator` for every write, so a write token writes, a read token reads, a user token is its user and a job's token is refused, as at the API; a foreign `Origin` is refused. Its tools are the ticket operations only, and a token is never in an answer. See `design/api-and-ui.md` § MCP.
+- *MCP is a second door with the API's tokens and areas (ticket 79, 96).* `POST /mcp` takes the JSON API's one kind of token and asks `Forge.Operator` for every write, so a token writes where its areas say, a person's token is the person via the token and a job's token is refused, as at the API; its tool list shows only what the token may call; a foreign `Origin` is refused. Its tools are the ticket operations only, and a token is never in an answer. See `design/api-and-ui.md` § MCP.
+- *One kind of token, fine grained (ticket 96).* A token has an owner (a person or a project), a reach, seven API areas (Tickets, Decisions, Documents, Pages, Build copies, Milestones, Schedules, each none, read or write) and git; it replaces the user token and the project token and cannot be changed after issue. A person's token is never more than the person. See `design/tokens.md`.
 
 See `design/identity.md`.
 

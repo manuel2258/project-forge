@@ -7,6 +7,8 @@ defmodule ForgeWeb.TicketTypesLiveTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
+  import Forge.AccountsFixtures, only: [api_token_fixture: 2]
+
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures
   import Forge.GitFixtures
@@ -345,7 +347,7 @@ defmodule ForgeWeb.TicketTypesLiveTest do
 
   describe "the API" do
     setup %{user: user} do
-      %{token: Forge.Accounts.create_api_token(user, "test")}
+      %{token: api_token_fixture(user, "test")}
     end
 
     test "takes the type beside the title, and says what is wrong without one", %{

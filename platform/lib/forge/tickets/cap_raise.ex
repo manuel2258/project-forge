@@ -24,6 +24,7 @@ defmodule Forge.Tickets.CapRaise do
     belongs_to :ticket, Forge.Tickets.Ticket
     belongs_to :user, Forge.Accounts.User
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
     belongs_to :extension, Forge.Jobs.Extension
     belongs_to :restart, Forge.Tickets.Restart
 
@@ -37,6 +38,7 @@ defmodule Forge.Tickets.CapRaise do
       :ticket_id,
       :user_id,
       :token_id,
+      :via_token_id,
       :from_tokens,
       :to_tokens,
       :extension_id,

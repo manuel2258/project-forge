@@ -240,12 +240,15 @@ defmodule Forge.ReleaseTest do
              user.id
 
     token = capture_io(fn -> Release.create_token(email, "phone") end) |> String.trim()
-    assert Accounts.get_user_by_api_token(token).id == user.id
+    assert {:ok, %{owner_id: owner_id}} = Forge.Git.Tokens.authenticate(token, :api)
+    assert owner_id == user.id
 
     assert capture_io(fn -> Release.list_tokens(email) end) =~ "phone\t"
+    assert capture_io(fn -> Release.list_tokens(email) end) =~ "\tlive\t"
     assert capture_io(fn -> Release.revoke_token(email, "phone") end) =~ "revoked 1 token"
-    assert Accounts.get_user_by_api_token(token) == nil
-    assert capture_io(fn -> Release.list_tokens(email) end) == ""
+    assert :error = Forge.Git.Tokens.authenticate(token, :api)
+    # The row stays, as the page's revoke leaves it.
+    assert capture_io(fn -> Release.list_tokens(email) end) =~ "\trevoked\t"
   end
 
   describe "mirrors" do

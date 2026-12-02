@@ -144,6 +144,82 @@ defmodule ForgeWeb.Api.Render do
     }
   end
 
+  @doc """
+  What every token may read of a ticket in a list, whatever its areas
+  (`docs/design/tokens.md` § The baseline): which ticket it is, its title, type, step and status.
+  """
+  def ticket_baseline(%Ticket{} = t, project_name) do
+    %{
+      ref: "#{project_name}##{t.number}",
+      project: project_name,
+      number: t.number,
+      title: t.title,
+      ticket_type: t.ticket_type,
+      state: t.state,
+      status: t.status
+    }
+  end
+
+  @doc """
+  Who owns a token, at the top of `GET /me`: a person's id, email and whether they administer the
+  node, or the project a project's token belongs to.
+  """
+  def token_owner(%Forge.Git.Token{owner_id: owner_id}) when is_binary(owner_id) do
+    user = Forge.Repo.get!(Forge.Accounts.User, owner_id)
+    %{id: user.id, email: user.email, node_admin: user.node_admin}
+  end
+
+  def token_owner(%Forge.Git.Token{project_id: project_id}),
+    do: %{project: Forge.Projects.get!(project_id).name}
+
+  @doc """
+  A token in the terms it was issued in, for `GET /me` and MCP's `whoami`: its owner, its reach,
+  each area (all seven, `none` included), Register projects, git and expiry. Never the secret, which
+  is not kept. The projects and tickets a reach names are read now; one the owner has left is not
+  drawn, because it counts for nothing.
+  """
+  def token(%Forge.Git.Token{} = token) do
+    token = Forge.Repo.preload(token, chosen_projects: :project, chosen_tickets: :ticket)
+
+    %{
+      id: token.id,
+      name: token.name,
+      owner: token_owner_kind(token),
+      reach: token_reach(token),
+      areas:
+        Map.new(Forge.Tokens.Areas.areas(), &{&1, Forge.Tokens.Areas.level(token.areas, &1)}),
+      register_projects: token.register_projects,
+      git: token.git_access,
+      expires_at: token.expires_at
+    }
+  end
+
+  defp token_owner_kind(%{owner_id: owner_id}) when is_binary(owner_id),
+    do: %{kind: "person", id: owner_id}
+
+  defp token_owner_kind(%{project_id: project_id}),
+    do: %{kind: "project", name: Forge.Projects.get!(project_id).name}
+
+  defp token_reach(%{reach: :projects, chosen_projects: chosen} = token) do
+    reached = MapSet.new(Forge.Tokens.Guard.projects(token), & &1.id)
+
+    names =
+      for %{project: %{id: id, name: name}} <- chosen, MapSet.member?(reached, id), do: name
+
+    %{kind: "projects", projects: Enum.sort(names)}
+  end
+
+  defp token_reach(%{reach: :tickets, chosen_tickets: chosen}) do
+    tickets =
+      for %{ticket: %Ticket{} = ticket} <- chosen do
+        "#{Forge.Tickets.project_of(ticket).name}##{ticket.number}"
+      end
+
+    %{kind: "tickets", tickets: Enum.sort(tickets)}
+  end
+
+  defp token_reach(%{reach: reach}), do: %{kind: Atom.to_string(reach)}
+
   defp ticket_fields(%Ticket{} = t, project_name, opts) do
     %{
       id: t.id,
@@ -178,7 +254,11 @@ defmodule ForgeWeb.Api.Render do
   defp taken_over(%Ticket{takeover_id: nil}), do: nil
 
   defp taken_over(%Ticket{takeover_id: id}) do
-    takeover = Forge.Tickets.Takeover |> Forge.Repo.get!(id) |> Forge.Repo.preload(:token)
+    takeover =
+      Forge.Tickets.Takeover
+      |> Forge.Repo.get!(id)
+      |> Forge.Repo.preload([:token, :via_token, :back_via_token])
+
     who = Forge.Tickets.Takeover.taker(takeover)
 
     %{
@@ -575,28 +655,16 @@ defmodule ForgeWeb.Api.Render do
       kind: kind,
       since: since,
       question: item.question && question(item.question),
-      detail: detail(item)
+      detail: item.detail
     }
     |> Map.merge(queue_subject(item.ticket, project_name))
   end
 
-  # A chat's questions are parsed from its reply and never stored, so they arrive as the core's
-  # structs, which the JSON encoder refuses; they are served as a key, a text and options shaped
-  # as a stored question's are — no id, line or anchor, which a message does not give them.
-  defp detail(%{kind: :chat, detail: detail}),
-    do: %{detail | questions: Enum.map(detail.questions, &chat_question/1)}
-
-  defp detail(item), do: item.detail
-
-  defp chat_question(q) do
-    %{key: q.key, text: q.text, options: Enum.map(q.options, &option/1)}
-  end
-
   defp option(option), do: Map.take(option, [:label, :detail, :recommended])
 
-  # A conversation about a project has no ticket, no title of its own and no state. Naming the
-  # project is what an API client has to go on, and inventing the other three would be a lie
-  # that reads exactly like a ticket.
+  # A schedule's alert is about a project and has no ticket, no title of its own and no state.
+  # Naming the project is what an API client has to go on, and inventing the other three would be
+  # a lie that reads exactly like a ticket.
   defp queue_subject(nil, project_name),
     do: %{ticket: nil, title: nil, state: nil, project: project_name}
 
@@ -699,6 +767,16 @@ defmodule ForgeWeb.Api.Render do
   # now, which for a hand-minted token is as it was issued: the row is never deleted.
   defp answer_author(%{answer: %{token_id: token_id}, token_name: name}) when is_binary(token_id),
     do: %{kind: "api", id: token_id, name: name}
+
+  # A person's act through one of their tokens says so (`docs/design/tokens.md` § Who did it).
+  defp answer_author(%{answer: %{user_id: user_id, via_token_id: via}} = entry)
+       when is_binary(via),
+       do: %{
+         kind: "user",
+         id: user_id,
+         name: nil,
+         via: %{id: via, name: Map.get(entry, :via_name)}
+       }
 
   defp answer_author(%{answer: %{user_id: user_id}}), do: %{kind: "user", id: user_id, name: nil}
 end

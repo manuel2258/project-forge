@@ -106,11 +106,12 @@ What the wrapper does set:
 | `GIT_HTTP_EXPORT_ALL` | `1` — forge authorises, so no `git-daemon-export-ok` files |
 | `REQUEST_METHOD`, `QUERY_STRING`, `CONTENT_TYPE`, `CONTENT_LENGTH` | from the request |
 | `HTTP_CONTENT_ENCODING` | required: clients gzip upload-pack bodies, and `http-backend` inflates only when it sees this |
-| `GIT_PROTOCOL` | required: without it every v2 client silently degrades to v0 |
+| `GIT_PROTOCOL` | required: without it every v2 client silently degrades to v0. **Not set for a ticket token** (`tokens.md` § Git): v2 serves any object it is asked for. `HTTP_GIT_PROTOCOL` is cleared for every token |
 | `REMOTE_USER` | `forge-job-<job id>`; becomes the reflog identity |
 | `REMOTE_ADDR`, `SERVER_PROTOCOL`, `GATEWAY_INTERFACE`, `SERVER_SOFTWARE` | CGI hygiene |
 | `FORGE_ALLOWED_REFS` | the refs this credential may write, space-separated, e.g. `refs/heads/ticket/12` (a developer's is every open ticket's branch) |
-| `FORGE_NO_REWRITE` | `1` for a developer or admin token, which may not rewrite any branch; otherwise unset |
+| `FORGE_NO_REWRITE` | `1` for a token whose access **in this project** is developer or admin (a person's *admin* is a developer where they are not a project admin), which may not rewrite any branch; otherwise unset |
+| `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n` | only for a ticket token: `transfer.hideRefs` `refs`, then `!refs/heads/<default>` and `!refs/heads/<branch>` for each chosen ticket (a ticket token's git is read-only, so only upload-pack serves it), and `uploadpack.allow{Tip,Reachable,Any}SHA1InWant=false` |
 | `FORGE_TOKEN_ID`, `FORGE_TICKET_ID`, `FORGE_PROJECT` | identity for the hook's messages |
 | `FORGE_INTERNAL` | **`nil`**, always |
 
@@ -525,6 +526,11 @@ repository's own directory with no help from the platform. LFS objects share the
 the repositories. A repository whose project uses no LFS has no `lfs/` directory, and nothing here
 creates one.
 
+**A ticket token gets no LFS.** The batch, downloads and uploads all answer `401` to a token that
+reaches chosen tickets (`tokens.md` § Reach): an object id reaches across branches, so a token
+bounded to some of them cannot be told which objects are its own. The later ticket that issues one
+decides what it gets.
+
 **Who may do what.** Download: any token that reads the project's git. Upload: any that may push
 some branch, which is every one but *reader*. The batch request's `ref` is **not used** to decide
 anything: it is a field the client fills in, so a check on it would be decorative. An object is
@@ -920,40 +926,38 @@ them too, over `Forge.Git.Tokens.issue/2`, which is the same call the task makes
 
 ### One project token, two doors
 
-The settings page issues **a project token**: one secret that opens git (Basic password at `/git`)
-and the JSON API (bearer at `/api/v1`), each door with its own permission, chosen at issue. A token
-is a `git_tokens` row; there is no second table and no second secret.
+> **Superseded by `docs/design/tokens.md`** (ticket 96). There is now one kind of token with an
+> owner (a person or a project), a reach and seven API areas; the *API access* choice below is
+> gone (`api_access` was dropped, its old values converted to areas), a lifetime may be *never*,
+> and a person's own token opens git too. What is still true and is not restated there: a token is
+> a `git_tokens` row, one secret opens git and the API, the five git choices and what each writes,
+> the name, who issued it, last use, a job's token being no part of it, and sweeping. A person's
+> token's git access is applied per project and never beyond the person's role there
+> (`tokens.md` § Git).
 
-- **Git access** is *none*, *reader* (clone and fetch the project), *one ticket's branch* (what the
-  single-ticket write token always was), *developer* (additionally pushes the branch of **any open
-  ticket** — status active or stuck — and never the default branch, a done or cancelled ticket's
-  branch, or a conversation's) or *admin* (developer, and additionally fast-forwards the default
-  branch, which replaces the default-branch-only shape below).
-- **API access** is *none*, *read* or *write*. Write does what a member can do through the API; it
-  is `:use` on `Forge.Access` for that one project and never `:manage`
-  (`api-and-ui.md` § JSON API).
-- **Name**, required, at most 60 characters: the "who" in every audit line. **Lifetime** in days,
-  1 to 365, offered at 7, checked in `Tokens.issue/2` so the page and `mix forge.git.token` share
-  it. A token with both permissions *none* is refused: "allows nothing".
-- **Who issued it** is recorded (`issued_by_id`, nilified when the user goes: a token belongs to the
-  project and outlives its issuer; only revoking, expiry or the project's deletion ends it).
-  **Last used**, and through which door (`last_used_via`: `git` or `api`;
-  `archive` on a job's token, when the archive door took it).
+What of the old section still holds (`tokens.md` has the rest):
+
+- A token is a `git_tokens` row and one secret opens git (Basic password at `/git`) and the API
+  (bearer at `/api/v1`); there is no second table and no second secret.
+- **Git access** is *none*, *reader* (clone and fetch), *one ticket's branch*, *developer*
+  (additionally the branch of **any open ticket** — status active or stuck — and never the default
+  branch, a done or cancelled ticket's branch, or a conversation's) or *admin* (developer, and
+  additionally fast-forwards the default branch, which replaces the default-branch-only shape below).
+- **Name**, required, at most 60 characters: the "who" in every audit line. A token that allows
+  nothing is refused (`tokens.md` § The model).
+- **Who issued it** is recorded (`issued_by_id`, nilified when the user goes). **Last used**, and
+  through which door (`last_used_via`: `git`, `api` or `mcp`; `archive` on a job's token).
 - **A job's token is not one of these.** It has a `job_id`, git access *reader* or *one ticket's
-  branch*, API access *none*, and `authenticate_api/1` refuses any token with a `job_id`: both the
-  changeset and the lookup say so, so neither is the only thing standing between a running job and
-  the API.
+  branch* and no area; `Forge.Git.Tokens.authenticate/2` refuses any token with a `job_id`, and the
+  changeset refuses one that opens the API: both say so, so neither is the only thing standing between
+  a running job and the API.
 - **Sweeping** deletes only a job's expired tokens. A hand-minted row is an audit record and the
   author of what it wrote.
+- It cannot mint a job-scoped token, and revocation from the UI is refused for a token a job holds:
+  revoking it mid-run fails that job, and nothing would record why.
 
 The default-branch-only shape (`git_access: admin` replaces it) is no longer minted from the page;
 rows already issued keep working until they expire.
-
-It cannot mint a job-scoped token — those
-belong to a job, are issued by the engine as part of an assignment, and are revoked when it ends.
-
-Revocation from the UI is refused for a token a job holds, for the same reason: revoking it
-mid-run fails that job, and nothing would record why.
 
 ### The default-branch token, and what it costs
 

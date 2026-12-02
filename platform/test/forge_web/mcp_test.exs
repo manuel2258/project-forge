@@ -1,8 +1,8 @@
 defmodule ForgeWeb.McpTest do
   @moduledoc """
   The MCP endpoint (`docs/design/api-and-ui.md` § MCP): stateless JSON-RPC over `POST /mcp`, a
-  second door to the API's operations with the API's bearers and permissions. A refusal is the
-  API's, in the API's words and status; a job's token is no token; a page in a browser may not
+  second door to the API's operations with the API's bearers and areas (`docs/design/tokens.md`). A
+  refusal is the API's, in the API's words and status; a job's token is no token; a page in a browser may not
   drive it; nothing it says contains a token; and what comes back says it is data.
 
   The numbers are ticket 79's acceptance criteria.
@@ -10,10 +10,12 @@ defmodule ForgeWeb.McpTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
+  import Forge.AccountsFixtures, only: [api_token_fixture: 2]
+
   import Forge.ForgeFixtures
   import Forge.GitFixtures
 
-  alias Forge.{Accounts, Events, FakeWorker, Jobs, Tickets}
+  alias Forge.{Events, FakeWorker, Jobs, Tickets}
   alias Forge.Git.Tokens
   alias ForgeWeb.Mcp.Tools
 
@@ -151,7 +153,7 @@ defmodule ForgeWeb.McpTest do
         )
 
       # A job's token is issued without API access (the changeset refuses one with it), so this
-      # pins that it is refused, not which of the two rules did it: `Tokens.authenticate_api/1`
+      # pins that it is refused, not which of the two rules did it: `Tokens.authenticate/2`
       # also refuses any token carrying a `job_id`.
       assert conn |> as(secret) |> post("/mcp", Jason.encode!(body)) |> json_response(401)
     end
@@ -177,8 +179,13 @@ defmodule ForgeWeb.McpTest do
       read: read,
       project: project
     } do
-      assert {:ok, %{"token" => %{"name" => "looker", "api" => "read"}}} =
-               tool(conn, read, "whoami")
+      assert {:ok,
+              %{
+                "token" => %{
+                  "name" => "looker",
+                  "areas" => %{"tickets" => "read", "decisions" => "none"}
+                }
+              }} = tool(conn, read, "whoami")
 
       assert {:ok, %{"projects" => [_]}} = tool(conn, read, "list_projects")
 
@@ -189,16 +196,75 @@ defmodule ForgeWeb.McpTest do
             {"keep_job_work", %{"project" => project.name, "number" => 1, "job_id" => "x"}},
             {"hold", %{"project" => project.name, "number" => 1}}
           ] do
-        assert {:error, %{"status" => 403, "error" => %{"reason" => "forbidden"}}} =
-                 tool(conn, read, name, args)
+        assert {:error,
+                %{
+                  "status" => 403,
+                  "error" => %{"reason" => "forbidden", "need" => "tickets: write"}
+                }} = tool(conn, read, name, args)
       end
 
       assert Tickets.list(project) == []
     end
 
-    test "a member's own user token acts as that user", %{conn: conn, project: project} do
+    test "a tool the token's areas do not list is still refused, naming what it needs", %{
+      conn: conn,
+      project: project
+    } do
+      {:ok, only_documents, _row} =
+        Tokens.issue(project, name: "docs", git: :none, areas: %{documents: :read})
+
+      assert %{"result" => %{"tools" => listed}} = rpc(conn, only_documents, "tools/list")
+
+      assert listed |> Enum.map(& &1["name"]) |> Enum.sort() ==
+               ~w(get_project list_documents list_projects list_tickets read_document whoami)
+
+      refute "get_ticket" in Enum.map(listed, & &1["name"])
+
+      assert {:error,
+              %{"status" => 403, "error" => %{"reason" => "forbidden", "need" => "tickets: read"}}} =
+               tool(conn, only_documents, "get_ticket", %{
+                 "project" => project.name,
+                 "number" => 1
+               })
+
+      # The same refusal for a ticket that is not there: nothing says whether it exists.
+      assert {:error, %{"status" => 403}} =
+               tool(conn, only_documents, "get_ticket", %{
+                 "project" => project.name,
+                 "number" => 99_999
+               })
+    end
+
+    test "whoami says what the API's /me says, a person's token as the person", %{
+      conn: conn,
+      project: project
+    } do
       user = member_fixture(project)
-      secret = Accounts.create_api_token(user, "mine")
+
+      {:ok, secret, row} =
+        Tokens.issue(user,
+          name: "mine",
+          git: :reader,
+          reach: :projects,
+          projects: [project.id],
+          areas: %{tickets: :write, pages: :read}
+        )
+
+      assert {:ok, %{"id" => id, "token" => token}} = tool(conn, secret, "whoami")
+      assert id == user.id
+      assert token["id"] == row.id and token["name"] == "mine"
+      assert token["owner"] == %{"kind" => "person", "id" => user.id}
+      assert token["reach"] == %{"kind" => "projects", "projects" => [project.name]}
+      assert token["areas"]["tickets"] == "write" and token["areas"]["pages"] == "read"
+      assert token["register_projects"] == false and token["git"] == "reader"
+    end
+
+    test "a member's own token acts as that person, via the token", %{
+      conn: conn,
+      project: project
+    } do
+      user = member_fixture(project)
+      secret = api_token_fixture(user, "mine")
 
       assert {:ok, ticket} =
                tool(conn, secret, "open_ticket", %{
@@ -209,8 +275,13 @@ defmodule ForgeWeb.McpTest do
 
       user_id = user.id
 
-      assert %{"ticket" => %{"taken_over" => %{"by" => %{"kind" => "user", "id" => ^user_id}}}} =
-               ticket
+      assert %{
+               "ticket" => %{
+                 "taken_over" => %{
+                   "by" => %{"kind" => "user", "id" => ^user_id, "via" => %{"name" => "mine"}}
+                 }
+               }
+             } = ticket
     end
 
     test "another project's ticket is the not_found of one that is not there", %{

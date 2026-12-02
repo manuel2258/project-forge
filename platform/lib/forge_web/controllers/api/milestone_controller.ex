@@ -9,17 +9,25 @@ defmodule ForgeWeb.Api.MilestoneController do
 
   use ForgeWeb, :controller
 
-  alias Forge.{Milestones, Operator, Projects}
-  alias ForgeWeb.Api.Render
+  alias Forge.{Milestones, Operator}
+  alias ForgeWeb.Api.{Reach, Render}
 
   action_fallback ForgeWeb.Api.FallbackController
 
   plug ForgeWeb.Plugs.ApiAccess,
-       :writable when action in [:create, :update, :current, :close, :reopen, :move]
+    needs: %{
+      index: {:milestones, :read},
+      create: {:milestones, :write},
+      update: {:milestones, :write},
+      current: {:milestones, :write},
+      close: {:milestones, :write},
+      reopen: {:milestones, :write},
+      move: {:milestones, :write}
+    }
 
-  # The caller's project by name, or a 404 that is the same for one that is not there. Runs before
-  # the action reads anything of the project.
-  plug :load_project
+  # The token's project by name, as a whole, or a 404 that is the same for one that is not there.
+  # Runs before the action reads anything of the project.
+  plug ForgeWeb.Api.Reach, :project
 
   def index(conn, _params) do
     overview = Milestones.overview(conn.assigns.project.id)
@@ -32,14 +40,14 @@ defmodule ForgeWeb.Api.MilestoneController do
 
   def create(conn, params) do
     with {:ok, milestone} <-
-           Operator.create_milestone(conn.assigns.project, actor(conn), text(params)) do
+           Operator.create_milestone(conn.assigns.project, Reach.actor(conn), text(params)) do
       conn |> put_status(:created) |> json(%{milestone: shown(conn, milestone.id)})
     end
   end
 
   def update(conn, %{"id" => id} = params) do
     with {:ok, milestone} <-
-           Operator.update_milestone(conn.assigns.project, actor(conn), id, text(params)) do
+           Operator.update_milestone(conn.assigns.project, Reach.actor(conn), id, text(params)) do
       json(conn, %{milestone: shown(conn, milestone.id)})
     end
   end
@@ -60,7 +68,7 @@ defmodule ForgeWeb.Api.MilestoneController do
 
     case Milestones.current(project.id) do
       %{id: id} when id == milestone.id ->
-        Operator.set_current_milestone(project, actor(conn), nil)
+        Operator.set_current_milestone(project, Reach.actor(conn), nil)
 
       _another_or_none ->
         {:ok, nil}
@@ -68,12 +76,12 @@ defmodule ForgeWeb.Api.MilestoneController do
   end
 
   defp mark(conn, milestone, false),
-    do: Operator.set_current_milestone(conn.assigns.project, actor(conn), milestone.id)
+    do: Operator.set_current_milestone(conn.assigns.project, Reach.actor(conn), milestone.id)
 
   def close(conn, %{"id" => id}) do
     with {:ok, milestone} <- find(conn, id),
          {:ok, _closed} <-
-           Operator.close_milestone(conn.assigns.project, actor(conn), milestone.id) do
+           Operator.close_milestone(conn.assigns.project, Reach.actor(conn), milestone.id) do
       json(conn, %{milestone: shown(conn, milestone.id)})
     end
   end
@@ -81,7 +89,7 @@ defmodule ForgeWeb.Api.MilestoneController do
   def reopen(conn, %{"id" => id}) do
     with {:ok, milestone} <- find(conn, id),
          {:ok, _reopened} <-
-           Operator.reopen_milestone(conn.assigns.project, actor(conn), milestone.id) do
+           Operator.reopen_milestone(conn.assigns.project, Reach.actor(conn), milestone.id) do
       json(conn, %{milestone: shown(conn, milestone.id)})
     end
   end
@@ -90,7 +98,7 @@ defmodule ForgeWeb.Api.MilestoneController do
     with {:ok, milestone} <- find(conn, id),
          {:ok, to} <- target(params, conn.assigns.project),
          {:ok, _moved} <-
-           Operator.move_milestone(conn.assigns.project, actor(conn), milestone.id, to) do
+           Operator.move_milestone(conn.assigns.project, Reach.actor(conn), milestone.id, to) do
       json(conn, %{milestone: shown(conn, milestone.id)})
     end
   end
@@ -127,28 +135,4 @@ defmodule ForgeWeb.Api.MilestoneController do
     |> Enum.find(&(&1.milestone.id == id))
     |> Render.milestone_entry()
   end
-
-  defp load_project(%{params: %{"project" => name}} = conn, _opts) do
-    case find_project(conn, name) do
-      %{} = project ->
-        assign(conn, :project, project)
-
-      nil ->
-        conn
-        |> put_status(:not_found)
-        |> json(%{error: %{reason: "not_found", detail: nil}})
-        |> halt()
-    end
-  end
-
-  # The caller's own projects, never the node's.
-  defp find_project(%{assigns: %{current_scope: %{token: %{} = token, project: project}}}, name),
-    do: if(project.name == name and project.id == token.project_id, do: project)
-
-  defp find_project(conn, name) do
-    conn.assigns.current_scope.user |> Projects.list() |> Enum.find(&(&1.name == name))
-  end
-
-  defp actor(%{assigns: %{current_scope: %{token: %{} = token}}}), do: token
-  defp actor(conn), do: conn.assigns.current_scope.user
 end

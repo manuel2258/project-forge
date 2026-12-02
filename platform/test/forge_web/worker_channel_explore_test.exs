@@ -228,7 +228,11 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
     @tag tier: :e2e
     test "silence for the answer time is the machine not answering, and progress keeps it alive",
          ctx do
-      put_answer_ms(200)
+      # The answer time and the pauses are a real timer's. The pauses are 60% of it, so each
+      # leaves it running and the three together outlast it; 120 ms in 200 left 80 ms of slack,
+      # which a loaded machine overran (the gate failed once on a commit that had passed it before).
+      # Wider, the slack is 400 ms and the test is two seconds slower.
+      put_answer_ms(1_000)
 
       test = self()
 
@@ -241,7 +245,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
       for done <- [10, 20] do
         # to be converted: the answer time's clock, which the test does not drive
-        Process.sleep(120)
+        Process.sleep(600)
 
         push(ctx.socket, "explored", %{
           "ref" => ref,
@@ -250,7 +254,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
       end
 
       # to be converted: the answer time's clock, which the test does not drive
-      Process.sleep(120)
+      Process.sleep(600)
 
       push(ctx.socket, "explored", %{
         "ref" => ref,

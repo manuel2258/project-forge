@@ -8,7 +8,7 @@ outside `Operator` altogether (§ Operations).
 
 ## Operations
 
-`Forge.Operator`, taking the acting user — a project token for the operations a token may do (`identity.md` § Where the guard lives):
+`Forge.Operator`, taking the acting user — or a token, for the operations a token may do (`identity.md` § Where the guard lives, `tokens.md`):
 
 - `answer(ticket, user, key, %{choice, text})` — records the answer; resumes the waiting job
   when none of its blocking questions remain open.
@@ -77,28 +77,37 @@ admin.
 
 ## JSON API
 
-Base path `/api/v1`. Authentication: `Authorization: Bearer <token>`, and there are two kinds of
-bearer, tried in this order.
+Base path `/api/v1`. Authentication: `Authorization: Bearer <token>`, and there is **one kind of
+bearer** (`design/tokens.md`): a token a person or a project owns, with a reach, seven API areas —
+Tickets, Decisions, Documents, Pages, Build copies, Milestones, Schedules, each *none*, *read* or
+*write* — and git. Every route below names the area and level it needs; `test/support/token_routes.ex`
+holds that table as code and the suite fails on a route missing from it.
 
-- **A user token**, created with `mix forge.token EMAIL --name NAME`, stored hashed in the users'
-  token table under context `api`, shown once. Requests act as that user; every mutation is
-  attributed and audited like any other.
-- **A project token**, issued by a project's admin on its settings page (`git-hosting.md`
-  § One project token, two doors): the same secret that opens git, with API access *read* or
-  *write*. It reaches its own project and no other: another project's ticket, artifact or proposal
-  answers 404 with the body of a missing one. A write is authored by **`api`** — event actor
-  `{"kind": "api", "id": token id, "name": token name}` — and never by the person who issued the
-  token; the name is copied into the event and version so drawing them needs no lookup, and a
-  revoked token reads the same. A job's token is refused (401).
+- **A person's token** is the person (`Forge.Operator` takes it as the person, so the guard every
+  human write passes is asked as them) and their areas and reach on top: never more than the person,
+  checked on every use. It is issued on You (`/users/settings`) or by `mix forge.token EMAIL --name
+  NAME`, which makes the one that reaches every project, writes every area and has *Register
+  projects*. A write is recorded as the person **via the token**.
+- **A project's token** is issued by a project's admin on its settings page (`git-hosting.md`,
+  `design/tokens.md`): the same secret opens git. It reaches its project and no other: another
+  project's ticket, artifact or proposal answers 404 with the body of a missing one. A write is
+  authored by **`api`** — event actor `{"kind": "api", "id": token id, "name": token name}` — and
+  never by the person who issued the token. A job's token is refused (401).
 
 **A running job's own door to a page's store is not this API**: `/job/pages` takes the per-job git
 token and reaches only the job's own ticket (`design/pages.md`), while this API still refuses a
 job's token.
 
-A token with *read* gets 403 `forbidden` on every `POST`, decided before the ticket is looked up. A
-project token is always refused (403) `POST /projects` and `GET /queue`, which are a person's, and
-nothing here exposes settings, secrets, members, mirrors, tokens, conversations or workers to
-it. Every refusal to authenticate is the same 401 body.
+Every token has the baseline — `GET /me`, `GET /projects`, `GET /projects/:project` and `GET
+/tickets` (number, title, type, step and status only, without Tickets *read*). A route outside the
+token's areas is 403 `forbidden` **before anything is looked up**, naming what it needed
+(`{"error": {"reason": "forbidden", "detail": "this token needs tickets: write", "need": "tickets:
+write"}}`); a ticket or project outside its reach is the 404 of one that is not there, and a list
+leaves it out. `GET /queue`, switching a schedule, withdrawing an attachment and `POST /projects`
+are a person's: a project's token is refused them whatever it holds, and a person's keeps them under
+Tickets *read*, Schedules *write*, Documents *write* and *Register projects*. Nothing here exposes
+settings, secrets, members, mirrors, tokens, conversations or workers. Every refusal to authenticate
+is the same 401 body.
 
 | Method and path | Purpose |
 |---|---|
@@ -109,19 +118,19 @@ it. Every refusal to authenticate is the same 401 body.
 | `POST /tickets/:project/:number/title` `{title}`, `…/milestone` `{milestone_id}`, `…/move` `{to: top\|up\|down\|bottom}` or `{before: number}` | Retitle (a release's is 422 `release_title`); put in a milestone or none; order |
 | `GET /projects/:project/milestones`, `POST` | List with order, current, closed, progress and ticket numbers in order; create `{name, description}` |
 | `POST /projects/:project/milestones/:id` and `/:id/{current,close,reopen,move}` | Update; mark current (`current: false` unmarks); close; reopen; order. Other projects' ids answer 404. |
-| `GET /projects/:project/schedules` | Every schedule the project's workflow files declare, with its type, cron line, title, body, whether it is on and by whom, the next time it fires, its last ticket's number, its problem and whether an alert is open, and `file_error` (null, or why its file does not parse). Where there is no workflow to read at all, the schedules that are on are listed by name with the reason in `file_error` and no title or body. Members and project tokens with read; another project's is 404. |
-| `POST /projects/:project/schedules/{on,off}` `{type, name}` | Switch a schedule on or off — a project admin's session or own user token only, 403 for a member and for every project token; 409 `schedule_gone`, `schedule_unreadable`, `already_on`, `already_off` (`schedules.md`). `type` is absent for the single `.forge/workflow.yml`. |
-| `POST /projects/:project/schedules/dismiss` `{type, name}` | Dismiss a schedule's queue item — any member, or a token with write; 409 `no_alert`. |
-| `GET /me` | The token's user; for a project token, `{token: {id, name, project, git, api, expires_at}}` |
-| `GET /queue` | The operator queue |
-| `GET /projects`, `POST /projects` | List; register `{name, default_branch}` (repository created under the platform's repos directory) |
-| `GET /tickets[?project=name][&state=s][&open=true]` | List tickets. `state` filters to one state name, `open=true` to status active or stuck; they combine. A project token needs no `project` |
-| `GET /projects/:project` | The project as `GET /projects` lists it, with **`git_url`** (where its repository is fetched and pushed, never with a token in it) and **`ticket_types`** (`form`, and each type's name, whether it has a workflow and why not) — what an agent needs before it can open a ticket. A project token reaches its own project only; another project's is 404 |
+| `GET /projects/:project/schedules` | Every schedule the project's workflow files declare, with its type, cron line, title, body, whether it is on and by whom, the next time it fires, its last ticket's number, its problem and whether an alert is open, and `file_error` (null, or why its file does not parse). Where there is no workflow to read at all, the schedules that are on are listed by name with the reason in `file_error` and no title or body. Schedules *read*, on a project the token reaches as a whole; another project's is 404. |
+| `POST /projects/:project/schedules/{on,off}` `{type, name}` | Switch a schedule on or off — a person's token with Schedules *write* only, who is a project admin there — 403 for a member and for every project's token; 409 `schedule_gone`, `schedule_unreadable`, `already_on`, `already_off` (`schedules.md`). `type` is absent for the single `.forge/workflow.yml`. |
+| `POST /projects/:project/schedules/dismiss` `{type, name}` | Dismiss a schedule's queue item — Schedules *write*, a project's token included; 409 `no_alert`. |
+| `GET /me` | The token in the terms it was issued in: `{token: {id, name, owner, reach, areas, register_projects, git, expires_at}}`; a person's token also gives `id`, `email` and `node_admin`, a project's the `project`. Baseline |
+| `GET /queue` | The person's queue, of the tickets and projects the token reaches and with no conversation items. A person's token with Tickets *read* |
+| `GET /projects`, `POST /projects` | List the projects the token reaches; register `{name, default_branch}` (repository created under the platform's repos directory), a person's token with *Register projects* |
+| `GET /tickets[?project=name][&state=s][&open=true]` | List tickets. `state` filters to one state name, `open=true` to status active or stuck; they combine. A project's token needs no `project`; without Tickets *read* it lists the baseline fields |
+| `GET /projects/:project` | The project as `GET /projects` lists it, with **`git_url`** (where its repository is fetched and pushed, never with a token in it) and **`ticket_types`** (`form`, and each type's name, whether it has a workflow and why not) — what an agent needs before it can open a ticket. A token reaches the projects its reach names only; another project's is 404. Baseline |
 | `POST /projects/:name/tickets` | Admit `{title, body, ticket_type, on_hold, milestone_id, outside_work, start_commit}` (`on_hold` required unless `outside_work` is `true`, below; `outside_work` admits the ticket already taken over by the caller and runs nothing, and `start_commit` — a full commit id forge holds, reachable from one of its refs, only with `outside_work` — is where its branch is cut and its workflow read, `outside-work.md` § Outside work; 422 `outside_work_starts`, `start_commit_without_outside_work`, `bad_start_commit`); `ticket_type` is required when the project has more than one (`ticket-types.md`); naming the release type is refused with 422 `release_ticket_type`, saying a project admin starts it with Release on the project page |
 | `GET /tickets/:project/:number` | Ticket (with **`taken_over`**: `by` as an event actor, `at`, `via`, `state`, null when it is not; and, with the rest of what the page offers, **`steps`** — every state of the pin with `edge` and `missing` — and **`moved_branch`**, the facts of a moved-branch stop, `job_id` among them, or null) with jobs, artifacts, open questions, pending transition, and **`commands`** (the ticket's command jobs, oldest first, each as `GET …/jobs/:id` shows it, `warm` included); **`warm_build`** — `null` when the pinned workflow has no command with `keep_build`, otherwise `{copy}`, `copy` being null when the ticket has no usable copy and else the size, machine, command and arguments, commit and time of the one its next command goes to (the ticket page's block); and what a person may do about a job that ran out — `cap`, `cap_raise`, `workflow_cap`, `left`, `restart_need`, `retry` and `extend` (the offer: the job, what it used, the declared figures, the half the form starts at, whether turns are bounded), `extend` null when there is none, and only `cap`, `cap_raise`, `retry` (false) and `extend` (null) where the workflow no longer parses |
 | `GET /tickets/:project/:number/events[?limit=n][&before=seq]` | The event timeline. `limit` (a whole number, 1 to 1000) and `before` (an event's `seq`) page it: the newest `limit` events whose `seq` is below `before`, oldest first as ever; either alone applies alone and neither is the whole timeline. Anything else is 400 naming the parameter, never clamped. `before` only bounds the ticket's own events |
 | `GET /tickets/:project/:number/review` | The merge decision: diff, documents, presentations, the commit message, answers, cost |
-| `GET /tickets/:project/:number/builds` | The ticket's **kept copies** (ticket 84, `worker-tier.md` § Looking into a copy), one per machine: the machine, the command and arguments, the commit (its full id), when, size, `next` and `cleared`, and `folders` (the saved sizes of its ignored folders, null for a release that saved none). Every member and every project token, read or write; a job's token is 401 |
+| `GET /tickets/:project/:number/builds` | The ticket's **kept copies** (ticket 84, `worker-tier.md` § Looking into a copy), one per machine: the machine, the command and arguments, the commit (its full id), when, size, `next` and `cleared`, and `folders` (the saved sizes of its ignored folders, null for a release that saved none). Build copies *read*; a job's token is 401 |
 | `GET /tickets/:project/:number/builds/:job_id/folder?path=&offset=` | A folder of a copy, asked of the machine that holds it: 200 entries from `offset` (name, kind, size, entry count, time, a link's target as text), folders first. A path is the `path` text, or `path_b64` (URL-safe base64) for bytes that are not text |
 | `GET /tickets/:project/:number/builds/:job_id/file?path=` | A file's facts (size, time, a link's target); `hash=true` adds its SHA-256, `content=true` its text up to 1 MiB (`truncated`), refused `not_text` for anything else |
 | `GET /tickets/:project/:number/builds/:job_id/download?path=` | The whole copy (path empty), a folder (an uncompressed tar) or a file (as itself), streamed from the machine as it is packed and stored nowhere |
@@ -131,16 +140,16 @@ it. Every refusal to authenticate is the same 401 body.
 | `GET /tickets/:project/:number/artifacts` | Every artifact (name, kind) with **all** its versions: number, id, author, `inserted_at`, `content_hash`, and `form` (`text`, `file` or `commit`). One call, no limit |
 | `GET /tickets/:project/:number/artifacts/:name/:version/raw` | The version's stored bytes, `:name` one encoded segment (`group%2Ffile`). The listed `content_hash` is `sha256:` of exactly these bytes for anything a worker's result or a person wrote (a blob recorded without a hash, milestone 1's, lists `uri:…` instead). Text is `text/plain`; a raster image blob (`.png` `.jpg` `.jpeg` `.gif` `.webp` `.avif`) is its `image/*` type, inline; anything else, `.svg` included, an attachment. `nosniff` and `content-security-policy: default-src 'none'; sandbox` on all (`ui.md` § Addressable artifact versions). A commit is 422 `not_a_file` naming the review endpoint; a version that is not a positive integer, or does not exist, is 404 |
 | `POST /tickets/:project/:number/artifacts/:name` | New version `{content}` |
-| `GET /tickets/:project/:number/pages` | The ticket's pages that have a version: name, version, files, `key_count`, `data_bytes`, `read_only` and why (`design/pages.md`). A project token with read |
-| `GET /tickets/:project/:number/pages/:name/data` | The page's store: every key with its JSON value, counter, who last wrote it and when. A token read |
-| `GET`, `PUT`, `DELETE /tickets/:project/:number/pages/:name/data/:key` | One key, `:key` one encoded segment. `PUT {value, counter}` and `DELETE {counter}` **require `counter`** — the one the writer last read, or `null` for a key it expects absent — and a request that omits it is 400; 409 `changed` with the current value and counter, 409 `read_only` with the reason, 413 `limit` naming the limit and its maximum, 404 for a page or key that does not exist. `PUT` and `DELETE` need a project token with *write*, and are recorded under the token. There are no chat routes |
-| `DELETE /tickets/:project/:number/attachments/:file[/:version]` | Withdraws a person's file — every version, or one — with an optional `reason` (`design/attachments.md` § Withdrawing). A user token only; a project token is refused 403, and who may withdraw is the context's rule (the attacher or a project admin; a token's file by an admin). A withdrawn version's `…/raw` answers 410 `withdrawn` |
+| `GET /tickets/:project/:number/pages` | The ticket's pages that have a version: name, version, files, `key_count`, `data_bytes`, `read_only` and why (`design/pages.md`). Pages *read* |
+| `GET /tickets/:project/:number/pages/:name/data` | The page's store: every key with its JSON value, counter, who last wrote it and when. Pages *read* |
+| `GET`, `PUT`, `DELETE /tickets/:project/:number/pages/:name/data/:key` | One key, `:key` one encoded segment. `PUT {value, counter}` and `DELETE {counter}` **require `counter`** — the one the writer last read, or `null` for a key it expects absent — and a request that omits it is 400; 409 `changed` with the current value and counter, 409 `read_only` with the reason, 413 `limit` naming the limit and its maximum, 404 for a page or key that does not exist. `PUT` and `DELETE` need Pages *write*, and a project's token is recorded as the token and a person's as the person via it. There are no chat routes |
+| `DELETE /tickets/:project/:number/attachments/:file[/:version]` | Withdraws a person's file — every version, or one — with an optional `reason` (`design/attachments.md` § Withdrawing). A person's token with Documents *write* only; a project's token is refused 403, and who may withdraw is the context's rule (the attacher or a project admin; a token's file by an admin). A withdrawn version's `…/raw` answers 410 `withdrawn` |
 | `POST /tickets/:project/:number/answers` | `{key, choice, text}` |
 | `POST /tickets/:project/:number/approve` | `{decision, comment}` |
 | `POST /tickets/:project/:number/transition` | `{to, outcome, comment}` — `to` is any state of the pinned workflow; `outcome` asks for that declared edge only, and is refused when there is none; with none, a target no offered edge resolves to is a jump (`design/workflow-grammar-v1.md` § Jumping) |
 | `POST /tickets/:project/:number/retry` | Runs the state the ticket rests in again; `{note, raise}` optional |
-| `POST /tickets/:project/:number/jobs/:job_id/extend` | `{tokens, turns, timeout, note, raise}`: reopens the job that ran out of budget (`timeout` is a duration — `90s`, `20m`, `3h`, or a JSON number of seconds, not a digit string — and empty means the job's own limit); refused 409 `not_extendable`, `job_live` or `step_live` and 422 for a bad figure (`invalid_tokens`, `invalid_turns`, `invalid_timeout`), a long note (counted in codepoints, as the database counts it) or one the database could not store (a NUL byte, bytes that are not UTF-8), a raise that is not an amount, a raise nothing needs (`raise_not_needed`) or one short of the shortfall. A write token may; a read token or a job's may not |
-| `POST /tickets/:project/:number/clear-warm-build` | Makes every warm copy of the ticket on every machine unusable (`worker-tier.md` § The command copy): its next command starts from the ticket's volume or the seed. A project member's session or user token, or a project token that may write, so any member; a read token is 403, a job's own token 401 as for every write on a ticket, a non-member 404. Answers with the ticket's `warm_build`. Records `ticket.warm_cleared` with who did it |
+| `POST /tickets/:project/:number/jobs/:job_id/extend` | `{tokens, turns, timeout, note, raise}`: reopens the job that ran out of budget (`timeout` is a duration — `90s`, `20m`, `3h`, or a JSON number of seconds, not a digit string — and empty means the job's own limit); refused 409 `not_extendable`, `job_live` or `step_live` and 422 for a bad figure (`invalid_tokens`, `invalid_turns`, `invalid_timeout`), a long note (counted in codepoints, as the database counts it) or one the database could not store (a NUL byte, bytes that are not UTF-8), a raise that is not an amount, a raise nothing needs (`raise_not_needed`) or one short of the shortfall. Tickets *write*; a read token or a job's may not |
+| `POST /tickets/:project/:number/clear-warm-build` | Makes every warm copy of the ticket on every machine unusable (`worker-tier.md` § The command copy): its next command starts from the ticket's volume or the seed. Build copies *write*; a token without it is 403, a job's own token 401 as for every write on a ticket, a ticket outside the reach 404. Answers with the ticket's `warm_build`. Records `ticket.warm_cleared` with who did it |
 | `POST /tickets/:project/:number/cancel`, `…/restore` | Cancels the ticket; brings a cancelled one back — a cancelled release is refused with 409 `release_open` while another release is open (`ticket-types.md` § Releases) |
 | `GET /projects/:project/proposals` | Open ticket proposals on the project, each with the `suggested_type` it names |
 | `POST /proposals/:version_id/accept` | `{comment, ticket_type}`; answers with the ticket it admitted |
@@ -182,20 +191,22 @@ so the description cannot go stale against the forge serving it. It is **statele
 over HTTP** (the MCP "streamable HTTP" transport without a session and without a stream): one
 request, one JSON response.
 
-- **Same bearers, same permissions.** `ForgeWeb.Plugs.McpOrigin` runs first, then `ForgeWeb.Plugs.ApiAuth`: a project token, or a
-  member's user token, and a job's own token is 401 as at the API. A token with API *read* may call
-  the reading tools; one with *write* may call all; a read token calling a writing tool gets the
-  API's 403 *before* anything is looked up. A ticket of a project the caller is not in is the same
-  `not_found` as a ticket that is not there. Every write goes through `Forge.Operator`, the guard
-  the pages and the API share, and records the actor as the API does (a token by its name); the
-  take-over, hand-back, release and kept-work events say `via: "mcp"`.
+- **Same tokens, same areas.** `ForgeWeb.Plugs.McpOrigin` runs first, then `ForgeWeb.Plugs.ApiAuth` (door
+  `mcp`): any token, and a job's own token is 401 as at the API. **Each tool needs what its API twin
+  does** (`design/tokens.md`): `tools/list` shows a token only the tools it may call — a courtesy so
+  an agent does not plan around tools sure to refuse it — and a call to one that is not listed, or a
+  tool whose area the token lacks, is the API's 403 naming the area and level (`tickets: write`)
+  *before* anything is looked up. A ticket outside the token's reach is the same `not_found` as a
+  ticket that is not there. Every write goes through `Forge.Operator`, the guard the pages and the
+  API share, and records the actor as the API does (a project's token by its name, a person as the
+  person via the token); the take-over, hand-back, release and kept-work events say `via: "mcp"`.
 - **An `Origin` header that is not the platform's own is 403.** A browser page cannot drive forge
   through a visitor's token; an agent sends no `Origin`. `GET` and `DELETE` are 405: there is no
   server-initiated stream and no session to end.
 - **Protocol.** `initialize` answers with the protocol version the client asked for, if it is
   `2025-03-26`, `2025-06-18` or `2025-11-25`, else the newest; with the `tools` capability and
   `instructions`, which walk through the whole flow (open a ticket as outside work, or take one over;
-  fetch `git_url` with the token as the password; push fast-forward to `ticket/<n>`; hand back to a
+  fetch `git_url` with a token that has git access as the password; push fast-forward to `ticket/<n>`; hand back to a
   step; watch; decide). `notifications/*` is 202 with no body, `ping` is `{}`, `tools/list` and
   `tools/call` are the rest. A batch is -32600, an unknown method -32601, an unknown tool or
   arguments that are not an object -32602. A body that is not JSON never reaches the endpoint: it is
@@ -210,7 +221,7 @@ request, one JSON response.
   start commit), `take_over`, `hand_back`, `write_document`, `answer_question`, `decide`,
   `move_ticket` (to a state, as `POST …/transition`), `run_again`, `stop_run`, `keep_job_work`,
   `hold`, `release`, `cancel`, `restore`, `write_page_key`. Project settings, milestones, schedules,
-  tokens, the queue and conversations are not tools: a token cannot do them at the API either.
+  tokens, the queue and conversations are not tools: they need areas no tool is made for, or no token can do them at all.
 - **Looking into a copy** (ticket 84): `get_command_steps`, `list_builds`, `list_build_folder` and `read_build_file`
   (facts, hash and text up to 1 MiB) are reading tools with the API's answers and error codes
   (`machine_not_answering` 504, `machine_not_connected` 503 with `explorable_until`, `machine_outdated`

@@ -11,7 +11,7 @@ defmodule Forge.Pages do
   for a job — decide who may reach a page, then end in these functions.
 
   A **writer** is `{:user, id}`, `{:job, id}`, `{:token, id}` (or the `{:api, id, name}` an actor
-  is). The store holds JSON values and **never logs one**: a value is hostile data, and a burst
+  is), or `{:user, id, {:via, token_id, name}}`, a person through one of their tokens. The store holds JSON values and **never logs one**: a value is hostile data, and a burst
   names keys only.
 
   ## Counters
@@ -32,7 +32,11 @@ defmodule Forge.Pages do
 
   @typedoc "A ticket's pages, or a project chat's own."
   @type scope :: {:ticket, String.t()} | {:chat, String.t()}
-  @type writer :: {:user, String.t()} | {:job, String.t()} | {:token, String.t()}
+  @type writer ::
+          {:user, String.t()}
+          | {:user, String.t(), Forge.Actor.via()}
+          | {:job, String.t()}
+          | {:token, String.t()}
   @type counter :: non_neg_integer() | nil | :any
   @type reason :: :done | :cancelled | :chat_ended
 
@@ -684,17 +688,34 @@ defmodule Forge.Pages do
 
   # -- writers --------------------------------------------------------------------------------------
 
-  defp writer_columns({:user, id}), do: %{user_id: id, job_id: nil, token_id: nil}
-  defp writer_columns({:job, id}), do: %{user_id: nil, job_id: id, token_id: nil}
-  defp writer_columns({:token, id}), do: %{user_id: nil, job_id: nil, token_id: id}
+  defp writer_columns({:user, id}),
+    do: %{user_id: id, job_id: nil, token_id: nil, via_token_id: nil}
+
+  # A person through one of their tokens is the person, with the token beside: the key's last
+  # writer is a person (`docs/design/tokens.md` § Who did it).
+  defp writer_columns({:user, id, {:via, tid, _name}}),
+    do: %{user_id: id, job_id: nil, token_id: nil, via_token_id: tid}
+
+  defp writer_columns({:job, id}),
+    do: %{user_id: nil, job_id: id, token_id: nil, via_token_id: nil}
+
+  defp writer_columns({:token, id}),
+    do: %{user_id: nil, job_id: nil, token_id: id, via_token_id: nil}
+
   defp writer_columns({:api, id, _name}), do: writer_columns({:token, id})
 
+  # One open burst per writer per page: a person's burst is theirs whether it came by the page or by
+  # one of their tokens.
   defp writer_key({:api, id, _name}), do: writer_key({:token, id})
+  defp writer_key({:user, id, {:via, _tid, _name}}), do: writer_key({:user, id})
   defp writer_key({kind, id}), do: "#{kind}:#{id}"
 
   # What a burst, and the event it becomes, says of its writer: a person, a job and the state it
   # ran, or a token and its name — read once, when the burst opens.
   defp writer_map({:user, id}), do: %{"kind" => "user", "id" => id}
+
+  defp writer_map({:user, id, {:via, tid, name}}),
+    do: %{"kind" => "user", "id" => id, "via" => %{"id" => tid, "name" => name}}
 
   defp writer_map({:job, id}),
     do: %{

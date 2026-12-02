@@ -40,11 +40,13 @@ defmodule Forge.Operator do
   alias Forge.Repo
   alias Forge.Tickets
   alias Forge.Tickets.Ticket
+  alias Forge.Tokens.{Areas, Guard}
 
   @typedoc """
-  Who acts. A project token with API write may do the operations that say so; the rest take a
-  `%User{}` only, so a token cannot reach them by construction (`docs/design/identity.md`
-  § Where the guard lives).
+  Who acts. A token — a person's or a project's — may do the operations that name an API area it
+  holds (`docs/design/tokens.md`), asked of `Forge.Tokens.Guard`; the rest take a `%User{}` only,
+  so a token cannot reach them by construction (`docs/design/identity.md` § Where the guard
+  lives).
   """
   @type actor :: User.t() | Token.t()
 
@@ -56,7 +58,7 @@ defmodule Forge.Operator do
   @spec answer(Ticket.t(), actor(), String.t(), map(), keyword()) ::
           {:ok, Ticket.t()} | {:error, term()}
   def answer(%Ticket{} = ticket, actor, key, attrs, opts \\ []) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:decisions, :write}),
          %{} = question <-
            Artifacts.find_open_question(ticket.id, key) || {:error, {:no_open_question, key}},
          {:ok, _answer} <- attached_answer(ticket, question, actor, attrs, opts) do
@@ -93,12 +95,30 @@ defmodule Forge.Operator do
       %Batch{} = batch ->
         if Batch.empty?(batch),
           do: act.(),
-          else: attach_batch(batch, actor, kind, target, where, act)
+          else: attach_files(batch, actor, kind, target, where, act)
 
       _none ->
         act.()
     end
   end
+
+  # Files are Documents *write*, whatever the act they ride on: a token holding the act's area and
+  # not this one is refused before the act runs (`docs/design/tokens.md` § The areas).
+  defp attach_files(batch, actor, kind, target, where, act) do
+    with :ok <- allow_files(actor, target),
+         do: attach_batch(batch, actor, kind, target, where, act)
+  end
+
+  defp allow_files(%Token{} = token, {:ticket, ticket_id}),
+    do: allow(Tickets.get!(ticket_id), token, :use, {:documents, :write})
+
+  # A proposal that is not there is reported by the operation, as `:not_found`.
+  defp allow_files(%Token{}, {:new, nil}), do: :ok
+
+  defp allow_files(%Token{} = token, {:new, project_id}),
+    do: allow(Projects.get!(project_id), token, :use, {:documents, :write})
+
+  defp allow_files(_user, _target), do: :ok
 
   defp attach_batch(batch, actor, kind, {:new, project_id} = target, where, act) do
     with :ok <- Attachments.preflight(batch, actor, project_id, nil) do
@@ -199,7 +219,7 @@ defmodule Forge.Operator do
           {:ok, Ticket.t()} | {:error, term()}
   def answer_all(%Ticket{} = ticket, actor, version_id, answers, opts \\ [])
       when is_map(answers) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:decisions, :write}),
          {:ok, _answers} <- attached_answers(ticket, actor, version_id, answers, opts) do
       notify(ticket)
     end
@@ -274,7 +294,7 @@ defmodule Forge.Operator do
         ) :: {:ok, Ticket.t()} | {:error, term()}
   def decide(%Ticket{} = ticket, actor, decision, comment, seen \\ nil, opts \\ [])
       when decision in [:approved, :rejected] do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:decisions, :write}),
          {:ok, ticket} <-
            attach(
              opts,
@@ -294,7 +314,7 @@ defmodule Forge.Operator do
   def transition(%Ticket{} = ticket, actor, to, opts \\ []) do
     {files, opts} = Keyword.split(opts, [:attachments])
 
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:decisions, :write}),
          {:ok, ticket} <-
            attach(
              files,
@@ -323,7 +343,7 @@ defmodule Forge.Operator do
   def retry(%Ticket{} = ticket, actor, opts \\ []) do
     {files, opts} = Keyword.split(opts, [:attachments])
 
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, ticket} <-
            attached_retry(ticket, actor, files, opts) do
       notify(ticket)
@@ -335,7 +355,7 @@ defmodule Forge.Operator do
       Engine.retry(
         ticket,
         Actor.of(actor),
-        Keyword.put(opts, :allow, fn -> allow(ticket, actor, :use) end)
+        Keyword.put(opts, :allow, fn -> allow(ticket, actor, :use, {:tickets, :write}) end)
       )
     end
 
@@ -345,17 +365,17 @@ defmodule Forge.Operator do
   @doc """
   Reopens the job of `ticket` that ran out of budget with what the person gives it
   (`Forge.Engine.extend/5`): `attrs` are `tokens`, `turns`, `note` and `raise`. Any project member
-  may, or a project token with write access — the guard every write passes — checked again inside
+  may, or a token holding Tickets *write* — the guard every write passes — checked again inside
   the transaction that acts.
   """
   @spec extend(Ticket.t(), actor(), String.t(), map(), keyword()) ::
           {:ok, Ticket.t()} | {:error, term()}
   def extend(%Ticket{} = ticket, actor, job_id, attrs, opts \\ []) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, ticket} <-
            attach(opts, actor, :note, {:ticket, ticket.id}, {:events, ["job.extended"]}, fn ->
              Engine.extend(ticket, job_id, Actor.of(actor), attrs,
-               allow: fn -> allow(ticket, actor, :use) end
+               allow: fn -> allow(ticket, actor, :use, {:tickets, :write}) end
              )
            end) do
       notify(ticket)
@@ -401,7 +421,7 @@ defmodule Forge.Operator do
   """
   @spec cancel(Ticket.t(), actor()) :: {:ok, Ticket.t()} | {:error, term()}
   def cancel(%Ticket{} = ticket, actor) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, ticket} <- Engine.cancel(ticket, Actor.of(actor)) do
       notify(ticket)
     end
@@ -410,7 +430,7 @@ defmodule Forge.Operator do
   @doc "Brings a cancelled ticket back, stuck in the state it was in (`Forge.Engine.restore/2`)."
   @spec restore(Ticket.t(), actor()) :: {:ok, Ticket.t()} | {:error, term()}
   def restore(%Ticket{} = ticket, actor) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, ticket} <- Engine.restore(ticket, Actor.of(actor)) do
       notify(ticket)
     end
@@ -429,7 +449,7 @@ defmodule Forge.Operator do
   @spec edit(Ticket.t(), actor(), String.t(), String.t(), String.t() | nil, keyword()) ::
           {:ok, Ticket.t()} | {:error, term()}
   def edit(%Ticket{} = ticket, actor, name, content, base \\ nil, opts \\ []) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:documents, :write}),
          :ok <- not_reserved(name),
          {:ok, _version} <-
            attached_version(ticket, actor, name, content, base, opts) do
@@ -494,7 +514,7 @@ defmodule Forge.Operator do
   def admit(%Project{} = project, actor, attrs) do
     {files, attrs} = Map.pop(attrs, :attachments)
 
-    with :ok <- allow(project, actor, :use),
+    with :ok <- allow(project, actor, :use, {:tickets, :write}),
          {:ok, attrs} <- start_or_hold(attrs, actor),
          {:ok, ticket} <-
            attach(
@@ -552,40 +572,43 @@ defmodule Forge.Operator do
 
   @doc """
   Switches a project's schedule on (`docs/design/schedules.md`): from now on it admits tickets in
-  the name of `user`, who must be an admin of the project. **A project admin's own act, by session
-  or by their own user token, and no project token's, whatever its access**: the function takes a
-  `%User{}` only, so a token cannot reach it by construction, and the capability asked is
-  `:manage`, which a member does not hold. `type` is the ticket type whose file declares it, nil
-  for the single `.forge/workflow.yml`.
+  the name of the person, who must be an admin of the project. **A project admin's own act, by
+  session or by their own token holding Schedules *write*, and no project's token's, whatever its
+  areas**: the capability asked is `:manage`, which a member does not hold and a project's token
+  never does, so a person's token is "more than a member" only where the person is an admin. `type`
+  is the ticket type whose file declares it, nil for the single `.forge/workflow.yml`. A token's
+  acts are recorded as the person via the token.
 
   Refused with `:schedule_gone`, `:schedule_unreadable` or `:already_on`, writing nothing.
   """
-  @spec switch_schedule_on(Project.t(), User.t(), String.t() | nil, String.t()) ::
+  @spec switch_schedule_on(Project.t(), User.t() | Token.t(), String.t() | nil, String.t()) ::
           {:ok, Forge.Schedules.Schedule.t()} | {:error, term()}
-  def switch_schedule_on(%Project{} = project, %User{} = user, type, name) do
-    with :ok <- allow(project, user, :manage) do
-      Forge.Schedules.switch_on(project, user, type, name)
+  def switch_schedule_on(%Project{} = project, actor, type, name) do
+    with :ok <- allow(project, actor, :manage, {:schedules, :write}),
+         {:ok, user} <- person_of(actor) do
+      Forge.Schedules.switch_on(project, user, type, name, Actor.of(actor))
     end
   end
 
   @doc "Switches a schedule off. A project admin's, on the same terms as switching it on."
-  @spec switch_schedule_off(Project.t(), User.t(), String.t() | nil, String.t()) ::
+  @spec switch_schedule_off(Project.t(), User.t() | Token.t(), String.t() | nil, String.t()) ::
           {:ok, Forge.Schedules.Schedule.t()} | {:error, term()}
-  def switch_schedule_off(%Project{} = project, %User{} = user, type, name) do
-    with :ok <- allow(project, user, :manage) do
-      Forge.Schedules.switch_off(project, user, type, name)
+  def switch_schedule_off(%Project{} = project, actor, type, name) do
+    with :ok <- allow(project, actor, :manage, {:schedules, :write}),
+         {:ok, user} <- person_of(actor) do
+      Forge.Schedules.switch_off(project, user, type, name, Actor.of(actor))
     end
   end
 
   @doc """
   Dismisses the queue item of a schedule that failed or switched itself off. Any member may, as
-  anyone may answer a question, and so may a project token with API write: `:use`. Recorded with
+  anyone may answer a question, and so may a token holding Schedules *write*: `:use`. Recorded with
   who.
   """
   @spec dismiss_schedule(Project.t(), actor(), String.t() | nil, String.t()) ::
           {:ok, Forge.Schedules.Schedule.t()} | {:error, term()}
   def dismiss_schedule(%Project{} = project, actor, type, name) do
-    with :ok <- allow(project, actor, :use) do
+    with :ok <- allow(project, actor, :use, {:schedules, :write}) do
       Forge.Schedules.dismiss(project, Actor.of(actor), type, name)
     end
   end
@@ -594,11 +617,11 @@ defmodule Forge.Operator do
 
   @doc """
   Puts an open ticket on hold (`Forge.Engine.hold/2`). A member's write, a release ticket's
-  included; a write-enabled token may too.
+  included; a token holding Tickets *write* may too.
   """
   @spec hold(Ticket.t(), actor()) :: {:ok, Ticket.t()} | {:error, term()}
   def hold(%Ticket{} = ticket, actor) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, held} <- Engine.hold(ticket, Actor.of(actor)) do
       notify(held)
     end
@@ -610,12 +633,14 @@ defmodule Forge.Operator do
   """
   @spec release(Ticket.t(), actor(), keyword()) :: {:ok, Ticket.t()} | {:error, term()}
   def release(%Ticket{} = ticket, actor, opts \\ []) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, released} <-
            Engine.release(
              ticket,
              Actor.of(actor),
-             Keyword.put(Keyword.take(opts, [:via]), :allow, fn -> allow(ticket, actor, :use) end)
+             Keyword.put(Keyword.take(opts, [:via]), :allow, fn ->
+               allow(ticket, actor, :use, {:tickets, :write})
+             end)
            ) do
       notify(released)
     end
@@ -624,14 +649,14 @@ defmodule Forge.Operator do
   @doc """
   Takes an open ticket over to work on outside forge (`Forge.Engine.take_over/3`,
   `docs/design/outside-work.md`): a hold with the taker's name on it. A member's write, and a
-  write-enabled project token's; asked here and again inside the transaction that acts.
+  token's holding Tickets *write*; asked here and again inside the transaction that acts.
 
   Options: `:running` — `:stop` or `:finish` (`"stop"` and `"finish"` too), required while a run of
   the ticket's state is going and refused as missing otherwise, never defaulted — and `:via`.
   """
   @spec take_over(Ticket.t(), actor(), keyword()) :: {:ok, Ticket.t()} | {:error, term()}
   def take_over(%Ticket{} = ticket, actor, opts \\ []) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, running} <- running_choice(Keyword.get(opts, :running)),
          {:ok, taken} <-
            Engine.take_over(
@@ -640,7 +665,7 @@ defmodule Forge.Operator do
              opts
              |> Keyword.take([:via])
              |> Keyword.put(:running, running)
-             |> Keyword.put(:allow, fn -> allow(ticket, actor, :use) end)
+             |> Keyword.put(:allow, fn -> allow(ticket, actor, :use, {:tickets, :write}) end)
            ) do
       notify(taken)
     end
@@ -654,7 +679,10 @@ defmodule Forge.Operator do
 
   @doc """
   Hands a taken-over ticket back (`Forge.Engine.hand_back/3`): any member of the project, or a
-  project token that may write, whoever took it over; who did it is recorded.
+  token holding Tickets *write*, whoever took it over; who did it is recorded. **A hand-back to a step
+  other than the one the ticket rests in is a transition** — it approves the documents of the edge or
+  jumps — **so a token needs Decisions *write* for that too**, asked here and again under the engine's
+  lock (`:allow_move`) against the state the ticket is in then.
 
   Options: `:to` — the step to continue from, default the one it rests in — `:note` and `:via`. The
   note is at most `Forge.Tickets.Takeover.note_limit/0` codepoints of valid UTF-8 without NUL, **and
@@ -662,9 +690,13 @@ defmodule Forge.Operator do
   """
   @spec hand_back(Ticket.t(), actor(), keyword()) :: {:ok, Ticket.t()} | {:error, term()}
   def hand_back(%Ticket{} = ticket, actor, opts \\ []) do
-    with :ok <- allow(ticket, actor, :use),
+    to = Keyword.get(opts, :to)
+    moves? = is_binary(to) and to != ticket.state
+
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
+         :ok <- if(moves?, do: allow(ticket, actor, :use, {:decisions, :write}), else: :ok),
          {:ok, note} <- clean_note(Keyword.get(opts, :note)),
-         :ok <- clean_step(Keyword.get(opts, :to)),
+         :ok <- clean_step(to),
          {:ok, back} <-
            Engine.hand_back(
              ticket,
@@ -672,7 +704,10 @@ defmodule Forge.Operator do
              opts
              |> Keyword.take([:via, :to])
              |> Keyword.put(:note, note)
-             |> Keyword.put(:allow, fn -> allow(ticket, actor, :use) end)
+             |> Keyword.put(:allow, fn -> allow(ticket, actor, :use, {:tickets, :write}) end)
+             |> Keyword.put(:allow_move, fn ->
+               allow(ticket, actor, :use, {:decisions, :write})
+             end)
            ) do
       notify(back)
     end
@@ -681,13 +716,13 @@ defmodule Forge.Operator do
   @doc """
   Keeps the work of the job a moved-branch stop names (`Forge.Engine.keep_work/4`): merges what the
   job kept onto the branch and carries on as the job's own outcome would have. A member's write and
-  a write-enabled token's. **The guard is asked first** — a refused actor merges nothing — and
+  a token's holding Tickets *write*. **The guard is asked first** — a refused actor merges nothing — and
   again inside the transaction that records it.
   """
   @spec keep_work(Ticket.t(), actor(), String.t(), keyword()) ::
           {:ok, Ticket.t()} | {:error, term()}
   def keep_work(%Ticket{} = ticket, actor, job_id, opts \\ []) when is_binary(job_id) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, kept} <-
            Engine.keep_work(
              ticket,
@@ -695,7 +730,7 @@ defmodule Forge.Operator do
              job_id,
              opts
              |> Keyword.take([:via])
-             |> Keyword.put(:allow, fn -> allow(ticket, actor, :use) end)
+             |> Keyword.put(:allow, fn -> allow(ticket, actor, :use, {:tickets, :write}) end)
            ) do
       notify(kept)
     end
@@ -734,7 +769,7 @@ defmodule Forge.Operator do
   @doc "Stops the run a held ticket is still finishing (`Forge.Engine.stop_now/2`)."
   @spec stop_now(Ticket.t(), actor()) :: {:ok, Ticket.t()} | {:error, term()}
   def stop_now(%Ticket{} = ticket, actor) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, stopped} <- Engine.stop_now(ticket, Actor.of(actor)) do
       notify(stopped)
     end
@@ -743,11 +778,11 @@ defmodule Forge.Operator do
   @doc """
   Clears the ticket's warm build (`Forge.WarmBuilds.clear/2`): no command of the ticket starts from
   a copy kept before it, wherever it runs. Any member of the ticket's project may, and so may a
-  project token that may write; a job's own token is refused before it gets here.
+  token holding Build copies *write*; a job's own token is refused before it gets here.
   """
   @spec clear_warm_build(Ticket.t(), actor()) :: {:ok, Ticket.t()} | {:error, term()}
   def clear_warm_build(%Ticket{} = ticket, actor) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:builds, :write}),
          {:ok, cleared} <- Forge.WarmBuilds.clear(ticket, Actor.of(actor)) do
       notify(cleared)
     end
@@ -756,7 +791,7 @@ defmodule Forge.Operator do
   @doc "Changes a ticket's title (`Forge.Tickets.retitle/3`); a release's is refused."
   @spec retitle(Ticket.t(), actor(), String.t()) :: {:ok, Ticket.t()} | {:error, term()}
   def retitle(%Ticket{} = ticket, actor, title) when is_binary(title) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, retitled} <- Tickets.retitle(ticket, title, Actor.of(actor)) do
       notify(retitled)
     end
@@ -769,7 +804,7 @@ defmodule Forge.Operator do
   @spec set_milestone(Ticket.t(), actor(), String.t() | nil) ::
           {:ok, Ticket.t()} | {:error, term()}
   def set_milestone(%Ticket{} = ticket, actor, milestone_id) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, placed} <-
            Milestones.set_ticket_milestone(ticket, milestone_id, Actor.of(actor)) do
       notify(placed)
@@ -779,7 +814,7 @@ defmodule Forge.Operator do
   @doc "Moves an open ticket in its order (`Forge.Milestones.move_ticket/3`)."
   @spec move_ticket(Ticket.t(), actor(), Milestones.to()) :: {:ok, Ticket.t()} | {:error, term()}
   def move_ticket(%Ticket{} = ticket, actor, to) do
-    with :ok <- allow(ticket, actor, :use),
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, _moved} <- Milestones.move_ticket(ticket, to, Actor.of(actor)) do
       notify(ticket)
     end
@@ -789,7 +824,7 @@ defmodule Forge.Operator do
   @spec create_milestone(Project.t(), actor(), map()) ::
           {:ok, Milestones.Milestone.t()} | {:error, term()}
   def create_milestone(%Project{} = project, actor, attrs) do
-    with :ok <- allow(project, actor, :use) do
+    with :ok <- allow(project, actor, :use, {:milestones, :write}) do
       Milestones.create(project, attrs, Actor.of(actor))
     end
   end
@@ -798,7 +833,7 @@ defmodule Forge.Operator do
   @spec update_milestone(Project.t(), actor(), String.t(), map()) ::
           {:ok, Milestones.Milestone.t()} | {:error, term()}
   def update_milestone(%Project{id: project_id} = project, actor, id, attrs) do
-    with :ok <- allow(project, actor, :use) do
+    with :ok <- allow(project, actor, :use, {:milestones, :write}) do
       Milestones.update(project_id, id, attrs, Actor.of(actor))
     end
   end
@@ -807,7 +842,7 @@ defmodule Forge.Operator do
   @spec set_current_milestone(Project.t(), actor(), String.t() | nil) ::
           {:ok, Milestones.Milestone.t() | nil} | {:error, term()}
   def set_current_milestone(%Project{id: project_id} = project, actor, id) do
-    with :ok <- allow(project, actor, :use) do
+    with :ok <- allow(project, actor, :use, {:milestones, :write}) do
       Milestones.set_current(project_id, id, Actor.of(actor))
     end
   end
@@ -816,7 +851,7 @@ defmodule Forge.Operator do
   @spec close_milestone(Project.t(), actor(), String.t()) ::
           {:ok, Milestones.Milestone.t()} | {:error, term()}
   def close_milestone(%Project{id: project_id} = project, actor, id) do
-    with :ok <- allow(project, actor, :use) do
+    with :ok <- allow(project, actor, :use, {:milestones, :write}) do
       Milestones.close(project_id, id, Actor.of(actor))
     end
   end
@@ -825,7 +860,7 @@ defmodule Forge.Operator do
   @spec reopen_milestone(Project.t(), actor(), String.t()) ::
           {:ok, Milestones.Milestone.t()} | {:error, term()}
   def reopen_milestone(%Project{id: project_id} = project, actor, id) do
-    with :ok <- allow(project, actor, :use) do
+    with :ok <- allow(project, actor, :use, {:milestones, :write}) do
       Milestones.reopen(project_id, id, Actor.of(actor))
     end
   end
@@ -834,7 +869,7 @@ defmodule Forge.Operator do
   @spec move_milestone(Project.t(), actor(), String.t(), Milestones.to()) ::
           {:ok, term()} | {:error, term()}
   def move_milestone(%Project{id: project_id} = project, actor, id, to) do
-    with :ok <- allow(project, actor, :use) do
+    with :ok <- allow(project, actor, :use, {:milestones, :write}) do
       Milestones.move(project_id, id, to, Actor.of(actor))
     end
   end
@@ -1051,13 +1086,13 @@ defmodule Forge.Operator do
   end
 
   @doc """
-  Issues a project token: one secret for git and the JSON API (`docs/design/git-hosting.md`
-  § One project token, two doors). A project admin's.
+  Issues a project's token (`docs/design/tokens.md`): one secret for git, the JSON API and MCP. A
+  project admin's, and the only place a project's token is made.
 
   `opts` are `Forge.Git.Tokens.issue/2`'s. The issuer is set here from the acting user, and a
   `:job_id` is dropped: a job's token is the engine's to mint, and what a caller proposed is the one
-  thing nobody has verified. Logs `token.issued` with the token's id, name and accesses, never the
-  secret.
+  thing nobody has verified. Takes a `%User{}` only, so **a token issues no token**. Logs
+  `token.issued` with the token's id, name, areas, reach, git and expiry, never the secret.
   """
   @spec issue_token(Project.t(), User.t(), keyword()) ::
           {:ok, String.t(), Forge.Git.Token.t()} | {:error, term()}
@@ -1072,7 +1107,7 @@ defmodule Forge.Operator do
   end
 
   @doc """
-  Revokes one of the project's git tokens.
+  Revokes one of the project's tokens.
 
   The token is resolved *within the project* and not by id alone. An id is the only thing the
   settings page sends, and a bare `Repo.get` would let any project's admin revoke any token on
@@ -1091,19 +1126,112 @@ defmodule Forge.Operator do
     end
   end
 
+  @doc """
+  Issues the person's own token (`docs/design/tokens.md`): reaching every project they are in or
+  chosen ones, with the areas and git they choose. Anyone's, for themselves alone — a node admin
+  included, who sees no one else's — and **a token issues no token**: it takes a `%User{}` only.
+
+  `opts` are `Forge.Git.Tokens.issue/2`'s; a `:job_id` is dropped and the issuer is the person.
+  Chosen projects must be the person's own (`{:error, :project_not_yours}`). Logs `token.issued`.
+  """
+  @spec issue_own_token(User.t(), keyword()) ::
+          {:ok, String.t(), Forge.Git.Token.t()} | {:error, term()}
+  def issue_own_token(%User{} = user, opts) do
+    opts = opts |> Keyword.delete(:job_id) |> Keyword.put(:issued_by_id, user.id)
+
+    with true <- User.active?(user) || {:error, :forbidden},
+         {:ok, secret, token} <- Forge.Git.Tokens.issue(user, opts) do
+      log_token("token.issued", user, nil, token)
+      {:ok, secret, token}
+    end
+  end
+
+  @doc """
+  Revokes one of the person's own tokens, the row kept. Resolved **among the person's own**, so
+  another's id, a project's token's and a job's are `{:error, :not_found}`.
+  """
+  @spec revoke_own_token(User.t(), String.t()) :: {:ok, Forge.Git.Token.t()} | {:error, term()}
+  def revoke_own_token(%User{} = user, token_id) do
+    with true <- Enum.any?(Forge.Git.Tokens.list(user), &(&1.id == token_id)),
+         {:ok, token} <- Forge.Git.Tokens.revoke(token_id) do
+      log_token("token.revoked", user, nil, token)
+      {:ok, token}
+    else
+      false -> {:error, :not_found}
+      other -> other
+    end
+  end
+
   # What was granted and to whom, by id and name; the secret is not in the token row and so cannot
-  # be here.
-  defp log_token(type, %User{id: user_id}, %Project{id: project_id}, token) do
+  # be here. A project's token's event is the project's; a person's is the person's alone.
+  defp log_token(type, %User{id: user_id}, project, token) do
+    token = Repo.preload(token, [:chosen_projects, :chosen_tickets])
+
     Events.append(type, {:user, user_id}, %{
-      project_id: project_id,
+      project_id: project && project.id,
       payload: %{
         "token_id" => token.id,
         "name" => token.name,
+        "owner" => if(token.owner_id, do: "person", else: "project"),
         "git" => to_string(token.git_access),
-        "api" => to_string(token.api_access),
-        "expires_at" => DateTime.to_iso8601(token.expires_at)
+        "areas" =>
+          Map.new(Areas.areas(), &{to_string(&1), to_string(Areas.level(token.areas, &1))}),
+        "register_projects" => token.register_projects,
+        "reach" => to_string(token.reach),
+        "projects" => Enum.map(token.chosen_projects, & &1.project_id),
+        "tickets" => Enum.map(token.chosen_tickets, & &1.ticket_id),
+        "expires_at" => token.expires_at && DateTime.to_iso8601(token.expires_at)
       }
     })
+  end
+
+  @doc """
+  Registers a project named `name` with the person as its admin (`POST /api/v1/projects`). A
+  person's own act, or their token's holding **Register projects** — offered only to a person's
+  token that reaches every project. A project's token is refused (`{:error, {:forbidden,
+  :register_projects}}`), as is a person's without it.
+  """
+  @spec register_project(User.t() | Token.t(), String.t() | nil, String.t()) ::
+          {:ok, Project.t()} | {:error, term()}
+  def register_project(%User{} = user, name, default_branch),
+    do: Projects.register_named(name, default_branch, user)
+
+  def register_project(%Token{} = token, name, default_branch) do
+    with :ok <- Guard.area(token, :register_projects),
+         {:ok, user} <- person_of(token) do
+      Projects.register_named(name, default_branch, user)
+    end
+  end
+
+  @doc """
+  Withdraws a file of a ticket: every version of `file`, or the one `which` names (`:all` or a
+  version number), with an optional `reason` (`docs/design/attachments.md` § Withdrawing). A
+  person's act, or their token's holding Documents *write* and reaching the ticket: the rule —
+  the attacher or an admin of the project — is `Forge.Attachments.withdraw/6`'s and is applied to
+  **the person**, so a file the person attached by any door is theirs and one a project's token
+  attached is an admin's. A project's token is refused. The event names the person via the token.
+
+  `{:ok, rows}`, `{:error, :forbidden}` or `{:error, :not_found}`.
+  """
+  @spec withdraw(
+          Ticket.t(),
+          User.t() | Token.t(),
+          String.t(),
+          pos_integer() | :all,
+          String.t() | nil
+        ) :: {:ok, [Forge.Attachments.Attachment.t()]} | {:error, term()}
+  def withdraw(%Ticket{} = ticket, actor, file, which, reason) do
+    with :ok <- allow(ticket, actor, :use, {:documents, :write}),
+         {:ok, user} <- person_of(actor) do
+      Attachments.withdraw(
+        {:ticket, ticket.id},
+        user,
+        Attachments.artifact_name(file),
+        which,
+        reason,
+        Actor.of(actor)
+      )
+    end
   end
 
   @doc """
@@ -1180,9 +1308,10 @@ defmodule Forge.Operator do
 
     with false <- Enum.any?(found, &is_nil/1),
          [project_id] <- found |> Enum.map(& &1.job.project_id) |> Enum.uniq(),
-         true <- Access.can?(scope_of(actor, Forge.Projects.get!(project_id)), :use) do
+         :ok <- proposal_access(actor, Forge.Projects.get!(project_id)) do
       :ok
     else
+      {:error, {:forbidden, _need}} = refusal -> refusal
       _missing_mixed_or_not_theirs -> {:error, :not_found}
     end
   end
@@ -1203,21 +1332,42 @@ defmodule Forge.Operator do
 
   # Every operation above resolves to a project the same way the objects do: a ticket carries
   # one, a proposal reaches one through the job that wrote it. There is no object here that
-  # cannot answer, which is why the check is always the same two lines.
-  defp allow(%Ticket{} = ticket, actor, capability),
-    do: allow(Tickets.project_of(ticket), actor, capability)
+  # cannot answer, which is why the check is always the same few lines.
+  #
+  # A person is asked for the capability alone. **A token is asked for its area first, then its
+  # reach, then the capability** (`Forge.Tokens.Guard.permit/4`): `{:error, {:forbidden, need}}`
+  # for an area it does not hold, `{:error, :not_found}` for what it does not reach.
+  defp allow(target, %User{} = user, capability), do: allow(target, user, capability, :baseline)
 
-  defp allow(%Job{project_id: project_id}, %User{} = user, capability),
-    do: allow(Projects.get!(project_id), user, capability)
+  defp allow(%Ticket{} = ticket, %Token{} = token, capability, need),
+    do: Guard.permit(token, ticket, need, capability)
 
-  defp allow(%Project{} = project, %User{} = user, capability) do
+  defp allow(%Ticket{} = ticket, %User{} = user, capability, _need),
+    do: allow(Tickets.project_of(ticket), user, capability, :baseline)
+
+  defp allow(%Job{project_id: project_id}, %User{} = user, capability, _need),
+    do: allow(Projects.get!(project_id), user, capability, :baseline)
+
+  defp allow(%Project{} = project, %User{} = user, capability, _need) do
     scope = Scope.for_project(Scope.for_user(user), project)
     Access.ensure(scope, capability)
   end
 
-  defp allow(%Project{} = project, %Token{} = token, capability) do
-    Access.ensure(Scope.for_token(token, project), capability)
+  defp allow(%Project{} = project, %Token{} = token, capability, need),
+    do: Guard.permit(token, project, need, capability)
+
+  # The person a token is, for the operations only a person does (switching a schedule on, withdrawing
+  # a file): a project's token is nobody and is refused.
+  defp person_of(%User{} = user), do: {:ok, user}
+
+  defp person_of(%Token{owner_id: owner_id}) when is_binary(owner_id) do
+    case Repo.get(User, owner_id) do
+      %User{} = user -> if User.active?(user), do: {:ok, user}, else: {:error, :forbidden}
+      nil -> {:error, :forbidden}
+    end
   end
+
+  defp person_of(%Token{}), do: {:error, :forbidden}
 
   defp proposal_project(version_id) do
     case Proposals.get(version_id) do
@@ -1231,8 +1381,9 @@ defmodule Forge.Operator do
       %{job: %{project_id: project_id}} when is_binary(project_id) ->
         project = Forge.Projects.get!(project_id)
         # `:not_found`, not `:forbidden`: a proposal in someone else's project has to answer the
-        # same way as one that does not exist, or the refusal itself says it exists.
-        if Access.can?(scope_of(actor, project), :use), do: :ok, else: {:error, :not_found}
+        # same way as one that does not exist, or the refusal itself says it exists. A token
+        # that lacks the area is told so: that is asked before anything is looked up.
+        proposal_access(actor, project)
 
       _absent ->
         # Let the operation report it. It already says not_found, and duplicating that here
@@ -1241,24 +1392,38 @@ defmodule Forge.Operator do
     end
   end
 
-  defp scope_of(%User{} = user, project), do: Scope.for_project(Scope.for_user(user), project)
-  defp scope_of(%Token{} = token, project), do: Scope.for_token(token, project)
+  defp proposal_access(%User{} = user, project) do
+    scope = Scope.for_project(Scope.for_user(user), project)
+    if Access.can?(scope, :use), do: :ok, else: {:error, :not_found}
+  end
+
+  # Proposals are project-wide: a ticket token does not reach them, and answers as if there were none.
+  defp proposal_access(%Token{} = token, project) do
+    case Guard.permit(token, project, {:tickets, :write}, :use) do
+      {:error, {:forbidden, _need}} = refusal -> refusal
+      :ok -> :ok
+      _unreached -> {:error, :not_found}
+    end
+  end
 
   @doc """
-  Writes one key of a page's store as a person or a project token (`docs/design/pages.md` § Who
-  may write). `op` is `{:set, value}` or `:delete`; `opts[:counter]` is `:any` for a person's
-  last-write-wins and **required** (an integer, or `nil` for a key expected to be absent) from a
-  token, which never overwrites what it has not read — a token's write without one is
-  `{:error, :counter_required}`.
+  Writes one key of a page's store as a person or a token (`docs/design/pages.md` § Who may write).
+  `op` is `{:set, value}` or `:delete`; `opts[:counter]` is `:any` for a person's last-write-wins and
+  **required** (an integer, or `nil` for a key expected to be absent) from a **project's** token,
+  which never overwrites what it has not read — its write without one is
+  `{:error, :counter_required}`. A person's token writes as the person via the token and needs no
+  counter, as the person does not.
 
-  The page must be one the actor reaches: a member of its project, or a token with write access to
-  it. A page in another project answers `{:error, :not_found}` and not `:forbidden`, so the answer
-  does not say it exists. A done or cancelled ticket and an ended chat refuse in `Forge.Pages`.
+  A token needs Pages *write* (`{:error, {:forbidden, {:pages, :write}}}` without it, asked before
+  anything is looked up) and must reach the page's ticket; a page in another project, or outside the
+  token's reach, answers `{:error, :not_found}` and not `:forbidden`, so the answer does not say it
+  exists. A project chat's page is reached by no token. A done or cancelled ticket and an ended chat
+  refuse in `Forge.Pages`.
   """
   @spec write_page(Forge.Pages.Page.t(), actor(), String.t(), {:set, term()} | :delete, keyword()) ::
           {:ok, term()} | {:error, term()}
   def write_page(%Forge.Pages.Page{} = page, actor, key, op, opts \\ []) do
-    with :ok <- allow_page(page, actor),
+    with :ok <- allow_page(page, actor, {:pages, :write}),
          :ok <- counter_for(actor, opts) do
       writer = page_writer(actor)
 
@@ -1278,7 +1443,7 @@ defmodule Forge.Operator do
   def set_page_outside(%Forge.Pages.Page{} = page, actor, on?, _opts \\ [])
       when is_boolean(on?) do
     with %User{id: user_id} <- actor || {:error, :forbidden},
-         :ok <- allow_page(page, actor) do
+         :ok <- allow_page(page, actor, :baseline) do
       Forge.Pages.set_outside(user_id, page, on?)
     else
       %Token{} -> {:error, :forbidden}
@@ -1287,15 +1452,27 @@ defmodule Forge.Operator do
   end
 
   # A page outside the actor's reach is one that does not exist.
-  defp allow_page(%Forge.Pages.Page{project_id: project_id}, actor) do
-    if Access.can?(scope_of(actor, Projects.get!(project_id)), :use),
-      do: :ok,
-      else: {:error, :not_found}
+  defp allow_page(%Forge.Pages.Page{project_id: project_id}, %User{} = user, _need) do
+    scope = Scope.for_project(Scope.for_user(user), Projects.get!(project_id))
+    if Access.can?(scope, :use), do: :ok, else: {:error, :not_found}
   end
 
-  # Equivalent mutant: letting a token name `:any` changes nothing observable, because the doors
-  # build `opts` from a request's `counter` field, which parses to an integer or nil and never to
-  # `:any` (`ForgeWeb.PageData`), so the `!= :any` test never has `:any` to refuse.
+  defp allow_page(%Forge.Pages.Page{ticket_id: ticket_id}, %Token{} = token, need) do
+    with :ok <- Guard.area(token, need),
+         ticket_id when is_binary(ticket_id) <- ticket_id,
+         :ok <- Guard.permit(token, Tickets.get!(ticket_id), need, :use) do
+      :ok
+    else
+      {:error, {:forbidden, _need}} = refusal -> refusal
+      _unreached -> {:error, :not_found}
+    end
+  end
+
+  # Equivalent mutant: letting a project's token name `:any` changes nothing observable, because
+  # the doors build `opts` from a request's `counter` field, which parses to an integer or nil and
+  # never to `:any` (`ForgeWeb.PageData`), so the `!= :any` test never has `:any` to refuse.
+  defp counter_for(%Token{owner_id: owner_id}, _opts) when is_binary(owner_id), do: :ok
+
   defp counter_for(%Token{}, opts),
     do:
       if(Keyword.has_key?(opts, :counter) and opts[:counter] != :any,
@@ -1306,6 +1483,10 @@ defmodule Forge.Operator do
   defp counter_for(%User{}, _opts), do: :ok
 
   defp page_writer(%User{id: id}), do: {:user, id}
+
+  defp page_writer(%Token{owner_id: owner_id} = token) when is_binary(owner_id),
+    do: Actor.of(token)
+
   defp page_writer(%Token{id: id}), do: {:token, id}
 
   # A proposal's page is its origin ticket's, when it has one. A project chat's has none, and

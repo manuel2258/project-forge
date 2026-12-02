@@ -24,6 +24,11 @@ defmodule Forge.Git.Lfs.Http do
 
   @spec serve(Plug.Conn.t(), Project.t(), [String.t()], Token.t()) ::
           Plug.Conn.t() | :unauthorised
+  # **A ticket token gets no LFS** (`docs/design/tokens.md` § Git): an object id reaches across
+  # branches, so a token bounded to some of them cannot be told which objects are its own. Refused
+  # as every other credential that does not work here is.
+  def serve(_conn, _project, ["info", "lfs" | _rest], %Token{reach: :tickets}), do: :unauthorised
+
   def serve(
         %Plug.Conn{method: "POST"} = conn,
         project,
@@ -58,7 +63,7 @@ defmodule Forge.Git.Lfs.Http do
     do: json(conn, 422, %{"message" => "the body is not JSON"})
 
   defp batch(conn, project, token, {:ok, request}) do
-    if Batch.operation(request) == {:ok, :upload} and not Tokens.permits?(token, :write) do
+    if Batch.operation(request) == {:ok, :upload} and not Tokens.permits?(token, project, :write) do
       :unauthorised
     else
       repo = Projects.repo_path(project)

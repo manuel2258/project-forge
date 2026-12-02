@@ -885,6 +885,9 @@ defmodule ForgeWeb.ReconnectTest do
             {"live/project_live.ex", "release:start"},
             # Project settings' one form for the model and the effort (`9g`).
             {"live/project_settings_live.ex", "defaults"},
+            # The token form, drawn once for project settings and You: a half-filled name, areas,
+            # reach and git survive a reconnect (`ForgeWeb.Components.Tokens`).
+            {"components/tokens.ex", "issue"},
             # A half-typed milestone name or description and ticket title survive a reconnect
             # (`docs/design/ui.md` § Milestones).
             {"components/milestones_view.ex", "milestones:create"},

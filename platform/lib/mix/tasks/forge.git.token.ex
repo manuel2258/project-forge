@@ -6,11 +6,12 @@ defmodule Mix.Tasks.Forge.Git.Token do
 
   By default the token may only read git. `--git developer` also pushes the branch of any open
   ticket and `--git admin` also fast-forwards the default branch; `--git none` leaves git out.
-  `--api read` or `--api write` opens `/api/v1` to the same secret. `--ticket N` instead scopes the
+  `--api read` or `--api write` opens `/api/v1` to the same secret, as the areas
+  `Forge.Tokens.Areas.from_api_access/1` maps it to (read: the six areas that offer it; write: all seven). `--ticket N` instead scopes the
   token to one ticket's branch, and `--default` to the project's default branch alone (the shape a
   repository is seeded with, fast-forward only), which is the one shape no job is ever given.
   `--days` is the lifetime (1 to 365, default 7); `--minutes` is a shorter one, for a throwaway.
-  See `docs/design/git-hosting.md` § One project token, two doors.
+  See `docs/design/tokens.md`.
   """
 
   use Mix.Task
@@ -56,10 +57,12 @@ defmodule Mix.Tasks.Forge.Git.Token do
 
   defp print(project, secret, token) do
     if token.git_access != :none, do: Forge.CLI.shell().info(Url.with_token(project, secret))
-    if token.api_access != :none, do: Forge.CLI.shell().info("api token: #{secret}")
+
+    unless Forge.Tokens.Areas.empty?(token.areas),
+      do: Forge.CLI.shell().info("api token: #{secret}")
 
     Forge.CLI.shell().info(
-      "git: #{git_words(token)}, api: #{token.api_access}, until #{token.expires_at}"
+      "git: #{git_words(token)}, api: #{Forge.Tokens.Areas.summary(token.areas)}, until #{token.expires_at}"
     )
   end
 

@@ -449,7 +449,9 @@ defmodule Forge.KeepWorkTest do
 
       stranger = member_fixture(other_project)
 
-      assert {:error, :forbidden} = Operator.keep_work(fresh(ticket), reader, run.job.id)
+      assert {:error, {:forbidden, {:tickets, :write}}} =
+               Operator.keep_work(fresh(ticket), reader, run.job.id)
+
       assert {:error, :forbidden} = Operator.keep_work(fresh(ticket), stranger, run.job.id)
       assert head(repo, ticket) == run.arrived
       assert events(ticket, "ticket.work_kept") == []

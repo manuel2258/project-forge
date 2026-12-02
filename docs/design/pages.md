@@ -55,8 +55,9 @@ holds the read-only rule and the limits.
 - **The counter is per page, not per key.** Every set or delete takes `pages.seq + 1` under a
   `FOR UPDATE` lock on the page row, so a key deleted and recreated never gets back a counter a job
   may still hold.
-- **Between people the later write wins** (a person's write is unconditional). **A job's, a chat's or
-  a token's write names the counter it expects**, or `null` for a key it expects absent; the field is
+- **Between people the later write wins** (a person's write is unconditional, and so is a **person's
+  token's**: it writes as the person via the token and needs no counter). **A job's, a chat's or
+  a project's token's write names the counter it expects**, or `null` for a key it expects absent; the field is
   required, and a request that omits it is 400. A write whose expectation is wrong is refused and
   the writer is told the current value and counter.
 - **Limits**, in `config :forge, Forge.Pages` so the suite can test them small:
@@ -86,8 +87,8 @@ holds the read-only rule and the limits.
 
 ## Who may write, and where the guard lives
 
-Three entrances, one rule. A person or token goes through `Forge.Operator.write_page/5` and
-`Forge.Operator.set_page_outside/4`, which check membership (and a token's write access); a running
+Three entrances, one rule. A person or token goes through `Forge.Operator.write_page/5`, which checks membership (and a token's Pages *write* and its reach,
+`tokens.md`), and `Forge.Operator.set_page_outside/4`, which refuses every token; a running
 job or chat goes through `Forge.Pages.job_write/4`, which takes its scope from its own job row. All of
 them end in `Forge.Pages`. **A guard must use the same model as the operation it guards**
 (`CLAUDE.md`): the scope is never read from a request's path or body, only from the session, the
@@ -111,7 +112,7 @@ adds `FORGE_PAGES_URL` (its `Config.platform_url()` plus `/job/pages`) to the ag
 - **Answers:** `409 changed` with the current value and counter (or null); `409 read_only` with the
   reason; `413 limit` with the limit's name and its maximum; `404` for a page or key that does not
   exist; every token failure `401`, as on `/archive`.
-- The same data over the JSON API, for a project token: `/api/v1/tickets/:project/:number/pages[/
+- The same data over the JSON API, for a token (Pages *read* or *write*, `tokens.md`): `/api/v1/tickets/:project/:number/pages[/
   :name/data[/:key]]` (`api-and-ui.md`); `GET` is a token read, `PUT` and `DELETE` a token write,
   recorded under the token. The API has no chat routes.
 

@@ -7,6 +7,8 @@ defmodule ForgeWeb.TicketChangesTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
+  import Forge.AccountsFixtures, only: [api_token_fixture: 2]
+
   import Ecto.Query, only: [from: 2]
   import Forge.GitFixtures
   import Forge.LfsFixtures
@@ -974,7 +976,7 @@ defmodule ForgeWeb.TicketChangesTest do
     sha = commit_on_branch(context, "score.ex", "def persist, do: :ok")
     changeset!(ticket, sha)
 
-    token = Forge.Accounts.create_api_token(context.scope.user, "test")
+    token = api_token_fixture(context.scope.user, "test")
 
     body =
       build_conn()
@@ -998,7 +1000,7 @@ defmodule ForgeWeb.TicketChangesTest do
     sha = commit_on_branch(context, "latin1.ex", "def caf" <> <<0xE9>> <> ", do: :ok")
     changeset!(ticket, sha)
 
-    token = Forge.Accounts.create_api_token(context.scope.user, "test")
+    token = api_token_fixture(context.scope.user, "test")
 
     body =
       build_conn()
@@ -1017,7 +1019,7 @@ defmodule ForgeWeb.TicketChangesTest do
     sha = commit_on_branch(context, "caf" <> <<0xE9>> <> ".ex", "def ok, do: :ok")
     changeset!(ticket, sha)
 
-    token = Forge.Accounts.create_api_token(context.scope.user, "test")
+    token = api_token_fixture(context.scope.user, "test")
 
     body =
       build_conn()
@@ -1040,7 +1042,7 @@ defmodule ForgeWeb.TicketChangesTest do
     {:ok, _version} =
       Artifacts.record_version(ticket.id, "changeset", :blob, :system, %{blob_uri: "blob:nope"})
 
-    token = Forge.Accounts.create_api_token(context.scope.user, "test")
+    token = api_token_fixture(context.scope.user, "test")
 
     body =
       build_conn()
@@ -1065,7 +1067,7 @@ defmodule ForgeWeb.TicketChangesTest do
         content: "# Report\n"
       })
 
-    token = Forge.Accounts.create_api_token(context.scope.user, "test")
+    token = api_token_fixture(context.scope.user, "test")
 
     body =
       build_conn()

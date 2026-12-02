@@ -4,9 +4,9 @@ defmodule ForgeWeb.Api.BuildController do
   `docs/design/worker-tier.md` § Looking into a copy): the list, a folder, a file's facts, hash and
   text, and a download streamed from the machine and stored nowhere.
 
-  **Every action is a read**, so a project token may do all of it with read or write API access alike,
-  and a running job's token is refused by `ForgeWeb.Plugs.ApiAuth` as it is for the whole API. A
-  caller who is no member of the ticket's project gets the answer of a ticket that does not exist, and
+  **Every action is a read** and needs Build copies *read* (write includes it), and a running job's
+  token is refused by `ForgeWeb.Plugs.ApiAuth` as it is for the whole API. A token that does not
+  reach the ticket gets the answer of a ticket that does not exist, and
   a copy is reached only through its own ticket (`ForgeWeb.Api.Builds`). **Nothing is recorded about
   who looked.**
 
@@ -17,12 +17,20 @@ defmodule ForgeWeb.Api.BuildController do
 
   use ForgeWeb, :controller
 
-  alias Forge.{Explore, Projects, Tickets}
+  alias Forge.Explore
   alias ForgeWeb.Api.Builds
 
   action_fallback ForgeWeb.Api.FallbackController
 
-  plug :load_ticket
+  plug ForgeWeb.Plugs.ApiAccess,
+    needs: %{
+      index: {:builds, :read},
+      folder: {:builds, :read},
+      file: {:builds, :read},
+      download: {:builds, :read}
+    }
+
+  plug ForgeWeb.Api.Reach, :ticket
 
   def index(conn, _params), do: json(conn, Builds.list(conn.assigns.ticket))
 
@@ -58,30 +66,4 @@ defmodule ForgeWeb.Api.BuildController do
       )
     end
   end
-
-  # A project token is a member of exactly the project it was issued for; a ticket outside the
-  # caller's reach is the same 404 as one that is not there.
-  defp load_ticket(%{params: %{"project" => name, "number" => number}} = conn, _opts) do
-    case Tickets.fetch(name, number) do
-      {:ok, ticket, project} ->
-        if member?(conn, project),
-          do: conn |> assign(:project, project) |> assign(:ticket, ticket),
-          else: missing(conn, name, number)
-
-      :error ->
-        missing(conn, name, number)
-    end
-  end
-
-  defp missing(conn, name, number) do
-    conn
-    |> put_status(:not_found)
-    |> json(%{error: %{reason: "not_found", detail: "no ticket #{name}##{number}"}})
-    |> halt()
-  end
-
-  defp member?(%{assigns: %{current_scope: %{token: %{} = token}}}, project),
-    do: token.project_id == project.id
-
-  defp member?(conn, project), do: Projects.member?(project, conn.assigns.current_scope.user)
 end

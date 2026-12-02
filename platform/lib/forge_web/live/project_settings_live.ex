@@ -23,16 +23,14 @@ defmodule ForgeWeb.ProjectSettingsLive do
   use ForgeWeb, :live_view
 
   import ForgeWeb.Operator.Components,
-    only: [breakable: 1, copyable: 1, effort_field: 1, model_field: 1, shown_once: 1]
+    only: [breakable: 1, copyable: 1, effort_field: 1, model_field: 1]
 
   alias Forge.Git.{Tokens, Url}
-  alias Forge.{Operator, Projects, Secrets, Tickets, Workers}
-  alias ForgeWeb.{Format, Toast}
+  alias Forge.{Operator, Projects, Secrets, Workers}
+  alias ForgeWeb.Components.Tokens, as: TokenViews
+  alias ForgeWeb.{Format, Toast, TokenParams, TokenRows, TokenWords}
 
   require Logger
-
-  # A token this close to its end is something to look at: the index row says so in warning.
-  @lapsing_days 3
 
   @admin_sections ~w(tokens people agent secrets repository)
   @member_sections ~w(secrets repository)
@@ -106,13 +104,8 @@ defmodule ForgeWeb.ProjectSettingsLive do
 
   defp replacing(socket, _section, _name), do: socket
 
-  # Nothing that writes is preselected: git reads, the API is off, and the lifetime is short.
-  defp token_form,
-    do:
-      to_form(
-        %{"name" => "", "git" => "reader", "ticket" => "", "api" => "none", "days" => "7"},
-        as: :token
-      )
+  # A fresh form grants nothing: every area none, git nothing, seven days (`TokenParams.fresh/0`).
+  defp token_form, do: to_form(TokenParams.fresh(), as: :token)
 
   # A second submit of the form this page rendered is a no-op: the nonce is spent by the first, so
   # a double click cannot make two tokens.
@@ -123,13 +116,12 @@ defmodule ForgeWeb.ProjectSettingsLive do
     tokens = Tokens.list(project)
     secrets = Secrets.list(project)
     received_by = Secrets.received_by(project)
-    tickets = Tickets.list(project)
 
     assign(socket,
       offered: Workers.offered(project.id),
       observed: Projects.observed_model(project),
-      tickets: tickets,
-      tokens: Enum.map(tokens, &decorate(&1, now, project, tickets)),
+      tickets: TokenRows.offerable_tickets([project]),
+      tokens: TokenRows.rows(tokens, [project: project], now),
       members: project |> Projects.members() |> sort_people(socket.assigns.current_scope.user),
       # Mirrors are the admin's: a member's page neither lists nor counts them.
       # Failing first: the one a person came here about (UX pass, D17).
@@ -173,65 +165,9 @@ defmodule ForgeWeb.ProjectSettingsLive do
   defp sort_people(members, me),
     do: Enum.sort_by(members, &{&1.user_id != me.id, &1.role != :admin, &1.user.email})
 
-  defp decorate(token, now, project, tickets) do
-    live = Tokens.live?(token, now)
-    held_by_job = is_binary(token.job_id)
-
-    %{
-      token: token,
-      live: live,
-      held_by_job: held_by_job,
-      # A job's token lives for hours and the engine revokes it: its end is not news.
-      lapsing:
-        live and not held_by_job and
-          DateTime.diff(token.expires_at, now, :second) < @lapsing_days * 86_400,
-      capability: capability(token, project, tickets)
-    }
-  end
-
-  # What it may do, in a sentence, which is the only thing about a token worth reading — in the
-  # same words the form offered it with (`git_words/3`), on the list and on the band that shows it
-  # once (UX pass, D13: the band said `admin`, the list another phrase, the form "push those").
-  defp capability(token, project, tickets),
-    do: "Git: #{git_words(token, project, tickets)} · API: #{api_words(token.api_access)}"
-
-  @doc """
-  What a token may do in git, in the one set of words the form, the list and the issued band
-  share: *read every branch*, *write #1's branch*, *push any open ticket's branch*, *push any open
-  ticket's branch and main*.
-  """
-  @spec git_words(map(), map(), [map()]) :: String.t()
-  def git_words(%{git_access: :none}, _project, _tickets), do: "none"
-  def git_words(%{git_access: :reader}, _project, _tickets), do: "read every branch"
-
-  def git_words(%{git_access: :branch} = token, _project, tickets) do
-    case Enum.find(tickets, &(&1.id == token.ticket_id)) do
-      %{number: number} -> "write ##{number}'s branch"
-      nil -> "write #{String.replace_prefix(token.ref || "a branch", "refs/heads/", "")}"
-    end
-  end
-
-  def git_words(%{git_access: :developer}, _project, _tickets),
-    do: "push any open ticket's branch"
-
-  def git_words(%{git_access: :admin}, project, _tickets),
-    do: "push any open ticket's branch and #{project.default_branch}"
-
-  def git_words(%{git_access: access}, _project, _tickets), do: to_string(access)
-
-  defp api_words(:none), do: "none"
-  defp api_words(access), do: to_string(access)
-
-  # Who issued it, and through which door it was last used.
-  defp issuer(%{issued_by: %{email: email}}), do: email
-  defp issuer(%{job_id: job_id}) when is_binary(job_id), do: "a job"
-  # Not recorded: a token the mix task or a release made has no issuer, nor does one issued before
-  # issuers were kept, nor one whose issuer's account has since gone — which the row cannot tell apart.
-  defp issuer(_token), do: nil
-
   @impl true
   def handle_event("validate", %{"token" => params}, socket) do
-    {:noreply, assign(socket, form: to_form(params, as: :token), error: nil)}
+    {:noreply, assign(socket, form: to_form(TokenParams.draw(params), as: :token), error: nil)}
   end
 
   # The nonce is spent by the first submit; a repeat of the same form is ignored whole.
@@ -244,30 +180,40 @@ defmodule ForgeWeb.ProjectSettingsLive do
       do: {:noreply, socket}
 
   def handle_event("issue", %{"token" => params}, socket) do
-    with {:ok, opts} <- issue_opts(socket.assigns, params),
+    %{project: project, tickets: tickets} = socket.assigns
+    ctx = %{owner: :project, projects: [], tickets: tickets}
+
+    with {:ok, opts} <- TokenParams.parse(params, ctx),
          {:ok, secret, token} <-
-           Operator.issue_token(socket.assigns.project, socket.assigns.current_scope.user, opts) do
+           Operator.issue_token(project, socket.assigns.current_scope.user, opts) do
       {:noreply,
        socket
        |> assign(
          issued: %{
-           url: Url.with_token(socket.assigns.project, secret),
+           url: Url.with_token(project, secret),
            secret: secret,
-           token: token
+           token: token,
+           default_branch: project.default_branch,
+           project_names: %{project.id => project.name},
+           tickets: Map.new(tickets, &{&1.id, %{number: &1.number, project_id: &1.project_id}})
          },
          form: token_form(),
          nonce: nonce(),
          error: nil
        )
        |> load()
-       |> push_patch(to: section_path(socket.assigns.project, "tokens"))}
+       |> push_patch(to: section_path(project, "tokens"))}
     else
       # The form is hidden from a member; this is what refuses the event sent by hand.
       {:error, :forbidden} ->
         {:noreply, assign(socket, error: "Only an administrator can do that.")}
 
       {:error, reason} ->
-        {:noreply, assign(socket, form: to_form(params, as: :token), error: message(reason))}
+        {:noreply,
+         assign(socket,
+           form: to_form(TokenParams.draw(params), as: :token),
+           error: TokenParams.message(reason)
+         )}
     end
   end
 
@@ -607,74 +553,6 @@ defmodule ForgeWeb.ProjectSettingsLive do
 
   defp last_admin, do: "A project keeps at least one administrator."
 
-  # What the form asks for, as `Forge.Git.Tokens.issue/2` takes it. A job-scoped token is the
-  # engine's to mint — see docs/design/git-hosting.md § Issuing a token — and no field here can
-  # name one. The default-branch-only shape is no longer offered: `admin` replaces it.
-  defp issue_opts(assigns, params) do
-    with {:ok, name} <- name(params),
-         {:ok, days} <- days(params),
-         {:ok, git} <-
-           choice(params["git"], ~w(none reader branch developer admin), "git access"),
-         {:ok, api} <- choice(params["api"], ~w(none read write), "API access"),
-         {:ok, branch} <- branch(assigns, git, params) do
-      {:ok, [name: name, days: days, git: git, api: api] ++ branch}
-    end
-  end
-
-  defp name(params) do
-    name = String.trim(params["name"] || "")
-
-    cond do
-      name == "" ->
-        {:error, "Give the token a name; it is how you will recognise it later."}
-
-      String.length(name) > Forge.Git.Token.name_max() ->
-        {:error, "A name is at most 60 characters."}
-
-      true ->
-        {:ok, name}
-    end
-  end
-
-  # The bound is `Tokens.issue/2`'s as well, with the same words, so dropping the check here
-  # changes nothing a person can see: an equivalent mutant, kept so the page refuses before it asks.
-  defp days(params) do
-    case Integer.parse(String.trim(params["days"] || "")) do
-      {n, ""} when n >= 1 -> if n <= Tokens.max_days(), do: {:ok, n}, else: too_long()
-      _other -> too_long()
-    end
-  end
-
-  defp too_long, do: {:error, "Days must be a whole number from 1 to #{Tokens.max_days()}."}
-
-  defp choice(value, allowed, what) do
-    if value in allowed,
-      do: {:ok, String.to_existing_atom(value)},
-      else: {:error, "Choose the #{what}."}
-  end
-
-  defp branch(assigns, :branch, params) do
-    case Enum.find(assigns.tickets, &(to_string(&1.number) == params["ticket"])) do
-      nil ->
-        {:error, "Choose the ticket whose branch this token may write."}
-
-      ticket ->
-        {:ok, [ticket_id: ticket.id, ref: "refs/heads/" <> ticket.branch]}
-    end
-  end
-
-  defp branch(_assigns, _git, _params), do: {:ok, []}
-
-  defp message(%Ecto.Changeset{} = changeset) do
-    changeset
-    |> Ecto.Changeset.traverse_errors(fn {msg, _opts} -> msg end)
-    |> Enum.map_join("; ", fn {field, messages} -> "#{field} #{Enum.join(messages, ", ")}" end)
-  end
-
-  defp message({:bad_days, max}), do: "Days must be a whole number from 1 to #{max}."
-  defp message(message) when is_binary(message), do: message
-  defp message(_reason), do: "That did not work."
-
   defp section_path(project, nil), do: ~p"/projects/#{project.name}/settings"
 
   defp section_path(project, section),
@@ -727,12 +605,19 @@ defmodule ForgeWeb.ProjectSettingsLive do
 
       <:aside :if={@manage and @shown in ~w(tokens people secrets repository)}>
         <div class={["settings-aside", is_nil(@section) && "settings-desk"]}>
-          <.issue_form :if={@shown == "tokens" and is_nil(@issued)} {assigns} />
-          <.issued
-            :if={@shown == "tokens" and @issued}
-            issued={@issued}
-            project={@project}
+          <TokenViews.token_form
+            :if={@shown == "tokens" and is_nil(@issued)}
+            owner={:project}
+            form={@form}
+            nonce={@nonce}
+            error={@error}
             tickets={@tickets}
+            project={@project}
+          />
+          <TokenViews.token_issued
+            :if={@shown == "tokens" and @issued}
+            owner={:project}
+            issued={@issued}
           />
           <.add_member :if={@shown == "people"} {assigns} />
           <.set_secret :if={@shown == "secrets"} {assigns} />
@@ -823,12 +708,13 @@ defmodule ForgeWeb.ProjectSettingsLive do
 
   # Each section's one line, and whether it is something to look at.
   defp state("tokens", %{tokens: tokens}) do
-    live = Enum.count(tokens, & &1.live)
+    live = TokenRows.live_count(tokens)
+    days = TokenWords.lapsing_days()
 
-    case Enum.count(tokens, & &1.lapsing) do
+    case TokenRows.lapsing_count(tokens) do
       0 -> {"#{live} live", nil}
-      1 -> {"#{live} live · 1 expires within #{@lapsing_days} days", "warning"}
-      n -> {"#{live} live · #{n} expire within #{@lapsing_days} days", "warning"}
+      1 -> {"#{live} live · 1 expires within #{days} days", "warning"}
+      n -> {"#{live} live · #{n} expire within #{days} days", "warning"}
     end
   end
 
@@ -878,261 +764,17 @@ defmodule ForgeWeb.ProjectSettingsLive do
   # -- tokens ---------------------------------------------------------------------------------
 
   # Credentials are the admin's, both halves. The list is not merely a readout: it names every
-  # token's id, which is the whole input the revoke button needs.
+  # token's id, which is the whole input the revoke button needs. The rows, the form and the band
+  # are `ForgeWeb.Components.Tokens`', shared with You.
   defp tokens(assigns) do
-    assigns =
-      assign(assigns,
-        live_count: Enum.count(assigns.tokens, & &1.live),
-        spent_count: Enum.count(assigns.tokens, &(not &1.live))
-      )
-
     ~H"""
-    <section id="tokens-section" aria-labelledby="tokens-heading">
-      <div class="settings-heading">
-        <h2 id="tokens-heading">Tokens</h2>
-        <span class="settings-count">{@live_count} live</span>
-      </div>
-
-      <p :if={@tokens == []} class="settings-note">
-        A token lets an outside program — a script, a dashboard, <code>curl</code>
-        — read this project's tickets and their documents, push to git, or both. It is shown once
-        when issued; after that a row says what it may do and when it was last used, never what it
-        is.
-      </p>
-
-      <.error_note :if={@revoke_error} class="settings-error">{@revoke_error}</.error_note>
-
-      <table :if={@tokens != []} id="tokens" class="settings-table">
-        <thead>
-          <tr>
-            <th>Token</th>
-            <th>It may</th>
-            <th class="settings-desk">Expires</th>
-            <th>Last used</th>
-            <th><span class="sr-only">Revoke</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            :for={row <- @tokens}
-            :if={@show_spent or row.live}
-            id={"token-#{row.token.id}"}
-            class={[not row.live && "settings-spent"]}
-          >
-            <td>
-              <div class="settings-name-line">
-                <span class="settings-name">{row.token.name || "a job's token"}</span>
-                <span class={["settings-phone", row.lapsing && "settings-warning"]}>
-                  {expiry(row, @now)}
-                </span>
-              </div>
-              <div :if={issuer(row.token)} class="settings-sub">
-                issued by {issuer(row.token)}
-              </div>
-            </td>
-            <td class="settings-capability">{row.capability}</td>
-            <td class={["settings-desk settings-mono", row.lapsing && "settings-warning"]}>
-              {expiry(row, @now)}
-            </td>
-            <td class="settings-sub">
-              {(row.token.last_used_at &&
-                  "used #{ago(row.token.last_used_at, @now)} via #{row.token.last_used_via || "git"}") ||
-                "never used"}
-            </td>
-            <td class="settings-act">
-              <.confirm
-                :if={row.live and not row.held_by_job}
-                id={"revoke-#{row.token.id}"}
-                label="Revoke"
-                act="Revoke it"
-                sentence="Revoke this token? Anything using it stops working."
-                phx-click="revoke"
-                phx-value-id={row.token.id}
-                phx-disable-with="Revoking…"
-              />
-              <span :if={row.live and row.held_by_job} class="settings-sub">
-                held by a job · revoked when it ends
-              </span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <.button
-        :if={@spent_count > 0}
-        type="button"
-        variant="quiet"
-        size="sm"
-        phx-click="toggle-spent"
-        class="settings-toggle"
-      >
-        {if @show_spent,
-          do: "Hide expired and revoked",
-          else: "Show expired and revoked · #{@spent_count}"}
-      </.button>
-
-      <.button
-        variant="outline"
-        size="lg"
-        patch={add_path(@project, "tokens")}
-        class="settings-phone settings-add"
-      >
-        + Issue a token
-      </.button>
-    </section>
-    """
-  end
-
-  defp expiry(%{live: true, token: token}, now) do
-    case Format.ago(now, token.expires_at) do
-      "now" -> "in under a minute"
-      left -> "in " <> left
-    end
-  end
-
-  defp expiry(%{token: token}, now), do: spent(token, now)
-
-  defp issue_form(assigns) do
-    ~H"""
-    <section id="issue" aria-labelledby="issue-heading">
-      <h2 id="issue-heading" class="settings-form-title">Issue a token</h2>
-      <p class="settings-note">
-        For <span class="settings-mono">{breakable(@clone_url)}</span>. The username is
-        ignored; the token is the password.
-      </p>
-
-      <.form
-        for={@form}
-        id="token-form"
-        phx-change="validate"
-        phx-submit="issue"
-        class="settings-form"
-      >
-        <input type="hidden" name="token[nonce]" value={@nonce} />
-
-        <.input field={@form[:name]} type="text" label="Name" maxlength="60" mono />
-
-        <fieldset class="settings-fieldset settings-span">
-          <legend class="settings-legend">Git: it may</legend>
-          <.choice_row
-            :for={{value, words, detail} <- git_choices(@project)}
-            id={"token-git-#{value}"}
-            name="token[git]"
-            value={value}
-            label={words}
-            detail={@form[:git].value == value && detail}
-            selected={@form[:git].value == value}
-          />
-        </fieldset>
-
-        <.input
-          :if={@form[:git].value == "branch"}
-          field={@form[:ticket]}
-          type="select"
-          label="Ticket"
-          prompt="choose one"
-          options={Enum.map(@tickets, &{"##{&1.number} #{&1.title}", &1.number})}
-        />
-
-        <p :if={@form[:git].value == "branch" and @tickets == []} class="settings-warning">
-          This project has no tickets yet, so there is no branch to write.
-        </p>
-
-        <fieldset class="settings-fieldset">
-          <legend class="settings-legend">API: it may</legend>
-          <.segmented
-            id="token-api"
-            name="token[api]"
-            value={@form[:api].value}
-            options={[{"none", "none"}, {"read", "read"}, {"read and write", "write"}]}
-          />
-        </fieldset>
-
-        <div class="settings-fieldset">
-          <label for="token-days" class="settings-legend">Days it lasts</label>
-          <.stepper
-            id="token-days"
-            name="token[days]"
-            value={@form[:days].value}
-            min={1}
-            max={Tokens.max_days()}
-          />
-        </div>
-
-        <.error_note :if={@error} id="token-error" class="settings-error settings-span">
-          {@error}
-        </.error_note>
-
-        <.button
-          type="submit"
-          variant="primary"
-          size="xl"
-          fill
-          phx-disable-with="Issuing…"
-          class="settings-span"
-        >
-          Issue it
-        </.button>
-      </.form>
-    </section>
-    """
-  end
-
-  # The five scopes, nothing that writes first. The last is named after the branch it reaches and
-  # carries why it is worth choosing on purpose (`docs/design/git-hosting.md` § One project token).
-  defp git_choices(project) do
-    [
-      {"none", "not use git", nil},
-      {"reader", "read every branch", nil},
-      {"branch", "write one ticket's branch", nil},
-      {"developer", "push any open ticket's branch", nil},
-      {"admin", "push any open ticket's branch and #{project.default_branch}",
-       "The default branch is what every job builds on. It is fast-forward only, like the " <>
-         "platform's own merge, and every credential a job holds is refused it."}
-    ]
-  end
-
-  # Once, and only here: the row will never be able to show it again.
-  attr :issued, :map, required: true
-  attr :project, :map, required: true
-  attr :tickets, :list, required: true
-
-  defp issued(assigns) do
-    ~H"""
-    <section id="issued" aria-labelledby="issued-heading">
-      <.eyebrow>Token issued</.eyebrow>
-      <h2 id="issued-heading" class="settings-form-title">{@issued.token.name}</h2>
-      <.shown_once id="issued-once" done="dismiss">
-        <:note>
-          {capability(@issued.token, @project, @tickets)}, until {Calendar.strftime(
-            @issued.token.expires_at,
-            "%-d %b %Y"
-          )}.
-        </:note>
-        <.copyable id="issued-secret" value={@issued.secret} label="Token" />
-        <.copyable
-          :if={@issued.token.api_access != :none}
-          id="issued-curl"
-          value={"curl -H \"Authorization: Bearer #{@issued.secret}\" #{ForgeWeb.Endpoint.url()}/api/v1/tickets"}
-          label="Use it on the API"
-        />
-        <%!-- The MCP endpoint takes the same bearer as the API, so it is offered where the curl line
-              is: for a token with API access, and here, the one moment the secret is on screen
-              (`docs/design/ui.md` § Tokens). --%>
-        <.copyable
-          :if={@issued.token.api_access != :none}
-          id="issued-mcp"
-          value={"claude mcp add --transport http forge #{ForgeWeb.Endpoint.url()}/mcp --header \"Authorization: Bearer #{@issued.secret}\""}
-          label="Connect an agent over MCP"
-        />
-        <.copyable
-          :if={@issued.token.git_access != :none}
-          id="issued-url"
-          value={@issued.url}
-          label="Clone URL, token included"
-        />
-      </.shown_once>
-    </section>
+    <TokenViews.tokens_section
+      kind={:project}
+      rows={@tokens}
+      show_spent={@show_spent}
+      revoke_error={@revoke_error}
+      add_path={add_path(@project, "tokens")}
+    />
     """
   end
 
@@ -1620,9 +1262,6 @@ defmodule ForgeWeb.ProjectSettingsLive do
 
   defp held(nil, _now), do: "no run has held it"
   defp held(at, now), do: "last held " <> ago(at, now)
-
-  defp spent(%{revoked_at: at}, now) when not is_nil(at), do: "revoked " <> ago(at, now)
-  defp spent(%{expires_at: at}, now), do: "expired " <> ago(at, now)
 
   defp ago(at, now), do: Format.ago_phrase(at, now)
 

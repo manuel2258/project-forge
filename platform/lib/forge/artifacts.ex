@@ -748,7 +748,8 @@ defmodule Forge.Artifacts do
             answer: Answer.t(),
             artifact: String.t(),
             version: pos_integer(),
-            token_name: String.t() | nil
+            token_name: String.t() | nil,
+            via_name: String.t() | nil
           }
         ]
   def answered(ticket_id) do
@@ -758,6 +759,7 @@ defmodule Forge.Artifacts do
         join: v in assoc(q, :artifact_version),
         join: a in assoc(v, :artifact),
         left_join: t in assoc(ans, :token),
+        left_join: vt in assoc(ans, :via_token),
         where: a.ticket_id == ^ticket_id,
         order_by: ans.inserted_at,
         select: %{
@@ -765,7 +767,8 @@ defmodule Forge.Artifacts do
           answer: ans,
           artifact: a.name,
           version: v.version,
-          token_name: t.name
+          token_name: t.name,
+          via_name: vt.name
         }
     )
   end

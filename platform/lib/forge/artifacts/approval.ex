@@ -19,13 +19,22 @@ defmodule Forge.Artifacts.Approval do
     belongs_to :artifact_version, Forge.Artifacts.Version
     belongs_to :user, Forge.Accounts.User
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
 
     timestamps(type: :utc_datetime, updated_at: false)
   end
 
   def changeset(approval, attrs) do
     approval
-    |> cast(attrs, [:artifact_version_id, :user_id, :token_id, :decision, :comment, :transition])
+    |> cast(attrs, [
+      :artifact_version_id,
+      :user_id,
+      :token_id,
+      :via_token_id,
+      :decision,
+      :comment,
+      :transition
+    ])
     |> validate_required([:artifact_version_id, :decision, :transition])
     |> Forge.Actor.validate_one_author()
     |> validate_transition()

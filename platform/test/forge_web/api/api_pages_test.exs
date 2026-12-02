@@ -12,8 +12,8 @@ defmodule ForgeWeb.Api.ApiPagesTest do
   import Forge.ForgeFixtures
   import ForgeWeb.PageDoorFixtures
 
-  alias Forge.{Accounts, Pages, Repo}
   alias Forge.Git.Tokens
+  alias Forge.{Pages, Repo}
   alias Forge.Tickets.Ticket
 
   setup do
@@ -41,7 +41,7 @@ defmodule ForgeWeb.Api.ApiPagesTest do
   end
 
   defp as_user(conn, user),
-    do: put_req_header(conn, "authorization", "Bearer " <> Accounts.create_api_token(user, "t"))
+    do: put_req_header(conn, "authorization", "Bearer " <> api_token_fixture(user, "t"))
 
   defp as_token(conn, project, api) do
     {:ok, secret, row} = Tokens.issue(project, name: "ci", git: :reader, api: api)

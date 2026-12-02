@@ -39,7 +39,7 @@ defmodule ForgeWeb.Components.TakeoverBand do
         nil
 
       takeover ->
-        takeover = Repo.preload(takeover, :token)
+        takeover = Repo.preload(takeover, [:token, :via_token])
         who = Takeover.taker(takeover)
 
         %{
@@ -95,12 +95,16 @@ defmodule ForgeWeb.Components.TakeoverBand do
   end
 
   @doc """
-  Who took it over, as the page says it: the viewer as *you*, a token as `API · <name>`, another
+  Who took it over, as the page says it: the viewer as *you*, a token as `API · <name>`, a person through a token with *· via token <name>*, another
   member by the address Activity shows (`addresses`, `Forge.Accounts.addresses/1`), else *a member*.
   """
   @spec who(map() | nil, String.t(), %{String.t() => String.t()}) :: String.t()
-  def who(%{"kind" => "user", "id" => me}, me, _addresses), do: "you"
-  def who(%{"kind" => "user", "id" => id}, _me, addresses), do: Map.get(addresses, id, "a member")
+  def who(%{"kind" => "user", "id" => me} = actor, me, _addresses),
+    do: Format.with_via("you", actor)
+
+  def who(%{"kind" => "user", "id" => id} = actor, _me, addresses),
+    do: Format.with_via(Map.get(addresses, id, "a member"), actor)
+
   def who(%{"kind" => "api"} = actor, _me, _addresses), do: Format.author(actor) || "a token"
   def who(_gone, _me, _addresses), do: "someone"
 

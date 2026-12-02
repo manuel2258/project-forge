@@ -431,6 +431,14 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     # is a member of that project — `Credentials.assign/3` and `unassign/3`.
     {"user_live/settings.ex", "assign-credential"} => :member,
     {"user_live/settings.ex", "unassign-credential"} => :member,
+    # The viewer's own tokens (`docs/design/tokens.md`): `Operator.issue_own_token/2` and
+    # `revoke_own_token/2` take a `%User{}` and read only the caller's own, and the rest only
+    # re-render the form, fold the spent rows or drop the band.
+    {"user_live/settings.ex", "issue"} => :self,
+    {"user_live/settings.ex", "revoke"} => :self,
+    {"user_live/settings.ex", "validate"} => :local,
+    {"user_live/settings.ex", "dismiss"} => :local,
+    {"user_live/settings.ex", "toggle-spent"} => :local,
     {"user_live/settings.ex", "update_email"} => :self,
     {"user_live/settings.ex", "update_password"} => :self,
     {"user_live/settings.ex", "validate_email"} => :self,
@@ -528,7 +536,7 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     "failed" => :owns_job
   }
 
-  test "every API route is classified for a project token" do
+  test "every API route is classified by the area a token needs" do
     actual =
       for %{path: "/api/v1" <> _ = path, verb: verb} <- ForgeWeb.Router.__routes__(),
           into: MapSet.new(),

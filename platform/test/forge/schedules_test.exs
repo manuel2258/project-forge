@@ -1143,12 +1143,13 @@ defmodule Forge.SchedulesTest do
       {:ok, _secret, write} =
         Forge.Git.Tokens.issue(ctx.project, name: "w", git: :reader, api: :write)
 
-      for who <- [stranger, read] do
-        assert {:error, :forbidden} =
-                 Operator.dismiss_schedule(ctx.project, who, nil, "weekly-cleanup")
+      assert {:error, :forbidden} =
+               Operator.dismiss_schedule(ctx.project, stranger, nil, "weekly-cleanup")
 
-        assert row(ctx.project).alerted_at
-      end
+      assert {:error, {:forbidden, {:schedules, :write}}} =
+               Operator.dismiss_schedule(ctx.project, read, nil, "weekly-cleanup")
+
+      assert row(ctx.project).alerted_at
 
       assert {:ok, _} = Operator.dismiss_schedule(ctx.project, write, nil, "weekly-cleanup")
       assert row(ctx.project).alerted_at == nil

@@ -1655,7 +1655,7 @@ defmodule Forge.Jobs do
     from(t in Forge.Tickets.Takeover,
       where: t.ticket_id == ^ticket_id and not is_nil(t.handed_back_at),
       order_by: [asc: fragment("seq")],
-      preload: [:user, :back_user, :token, :back_token]
+      preload: [:user, :back_user, :token, :back_token, :via_token, :back_via_token]
     )
     |> Repo.all()
     |> Enum.map(&outside_entry/1)

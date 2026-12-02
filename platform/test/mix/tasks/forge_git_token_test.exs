@@ -65,18 +65,20 @@ defmodule Mix.Tasks.Forge.Git.TokenTest do
     ])
 
     assert [token] = Tokens.list(project)
-    assert %{name: "ci", git_access: :developer, api_access: :write, ref: nil} = token
+    assert %{name: "ci", git_access: :developer, ref: nil} = token
+    # `--api write` is `Areas.from_api_access/1`'s: all seven areas.
+    assert token.areas == Forge.Tokens.Areas.from_api_access(:write)
 
     assert DateTime.diff(token.expires_at, DateTime.utc_now()) in (30 * 86_400 - 60)..(30 * 86_400)
 
     assert_received {:mix_shell, :info, [clone]}
     assert clone =~ "/git/#{project.name}.git"
     assert_received {:mix_shell, :info, ["api token: " <> secret]}
-    assert {:ok, %{id: id}} = Tokens.authenticate_api(secret)
+    assert {:ok, %{id: id}} = Tokens.authenticate(secret, :api)
     assert id == token.id
     assert_received {:mix_shell, :info, [said]}
     assert said =~ "developer, writes every open ticket's branch"
-    assert said =~ "api: write"
+    assert said =~ "api: write: tickets, decisions"
   end
 
   test "an API-only token prints no clone URL, and a ceiling is kept" do
@@ -135,7 +137,7 @@ defmodule Mix.Tasks.Forge.Git.TokenTest do
       assert said() =~ "git: reader, api: none,"
 
       Token.run([project.name, "--git", "none", "--api", "read"])
-      assert said() =~ "git: none, api: read,"
+      assert said() =~ "git: none, api: read: tickets, documents,"
     end
 
     test "a token without API access prints no api token line", %{project: project} do

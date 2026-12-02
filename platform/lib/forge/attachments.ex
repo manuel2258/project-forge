@@ -967,13 +967,21 @@ defmodule Forge.Attachments do
   Withdraws one version of a file, or `:all` of its versions, of the pool (`docs/design/attachments.md`
   § Withdrawing). **A person only**: allowed to whoever attached it and to an admin of the project; a
   file a project token attached, to an admin only. The bytes are deleted from the store after the
-  commit; the record, with who withdrew it, when and why, stays.
+  commit; the record, with who withdrew it, when and why, stays. `actor` is who the event names
+  (a person through a token: `{:user, id, {:via, token_id, name}}`); the rule is the person's
+  either way.
 
   `{:ok, [Attachment.t()]}` (the rows withdrawn), `{:error, :forbidden}` or `{:error, :not_found}`.
   """
-  @spec withdraw(pool(), User.t(), String.t(), pos_integer() | :all, String.t() | nil) ::
-          {:ok, [Attachment.t()]} | {:error, :forbidden | :not_found}
-  def withdraw(pool, %User{} = user, name, which, reason) do
+  @spec withdraw(
+          pool(),
+          User.t(),
+          String.t(),
+          pos_integer() | :all,
+          String.t() | nil,
+          Actor.t() | nil
+        ) :: {:ok, [Attachment.t()]} | {:error, :forbidden | :not_found}
+  def withdraw(pool, %User{} = user, name, which, reason, actor \\ nil) do
     result =
       Repo.transact(fn ->
         project_id = lock_pool(pool)
@@ -984,7 +992,7 @@ defmodule Forge.Attachments do
         cond do
           rows == [] -> {:error, :not_found}
           not Enum.all?(rows, &may_withdraw?(scope, user, &1)) -> {:error, :forbidden}
-          true -> do_withdraw(pool, user, rows, reason)
+          true -> do_withdraw(pool, user, rows, reason, actor || {:user, user.id})
         end
       end)
 
@@ -1026,11 +1034,11 @@ defmodule Forge.Attachments do
   defp restrict(query, version) when is_integer(version),
     do: from([a, v] in query, where: v.version == ^version)
 
-  defp do_withdraw(pool, user, rows, reason) do
+  defp do_withdraw(pool, user, rows, reason, actor) do
     now = DateTime.utc_now()
     reason = reason && String.slice(String.trim(reason), 0, 500)
     reason = if reason == "", do: nil, else: reason
-    by = Events.encode_actor({:user, user.id})
+    by = Events.encode_actor(actor)
     ids = Enum.map(rows, & &1.id)
 
     {_count, _} =
@@ -1044,7 +1052,7 @@ defmodule Forge.Attachments do
       )
 
     {:ok, _event} =
-      Events.append("attachment.withdrawn", {:user, user.id}, %{
+      Events.append("attachment.withdrawn", actor, %{
         ticket_id: ticket_of(pool),
         job_id: job_of(pool),
         payload: %{

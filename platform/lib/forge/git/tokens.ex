@@ -1,6 +1,7 @@
 defmodule Forge.Git.Tokens do
   @moduledoc """
-  Issuing, authorising and revoking the credentials the git endpoint accepts.
+  The one context for tokens (`docs/design/tokens.md`): issuing, authenticating (the API and MCP),
+  authorising (git) and revoking the credentials the platform's doors accept, a job's included.
 
   A token is shown once, at issue, and stored only as a sha256 hash. Authorisation looks a token
   up **by hash**, so the index does the matching and no secret is ever compared as a string; the
@@ -12,11 +13,13 @@ defmodule Forge.Git.Tokens do
   import Ecto.Query, only: [from: 2]
 
   alias Ecto.Multi
+  alias Forge.Accounts.User
   alias Forge.Git.Token
   alias Forge.Jobs.Job
   alias Forge.Projects.Project
   alias Forge.Repo
   alias Forge.Tickets.Ticket
+  alias Forge.Tokens.{Areas, ChosenProject, ChosenTicket, Guard}
 
   @rand_size 32
   @max_days 365
@@ -26,72 +29,223 @@ defmodule Forge.Git.Tokens do
   @type capability :: :read | :write
 
   @doc """
-  Issues a token for `project`. Returns the secret, which is never recoverable afterwards.
+  Issues a token for `owner`, a `%Project{}` or a `%User{}`. Returns the secret, which is never
+  recoverable afterwards.
 
   Options: `:name` (required unless a job holds it), `:git` (`:none`, `:reader`, `:branch`,
-  `:developer`, `:admin`; default `:branch` when a `:ref` is given, else `:reader`), `:api`
-  (`:none`, `:read`, `:write`; default `:none`), `:issued_by_id`, `:ticket_id`, `:job_id`, `:ref`
-  (required for `:branch`), and the lifetime: `:days` (1..#{@max_days}, for a person's token) or
-  `:ttl_minutes` (a job's, and the default).
+  `:developer`, `:admin`; default `:branch` when a `:ref` is given, else `:reader`), the areas as
+  `:areas` (a `Forge.Tokens.Areas`, or a map of `area => level`) or the old shorthand `:api`
+  (`:none`, `:read`, `:write`: `Areas.from_api_access/1`), `:reach` (a person's: `:every_project`,
+  `:projects` with `:projects`, a list of project ids that must be the owner's own, or `:tickets` with
+  `:tickets`, ticket ids in the owner's projects; a project's: `:project`, or `:tickets` of its own),
+  `:register_projects`, `:issued_by_id`, `:ticket_id`, `:job_id`, `:ref` (required for `:branch`),
+  and the lifetime: `:days` (1..#{@max_days}, or `:never`) for a person's or a project's token, or
+  `:ttl_minutes` (a job's, and the default when neither is given).
 
   What a `:ref` may name is `Forge.Git.Token`'s to say, and it is said against this project's
   default branch: the operator's default-branch token is mintable here and a job's is not.
   """
-  @spec issue(Project.t(), keyword()) :: {:ok, String.t(), Token.t()} | {:error, term()}
-  def issue(%Project{} = project, opts \\ []) do
+  @spec issue(Project.t() | User.t(), keyword()) ::
+          {:ok, String.t(), Token.t()} | {:error, term()}
+  def issue(owner, opts \\ [])
+
+  def issue(%Project{} = project, opts) do
+    # Register projects is passed on so that the token's own rule refuses it on a project's token,
+    # rather than this clause dropping it unseen.
+    do_issue(
+      project,
+      %{
+        project_id: project.id,
+        reach: Keyword.get(opts, :reach, :project),
+        register_projects: Keyword.get(opts, :register_projects, false)
+      },
+      opts
+    )
+  end
+
+  def issue(%User{} = user, opts) do
+    reach = Keyword.get(opts, :reach, :every_project)
+
+    do_issue(
+      user,
+      %{
+        owner_id: user.id,
+        reach: reach,
+        register_projects: Keyword.get(opts, :register_projects, false)
+      },
+      opts
+    )
+  end
+
+  defp do_issue(owner, owner_attrs, opts) do
     secret = :crypto.strong_rand_bytes(@rand_size)
     ref = Keyword.get(opts, :ref)
+    default_branch = default_branch_of(owner, opts)
 
-    attrs = %{
-      token_hash: hash(secret),
-      project_id: project.id,
-      ticket_id: Keyword.get(opts, :ticket_id),
-      job_id: Keyword.get(opts, :job_id),
-      ref: ref,
-      name: Keyword.get(opts, :name),
-      git_access: Keyword.get(opts, :git, if(ref, do: :branch, else: :reader)),
-      api_access: Keyword.get(opts, :api, :none),
-      issued_by_id: Keyword.get(opts, :issued_by_id)
-    }
+    attrs =
+      Map.merge(owner_attrs, %{
+        token_hash: hash(secret),
+        ticket_id: Keyword.get(opts, :ticket_id),
+        job_id: Keyword.get(opts, :job_id),
+        ref: ref,
+        name: Keyword.get(opts, :name),
+        git_access: Keyword.get(opts, :git, if(ref, do: :branch, else: :reader)),
+        areas: areas_param(opts),
+        issued_by_id: Keyword.get(opts, :issued_by_id)
+      })
 
-    with {:ok, minutes} <- lifetime_minutes(opts),
-         attrs =
-           Map.put(
-             attrs,
-             :expires_at,
-             DateTime.add(DateTime.utc_now(:second), minutes * 60, :second)
-           ),
-         {:ok, token} <-
-           Repo.insert(Token.create_changeset(%Token{}, attrs, project.default_branch)) do
+    with {:ok, expires_at} <- lifetime(opts),
+         {:ok, chosen} <- chosen(owner, attrs.reach, opts),
+         changeset =
+           %Token{}
+           |> Token.create_changeset(Map.put(attrs, :expires_at, expires_at), default_branch),
+         {:ok, token} <- insert(changeset, chosen) do
       {:ok, Base.url_encode64(secret, padding: false), token}
     end
   end
 
-  # A person's lifetime is days, and bounded here so the page and the mix task share the bound; a
-  # job's is minutes and the engine's. Both given, or minutes below one, is a caller's mistake worth
-  # failing on.
-  defp lifetime_minutes(opts) do
+  defp default_branch_of(%Project{default_branch: branch}, _opts), do: branch
+
+  defp default_branch_of(%User{}, opts) do
+    case Keyword.get(opts, :default_branch) do
+      nil -> nil
+      branch -> branch
+    end
+  end
+
+  defp areas_param(opts) do
+    case Keyword.get(opts, :areas) do
+      %Areas{} = areas -> Map.from_struct(areas)
+      %{} = map -> Map.from_struct(Areas.build(map))
+      nil -> Map.from_struct(Areas.from_api_access(Keyword.get(opts, :api, :none)))
+    end
+  end
+
+  # What the token names, resolved against what the owner may name: a person's chosen projects are
+  # their own memberships and their tickets are in their projects; a project's tickets are its own.
+  defp chosen(_owner, reach, _opts) when reach in [:project, :every_project], do: {:ok, %{}}
+
+  defp chosen(owner, :projects, opts) do
+    ids = opts |> Keyword.get(:projects, []) |> Enum.uniq()
+    reachable = reachable_project_ids(owner)
+
+    cond do
+      ids == [] -> {:error, :no_chosen_projects}
+      Enum.all?(ids, &(&1 in reachable)) -> {:ok, %{projects: ids}}
+      true -> {:error, :project_not_yours}
+    end
+  end
+
+  defp chosen(owner, :tickets, opts) do
+    ids = opts |> Keyword.get(:tickets, []) |> Enum.uniq()
+    reachable = reachable_project_ids(owner)
+
+    found =
+      Repo.all(from t in Ticket, where: t.id in ^ids and t.project_id in ^reachable, select: t.id)
+
+    cond do
+      ids == [] -> {:error, :no_chosen_tickets}
+      length(found) == length(ids) -> {:ok, %{tickets: ids}}
+      true -> {:error, :ticket_not_yours}
+    end
+  end
+
+  defp reachable_project_ids(%Project{id: id}), do: [id]
+
+  defp reachable_project_ids(%User{} = user),
+    do: Enum.map(Forge.Projects.list(user), & &1.id)
+
+  defp insert(%Ecto.Changeset{valid?: false} = changeset, _chosen), do: {:error, changeset}
+
+  defp insert(changeset, chosen) do
+    Repo.transact(fn ->
+      with {:ok, token} <- Repo.insert(changeset) do
+        insert_chosen(token, chosen)
+        {:ok, token}
+      end
+    end)
+  end
+
+  defp insert_chosen(token, chosen) do
+    for id <- Map.get(chosen, :projects, []) do
+      Repo.insert!(%ChosenProject{token_id: token.id, project_id: id})
+    end
+
+    for id <- Map.get(chosen, :tickets, []) do
+      Repo.insert!(%ChosenTicket{token_id: token.id, ticket_id: id})
+    end
+
+    :ok
+  end
+
+  # A person's or a project's lifetime is days, or never, and bounded here so the page and the mix
+  # task share the bound; a job's is minutes and the engine's. Both given, or minutes below one, is a
+  # caller's mistake worth failing on.
+  defp lifetime(opts) do
     case {Keyword.get(opts, :days), Keyword.get(opts, :ttl_minutes)} do
       {nil, nil} ->
-        {:ok, ttl_minutes()}
+        {:ok, in_minutes(ttl_minutes())}
+
+      {:never, nil} ->
+        {:ok, nil}
 
       # A job's minutes are the engine's. A person's are bounded by the same year as their days,
       # or `mix forge.git.token --minutes` would be a way round the ceiling.
       {nil, minutes} when is_integer(minutes) and minutes >= 1 ->
-        job_minutes(minutes, Keyword.get(opts, :job_id))
+        with {:ok, minutes} <- job_minutes(minutes, Keyword.get(opts, :job_id)),
+             do: {:ok, in_minutes(minutes)}
 
       {days, nil} when is_integer(days) and days >= 1 and days <= @max_days ->
-        {:ok, days * 24 * 60}
+        {:ok, in_minutes(days * 24 * 60)}
 
       _other ->
         {:error, {:bad_days, @max_days}}
     end
   end
 
+  defp in_minutes(minutes), do: DateTime.add(DateTime.utc_now(:second), minutes * 60, :second)
+
   defp job_minutes(minutes, nil) when minutes > @max_days * 24 * 60,
     do: {:error, {:bad_days, @max_days}}
 
   defp job_minutes(minutes, _job_id), do: {:ok, minutes}
+
+  @doc """
+  The token `mix forge.token` makes: the person's own, reaching every project, writing all seven
+  areas, with Register projects, git *nothing* and no expiry and no issuer — what the user token it
+  replaces could do (`docs/design/tokens.md`). Returns the secret.
+  """
+  @spec issue_for_host(User.t(), String.t()) :: String.t()
+  def issue_for_host(%User{} = user, name) when is_binary(name) do
+    {:ok, secret, _token} =
+      issue(user,
+        name: name,
+        reach: :every_project,
+        areas: Areas.all(:write),
+        register_projects: true,
+        git: :none,
+        days: :never
+      )
+
+    secret
+  end
+
+  @doc """
+  Revokes the person's live tokens with `name`, rows kept; how many. What `mix forge.token.revoke`
+  does.
+  """
+  @spec revoke_owned_by_name(User.t(), String.t()) :: non_neg_integer()
+  def revoke_owned_by_name(%User{id: owner_id}, name) when is_binary(name) do
+    {count, _} =
+      Repo.update_all(
+        from(t in Token,
+          where: t.owner_id == ^owner_id and t.name == ^name and is_nil(t.revoked_at)
+        ),
+        set: [revoked_at: DateTime.utc_now(:second)]
+      )
+
+    count
+  end
 
   @doc "The longest lifetime, in days, a person's token may be issued for."
   @spec max_days() :: pos_integer()
@@ -155,10 +309,12 @@ defmodule Forge.Git.Tokens do
   defp job_ttl_minutes(job), do: div(Forge.Jobs.timeout_ms(job), 60_000) + ttl_minutes()
 
   @doc """
-  Resolves a presented secret to a live token with at least `needs` on `project`.
+  Resolves a presented secret to a live token with at least `needs` in `project`, for git.
 
-  Fails identically — `:error` — for a malformed, unknown, expired, revoked, wrong-project or
-  under-powered credential, so a caller cannot learn which.
+  The token must reach the project (`Forge.Tokens.Guard.project?/2` — a person's token is checked
+  against the person's membership now) and its **effective** git access there
+  (`Guard.git_access/2`) must carry `needs`. Fails identically — `:error` — for a malformed,
+  unknown, expired, revoked, out-of-reach or under-powered credential, so a caller cannot learn which.
   """
   @spec authorise(String.t() | nil, Project.t(), capability()) :: {:ok, Token.t()} | :error
   def authorise(secret, project, needs)
@@ -166,8 +322,9 @@ defmodule Forge.Git.Tokens do
   def authorise(secret, %Project{} = project, needs) when is_binary(secret) do
     with {:ok, token} <- find(secret),
          true <- live?(token),
-         true <- token.project_id == project.id,
-         true <- permits?(token, needs) do
+         true <- owner_active?(token),
+         true <- reaches?(token, project),
+         true <- grants?(Guard.git_access(token, project), needs) do
       touch(token, :git)
       {:ok, token}
     else
@@ -177,38 +334,60 @@ defmodule Forge.Git.Tokens do
 
   def authorise(_secret, _project, _needs), do: :error
 
+  # A job's token names its project directly and never opens the API, so the guard's reach (a
+  # person's memberships, a ticket token's tickets) is not what decides its git; every other token
+  # is the guard's to say.
+  defp reaches?(%Token{job_id: job_id, project_id: project_id}, %Project{id: id})
+       when is_binary(job_id),
+       do: project_id == id
+
+  defp reaches?(token, project), do: Guard.project?(token, project)
+
   @doc """
-  Whether `token` carries `needs`: the one rule `authorise/3` applies, public so the LFS batch can
-  ask it again once it knows the operation (an upload needs `:write`, and the request that carries
-  it is authorised for `:read`).
+  Whether `token` carries `needs` **in `project`**: the one rule `authorise/3` applies, public so the
+  LFS batch can ask it again once it knows the operation (an upload needs `:write`, and the request
+  that carries it is authorised for `:read`).
   """
-  @spec permits?(Token.t(), capability()) :: boolean()
-  def permits?(%Token{git_access: access}, needs), do: grants?(access, needs)
+  @spec permits?(Token.t(), Project.t(), capability()) :: boolean()
+  def permits?(%Token{} = token, %Project{} = project, needs),
+    do: grants?(Guard.git_access(token, project), needs)
 
   defp grants?(:none, _needs), do: false
   defp grants?(_access, :read), do: true
   defp grants?(access, :write), do: access in [:branch, :developer, :admin]
 
   @doc """
-  Resolves a presented secret to the project token it is, for the JSON API.
+  Resolves a presented secret to the live token it is, for the JSON API (`door` `:api`) and MCP
+  (`:mcp`), with its owner and what it names loaded.
 
-  Only a token nobody's job holds, with API access, that is live. `:error` for every other reason
-  — unknown, expired, revoked, a job's, git-only — so the 401 says nothing about which.
+  Only a token nobody's job holds, that is live, whose owner (when a person) is an active account.
+  `:error` for every other reason — unknown, expired, revoked, a job's, a suspended owner — so the 401
+  says nothing about which.
   """
-  @spec authenticate_api(String.t() | nil) :: {:ok, Token.t()} | :error
-  def authenticate_api(secret) when is_binary(secret) do
+  @spec authenticate(String.t() | nil, :api | :mcp) :: {:ok, Token.t()} | :error
+  def authenticate(secret, door) when is_binary(secret) and door in [:api, :mcp] do
     with {:ok, token} <- find(secret),
          true <- live?(token),
          nil <- token.job_id,
-         true <- token.api_access != :none do
-      touch(token, :api)
-      {:ok, token}
+         true <- owner_active?(token) do
+      touch(token, door)
+      {:ok, Repo.preload(token, [:owner, :chosen_projects, :chosen_tickets])}
     else
       _other -> :error
     end
   end
 
-  def authenticate_api(_secret), do: :error
+  def authenticate(_secret, _door), do: :error
+
+  # A person's token is the person: a suspended or not yet approved account has none that works.
+  defp owner_active?(%Token{owner_id: nil}), do: true
+
+  defp owner_active?(%Token{owner_id: owner_id}) do
+    case Repo.get(User, owner_id) do
+      %User{} = user -> User.active?(user)
+      nil -> false
+    end
+  end
 
   @doc """
   Resolves a presented secret to a live token **a job holds** — the grant the archive door takes
@@ -241,11 +420,13 @@ defmodule Forge.Git.Tokens do
   end
 
   @doc """
-  The refs the git door lets this token write, which `priv/git-hooks/pre-receive` receives as
-  `FORGE_ALLOWED_REFS`: the one branch of a `branch` token, every open ticket's branch for a
-  developer, and those plus the default branch for an admin. A reader, and a token with no git
-  access, has none. A conversation's branch is in no list: only the token its own job holds
-  names it.
+  The refs the git door lets this token write in `project`, which `priv/git-hooks/pre-receive`
+  receives as `FORGE_ALLOWED_REFS`: the one branch of a `branch` token, every open ticket's branch
+  for a developer, and those plus the default branch for an admin — each by the token's
+  **effective** access there (`Guard.git_access/2`: a person's *admin* is *developer* where they
+  are not a project admin). A ticket token never writes: its git is read-only. A reader, and a
+  token with no git access, has none. A conversation's branch is in
+  no list: only the token its own job holds names it.
   """
   @spec allowed_refs(Token.t(), Project.t()) :: [String.t()]
   # A job's token also names the ref its own work is kept at when the branch moved under it
@@ -255,13 +436,14 @@ defmodule Forge.Git.Tokens do
       when is_binary(job_id),
       do: [ref, "refs/forge/kept/" <> job_id]
 
-  def allowed_refs(%Token{git_access: :branch, ref: ref}, _project), do: [ref]
-  def allowed_refs(%Token{git_access: :developer}, project), do: open_branches(project)
-
-  def allowed_refs(%Token{git_access: :admin}, project),
-    do: open_branches(project) ++ [default_ref(project)]
-
-  def allowed_refs(%Token{}, _project), do: []
+  def allowed_refs(%Token{} = token, project) do
+    case Guard.git_access(token, project) do
+      :branch -> [token.ref]
+      :developer -> open_branches(project)
+      :admin -> open_branches(project) ++ [default_ref(project)]
+      _none -> []
+    end
+  end
 
   defp open_branches(%Project{id: id}) do
     Repo.all(
@@ -293,18 +475,28 @@ defmodule Forge.Git.Tokens do
   end
 
   @doc """
-  Every token ever issued for `project`, newest first.
+  Every token ever issued for `project` (a project's) or owned by a person, newest first.
 
   The secret is not among them and cannot be: only its hash is kept. A row says what a token may
-  do and whether it has been used, which is what an audit trail is for.
+  do and whether it has been used, which is what an audit trail is for. A person's tokens are never
+  in a project's list.
   """
-  @spec list(Project.t()) :: [Token.t()]
+  @spec list(Project.t() | User.t()) :: [Token.t()]
   def list(%Project{id: project_id}) do
     Repo.all(
       from t in Token,
-        where: t.project_id == ^project_id,
-        order_by: [desc: t.inserted_at],
-        preload: :issued_by
+        where: t.project_id == ^project_id and is_nil(t.job_id),
+        order_by: [desc: t.inserted_at, desc: t.id],
+        preload: [:issued_by, chosen_tickets: :ticket]
+    )
+  end
+
+  def list(%User{id: owner_id}) do
+    Repo.all(
+      from t in Token,
+        where: t.owner_id == ^owner_id,
+        order_by: [desc: t.inserted_at, desc: t.id],
+        preload: [:issued_by, chosen_projects: :project, chosen_tickets: :ticket]
     )
   end
 
@@ -328,8 +520,35 @@ defmodule Forge.Git.Tokens do
     end
   end
 
+  @doc """
+  Revokes every live token a person owns, rows kept: what a password change does, as it ends their
+  sessions. Returns how many.
+  """
+  @spec revoke_all_owned(String.t()) :: non_neg_integer()
+  def revoke_all_owned(owner_id) do
+    {count, _} =
+      Repo.update_all(
+        from(t in Token, where: t.owner_id == ^owner_id and is_nil(t.revoked_at)),
+        set: [revoked_at: DateTime.utc_now(:second)]
+      )
+
+    count
+  end
+
+  @doc "`:revoked`, `:expired` or `:live`: the word a listing gives a token's state."
+  @spec state(Token.t(), DateTime.t()) :: :revoked | :expired | :live
+  def state(%Token{} = token, now \\ DateTime.utc_now()) do
+    cond do
+      token.revoked_at -> :revoked
+      live?(token, now) -> :live
+      true -> :expired
+    end
+  end
+
   @doc "Whether this token can still authorise anything."
   @spec live?(Token.t(), DateTime.t()) :: boolean()
+  def live?(%Token{revoked_at: nil, expires_at: nil}, _now), do: true
+
   def live?(%Token{revoked_at: nil, expires_at: expires_at}, now),
     do: DateTime.after?(expires_at, now)
 
@@ -356,6 +575,8 @@ defmodule Forge.Git.Tokens do
   def ttl_minutes, do: Forge.Jobs.config(:git_token_ttl_minutes, @default_ttl_minutes)
 
   defp hash(raw), do: :crypto.hash(:sha256, raw)
+
+  defp live?(%Token{revoked_at: nil, expires_at: nil}), do: true
 
   defp live?(%Token{revoked_at: nil, expires_at: expires_at}),
     do: DateTime.compare(expires_at, DateTime.utc_now()) == :gt

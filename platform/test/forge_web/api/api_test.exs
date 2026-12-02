@@ -7,11 +7,11 @@ defmodule ForgeWeb.ApiTest do
   import Forge.GitFixtures
   import Forge.MergeFixtures
 
-  alias Forge.{Accounts, Jobs, Projects, Tickets}
+  alias Forge.{Jobs, Projects, Tickets}
 
   setup %{conn: conn} do
     user = user_fixture()
-    token = Accounts.create_api_token(user, "test")
+    token = api_token_fixture(user, "test")
     conn = put_req_header(conn, "authorization", "Bearer " <> token)
 
     {:ok, project} =
@@ -89,7 +89,7 @@ defmodule ForgeWeb.ApiTest do
   } do
     member = Forge.ForgeFixtures.member_fixture(project, :member)
     assert Projects.role(project, member) == :member
-    token = Accounts.create_api_token(member, "member")
+    token = api_token_fixture(member, "member")
 
     conn =
       conn
@@ -283,10 +283,11 @@ defmodule ForgeWeb.ApiTest do
            } = conn |> get(~p"/api/v1/queue") |> json_response(200)
   end
 
-  # A chat's questions are parsed from its reply, not stored, so they are the core's structs —
-  # which the JSON encoder refuses, and the whole queue with them. They are served in the shape a
-  # stored question is.
-  test "a conversation asking questions is served with them", %{conn: conn, project: project} do
+  # A chat's questions are parsed from its reply, not stored, so they are the core's structs, which
+  # the JSON encoder refuses. No token reaches a conversation (`docs/design/tokens.md` § Reach), so
+  # the queue leaves it out whole: the proof that it is out is that the queue still loads.
+  test "a conversation asking questions is left out of the queue, which still loads",
+       %{conn: conn, project: project} do
     {:ok, chat} = Forge.Conversations.open(project, "which?")
     Forge.ForgeFixtures.chat_started!(chat)
 
@@ -306,28 +307,7 @@ defmodule ForgeWeb.ApiTest do
         "harness" => %{"turns" => 1, "usage" => 2_000, "cost_usd" => 0.01, "subtype" => "success"}
       })
 
-    assert %{
-             "items" => [
-               %{
-                 "kind" => "chat",
-                 "detail" => %{
-                   "questions" => [
-                     %{
-                       "key" => "backend",
-                       "text" => "Which backend?",
-                       "options" => [
-                         %{
-                           "label" => "Postgres",
-                           "detail" => "Where the data is.",
-                           "recommended" => true
-                         }
-                       ]
-                     }
-                   ]
-                 }
-               }
-             ]
-           } = conn |> get(~p"/api/v1/queue") |> json_response(200)
+    assert %{"items" => []} = conn |> get(~p"/api/v1/queue") |> json_response(200)
   end
 
   test "rejects missing or bad tokens", %{conn: conn} do
@@ -434,7 +414,7 @@ defmodule ForgeWeb.ApiTest do
   end
 
   test "accepts the bearer scheme in any case", %{conn: conn, user: user} do
-    token = Accounts.create_api_token(user, "lowercase")
+    token = api_token_fixture(user, "lowercase")
 
     assert %{"email" => _} =
              conn

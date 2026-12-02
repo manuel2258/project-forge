@@ -50,6 +50,14 @@ finished**: the 12 platform and 5 worker modules on each project's `test/legacy_
 may write global state because each needs something the whole VM shares, and the note's § Built (The legacy list) and
 § Not built yet say which and what is left. Read it before writing a test.
 
+`docs/design/tokens.md` is the standard for what a bearer may do at forge's doors (ticket 96): **one kind
+of token**, owned by a person or a project, with a reach (every project, chosen projects, the one
+project, or chosen tickets), seven API areas each none, read or write, git access, a name and an optional
+expiry, never changed after issue. One guard (`Forge.Tokens.Guard`) answers area and reach at the
+JSON API, MCP, git and `Forge.Operator`; a person's token is checked against the person on every use and
+is recorded *the person via the token*. **It is built** (ticket 96) and a migration converts the earlier
+user and project tokens; its § Not verified here is what no real client has yet shown.
+
 `docs/design/conversations.md` is the standard for chats — the work that does not fit a workflow
 state.
 

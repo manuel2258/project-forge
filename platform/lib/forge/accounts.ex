@@ -199,54 +199,6 @@ defmodule Forge.Accounts do
     |> update_user_and_delete_all_tokens()
   end
 
-  ## API tokens
-
-  @doc """
-  Creates an API token for the user; returns the encoded token, shown once. Like session
-  tokens, API tokens are deleted when the user's password or email changes.
-  """
-  def create_api_token(%User{} = user, name) when is_binary(name) do
-    {encoded, user_token} = UserToken.build_api_token(user, name)
-    Repo.insert!(user_token)
-    encoded
-  end
-
-  @doc "The user behind an encoded API token, or nil."
-  def get_user_by_api_token(token) when is_binary(token) do
-    with {:ok, query} <- UserToken.verify_api_token_query(token),
-         %User{} = user <- Repo.one(query),
-         # The API has no holding page to show a pending account, so it refuses one outright.
-         # A session is gentler (see `get_user_by_session_token/1`); a token is not.
-         true <- User.active?(user) do
-      user
-    else
-      _ -> nil
-    end
-  end
-
-  @doc "The user's API tokens: id, name and creation time. The token itself is not stored."
-  def list_api_tokens(%User{id: user_id}) do
-    Repo.all(
-      from t in UserToken,
-        where: t.user_id == ^user_id and t.context == "api",
-        # Timestamps are second-resolution, so two tokens created in the same second tie and the
-        # row order is whatever Postgres returns. Name breaks the tie so the listing is stable.
-        order_by: [asc: t.inserted_at, asc: t.sent_to],
-        select: %{id: t.id, name: t.sent_to, inserted_at: t.inserted_at}
-    )
-  end
-
-  @doc "Deletes the user's API tokens with the given name; returns how many were deleted."
-  def revoke_api_tokens(%User{id: user_id}, name) when is_binary(name) do
-    {count, _} =
-      Repo.delete_all(
-        from t in UserToken,
-          where: t.user_id == ^user_id and t.context == "api" and t.sent_to == ^name
-      )
-
-    count
-  end
-
   @doc """
   Creates a confirmed, approved operator with a password, for the command line.
 
@@ -783,6 +735,10 @@ defmodule Forge.Accounts do
     Repo.transact(fn ->
       with {:ok, user} <- Repo.update(changeset) do
         tokens_to_expire = Repo.all_by(UserToken, user_id: user.id)
+
+        # A person's API tokens end with their sessions (`docs/design/tokens.md`); revoked and not
+        # deleted, because the rows are the author of what they wrote.
+        Forge.Git.Tokens.revoke_all_owned(user.id)
 
         Repo.delete_all(from(t in UserToken, where: t.id in ^Enum.map(tokens_to_expire, & &1.id)))
 

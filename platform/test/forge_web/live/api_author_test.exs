@@ -7,12 +7,15 @@ defmodule ForgeWeb.ApiAuthorTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
+  import Forge.AccountsFixtures, only: [api_token_fixture: 2]
+
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
   import Forge.MergeFixtures
 
-  alias Forge.{Artifacts, Operator, Projects}
+  alias Forge.{Artifacts, Jobs, Operator, Projects, Repo}
   alias Forge.Git.Tokens
+  alias Forge.Tokens.Areas
 
   setup :register_and_log_in_user
 
@@ -82,7 +85,7 @@ defmodule ForgeWeb.ApiAuthorTest do
     assert %{author: %{"kind" => "api", "name" => "release-bot"}} =
              Artifacts.latest(ticket.id, "plan.md")
 
-    secret = Forge.Accounts.create_api_token(ctx.user, "test")
+    secret = api_token_fixture(ctx.user, "test")
 
     body =
       conn
@@ -94,5 +97,73 @@ defmodule ForgeWeb.ApiAuthorTest do
              body["answers"]
 
     assert id == token.id
+  end
+
+  # A person's token acts as the person, and every page that draws who did it says so: their address,
+  # then *via token <name>* (`docs/design/tokens.md` § Who did it). A project's token stays *API · name*.
+  describe "a person's token" do
+    setup %{user: user} do
+      {:ok, _secret, token} =
+        Tokens.issue(user,
+          name: "ci-reader",
+          reach: :every_project,
+          areas: Areas.all(:write),
+          git: :none,
+          issued_by_id: user.id
+        )
+
+      %{personal: token}
+    end
+
+    test "is drawn via the token in Docs, Changes and Activity, and not as the API", ctx do
+      %{conn: conn, project: project, personal: personal, user: user} = ctx
+      ticket = written_through_the_api(project, personal)
+
+      {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=docs")
+      assert has_element?(view, "#docs", "via token ci-reader")
+      refute has_element?(view, "#docs", "API · ci-reader")
+
+      {:ok, view, _html} =
+        live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=changes&sub=files")
+
+      assert has_element?(view, "#changes-answers", "via token ci-reader")
+      refute has_element?(view, "#changes-answers", "API · ci-reader")
+
+      # Activity's *On the ticket* lists the events it says in words; an admission is not one of
+      # them, a hold is.
+      {:ok, _held} = Operator.hold(ticket, personal)
+
+      {:ok, view, _html} =
+        live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=activity")
+
+      assert render(view) =~ "#{user.email} · via token ci-reader"
+    end
+
+    test "is drawn via the token on the job page's extensions", ctx do
+      %{conn: conn, project: project, personal: personal, user: user} = ctx
+      {:ok, ticket} = Operator.admit(project, personal, %{title: "By token", on_hold: false})
+      [job | _] = Jobs.for_ticket(ticket.id)
+
+      extension =
+        %Forge.Jobs.Extension{}
+        |> Forge.Jobs.Extension.changeset(%{
+          job_id: job.id,
+          ticket_id: ticket.id,
+          user_id: user.id,
+          via_token_id: personal.id,
+          tokens: 1_000_000,
+          timeout_ms: 600_000
+        })
+        |> Repo.insert!()
+
+      {:ok, view, _html} =
+        live(conn, ~p"/tickets/#{project.name}/#{ticket.number}/jobs/#{job.id}")
+
+      assert has_element?(
+               view,
+               "#extension-#{extension.id}",
+               "#{user.email} · via token ci-reader"
+             )
+    end
   end
 end

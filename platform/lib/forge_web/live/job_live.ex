@@ -219,7 +219,8 @@ defmodule ForgeWeb.JobLive do
   # cap raise that came with each: none for a job nobody extended, which the page then does not
   # mention (`docs/design/ui.md` § The job page).
   defp extensions(%{id: job_id}) do
-    extensions = job_id |> Forge.Jobs.Extensions.all() |> Forge.Repo.preload([:user, :token])
+    extensions =
+      job_id |> Forge.Jobs.Extensions.all() |> Forge.Repo.preload([:user, :token, :via_token])
 
     raises =
       Map.new(
@@ -238,6 +239,7 @@ defmodule ForgeWeb.JobLive do
     do: Enum.find_value(extensions, fn e -> e.record.id == id && e.number end)
 
   defp who(%{token: %{name: name}}), do: "API · " <> name
+  defp who(%{user: %{email: email}, via_token: %{name: name}}), do: "#{email} · via token #{name}"
   defp who(%{user: %{email: email}}), do: email
   defp who(_other), do: nil
 

@@ -104,7 +104,7 @@ unique indexes — one over rows with a ticket, one over rows with a job. Holds 
 job that produces it finishes, so approval attaches to an exact commit.
 
 **artifact_version** — `artifact_id`, `version` (1, 2, 3 per artifact), `author`
-(`{job, id}`, `{user, id}` or `{api, id, name}` — a project token, its name carried so a revoked one reads the same), `content` (documents: the text), `blob_uri` (blobs),
+(`{job, id}`, `{user, id}` — with `via: {id, name}` when it came through a person's token — or `{api, id, name}`, a project's token, its name carried so a revoked one reads the same), `content` (documents: the text), `blob_uri` (blobs),
 `content_hash`, `meta` (parsed front matter, JSON), `inserted_at`. Never updated or deleted.
 
 **question** — `artifact_version_id`, `key` (stable within the document), `anchor` (the
@@ -232,15 +232,24 @@ who, `from_tokens`, `to_tokens`, and the `extension_id` or `restart_id` it was m
 The ticket's `cap_raise` is the sum, and its allowance is the workflow's `limits.ticket_tokens` plus
 it.
 
-**git_token** — `project_id`, `ticket_id`, `job_id` (the last two nullable), `token_hash`,
+**git_token** — the one kind of token (`tokens.md`); the table keeps its historical name.
+`owner_id` (a person) or `project_id` (a project), exactly one; `reach` (`project`, `every_project`,
+`projects`, `tickets`), `areas` (jsonb: the seven API areas, each `none`, `read` or `write`),
+`register_projects`; `token_projects` and `token_tickets` name what a chosen reach names (a deleted
+project is a null `project_id`, drawn as a project the owner is no longer in); `expires_at` null is
+*never*; `ticket_id`, `job_id` (the last two nullable), `token_hash`,
 `ref` (the one ref a `branch` token may update: `refs/heads/ticket/<n>` for a ticket's job,
 `refs/heads/chat/<uuid>` for a conversation, or the project's default branch for the older
 default-branch token, which no job is ever given), `name`, `git_access` (`none`, `reader`,
-`branch`, `developer`, `admin`), `api_access` (`none`, `read`, `write`), `issued_by_id`,
-`last_used_via` (`git`, `api`, or `archive` for a job's read of `docs/design/archive.md`),
+`branch`, `developer`, `admin`), `issued_by_id`,
+`last_used_via` (`git`, `api`, `mcp`, or `archive` for a job's read of `docs/design/archive.md`),
 `expires_at`, `revoked_at`, `last_used_at`. Answers, approvals
-and proposal decisions have a `token_id` beside `user_id`, exactly one of the two set. The credential the git endpoint accepts. Not a user token: no user,
-a ref rather than an account for a scope, and a job rather than "until revoked" for a lifetime.
+and proposal decisions have a `token_id` beside `user_id`, exactly one of the two set (a project's
+token), and **a `via_token_id` beside a `user_id`** when a person acted through one of their tokens —
+on every table with that author pair (`answers`, `approvals`, `proposal_decisions`, `attachment_uploads`,
+`attachments`, `ticket_restarts`, `job_extensions`, `ticket_cap_raises`, `page_entries`, and
+`ticket_takeovers` as `via_token_id` and `back_via_token_id`), with a check that a `via_token_id` has
+a person. A job's token has no owner and an expiry, and opens git for its branch.
 Rows are revoked rather than deleted, because they are the audit trail behind the
 `token.issued` and `token.revoked` events.
 
@@ -347,7 +356,7 @@ Five tables (`design/pages.md`); a page's files are not among them, being blob a
 |---|---|
 | `pages` | `id`, `project_id`, `ticket_id` xor `job_id` (the chat; a CHECK as on `artifacts`), `name`, `seq` (the counter source, taken `+ 1` under `FOR UPDATE` by every write), `key_count`, `data_bytes`. Unique per scope and name |
 | `page_versions` | `page_id`, `version`, the publishing `job_id`, `files` (file name → artifact version id). Append-only (`forge_append_only()`) |
-| `page_entries` | `page_id`, `key`, `value` (`jsonb`), `counter`, `size`, `written_at`, and exactly one of `user_id`, `job_id`, `token_id` (a `git_tokens` row) |
+| `page_entries` | `page_id`, `key`, `value` (`jsonb`), `counter`, `size`, `written_at`, and exactly one of `user_id`, `job_id`, `token_id` (a `git_tokens` row), with `via_token_id` beside a `user_id` |
 | `page_outside` | `user_id`, `page_id`; a row's presence is the viewer's outside-access toggle on |
 | `page_bursts` | `page_id`, the writer, `opened_at`, `last_at`, `changes`, `keys` (at most 50 names) and a count; one row per open burst, deleted when the sweeper writes its `page.data_changed` event |
 

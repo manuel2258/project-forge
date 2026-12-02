@@ -546,7 +546,7 @@ defmodule ForgeWeb.MembershipScopingTest do
   end
 
   defp api(conn, user) do
-    put_req_header(conn, "authorization", "Bearer " <> Accounts.create_api_token(user, "test"))
+    put_req_header(conn, "authorization", "Bearer " <> api_token_fixture(user, "test"))
   end
 
   # A reply that asks one question, recommending its first option; returns the reply's ref, which

@@ -490,9 +490,11 @@ defmodule Forge.MilestonesTest do
       {:ok, _s, foreign} = Tokens.issue(other, name: "f", git: :none, api: :write)
       t = ticket!(project, user, on_hold: false)
 
-      assert {:error, :forbidden} = Operator.hold(t, read)
-      assert {:error, :forbidden} = Operator.hold(t, foreign)
-      assert {:error, :forbidden} = Operator.create_milestone(project, read, %{name: "n"})
+      assert {:error, {:forbidden, {:tickets, :write}}} = Operator.hold(t, read)
+      assert {:error, :not_found} = Operator.hold(t, foreign)
+
+      assert {:error, {:forbidden, {:milestones, :write}}} =
+               Operator.create_milestone(project, read, %{name: "n"})
 
       {:ok, m} = Operator.create_milestone(project, write, %{name: "By api"})
       {:ok, _} = Operator.hold(t, write)

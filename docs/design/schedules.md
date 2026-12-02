@@ -53,9 +53,12 @@ proposed. Switching on is therefore the act of admission, made once in advance
 - **Switching off** asks nothing and clears the schedule's problem and its open item with it.
 - The page asks first when switching on, saying what it admits, how often in words
   (`ForgeCore.Cron.describe/1`), and that each ticket is admitted in the person's name.
-- Both are `%User{}`-only `:manage` operations: a member's request is refused in the operation and
-  changes nothing, and a project token, whatever its access, cannot reach them at all — the operation
-  takes no token, and the API route refuses one first (`identity.md` § Where the guard lives).
+- Both are `:manage` operations of a person: a member's request is refused in the operation and
+  changes nothing. **A person's token holding Schedules *write* may too, and only where the person is
+  a project admin** (`Forge.Operator.switch_schedule_on/4` is asked `:manage` with the person's own
+  role, so the token is never more than the person), recorded as the person via the token; **a
+  project's token, whatever its areas, never holds `:manage`** and is refused in the operation and
+  at the route (`tokens.md`; `identity.md` § Where the guard lives).
 - Another admin may switch a schedule on again, in their own name, whenever it is off.
 
 ## Firing
@@ -154,12 +157,12 @@ A schedule that fails to admit, or switches itself off, goes in the queue and pu
 
 | Operation | Needs | Reached by |
 |---|---|---|
-| switch on, switch off | `:manage`, a `%User{}` | the Workflow view; `POST /api/v1/projects/:project/schedules/on` and `/off` with an admin's own user token |
-| dismiss | `:use`, a user or a project token with API write | the queue; `POST …/schedules/dismiss` |
-| read | a member, or a project token with API read | the Workflow view; `GET …/schedules` |
+| switch on, switch off | `:manage`, a `%User{}` | the Workflow view; `POST /api/v1/projects/:project/schedules/on` and `/off` with a person's token holding Schedules *write* that reaches the project as a whole |
+| dismiss | `:use`, a person's or a project's token holding Schedules *write* | the queue; `POST …/schedules/dismiss` |
+| read | a member, or a token holding Schedules *read* | the Workflow view; `GET …/schedules` |
 
-A project token is refused a switch whatever its access, because it acts as no person and holds no
-`:manage`. Every route is classified in `test/support/token_routes.ex`. Nothing here is reachable by
+A project token is refused a switch whatever its areas, because it acts as no person and holds no
+`:manage` (`docs/design/tokens.md`). Every route is classified in `test/support/token_routes.ex`. Nothing here is reachable by
 a job or a conversation: **a job changes a schedule only as it changes a workflow**, a commit on its
 own branch that a person merges.
 

@@ -3,7 +3,8 @@ defmodule ForgeWeb.Mcp do
   The protocol half of `POST /mcp` (`docs/design/api-and-ui.md` § MCP): stateless JSON-RPC 2.0 over
   HTTP, one request and one JSON response, no session and no stream. What the tools do is
   `ForgeWeb.Mcp.Tools`'s; who may call is the route's pipeline (`ForgeWeb.Plugs.ApiAuth`,
-  `ForgeWeb.Plugs.McpOrigin`) and each tool's.
+  `ForgeWeb.Plugs.McpOrigin`) and each tool's need, which is its API twin's
+  (`docs/design/tokens.md`); the tool list shows a token only the tools it may call.
 
   A refusal of an operation is a tool *result* with `isError`, carrying the JSON API's error body
   and its HTTP status, so an agent reads the same words a script of the API would. A malformed
@@ -26,9 +27,9 @@ defmodule ForgeWeb.Mcp do
      taken over by you, runs nothing, and may start from any commit with `start_commit`, a full
      commit id), or `take_over` an open ticket: it is put on hold with your name on it. While a run of
      its step is going `take_over` needs `running`: `stop` it now or let it `finish`.
-  3. Work in git. Fetch `git_url` with a project token as the password (any user name); a member's user token reaches
-     this endpoint but not git, so push with a project token from the project's settings, check out
-     `ticket/<number>` and push to that branch. Push fast-forward only; never delete the branch.
+  3. Work in git. Fetch `git_url` with a token that has git access as the password (any user name):
+     the one you are using if `whoami` says its `git` is not `none`, or another from You or the
+     project's settings. Check out `ticket/<number>` and push to that branch. Push fast-forward only; never delete the branch.
      What you push is not the ticket's change until you hand the ticket back.
   4. `hand_back` the ticket, with a short `note` saying what you did. `to` is the workflow step to
      continue from; leave it out to continue from the step the ticket rests in. What you pushed is
@@ -93,7 +94,9 @@ defmodule ForgeWeb.Mcp do
   end
 
   defp dispatch(_scope, "ping", _params, id), do: result(id, %{})
-  defp dispatch(_scope, "tools/list", _params, id), do: result(id, %{"tools" => Tools.list()})
+
+  defp dispatch(scope, "tools/list", _params, id),
+    do: result(id, %{"tools" => Tools.list(scope)})
 
   defp dispatch(scope, "tools/call", %{"name" => name} = params, id) when is_binary(name) do
     case params["arguments"] do

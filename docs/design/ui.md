@@ -2941,35 +2941,57 @@ which the frame does not offer a page; it is at the index's foot on every width.
 the worker token and the operator's API tokens, so the row afterwards can say what a token may do
 and when it was last used but never what it is.
 
-The form issues **a project token** (`git-hosting.md` § One project token, two doors), with its
-choices visible because each decides what the token can touch: a name; **what git may do** as five
-choice rows — nothing, read, write one ticket's branch, push any open ticket's branch, or also the
-default branch, the last named after the branch itself and carrying its warning inline, because it
-reaches what every job builds on and is a choice worth making on purpose; **what the API may do**
-as a segmented switch — nothing, read, or read and change as a member can; and **how many days it
-lasts** as a stepper, from 7, at most 365. **Git reads and the API is off, so nothing that writes is
-preselected.** A hidden per-render nonce makes a second submit of the same form a no-op, so a double
-click makes one token.
+**One kind of token, one form, two pages** (`tokens.md`, ticket 96). Project settings issues, lists
+and revokes **a project's** tokens (a project admin's alone, and the only place a project's token is
+made); You (§ Account settings › Tokens) does the same for **the viewer's own**. Both draw the same
+form, rows and issued band (`ForgeWeb.Components.Tokens`, in the words of `ForgeWeb.TokenWords`), and
+both read a submitted form through `ForgeWeb.TokenParams`, which refuses a key the page did not offer.
+
+The form's choices are visible because each decides what the token can touch, and **a fresh form
+grants nothing** — no shortcut fills several of them:
+
+- a **name**, required, at most 60 characters;
+- **reach**, on You only: *every project* or *chosen projects* with a picker of the viewer's projects
+  (at least one); on project settings the project, which is not a choice. Ticket reach is offered on
+  no form;
+- the seven **areas**, each a segmented *none / read / write* switch (Decisions *none / write*),
+  stacked as rows on a phone;
+- **Register projects**, yes or no, on You and only while *every project* is chosen;
+- **what git may do** as five choice rows — nothing, read, write one ticket's branch, push any open
+  ticket's branch, or also the default branch, named after the branch itself and carrying its warning
+  inline. On You *one ticket's branch* picks among the open tickets of the projects in reach, and the
+  default-branch row says it applies only where the viewer is a project admin;
+- **expiry**: a stepper of days from 1 to 365 (7 to begin with), or *never*, drawn in warning.
+
+A token that allows nothing is refused with *allows nothing*. A hidden per-render nonce makes a second
+submit of the same form a no-op, so a double click makes one token, and a half-filled form survives a
+reconnect (§ A reconnect is not a reload).
 
 **Issued** (`9d`) is the one moment the secret exists on screen — never in a flash, a toast or the
-URL: an amber band, because the person has to act on it; each value with a Copy; the `curl` line
-only when the API is not off, **the connect command beside it** (ticket 79: `claude mcp add
---transport http forge <base>/mcp --header "Authorization: Bearer <secret>"`, with a Copy, drawn
-exactly when the `curl` line is and so only for a token with API access), and the clone URL only
-when git is not nothing. It takes the form's
-place — the whole screen on a phone, the form's column on a desktop — and the dock's button, *I
-have copied it*, which says what it confirms, is the only way out.
+URL: a notice, because the person has to act on it; each value with a Copy; the `curl` line **and the
+connect command beside it** (`claude mcp add --transport http forge <base>/mcp --header
+"Authorization: Bearer <secret>"`) only when any area is on, and the clone URL only when git is not
+nothing — on You as `…/git/PROJECT.git` with a line saying to put the project's name in place of
+`PROJECT`. It takes the form's place — the whole screen on a phone, the form's column on a desktop —
+and the dock's button, *I have copied it*, is the only way out.
 
-A row reads top to bottom (`9b`): the name (whole, wrapping: a phone has no hover for a `title`)
-and its expiry; its
-*capability* in a sentence — *Git: read every branch · API: write* — **in the form's own words**,
-which the list and the issued band share: *read every branch*, *write #1's branch*, *push any open
-ticket's branch*, *push any open ticket's branch and main* (UX pass, D13: the band said `admin`).
-The main-branch choice's inline detail is a warning, with `△`; when and through which door it was last
-used, and who issued it. **A token minted for a job says so instead of offering Revoke** — the
-engine revokes it when the job ends, and a human revoking one mid-run would fail that job for a
-reason nothing records. Revoke keeps its confirm. Expired and revoked rows stay, folded: they are
-the audit trail — what was issued, to what scope, and whether it was ever used.
+A row reads top to bottom (`9b`): the name (whole, wrapping: a phone has no hover for a `title`) and
+its expiry — *in 5 days*, or *△ never expires* in warning; its **reach** — *every project*, the
+chosen projects by name, *#12, #14 in forge · #3 in sundive* for a ticket token made in code, *a project
+you are no longer in* for a chosen project the viewer has left or one that is deleted (it counts for
+nothing), and *reaches nothing* when every chosen project is gone; what it may do **grouped by level**
+in the form's own words — *Write: tickets, pages · Read: documents · Git: read every branch*, then
+*· Register projects* — with git said as the form says it (*read every branch*, *write #1's branch*,
+*push any open ticket's branch*, *push any open ticket's branch and main*); when and through which
+door it was last used (*used 2h ago via mcp*); who issued it (*issued by you*, an address, or *issued
+on the host* for one made there); and Revoke, behind a confirm. **A token minted for a job is not listed**
+(`Tokens.list/1` leaves it out; the engine revokes it when the job ends). Expired and revoked rows
+stay, folded: they are the audit trail. A token converted from an earlier one is drawn the same way as
+a new one.
+
+**Who acted** reads *addr · via token <name>* wherever a person's act through a token is drawn
+(Activity, the job page's extensions and restarts, a take-over band, answers in Changes); a project's
+token stays *API · <name>*.
 
 ### Secrets
 
@@ -3396,8 +3418,14 @@ same shape as a template's projects, because it is the same decision about whose
 which project. Revoked rows stay, dimmed and without controls: what was spent through them is still
 attributed to them.
 
-There is no *API tokens* row: a user's API tokens are issued from the command line, and a row that
-led nowhere would be a promise.
+### Tokens (You)
+
+**The viewer's own tokens** (`tokens.md`, ticket 96), a section after the credentials, seen by its
+owner alone — **not by a node admin**, as for inference credentials. *+ Issue a token* opens the form of
+§ Project settings › Tokens under `?issue=token` (on a phone a screen of its own, with `‹ Tokens`), the
+rows list only the viewer's, and the issued band takes the form's place. It was *"There is no API
+tokens row"* while a user's token could only be made on the host; **that stopped being true** with
+this ticket, and `mix forge.token` now makes the token the row describes (*issued on the host*).
 
 ## Usage
 
@@ -3928,7 +3956,7 @@ previous note describes it.
 
 Left out on purpose, and not coming with this design: a holding screen while an OIDC callback is
 checked (§ Signing in), Stop on a workflow job's page (§ The job page), the diff between two
-versions of a document (§ Docs), an *API tokens* row on You (§ Account settings), the *Not allowed*
+versions of a document (§ Docs), the *Not allowed*
 variant of not found **for a project** (§ Not found: a non-member is told only of a miss; the
 not-allowed wording is drawn for `/accounts` alone), and preselecting a chat step's outcome (§ The
 Accept area).

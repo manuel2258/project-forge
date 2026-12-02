@@ -12,14 +12,14 @@ defmodule ForgeWeb.Api.BuildApiTest do
   import Forge.ForgeFixtures, only: [ticket_fixture: 0]
   import Forge.WarmFixtures, only: [kept!: 3, ticket_in_checking!: 0]
 
-  alias Forge.{Accounts, FakeWorker, Workers}
+  alias Forge.{FakeWorker, Workers}
   alias Forge.Git.Tokens
 
   setup %{conn: conn} do
     %{project: project, user: user, ticket: ticket, commands: [build | _] = commands} =
       ticket_in_checking!()
 
-    token = Accounts.create_api_token(user, "test")
+    token = api_token_fixture(user, "test")
     worker = FakeWorker.connect(project: project)
     kept = kept!(ticket, worker, command: "test", args: ["--all"])
 
@@ -72,7 +72,7 @@ defmodule ForgeWeb.Api.BuildApiTest do
       project = Forge.Projects.get!(other.project_id)
       user = user_fixture()
       Forge.ForgeFixtures.join!(project, user, :admin)
-      token = Accounts.create_api_token(user, "o")
+      token = api_token_fixture(user, "o")
 
       assert %{"builds" => []} =
                conn
@@ -261,7 +261,7 @@ defmodule ForgeWeb.Api.BuildApiTest do
     end
 
     test "someone outside the project finds no ticket", ctx do
-      stranger = Accounts.create_api_token(user_fixture(), "stranger")
+      stranger = api_token_fixture(user_fixture(), "stranger")
 
       for path <- ["/builds", "/builds/#{ctx.kept.id}/folder", "/builds/#{ctx.kept.id}/download"] do
         assert %{"error" => %{"reason" => "not_found"}} =

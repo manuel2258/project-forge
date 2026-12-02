@@ -13,8 +13,8 @@ defmodule ForgeWeb.Api.SchedulesApiTest do
   import Forge.ForgeFixtures
   import Forge.GitFixtures
 
-  alias Forge.{Accounts, Projects, Schedules}
   alias Forge.Git.Tokens
+  alias Forge.{Projects, Schedules}
   alias Forge.Schedules.Schedule
 
   @schedules """
@@ -49,9 +49,9 @@ defmodule ForgeWeb.Api.SchedulesApiTest do
       member: member,
       stranger: stranger,
       project: project,
-      admin_token: Accounts.create_api_token(admin, "admin"),
-      member_token: Accounts.create_api_token(member, "member"),
-      stranger_token: Accounts.create_api_token(stranger, "stranger")
+      admin_token: api_token_fixture(admin, "admin"),
+      member_token: api_token_fixture(member, "member"),
+      stranger_token: api_token_fixture(stranger, "stranger")
     }
   end
 

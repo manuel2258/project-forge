@@ -62,7 +62,10 @@ again from the take-over's head.
 
 **Releasing a taken-over ticket is a hand-back** to the step it rests in with no note
 (`Engine.release/3` delegates). Any member of the project, or a token that may write, may hand
-back, whoever took it over.
+back, whoever took it over. **Through a person's token the take-over and the hand-back are the
+person's, via the token** (`tokens.md` § Who did it): the row carries `user_id` with `via_token_id`
+(and `back_user_id` with `back_via_token_id`), the holder is told as *the person via the token*, and a
+door left unsaid is `api`.
 
 The note is at most 2,000 codepoints of valid UTF-8 with no NUL; `Forge.Operator` refuses a longer
 one with `{:handback_note_too_long, limit}` and a bad one with `:bad_note`, and never cuts it.
@@ -70,7 +73,7 @@ one with `{:handback_note_too_long, limit}` and a bad one with `:bad_note`, and 
 ## The guard
 
 `Forge.Operator.take_over/3`, `hand_back/3` and `release/3` are guarded by `allow(ticket, actor,
-:use)`, asked again inside the transaction that acts (`Engine`'s `:allow`). A read token and a
+:use, {:tickets, :write})`, asked again inside the transaction that acts (`Engine`'s `:allow`). A token without Tickets *write* is told so, a token that does not reach the ticket and a
 member of another project are refused; the JSON API's `POST …/take-over {running}` and `POST
 …/hand-back {to, note}` are wrappers that pass `via: :api`. `Render.ticket` gains `taken_over`
 (`by`, `at`, `via`, `state`).

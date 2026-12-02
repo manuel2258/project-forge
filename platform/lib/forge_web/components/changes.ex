@@ -685,6 +685,9 @@ defmodule ForgeWeb.Changes do
             <span :if={entry.answer.token_id} class="font-mono text-[12.5px] text-ink-3">
               · API · {entry.token_name}
             </span>
+            <span :if={entry.answer.via_token_id} class="font-mono text-[12.5px] text-ink-3">
+              · via token {Map.get(entry, :via_name)}
+            </span>
           </p>
           <div class="changes-answer-meta">
             {entry.question.key} ·

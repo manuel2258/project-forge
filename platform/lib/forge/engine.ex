@@ -2077,9 +2077,14 @@ defmodule Forge.Engine do
     case Keyword.get(opts, :via) do
       via when via in ["page", "api", "mcp"] -> via
       via when via in [:page, :api, :mcp] -> Atom.to_string(via)
-      _unsaid -> if match?({:api, _id, _name}, actor), do: "api", else: "page"
+      _unsaid -> if token_door?(actor), do: "api", else: "page"
     end
   end
+
+  # A token's act, a person's through one included, came in by the API.
+  defp token_door?({:api, _id, _name}), do: true
+  defp token_door?({:user, _id, {:via, _token_id, _name}}), do: true
+  defp token_door?(_actor), do: false
 
   # The branch head now, or nil where it cannot be read (a take-over does not depend on it: the
   # hand-back counts commits from it and counts none without).
@@ -2095,7 +2100,7 @@ defmodule Forge.Engine do
   defp free_of_takeover(_repo, %Ticket{takeover_id: nil} = locked), do: {:ok, locked}
 
   defp free_of_takeover(repo, %Ticket{takeover_id: id}) do
-    takeover = Takeover |> repo.get!(id) |> repo.preload(:token)
+    takeover = Takeover |> repo.get!(id) |> repo.preload([:token, :via_token])
     {:error, {:already_taken_over, Takeover.taker(takeover), takeover.taken_at}}
   end
 
@@ -2122,7 +2127,8 @@ defmodule Forge.Engine do
     waited.
 
   Options: `:to`, `:note` (text, at most `Forge.Tickets.Takeover.note_limit/0` codepoints, the
-  caller's to check), `:via`, `:allow`.
+  caller's to check), `:via`, `:allow`, and `:allow_move` — asked as well, under the lock, only when
+  `:to` is a state other than the one the ticket rests in.
   """
   @spec hand_back(Ticket.t(), term(), keyword()) :: {:ok, Ticket.t()} | {:error, term()}
   def hand_back(%Ticket{id: id} = ticket, who, opts \\ []) do
@@ -2150,6 +2156,7 @@ defmodule Forge.Engine do
     with {:ok, locked} <- lock_taken(Repo, id),
          {:ok, :allowed} <- allowed(allow),
          to = Keyword.get(opts, :to) || locked.state,
+         {:ok, :allowed} <- allowed_move(opts, to, locked),
          {:ok, cleared} <- close_takeover(locked, actor, to, pushed, opts),
          {:ok, moved} <- move_back(cleared, locked, to, actor, opts) do
       moved
@@ -2264,6 +2271,7 @@ defmodule Forge.Engine do
     attrs = %{
       back_user_id: back.user_id,
       back_token_id: back.token_id,
+      back_via_token_id: back.via_token_id,
       back_via: via(opts, actor),
       to_state: to,
       note: Keyword.get(opts, :note),
@@ -2557,6 +2565,15 @@ defmodule Forge.Engine do
   end
 
   # The guard of an act, asked inside its transaction (`Forge.Operator`): `:ok` or the refusal.
+  # A hand-back to a step other than the one the ticket rests in is a transition (`choose/3`), which
+  # approves the edge's documents or jumps: the caller's `:allow_move` is asked for that, against the
+  # state under the lock and not the one the caller read.
+  defp allowed_move(opts, to, %Ticket{state: state}) when to != state do
+    allowed(Keyword.get(opts, :allow_move, fn -> :ok end))
+  end
+
+  defp allowed_move(_opts, _to, _locked), do: {:ok, :allowed}
+
   defp allowed(allow) do
     case allow.() do
       :ok -> {:ok, :allowed}

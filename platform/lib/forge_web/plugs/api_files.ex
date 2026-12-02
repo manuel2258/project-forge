@@ -14,8 +14,8 @@ defmodule ForgeWeb.Plugs.ApiFiles do
 
   - **JSON and anything else that is not multipart passes untouched.**
   - **A caller who may not write in the project is not read either.** The check is the Operator's
-    own (`Forge.Access`, `:use`), asked here only so that nothing is staged for a caller the
-    operation will refuse; the operation still asks.
+    own (`Forge.Tokens.Guard.permit/4`: Documents *write*, reach and `:use`), asked here only so that
+    nothing is staged for a caller the operation will refuse; the operation still asks.
   - Every file is staged (`Forge.Attachments.stage/4`) as the caller, counted on the bytes the
     store wrote, and the request becomes `conn.assigns.attachments`, a `Forge.Attachments.Batch`
     with `whole?: true`: the operation checks the lot against the limits **before** it acts
@@ -33,9 +33,9 @@ defmodule ForgeWeb.Plugs.ApiFiles do
 
   import Plug.Conn
 
-  alias Forge.{Access, Attachments, Projects, Proposals}
-  alias Forge.Accounts.Scope
+  alias Forge.{Attachments, Projects, Proposals}
   alias Forge.Attachments.Batch
+  alias Forge.Tokens.Guard
   alias ForgeWeb.Api.FallbackController
 
   # The fields of a request, all together: nothing an API write sends as text is larger.
@@ -62,18 +62,25 @@ defmodule ForgeWeb.Plugs.ApiFiles do
     end
   end
 
-  # **`may_write?/2` is an equivalent mutant in everything the suite can see**: `ApiAccess :writable`
-  # and the ticket's lookup run before this plug and refuse a read token, a caller of another
-  # project and a ticket that is not there (403, 404), and an accepted proposal is guarded by the
-  # operation, whose cleanup (`discard_unclaimed/4`) removes what was staged. It is a second asking,
-  # so that no byte is read for a caller who will be refused.
+  # **The reach and `:use` halves of `permit/4` are equivalent mutants in everything the suite can
+  # see**: `ApiAccess` and the ticket's lookup run before this plug and refuse a token without the
+  # area, a caller of another project and a ticket that is not there (403, 404), and an accepted
+  # proposal is guarded by the operation, whose cleanup (`discard_unclaimed/4`) removes what was
+  # staged. They are a second asking, so that no byte is read for a caller who will be refused.
+  # **The area is not**: files need Documents *write* whatever the act is, so a token that may answer
+  # but not write documents is refused here, in the words of the operation, instead of reading a
+  # body the action would then fail to match.
   defp files(conn) do
     with %{} = project <- project_of(conn),
-         true <- may_write?(conn.assigns.current_scope, project) do
+         :ok <- permit(conn, project) do
       read(conn, project)
     else
+      {:error, {:forbidden, _need} = refusal} ->
+        conn |> FallbackController.call({:error, refusal}) |> halt()
+
       # The operation refuses, in its own words, and the body is never read.
-      _not_here -> conn
+      _not_here ->
+        conn
     end
   end
 
@@ -91,11 +98,12 @@ defmodule ForgeWeb.Plugs.ApiFiles do
 
   defp project_of(_conn), do: nil
 
-  defp may_write?(%Scope{token: %{} = token} = scope, project),
-    do: token.project_id == project.id and Access.can?(%{scope | project: project}, :use)
-
-  defp may_write?(%Scope{} = scope, project),
-    do: Access.can?(Scope.for_project(scope, project), :use)
+  # The ticket when the route names one, so a ticket token's reach is asked as a ticket's; else the
+  # project as a whole.
+  defp permit(conn, project) do
+    target = conn.assigns[:ticket] || project
+    Guard.permit(actor(conn), target, {:documents, :write}, :use)
+  end
 
   @chunk 1024 * 1024
 
@@ -436,8 +444,7 @@ defmodule ForgeWeb.Plugs.ApiFiles do
     :ok
   end
 
-  defp actor(%{assigns: %{current_scope: %{token: %{} = token}}}), do: token
-  defp actor(conn), do: conn.assigns.current_scope.user
+  defp actor(conn), do: ForgeWeb.Api.Reach.actor(conn)
 
   defp too_large(conn),
     do:

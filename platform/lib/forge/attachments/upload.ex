@@ -19,6 +19,7 @@ defmodule Forge.Attachments.Upload do
     belongs_to :project, Forge.Projects.Project
     belongs_to :user, Forge.Accounts.User
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
 
     timestamps(type: :utc_datetime_usec, updated_at: false)
   end

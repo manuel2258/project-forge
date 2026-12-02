@@ -271,7 +271,7 @@ defmodule ForgeWeb.ProjectSettingsSectionsTest do
       {:ok, view, _html} = settings(conn, project, "?section=tokens&add=1")
 
       view
-      |> form("#token-form", %{"token" => %{"name" => "ci", "git" => "reader", "api" => "none"}})
+      |> form("#token-form", %{"token" => %{"name" => "ci", "git" => "reader"}})
       |> render_submit()
 
       assert_patch(view, "/projects/#{project.name}/settings?section=tokens")

@@ -6,7 +6,7 @@ defmodule ForgeWeb.Api.Builds do
 
   Every function takes the **ticket the request already reached**, and a copy is found through it
   (`Forge.WarmBuilds.copy/2`): another ticket's copy, or another project's, is a copy that does not
-  exist. Who may look is the caller's: any member, a project token with read or write access alike.
+  exist. Who may look is a token with Build copies read, in what it reaches.
   Nothing here records that anyone looked.
 
   A path is `path` (text) or `path_b64` (URL-safe base64, for a name that is not text), `""` the

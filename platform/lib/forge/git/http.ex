@@ -13,11 +13,15 @@ defmodule Forge.Git.Http do
   stops being invisible, is named in `docs/design/git-hosting.md`.
   """
 
+  import Ecto.Query, only: [from: 2]
   import Plug.Conn
 
+  alias Forge.Actor
   alias Forge.Git.Token
   alias Forge.Projects
   alias Forge.Projects.Project
+  alias Forge.Tickets.Ticket
+  alias Forge.Tokens.Guard
 
   require Logger
 
@@ -30,8 +34,16 @@ defmodule Forge.Git.Http do
   # and FORGE_INTERNAL is what pre-receive accepts as authority over the default branch and over
   # tags: leaking it into a CGI child would let any credential that reaches the network rewrite the
   # one and create the other.
+  #
+  # `HTTP_GIT_PROTOCOL` is what a web server hands `http-backend` for the client's `Git-Protocol`
+  # header, which it turns into `GIT_PROTOCOL`: nothing here sets it, and nothing inherited may.
   @cleared ~w(FORGE_INTERNAL FORGE_ALLOWED_REF FORGE_ALLOWED_REFS FORGE_NO_REWRITE FORGE_TOKEN_ID FORGE_TICKET_ID FORGE_PROJECT
-              FORGE_GIT_TOKEN FORGE_GIT_URL)
+              FORGE_GIT_TOKEN FORGE_GIT_URL HTTP_GIT_PROTOCOL)
+
+  # What a ticket token's repository answers to, and no more (`docs/design/tokens.md` § Git): the
+  # three ways `upload-pack` can be told to serve an object no visible ref reaches, all off.
+  @no_unadvertised ~w(uploadpack.allowTipSHA1InWant uploadpack.allowReachableSHA1InWant
+                      uploadpack.allowAnySHA1InWant)
 
   @doc """
   Serves one smart-HTTP request for `project` against `tail` — the path segments after the
@@ -122,7 +134,12 @@ defmodule Forge.Git.Http do
   defp env(conn, project, repo_path, tail, token, length) do
     path_info = "/" <> Path.basename(repo_path) <> "/" <> Enum.join(tail, "/")
 
-    cleared = Enum.map(@cleared, &{&1, nil})
+    # A ticket token is served protocol v0 only: v2 serves any object it is asked for, hidden refs
+    # or not, while v0 over HTTP checks that every want is reachable from a ref that is not hidden.
+    ticket? = token.reach == :tickets
+    protocol = if ticket?, do: nil, else: header(conn, "git-protocol")
+    cleared = Enum.map(if(ticket?, do: ["GIT_PROTOCOL" | @cleared], else: @cleared), &{&1, nil})
+    access = Guard.git_access(token, project)
 
     set =
       [
@@ -136,7 +153,7 @@ defmodule Forge.Git.Http do
         # Clients gzip upload-pack request bodies, and http-backend inflates only when it sees this.
         {"HTTP_CONTENT_ENCODING", header(conn, "content-encoding")},
         # Without this every protocol v2 client silently degrades to v0.
-        {"GIT_PROTOCOL", header(conn, "git-protocol")},
+        {"GIT_PROTOCOL", protocol},
         {"REMOTE_USER", remote_user(token)},
         {"REMOTE_ADDR", conn.remote_ip |> :inet.ntoa() |> to_string()},
         {"SERVER_PROTOCOL", "HTTP/1.1"},
@@ -144,10 +161,12 @@ defmodule Forge.Git.Http do
         {"SERVER_SOFTWARE", "forge"}
       ] ++
         Forge.Git.committer_env() ++
-        Forge.Config.get_env(:git_env, []) ++
+        with_hidden_refs(Forge.Config.get_env(:git_env, []), project, token) ++
         [
           {"FORGE_ALLOWED_REFS", token |> Forge.Git.Tokens.allowed_refs(project) |> allowed()},
-          {"FORGE_NO_REWRITE", if(token.git_access in [:developer, :admin], do: "1")},
+          # By the access the token has **in this project** (`Guard.git_access/2`), not the one it
+          # was issued with: a person's *admin* is a developer where they are not a project admin.
+          {"FORGE_NO_REWRITE", if(access in [:developer, :admin], do: "1")},
           {"FORGE_TOKEN_ID", token.id},
           {"FORGE_TICKET_ID", token.ticket_id},
           {"FORGE_PROJECT", project.name}
@@ -155,6 +174,52 @@ defmodule Forge.Git.Http do
 
     # The cleared list comes first so a variable this request does set wins over its removal.
     Enum.uniq_by(Enum.reject(set, &(elem(&1, 1) == nil)) ++ cleared, &elem(&1, 0))
+  end
+
+  # **A ticket token sees only its tickets' branches and the default branch**
+  # (`docs/design/tokens.md` § Git). Everything under `refs` is hidden from both services, then the
+  # visible branches are un-hidden (`!`, the last matching pattern winning), and the three
+  # SHA1-in-want switches are off. `git` reads these from `GIT_CONFIG_COUNT`, appended after any
+  # entries the environment already carries (a test's `:git_env` has some), whose own count is
+  # replaced by the total.
+  #
+  # `refs` and not `refs/`: git matches a hide pattern as a prefix ending at a `/` or the end of the
+  # name, so a trailing slash would match nothing.
+  defp with_hidden_refs(env, project, %Token{reach: :tickets} = token) do
+    {counts, rest} = Enum.split_with(env, &(elem(&1, 0) == "GIT_CONFIG_COUNT"))
+    base = Enum.reduce(counts, 0, fn {_name, count}, _acc -> String.to_integer(count) end)
+
+    entries =
+      [{"transfer.hideRefs", "refs"}] ++
+        for(ref <- visible_refs(project, token), do: {"transfer.hideRefs", "!" <> ref}) ++
+        for key <- @no_unadvertised, do: {key, "false"}
+
+    config =
+      entries
+      |> Enum.with_index(base)
+      |> Enum.flat_map(fn {{key, value}, n} ->
+        [{"GIT_CONFIG_KEY_#{n}", key}, {"GIT_CONFIG_VALUE_#{n}", value}]
+      end)
+
+    rest ++ config ++ [{"GIT_CONFIG_COUNT", Integer.to_string(base + length(entries))}]
+  end
+
+  defp with_hidden_refs(env, _project, _token), do: env
+
+  # The default branch and every branch of a chosen ticket, closed ones too: what is readable stays
+  # readable, and what may be written is `Tokens.allowed_refs/2`'s.
+  defp visible_refs(project, token) do
+    ids = Guard.chosen_ticket_ids(token)
+
+    branches =
+      Forge.Repo.all(
+        from t in Ticket,
+          where: t.id in ^ids and t.project_id == ^project.id,
+          order_by: t.number,
+          select: t.branch
+      )
+
+    Enum.map([project.default_branch | branches], &("refs/heads/" <> &1))
   end
 
   # Empty is nothing to export: `pre-receive` reads an unset list as "writes nothing".
@@ -311,8 +376,10 @@ defmodule Forge.Git.Http do
     end
   end
 
-  # A project token is named, so the event says which; a job's own token is the job.
+  # A project token is named, so the event says which; a person's token is the person via the token
+  # (`docs/design/tokens.md` § Who did it); a job's own token is the job.
   defp pusher(%Token{job_id: job_id}) when is_binary(job_id), do: {:job, job_id}
+  defp pusher(%Token{owner_id: owner_id} = token) when is_binary(owner_id), do: Actor.of(token)
   defp pusher(%Token{id: id, name: name}), do: {:api, id, name || "token"}
 
   @doc """

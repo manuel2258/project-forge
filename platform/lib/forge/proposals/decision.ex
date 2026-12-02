@@ -23,6 +23,7 @@ defmodule Forge.Proposals.Decision do
     belongs_to :artifact_version, Forge.Artifacts.Version
     belongs_to :user, Forge.Accounts.User
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
     belongs_to :ticket, Forge.Tickets.Ticket
 
     timestamps(type: :utc_datetime, updated_at: false)
@@ -32,7 +33,15 @@ defmodule Forge.Proposals.Decision do
 
   def changeset(decision, attrs) do
     decision
-    |> cast(attrs, [:artifact_version_id, :user_id, :token_id, :ticket_id, :decision, :comment])
+    |> cast(attrs, [
+      :artifact_version_id,
+      :user_id,
+      :token_id,
+      :via_token_id,
+      :ticket_id,
+      :decision,
+      :comment
+    ])
     |> validate_required([:artifact_version_id, :decision])
     |> Forge.Actor.validate_one_author()
     |> validate_ticket()

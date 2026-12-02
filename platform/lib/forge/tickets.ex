@@ -21,7 +21,7 @@ defmodule Forge.Tickets do
   `.forge/workflow.yml`, or `.forge/workflows/<type>.yml` (`docs/design/ticket-types.md`) — then
   in one transaction allocates the number under a lock on the project row, records the ticket and
   its body, creates the first pending job, and last creates the branch, so a failure leaves
-  neither a row nor a branch behind. `actor` is a `Forge.Actor`: `{:user, id}`, `{:api, id, name}` or `:system`.
+  neither a row nor a branch behind. `actor` is a `Forge.Actor`: `{:user, id}`, `{:user, id, {:via, token_id, name}}`, `{:api, id, name}` or `:system`.
   """
   @spec admit(Project.t(), map(), Events.actor()) :: {:ok, Ticket.t()} | {:error, term()}
   def admit(%Project{} = project, attrs, actor \\ :system) do
@@ -534,6 +534,7 @@ defmodule Forge.Tickets do
   defp admission_via(via, _actor) when via in [:page, :api, :mcp], do: Atom.to_string(via)
   defp admission_via(via, _actor) when via in ["page", "api", "mcp"], do: via
   defp admission_via(_unsaid, {:api, _id, _name}), do: "api"
+  defp admission_via(_unsaid, {:user, _id, {:via, _token_id, _name}}), do: "api"
   defp admission_via(_unsaid, _actor), do: "page"
 
   # A ticket a schedule admitted says which, and the time it was due (`docs/design/schedules.md`).

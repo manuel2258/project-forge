@@ -11,7 +11,7 @@ defmodule ForgeWeb.Api.OutsideWorkApiTest do
   import Forge.AccountsFixtures
   import Forge.GitFixtures
 
-  alias Forge.{Accounts, Events, Git, Projects, Repo, Tickets}
+  alias Forge.{Events, Git, Projects, Repo, Tickets}
   alias Forge.Git.Tokens
   alias Forge.Tickets.Takeover
 
@@ -21,7 +21,7 @@ defmodule ForgeWeb.Api.OutsideWorkApiTest do
     on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     user = user_fixture()
-    token = Accounts.create_api_token(user, "test")
+    token = api_token_fixture(user, "test")
     {:ok, project} = Projects.register(%{name: "ow-#{n()}", repo_path: seeded_repo()}, user)
 
     %{
@@ -374,7 +374,7 @@ defmodule ForgeWeb.Api.OutsideWorkApiTest do
 
     test "another project's ticket is the 404 of one that is not there", %{conn: conn} do
       other = user_fixture()
-      secret = Accounts.create_api_token(other, "other")
+      secret = api_token_fixture(other, "other")
       {:ok, mine} = Projects.register(%{name: "ow-o-#{n()}", repo_path: seeded_repo()}, other)
 
       %{"number" => theirs} =

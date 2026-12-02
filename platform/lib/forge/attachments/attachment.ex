@@ -30,6 +30,7 @@ defmodule Forge.Attachments.Attachment do
     belongs_to :to_version, Forge.Artifacts.Version
     belongs_to :user, Forge.Accounts.User
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
     belongs_to :withdrawn_user, Forge.Accounts.User
 
     timestamps(type: :utc_datetime_usec, updated_at: false)

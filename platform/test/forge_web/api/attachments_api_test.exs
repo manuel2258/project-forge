@@ -12,17 +12,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
   import Forge.ForgeFixtures
   import Forge.GitFixtures
 
-  alias Forge.{
-    Accounts,
-    Artifacts,
-    Attachments,
-    Events,
-    FakeWorker,
-    Jobs,
-    Projects,
-    Repo,
-    Tickets
-  }
+  alias Forge.{Artifacts, Attachments, Events, FakeWorker, Jobs, Projects, Repo, Tickets}
 
   alias Forge.Attachments.{Attachment, Upload}
   alias Forge.Git.Tokens
@@ -72,9 +62,9 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
     %{
       conn: conn,
       owner: owner,
-      owner_conn: as(conn, Accounts.create_api_token(owner, "owner")),
+      owner_conn: as(conn, api_token_fixture(owner, "owner")),
       member: member,
-      member_conn: as(conn, Accounts.create_api_token(member, "member")),
+      member_conn: as(conn, api_token_fixture(member, "member")),
       project: project,
       ticket: ticket
     }
@@ -303,7 +293,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
       project: project,
       ticket: ticket
     } do
-      stranger = as(conn, Accounts.create_api_token(user_fixture(), "stranger"))
+      stranger = as(conn, api_token_fixture(user_fixture(), "stranger"))
 
       assert stranger
              |> multipart(tpath(project, ticket, "/retry"), [], [{"a.png", "x"}])
@@ -714,7 +704,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
 
     test "an admin may, another member may not", ctx do
       %{owner_conn: admin, project: project, ticket: ticket} = ctx
-      other = as(ctx.conn, Accounts.create_api_token(member_fixture(project, :member), "other"))
+      other = as(ctx.conn, api_token_fixture(member_fixture(project, :member), "other"))
 
       assert %{"error" => %{"reason" => "forbidden"}} =
                other |> delete(tpath(project, ticket, "/attachments/a.png")) |> json_response(403)
@@ -753,7 +743,7 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
 
     test "a non-member sees a ticket that is not there", ctx do
       %{project: project, ticket: ticket} = ctx
-      stranger = as(ctx.conn, Accounts.create_api_token(user_fixture(), "stranger"))
+      stranger = as(ctx.conn, api_token_fixture(user_fixture(), "stranger"))
 
       assert stranger
              |> delete(tpath(project, ticket, "/attachments/a.png"))

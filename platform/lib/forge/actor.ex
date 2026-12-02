@@ -2,8 +2,9 @@ defmodule Forge.Actor do
   @moduledoc """
   Who did a thing, as the contexts below `Forge.Operator` take it.
 
-  A person is `{:user, id}` and a project token using the API is `{:api, id, name}`; the engine
-  itself is `:system`. The name is carried so an event or a version can say who without a lookup,
+  A person is `{:user, id}`, a person acting through one of their tokens is
+  `{:user, id, {:via, token_id, token_name}}` and a project token using the API is
+  `{:api, id, name}`; the engine itself is `:system`. The name is carried so an event or a version can say who without a lookup,
   and so a token that has since been revoked reads the same.
 
   Callers that only ever had a person used to pass a bare user id (or `nil` for nobody), and the
@@ -13,7 +14,12 @@ defmodule Forge.Actor do
   alias Forge.Accounts.User
   alias Forge.Git.Token
 
-  @type t :: :system | {:user, String.t()} | {:api, String.t(), String.t()}
+  @type via :: {:via, String.t(), String.t()}
+  @type t ::
+          :system
+          | {:user, String.t()}
+          | {:user, String.t(), via()}
+          | {:api, String.t(), String.t()}
 
   @doc "The actor for a user, a token, an id or nobody."
   @spec of(User.t() | Token.t() | String.t() | nil | t()) :: t()
@@ -21,19 +27,45 @@ defmodule Forge.Actor do
   def of(:system), do: :system
   def of(id) when is_binary(id), do: {:user, id}
   def of({:user, id} = actor) when is_binary(id), do: actor
+
+  def of({:user, id, {:via, tid, name}} = actor)
+      when is_binary(id) and is_binary(tid) and is_binary(name),
+      do: actor
+
   def of({:api, id, name} = actor) when is_binary(id) and is_binary(name), do: actor
   def of(%User{id: id}), do: {:user, id}
+
+  def of(%Token{id: id, name: name, owner_id: owner_id}) when is_binary(owner_id),
+    do: {:user, owner_id, {:via, id, name || "token"}}
+
   def of(%Token{id: id, name: name}), do: {:api, id, name}
+
+  @doc """
+  The person behind an actor with the token dropped: `{:user, id}`. For the places that compare who
+  someone is (the holder of a take-over, the author of a page write) and not how they came.
+  """
+  @spec person(t() | String.t() | nil) :: t()
+  def person(who) do
+    case of(who) do
+      {:user, id, {:via, _tid, _name}} -> {:user, id}
+      other -> other
+    end
+  end
 
   @doc """
   The two columns an answer, an approval or a proposal decision names its author in: exactly one of
   them is set, and the database says so too.
   """
-  @spec columns(t() | String.t()) :: %{user_id: String.t() | nil, token_id: String.t() | nil}
+  @spec columns(t() | String.t()) :: %{
+          user_id: String.t() | nil,
+          token_id: String.t() | nil,
+          via_token_id: String.t() | nil
+        }
   def columns(who) do
     case of(who) do
-      {:user, id} -> %{user_id: id, token_id: nil}
-      {:api, id, _name} -> %{user_id: nil, token_id: id}
+      {:user, id} -> %{user_id: id, token_id: nil, via_token_id: nil}
+      {:user, id, {:via, tid, _name}} -> %{user_id: id, token_id: nil, via_token_id: tid}
+      {:api, id, _name} -> %{user_id: nil, token_id: id, via_token_id: nil}
     end
   end
 
@@ -42,6 +74,7 @@ defmodule Forge.Actor do
   def user_id(who) do
     case of(who) do
       {:user, id} -> id
+      {:user, id, {:via, _tid, _name}} -> id
       _other -> nil
     end
   end

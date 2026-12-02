@@ -14,20 +14,28 @@ defmodule ForgeWeb.Api.PageController do
   person's token may name one and otherwise writes last-write-wins, as a person does in the page.
 
   What a write may do — a ticket that is done or cancelled refuses it, and so do the limits — is
-  `Forge.Pages`', asked under the page's row lock. Reads need the same reach as the ticket, a token
-  read access; a write goes through `Forge.Operator.write_page/5`, which asks `:use` — a token holds
-  it only with write access, and `ForgeWeb.Plugs.ApiAccess` refuses a read token before anything is
-  looked up. A value is never
-  logged (`ForgeWeb.PageData`).
+  `Forge.Pages`', asked under the page's row lock. Reads need the same reach as the ticket and Pages
+  *read*; a write goes through `Forge.Operator.write_page/5`, which asks Pages *write* and `:use`,
+  and `ForgeWeb.Plugs.ApiAccess` refuses a token without it before anything is looked up. A value
+  is never logged (`ForgeWeb.PageData`).
   """
 
   use ForgeWeb, :controller
 
-  alias Forge.{Operator, Pages, Projects, Tickets}
+  alias Forge.{Operator, Pages}
+  alias ForgeWeb.Api.Reach
   alias ForgeWeb.PageData
 
-  plug ForgeWeb.Plugs.ApiAccess, :writable when action in [:put, :delete]
-  plug :load_ticket
+  plug ForgeWeb.Plugs.ApiAccess,
+    needs: %{
+      index: {:pages, :read},
+      data: {:pages, :read},
+      show: {:pages, :read},
+      put: {:pages, :write},
+      delete: {:pages, :write}
+    }
+
+  plug ForgeWeb.Api.Reach, :ticket
 
   def index(conn, _params),
     do: json(conn, %{pages: PageData.pages({:ticket, conn.assigns.ticket.id})})
@@ -56,7 +64,7 @@ defmodule ForgeWeb.Api.PageController do
     with {:ok, page} <- page(conn, name),
          {:ok, opts} <- counter(params),
          {:ok, value} <- PageData.value(params),
-         {:ok, entry} <- Operator.write_page(page, actor(conn), key, {:set, value}, opts) do
+         {:ok, entry} <- Operator.write_page(page, Reach.actor(conn), key, {:set, value}, opts) do
       json(conn, PageData.entry(entry))
     else
       {:error, reason} -> PageData.error(conn, reason)
@@ -66,7 +74,7 @@ defmodule ForgeWeb.Api.PageController do
   def delete(conn, %{"name" => name, "key" => key} = params) do
     with {:ok, page} <- page(conn, name),
          {:ok, opts} <- counter(params),
-         {:ok, deleted} <- Operator.write_page(page, actor(conn), key, :delete, opts) do
+         {:ok, deleted} <- Operator.write_page(page, Reach.actor(conn), key, :delete, opts) do
       json(conn, %{deleted: deleted != nil, key: key})
     else
       {:error, reason} -> PageData.error(conn, reason)
@@ -90,34 +98,4 @@ defmodule ForgeWeb.Api.PageController do
       :invalid -> {:error, :bad_counter}
     end
   end
-
-  defp actor(%{assigns: %{current_scope: %{token: %{} = token}}}), do: token
-  defp actor(conn), do: conn.assigns.current_scope.user
-
-  defp load_ticket(%{params: %{"project" => name, "number" => number}} = conn, _opts) do
-    # Not a member and does not exist are the same 404 (`docs/design/identity.md` § Projects and
-    # members).
-    case Tickets.fetch(name, number) do
-      {:ok, ticket, project} ->
-        if member?(conn, project),
-          do: conn |> assign(:project, project) |> assign(:ticket, ticket),
-          else: missing(conn, name, number)
-
-      :error ->
-        missing(conn, name, number)
-    end
-  end
-
-  defp missing(conn, name, number) do
-    conn
-    |> put_status(:not_found)
-    |> json(%{error: %{reason: "not_found", detail: "no ticket #{name}##{number}"}})
-    |> halt()
-  end
-
-  # A project token is a member of exactly the project it was issued for.
-  defp member?(%{assigns: %{current_scope: %{token: %{} = token}}}, project),
-    do: token.project_id == project.id
-
-  defp member?(conn, project), do: Projects.member?(project, conn.assigns.current_scope.user)
 end

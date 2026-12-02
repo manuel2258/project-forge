@@ -875,7 +875,7 @@ note claims no figure.
 its script wrote into the tree, a secret included, can be on disk for the ticket's later commands
 on that machine (`docs/design/secrets.md`). **A copy is never uploaded or stored** — the store holds only the facts of it (where a
 command's tree came from, whether its build was kept, its size and the sizes of its ignored folders)
-— **but it can be read on request**: a member or a project token browsing, reading or downloading a
+— **but it can be read on request**: a member, or a token holding Build copies *read* that reaches the ticket, browsing, reading or downloading a
 copy (§ Looking into a copy) is shown its bytes as the machine holds them, passed through the
 platform and unmasked, so a secret a script wrote into the tree is readable that way by every member
 of the project (`docs/design/secrets.md`).
@@ -999,7 +999,8 @@ is packed (`worker-channel.md` § Protocol 18), with no size limit, no `Range` a
 cut off halfway starts again from the beginning. It works only while the machine is connected.
 
 **What a person may see of it, and what is not masked.** Every member of the ticket's project, over
-the browser, the JSON API and MCP, and a project token of either access (all of it is read). A running
+the browser, the JSON API and MCP, and a token holding Build copies *read* whose reach includes the ticket (`tokens.md` § The areas; a
+person's token is a reader here as a project's is). A running
 job's token is refused. **A copy is not masked** (file content, hashes and downloads are the copy's
 bytes; the worker holds no secret value between uses, and masking would change hashes and break
 archives): it is added to groups of files and pages in `secrets.md`. The live lines are masked, since they are the log.

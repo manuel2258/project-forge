@@ -58,4 +58,14 @@ defmodule Forge.Accounts.Scope do
   @spec for_token(Forge.Git.Token.t(), Project.t()) :: t()
   def for_token(%Forge.Git.Token{} = token, %Project{} = project),
     do: %__MODULE__{token: token, project: project}
+
+  @doc """
+  The scope of a request that came with a token (`docs/design/tokens.md`): a person's token carries
+  its owner as `user`, a project's carries none. `project` is nil until a route resolves one.
+  """
+  @spec for_token(Forge.Git.Token.t()) :: t()
+  def for_token(%Forge.Git.Token{owner: %User{} = owner} = token),
+    do: %__MODULE__{user: owner, token: token}
+
+  def for_token(%Forge.Git.Token{} = token), do: %__MODULE__{token: token}
 end

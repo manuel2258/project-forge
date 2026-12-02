@@ -37,6 +37,12 @@ defmodule Forge.AccountsFixtures do
     attrs |> pending_user_fixture() |> approve()
   end
 
+  @doc """
+  The secret of the token `mix forge.token` mints for `user`: their own, reaching every project,
+  writing all seven areas, with Register projects, no git and no expiry. What a user token was.
+  """
+  def api_token_fixture(user, name \\ "test"), do: Forge.Git.Tokens.issue_for_host(user, name)
+
   @doc "A confirmed user whom no node admin has approved: it can log in and reach nothing."
   def pending_user_fixture(attrs \\ %{}) do
     user = unconfirmed_user_fixture(attrs)

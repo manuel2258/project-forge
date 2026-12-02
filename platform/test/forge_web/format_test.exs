@@ -140,4 +140,31 @@ defmodule ForgeWeb.FormatTest do
       assert Format.spent(nil) == nil
     end
   end
+
+  describe "who acted, through a token" do
+    @person %{"kind" => "user", "id" => "u1"}
+    @via %{"kind" => "user", "id" => "u1", "via" => %{"id" => "t1", "name" => "ci-reader"}}
+
+    test "a project's token is `API · name`; a person is nobody to name" do
+      assert Format.author(%{"kind" => "api", "name" => "bot"}) == "API · bot"
+      assert Format.author(@person) == nil
+    end
+
+    test "a person through a token says via, with their address when it is known" do
+      assert Format.via(@via) == "via token ci-reader"
+      assert Format.via(@person) == nil
+      assert Format.author(@via) == "via token ci-reader"
+
+      assert Format.author(@via, %{"u1" => "ana@example.com"}) ==
+               "ana@example.com · via token ci-reader"
+
+      assert Format.author(@via, %{}) == "via token ci-reader"
+      assert Format.author(@person, %{"u1" => "ana@example.com"}) == "ana@example.com"
+    end
+
+    test "with_via adds it after any words, and only when there is one" do
+      assert Format.with_via("you", @via) == "you · via token ci-reader"
+      assert Format.with_via("you", @person) == "you"
+    end
+  end
 end

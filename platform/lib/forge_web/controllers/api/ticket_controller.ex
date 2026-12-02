@@ -2,43 +2,57 @@ defmodule ForgeWeb.Api.TicketController do
   use ForgeWeb, :controller
 
   alias Forge.{Artifacts, Events, Jobs, Operator, Projects, Proposals, Queue, Repo, Tickets}
-  alias ForgeWeb.Api.Render
+  alias Forge.Tokens.Guard
+  alias ForgeWeb.Api.{Reach, Render}
 
   action_fallback ForgeWeb.Api.FallbackController
 
-  # Both run before `:load_ticket`: a refusal that waited for the lookup would be a 404 for a
-  # ticket that is not there and a 403 for one that is.
-  plug ForgeWeb.Plugs.ApiAccess,
-       :writable
-       when action in [
-              :create,
-              :edit,
-              :answer,
-              :approve,
-              :transition,
-              :retry,
-              :extend,
-              :cancel,
-              :restore,
-              :hold,
-              :release,
-              :stop,
-              :take_over,
-              :hand_back,
-              :keep_work,
-              :clear_warm_build,
-              :title,
-              :milestone,
-              :move,
-              :accept_proposal,
-              :decline_proposal
-            ]
+  # What each action needs of a token (`docs/design/tokens.md` § The areas), asked **before the
+  # ticket is looked up**: a refusal that waited for the lookup would be a 404 for a ticket that is
+  # not there and a 403 for one that is. An action missing here is refused. `{:person, need}` is a
+  # person's token only: the queue is what *they* wait on, and a file a token attached is an admin's
+  # to withdraw and a project's token is neither (`docs/design/attachments.md` § Withdrawing).
+  @needs %{
+    me: :baseline,
+    index: :baseline,
+    queue: {:person, {:tickets, :read}},
+    create: {:tickets, :write},
+    show: {:tickets, :read},
+    events: {:tickets, :read},
+    review: {:tickets, :read},
+    job: {:tickets, :read},
+    log: {:tickets, :read},
+    proposals: {:tickets, :read},
+    artifacts: {:documents, :read},
+    artifact: {:documents, :read},
+    raw: {:documents, :read},
+    edit: {:documents, :write},
+    withdraw: {:person, {:documents, :write}},
+    answer: {:decisions, :write},
+    approve: {:decisions, :write},
+    transition: {:decisions, :write},
+    retry: {:tickets, :write},
+    extend: {:tickets, :write},
+    cancel: {:tickets, :write},
+    restore: {:tickets, :write},
+    hold: {:tickets, :write},
+    release: {:tickets, :write},
+    stop: {:tickets, :write},
+    take_over: {:tickets, :write},
+    hand_back: {:tickets, :write},
+    keep_work: {:tickets, :write},
+    clear_warm_build: {:builds, :write},
+    title: {:tickets, :write},
+    milestone: {:tickets, :write},
+    move: {:tickets, :write},
+    accept_proposal: {:tickets, :write},
+    decline_proposal: {:tickets, :write}
+  }
 
-  # A person's: a file a token attached is an admin's to withdraw, and a token is neither
-  # (`docs/design/attachments.md` § Withdrawing).
-  plug ForgeWeb.Plugs.ApiAccess, :person_only when action in [:queue, :withdraw]
+  plug ForgeWeb.Plugs.ApiAccess, needs: @needs
 
-  plug :load_ticket
+  plug ForgeWeb.Api.Reach,
+       :ticket
        when action not in [
               :index,
               :create,
@@ -62,54 +76,66 @@ defmodule ForgeWeb.Api.TicketController do
               :accept_proposal
             ]
 
-  def me(%{assigns: %{current_scope: %{token: %{} = token, project: project}}} = conn, _params) do
-    json(conn, %{
-      token: %{
-        id: token.id,
-        name: token.name,
-        project: project.name,
-        git: token.git_access,
-        api: token.api_access,
-        expires_at: token.expires_at
-      }
-    })
-  end
-
+  # Who this token is, in the terms it is issued in (`Render.token/1`). A person's token also
+  # says who the person is, a project's which project.
   def me(conn, _params) do
-    user = conn.assigns.current_scope.user
-    json(conn, %{id: user.id, email: user.email, node_admin: user.node_admin})
+    token = Reach.actor(conn)
+    json(conn, Map.put(Render.token_owner(token), :token, Render.token(token)))
   end
 
   defp project_name(ticket), do: Projects.get!(ticket.project_id).name
 
+  # What waits on the person, narrowed to what the token reaches: a ticket's items only for a
+  # ticket it reaches, a schedule's for a project it reaches as a whole, and **no conversation's**
+  # — no token reaches conversations (`docs/design/tokens.md` § What a person's token adds).
   def queue(conn, _params) do
     items =
       conn.assigns.current_scope.user
       |> Queue.items()
+      |> Enum.filter(&queue_reached?(conn, &1))
       |> Enum.map(&Render.queue_item(&1, &1.project.name))
 
     json(conn, %{items: items})
   end
 
+  defp queue_reached?(_conn, %{kind: :chat}), do: false
+
+  defp queue_reached?(conn, %{kind: :schedule, project: project}),
+    do: Guard.whole_project?(Reach.actor(conn), project)
+
+  defp queue_reached?(conn, %{ticket: %Forge.Tickets.Ticket{} = ticket}),
+    do: Reach.ticket?(conn, ticket)
+
+  defp queue_reached?(_conn, _item), do: false
+
   # `?state=` is one state name and `?open=true` is status active or stuck; both are optional and
   # they combine. Any other `open` value is no filter, as an unknown query parameter is.
   def index(conn, %{"project" => name} = params) do
-    with %{} = project <- find_project(conn, name) do
-      json(conn, %{tickets: listed(project, params)})
+    case Reach.find_project(conn, name) do
+      nil -> {:error, :not_found}
+      project -> json(conn, %{tickets: listed(conn, project, params)})
     end
   end
 
   def index(conn, params) do
-    tickets = conn |> scoped_projects() |> Enum.flat_map(&listed(&1, params))
+    tickets = conn |> Reach.projects() |> Enum.flat_map(&listed(conn, &1, params))
     json(conn, %{tickets: tickets})
   end
 
   # A state is a name: anything else (`?state[]=x`, a NUL, bytes that are not UTF-8) names no
-  # state, so it lists nothing rather than everything or a 500 from the database.
-  defp listed(project, params) do
+  # state, so it lists nothing rather than everything or a 500 from the database. What is out of
+  # the token's reach is left out, and a token without Tickets read gets the baseline's few fields.
+  defp listed(conn, project, params) do
     case filters(params) do
-      :none -> []
-      filters -> project |> Tickets.list(filters) |> render_all(project)
+      :none ->
+        []
+
+      filters ->
+        tickets = project |> Tickets.list(filters) |> Reach.visible(conn)
+
+        if Guard.area(Reach.actor(conn), {:tickets, :read}) == :ok,
+          do: render_all(tickets, project),
+          else: Enum.map(tickets, &Render.ticket_baseline(&1, project.name))
     end
   end
 
@@ -168,7 +194,7 @@ defmodule ForgeWeb.Api.TicketController do
     }
 
     with %{} = project <- Projects.by_name(name) || {:error, :not_found},
-         {:ok, ticket} <- admit(project, actor(conn), attrs) do
+         {:ok, ticket} <- admit(project, Reach.actor(conn), attrs) do
       conn |> put_status(:created) |> json(Render.ticket(ticket, project.name))
     end
   end
@@ -409,7 +435,7 @@ defmodule ForgeWeb.Api.TicketController do
 
   def edit(conn, %{"name" => name, "content" => content}) do
     with {:ok, ticket} <-
-           Operator.edit(conn.assigns.ticket, actor(conn), name, content, nil, files(conn)) do
+           Operator.edit(conn.assigns.ticket, Reach.actor(conn), name, content, nil, files(conn)) do
       json(conn, Render.version(Artifacts.latest(ticket.id, name), name))
     end
   end
@@ -418,7 +444,7 @@ defmodule ForgeWeb.Api.TicketController do
     attrs = %{choice: params["choice"], text: params["text"]}
 
     with {:ok, ticket} <-
-           Operator.answer(conn.assigns.ticket, actor(conn), key, attrs, files(conn)) do
+           Operator.answer(conn.assigns.ticket, Reach.actor(conn), key, attrs, files(conn)) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name))
     end
   end
@@ -429,7 +455,7 @@ defmodule ForgeWeb.Api.TicketController do
     with {:ok, ticket} <-
            Operator.decide(
              conn.assigns.ticket,
-             actor(conn),
+             Reach.actor(conn),
              decision,
              params["comment"],
              nil,
@@ -442,7 +468,7 @@ defmodule ForgeWeb.Api.TicketController do
   def transition(conn, %{"to" => to} = params) do
     opts = [outcome: params["outcome"], comment: params["comment"]] ++ files(conn)
 
-    with {:ok, ticket} <- Operator.transition(conn.assigns.ticket, actor(conn), to, opts) do
+    with {:ok, ticket} <- Operator.transition(conn.assigns.ticket, Reach.actor(conn), to, opts) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name))
     end
   end
@@ -453,7 +479,7 @@ defmodule ForgeWeb.Api.TicketController do
   def retry(conn, params) do
     opts = [note: params["note"], raise: params["raise"]] ++ files(conn)
 
-    with {:ok, ticket} <- Operator.retry(conn.assigns.ticket, actor(conn), opts) do
+    with {:ok, ticket} <- Operator.retry(conn.assigns.ticket, Reach.actor(conn), opts) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name, offers: true))
     end
   end
@@ -465,7 +491,7 @@ defmodule ForgeWeb.Api.TicketController do
     attrs = Map.take(params, ~w(tokens turns timeout note raise))
 
     with {:ok, ticket} <-
-           Operator.extend(conn.assigns.ticket, actor(conn), job_id, attrs, files(conn)) do
+           Operator.extend(conn.assigns.ticket, Reach.actor(conn), job_id, attrs, files(conn)) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name, offers: true))
     end
   end
@@ -480,15 +506,15 @@ defmodule ForgeWeb.Api.TicketController do
   attacher or an admin of the project — is `Forge.Attachments.withdraw/5`'s.
   """
   def withdraw(conn, %{"file" => file} = params) do
-    %{ticket: ticket, current_scope: %{user: user}} = conn.assigns
+    ticket = conn.assigns.ticket
 
     with {:ok, which} <- withdrawn_version(params["version"]),
          true <- valid_text?(file) || {:error, :not_found},
          {:ok, rows} <-
-           Forge.Attachments.withdraw(
-             {:ticket, ticket.id},
-             user,
-             Forge.Attachments.artifact_name(file),
+           Operator.withdraw(
+             ticket,
+             Reach.actor(conn),
+             file,
              which,
              reason(params)
            ) do
@@ -512,30 +538,31 @@ defmodule ForgeWeb.Api.TicketController do
   defp reason(_params), do: nil
 
   def cancel(conn, _params) do
-    with {:ok, ticket} <- Operator.cancel(conn.assigns.ticket, actor(conn)) do
+    with {:ok, ticket} <- Operator.cancel(conn.assigns.ticket, Reach.actor(conn)) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name))
     end
   end
 
   def restore(conn, _params) do
-    with {:ok, ticket} <- Operator.restore(conn.assigns.ticket, actor(conn)) do
+    with {:ok, ticket} <- Operator.restore(conn.assigns.ticket, Reach.actor(conn)) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name))
     end
   end
 
   # The hold (`docs/design/workflow-grammar-v1.md` § Holding a ticket). Each is `Operator`'s, so a
   # token and a person are guarded by the one function the page calls.
-  def hold(conn, _params), do: respond(conn, Operator.hold(conn.assigns.ticket, actor(conn)))
+  def hold(conn, _params),
+    do: respond(conn, Operator.hold(conn.assigns.ticket, Reach.actor(conn)))
 
   def release(conn, _params),
-    do: respond(conn, Operator.release(conn.assigns.ticket, actor(conn), via: :api))
+    do: respond(conn, Operator.release(conn.assigns.ticket, Reach.actor(conn), via: :api))
 
   # Taking a ticket over and handing it back (`docs/design/outside-work.md`). `Operator`'s guard
   # and `via: :api`, so the event says which door it came through.
   def take_over(conn, params) do
     respond(
       conn,
-      Operator.take_over(conn.assigns.ticket, actor(conn),
+      Operator.take_over(conn.assigns.ticket, Reach.actor(conn),
         running: params["running"],
         via: :api
       )
@@ -545,58 +572,67 @@ defmodule ForgeWeb.Api.TicketController do
   def hand_back(conn, params) do
     opts = [note: params["note"], via: :api] ++ if(params["to"], do: [to: params["to"]], else: [])
 
-    respond(conn, Operator.hand_back(conn.assigns.ticket, actor(conn), opts))
+    respond(conn, Operator.hand_back(conn.assigns.ticket, Reach.actor(conn), opts))
   end
 
   # Keeps the work a job's moved-branch stop set aside (`docs/design/outside-work.md` § Keeping the
   # job's work). `job_id` names the stop the press is about, so a second press is refused.
   def keep_work(conn, %{"job_id" => job_id}) when is_binary(job_id),
-    do: respond(conn, Operator.keep_work(conn.assigns.ticket, actor(conn), job_id, via: :api))
+    do:
+      respond(conn, Operator.keep_work(conn.assigns.ticket, Reach.actor(conn), job_id, via: :api))
 
   def keep_work(_conn, _params), do: {:error, {:bad_request, "job_id is the id of the job"}}
 
-  def stop(conn, _params), do: respond(conn, Operator.stop_now(conn.assigns.ticket, actor(conn)))
+  def stop(conn, _params),
+    do: respond(conn, Operator.stop_now(conn.assigns.ticket, Reach.actor(conn)))
 
   # Makes the ticket's warm build unusable on every machine (`docs/design/worker-tier.md` § The
   # command copy). `Operator`'s guard, so a person and a project token that may write are one rule;
   # a job's own token never reaches it (`ApiAuth`).
   def clear_warm_build(conn, _params) do
-    with {:ok, ticket} <- Operator.clear_warm_build(conn.assigns.ticket, actor(conn)) do
+    with {:ok, ticket} <- Operator.clear_warm_build(conn.assigns.ticket, Reach.actor(conn)) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name, offers: true))
     end
   end
 
   def title(conn, %{"title" => title}) when is_binary(title),
-    do: respond(conn, Operator.retitle(conn.assigns.ticket, actor(conn), title))
+    do: respond(conn, Operator.retitle(conn.assigns.ticket, Reach.actor(conn), title))
 
   def title(_conn, _params), do: {:error, {:bad_request, "title is text"}}
 
   # `milestone_id` null takes the ticket out of its milestone.
   def milestone(conn, %{"milestone_id" => id}) when is_binary(id) or is_nil(id),
-    do: respond(conn, Operator.set_milestone(conn.assigns.ticket, actor(conn), id))
+    do: respond(conn, Operator.set_milestone(conn.assigns.ticket, Reach.actor(conn), id))
 
   def milestone(_conn, _params), do: {:error, {:bad_request, "milestone_id is an id or null"}}
 
   # `to` is `top`, `up`, `down` or `bottom`; `before` is the number of a ticket in the same order.
+  # **A `before` outside the token's reach answers as one that does not exist**, `:not_in_order`:
+  # otherwise a ticket token could ask which numbers exist, and order itself against a ticket it
+  # cannot see (`docs/design/tokens.md` § Reach).
   def move(conn, params) do
-    with {:ok, to} <- move_target(params, conn.assigns.project) do
-      respond(conn, Operator.move_ticket(conn.assigns.ticket, actor(conn), to))
+    with {:ok, to} <- move_target(params, conn) do
+      respond(conn, Operator.move_ticket(conn.assigns.ticket, Reach.actor(conn), to))
     end
   end
 
-  defp move_target(%{"to" => to}, _project) when to in ~w(top up down bottom),
+  defp move_target(%{"to" => to}, _conn) when to in ~w(top up down bottom),
     do: {:ok, String.to_existing_atom(to)}
 
-  defp move_target(%{"before" => number}, project) when is_integer(number) or is_binary(number) do
+  defp move_target(%{"before" => number}, conn) when is_integer(number) or is_binary(number) do
+    project = conn.assigns.project
+
     with {n, ""} <- Integer.parse(to_string(number)),
-         %{id: id} <- Repo.get_by(Forge.Tickets.Ticket, project_id: project.id, number: n) do
+         %{id: id} = found <-
+           Repo.get_by(Forge.Tickets.Ticket, project_id: project.id, number: n),
+         true <- Reach.ticket?(conn, found) do
       {:ok, {:before, id}}
     else
       _none -> {:error, :not_in_order}
     end
   end
 
-  defp move_target(_params, _project),
+  defp move_target(_params, _conn),
     do: {:error, {:bad_request, "to is top, up, down or bottom, or before is a ticket number"}}
 
   defp respond(conn, {:ok, ticket}),
@@ -607,8 +643,12 @@ defmodule ForgeWeb.Api.TicketController do
   # Open proposals are per project, not per ticket: a project chat's proposal has no ticket, and
   # the operator's question is "what has been suggested here", not "what did ticket 12 suggest".
   def proposals(conn, %{"project" => name}) do
-    with %{} = project <- find_project(conn, name) do
-      json(conn, %{proposals: Enum.map(Proposals.open(project.id), &Render.proposal/1)})
+    case Reach.find_whole_project(conn, name) do
+      nil ->
+        {:error, :not_found}
+
+      project ->
+        json(conn, %{proposals: Enum.map(Proposals.open(project.id), &Render.proposal/1)})
     end
   end
 
@@ -616,7 +656,7 @@ defmodule ForgeWeb.Api.TicketController do
     with {:ok, ticket} <-
            Operator.accept_proposal(
              version_id,
-             actor(conn),
+             Reach.actor(conn),
              params["comment"],
              params["ticket_type"],
              [on_hold: on_hold(params), milestone_id: params["milestone_id"]] ++ files(conn)
@@ -626,53 +666,9 @@ defmodule ForgeWeb.Api.TicketController do
   end
 
   def decline_proposal(conn, %{"version_id" => version_id} = params) do
-    with {:ok, decision} <- Operator.decline_proposal(version_id, actor(conn), params["comment"]) do
+    with {:ok, decision} <-
+           Operator.decline_proposal(version_id, Reach.actor(conn), params["comment"]) do
       json(conn, %{version_id: decision.artifact_version_id, decision: "declined"})
     end
   end
-
-  defp load_ticket(%{params: %{"project" => name, "number" => number}} = conn, _opts) do
-    # A ticket in a project the caller is not a member of answers 404, not 403. Not a member and
-    # does not exist are the same answer — `docs/design/identity.md` § Projects and members.
-    case Tickets.fetch(name, number) do
-      {:ok, ticket, project} ->
-        if member?(conn, project),
-          do: conn |> assign(:project, project) |> assign(:ticket, ticket),
-          else: missing(conn, name, number)
-
-      :error ->
-        missing(conn, name, number)
-    end
-  end
-
-  defp missing(conn, name, number) do
-    conn
-    |> put_status(:not_found)
-    |> json(%{error: %{reason: "not_found", detail: "no ticket #{name}##{number}"}})
-    |> halt()
-  end
-
-  # A project token is a member of exactly the project it was issued for. The comparison is on the
-  # id, not the name: the scope carries the project row the token names.
-  defp member?(%{assigns: %{current_scope: %{token: %{} = token}}}, project),
-    do: token.project_id == project.id
-
-  defp member?(conn, project),
-    do: Projects.member?(project, conn.assigns.current_scope.user)
-
-  # The caller's own projects, never the node's. Every list below goes through one of these.
-  defp scoped_projects(%{assigns: %{current_scope: %{token: %{} = token, project: project}}}),
-    do: Enum.filter([project], &(&1.id == token.project_id))
-
-  defp scoped_projects(conn), do: Projects.list(conn.assigns.current_scope.user)
-
-  defp find_project(conn, name) do
-    case Enum.find(scoped_projects(conn), &(&1.name == name)) do
-      nil -> {:error, :not_found}
-      project -> project
-    end
-  end
-
-  defp actor(%{assigns: %{current_scope: %{token: %{} = token}}}), do: token
-  defp actor(conn), do: conn.assigns.current_scope.user
 end

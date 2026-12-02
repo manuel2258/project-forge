@@ -1,25 +1,26 @@
 defmodule ForgeWeb.Plugs.ApiAuth do
   @moduledoc """
-  Authenticates API requests by bearer token and assigns the current scope.
+  Authenticates API and MCP requests by bearer token and assigns the current scope.
 
-  Two kinds of bearer: a user's API token, then a project token (`Forge.Git.Tokens`). Every
-  failure — unknown, expired, revoked, a job's, git-only — is the same 401, so the response says
-  nothing about which.
+  One kind of bearer (`docs/design/tokens.md`): a token a person or a project owns
+  (`Forge.Git.Tokens.authenticate/2`). **Every request carries a token**, so the scope has one: a
+  person's token also carries its owner as `user`. The door (`:api` or `:mcp`, the plug's option) is
+  what the token's *last used through* says. Every failure — unknown, expired, revoked, a job's, a
+  suspended owner — is the same 401, so the response says nothing about which.
   """
 
   import Plug.Conn
 
-  alias Forge.Accounts
   alias Forge.Accounts.Scope
   alias Forge.Git.Tokens
 
-  def init(opts), do: opts
+  def init(opts), do: Keyword.get(opts, :door, :api)
 
-  def call(conn, _opts) do
+  def call(conn, door) do
     with [header] <- get_req_header(conn, "authorization"),
-         {:ok, token} <- bearer(header),
-         {:ok, scope} <- scope(token) do
-      assign(conn, :current_scope, scope)
+         {:ok, secret} <- bearer(header),
+         {:ok, token} <- Tokens.authenticate(secret, door) do
+      assign(conn, :current_scope, Scope.for_token(token))
     else
       _ ->
         conn
@@ -28,17 +29,6 @@ defmodule ForgeWeb.Plugs.ApiAuth do
           error: %{reason: "unauthorized", detail: "a valid bearer token is required"}
         })
         |> halt()
-    end
-  end
-
-  defp scope(secret) do
-    case Accounts.get_user_by_api_token(secret) do
-      %{} = user ->
-        {:ok, Scope.for_user(user)}
-
-      nil ->
-        with {:ok, token} <- Tokens.authenticate_api(secret),
-             do: {:ok, Scope.for_token(token, Forge.Projects.get!(token.project_id))}
     end
   end
 

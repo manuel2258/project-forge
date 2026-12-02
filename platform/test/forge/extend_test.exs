@@ -565,8 +565,8 @@ defmodule Forge.ExtendTest do
       {:ok, _secret, writer} =
         Forge.Git.Tokens.issue(project, name: "bot", git: :reader, api: :write)
 
-      assert {:error, :forbidden} = extend(ticket, reader, job)
-      assert {:error, :forbidden} = Operator.retry(ticket, reader)
+      assert {:error, {:forbidden, {:tickets, :write}}} = extend(ticket, reader, job)
+      assert {:error, {:forbidden, {:tickets, :write}}} = Operator.retry(ticket, reader)
 
       assert {:ok, _ticket} = extend(ticket, writer, job, %{"note" => "go"})
       [extension] = Extensions.all(job.id)

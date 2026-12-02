@@ -138,6 +138,27 @@
   .settings-masked { -webkit-text-security: disc; }
   .settings-form > .settings-reveal { width: auto; align-self: flex-start; margin-top: -6px; }
 
+  /* -- tokens: the rows and the form both pages draw (ForgeWeb.Components.Tokens) ------------- */
+  /* You's way back from the form to the list, on every width (settings' own is a phone's). */
+  @media (width >= 768px) { .settings-back.tok-back { display: flex; } }
+  .tok-heading { display: flex; align-items: baseline; gap: 10px; padding-bottom: 6px; }
+  .tok-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border-soft); }
+  .tok-row { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
+  .tok-fact { margin: 0; font-size: var(--text-small); line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+  .tok-fact.settings-sub { color: var(--ink-3); }
+  .tok-key { font-family: var(--font-mono); font-size: var(--text-eyebrow); letter-spacing: var(--tracking-eyebrow); text-transform: uppercase; color: var(--ink-3); }
+  .tok-act { display: flex; justify-content: flex-end; margin-top: 4px; }
+  .tok-hint { font-size: var(--text-meta); line-height: 1.45; color: var(--ink-3); overflow-wrap: anywhere; }
+  .tok-projects { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  /* An area: its name and the line about it, and its switch beneath on a phone, beside from 768. */
+  .tok-area { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border-soft); }
+  .tok-area-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .tok-area-name { font-size: var(--text-ui); font-weight: 500; }
+  @media (width >= 768px) {
+    .tok-area { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+    .tok-area .ui-seg { flex: none; width: 15rem; }
+  }
+
   /* -- forms --------------------------------------------------------------------------------- */
   .settings-form { display: flex; flex-direction: column; gap: 12px; }
   .settings-fieldset { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }

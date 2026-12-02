@@ -120,7 +120,7 @@ defmodule ForgeWeb.DeviceControllerTest do
     test "a project token with no session reaches nothing", %{user: user} do
       project = project_fixture()
       join!(project, user)
-      token = Accounts.create_api_token(user, "device")
+      token = api_token_fixture(user, "device")
 
       conn =
         build_conn()

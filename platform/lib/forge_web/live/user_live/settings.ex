@@ -5,8 +5,10 @@ defmodule ForgeWeb.UserLive.Settings do
 
   import ForgeWeb.ProjectAssign, only: [project_assign: 1]
 
-  alias Forge.{Accounts, Credentials, Harness, Projects}
-  alias ForgeWeb.{Capacity, Format, PushEvents, SignIn, Toast}
+  alias Forge.{Accounts, Credentials, Harness, Operator, Projects}
+  alias Forge.Git.Tokens
+  alias ForgeWeb.{Capacity, Format, PushEvents, SignIn, Toast, TokenParams, TokenRows}
+  alias ForgeWeb.Components.Tokens, as: TokenViews
 
   @impl true
   def render(assigns) do
@@ -142,6 +144,36 @@ defmodule ForgeWeb.UserLive.Settings do
         error={@credential_error}
       />
 
+      <%!-- The viewer's own tokens, seen by their owner alone — a node admin included
+            (`docs/design/ui.md` § You › Tokens, `docs/design/tokens.md`). The form and the band
+            are the ones project settings draws; on a phone each takes the section's place. --%>
+      <TokenViews.tokens_section
+        :if={not @issuing and is_nil(@issued)}
+        kind={:person}
+        class="you-section"
+        rows={@tokens}
+        show_spent={@show_spent}
+        revoke_error={@revoke_error}
+        add_path={~p"/users/settings?issue=token"}
+      />
+
+      <section :if={@issuing and is_nil(@issued)} id="you-token-issue" class="you-section">
+        <.link patch={~p"/users/settings"} class="settings-back tok-back">‹ Tokens</.link>
+        <TokenViews.token_form
+          owner={:person}
+          form={@token_form}
+          nonce={@token_nonce}
+          error={@token_error}
+          projects={@projects}
+          tickets={@offer_tickets}
+          class="you-form"
+        />
+      </section>
+
+      <section :if={@issued} id="you-token-issued" class="you-section">
+        <TokenViews.token_issued owner={:person} issued={@issued} />
+      </section>
+
       <%!-- Where to go from here, after what is yours to set (UX pass, D20): they sat between
             "Signed in with" and the email field, which they have nothing to do with. --%>
       <section id="you-elsewhere" class="you-section">
@@ -202,9 +234,24 @@ defmodule ForgeWeb.UserLive.Settings do
       |> assign(:email_error, email_error(params))
       |> load_credentials()
       |> reset_credential_form()
+      |> assign(
+        issuing: false,
+        # The secret, held only until the person leaves it: never in a flash or the URL.
+        issued: nil,
+        show_spent: false,
+        revoke_error: nil,
+        token_form: token_form(),
+        token_nonce: token_nonce(),
+        token_error: nil
+      )
+      |> load_tokens()
 
     {:ok, socket}
   end
+
+  @impl true
+  def handle_params(params, _uri, socket),
+    do: {:noreply, assign(socket, issuing: params["issue"] == "token")}
 
   defp email_error(%{"email" => "expired"}),
     do: "Email change link is invalid or it has expired. Ask for another below."
@@ -244,6 +291,26 @@ defmodule ForgeWeb.UserLive.Settings do
     )
   end
 
+  # -- the viewer's own tokens ------------------------------------------------------------------
+  #
+  # Every call takes the acting user and reads only theirs (`Tokens.list/1` of a user is by
+  # owner, and `Operator.revoke_own_token/2` resolves the id among their own), so a token's id on
+  # the wire is never what reaches it. The form and rows are `ForgeWeb.Components.Tokens`'.
+
+  defp token_form, do: to_form(TokenParams.fresh(), as: :token)
+
+  # A second submit of the form this page rendered is a no-op: the nonce is spent by the first.
+  defp token_nonce, do: 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+
+  defp load_tokens(socket) do
+    user = socket.assigns.current_scope.user
+
+    assign(socket,
+      tokens: TokenRows.rows(Tokens.list(user), viewer: user),
+      offer_tickets: TokenRows.offerable_tickets(socket.assigns.projects)
+    )
+  end
+
   defp reset_credential_form(socket) do
     harness = List.first(Harness.names())
     kind = harness |> Harness.kinds() |> List.first() |> then(&(&1 && elem(&1, 0)))
@@ -257,6 +324,66 @@ defmodule ForgeWeb.UserLive.Settings do
   defp credential_form(params), do: to_form(Map.delete(params, "secret"), as: :credential)
 
   @impl true
+  def handle_event("validate", %{"token" => params}, socket) do
+    {:noreply,
+     assign(socket, token_form: to_form(TokenParams.draw(params), as: :token), token_error: nil)}
+  end
+
+  # The nonce is spent by the first submit; a repeat of the same form is ignored whole.
+  def handle_event(
+        "issue",
+        %{"token" => %{"nonce" => nonce}},
+        %{assigns: %{token_nonce: current}} = socket
+      )
+      when nonce != current,
+      do: {:noreply, socket}
+
+  def handle_event("issue", %{"token" => params}, socket) do
+    %{current_scope: %{user: user}, projects: projects, offer_tickets: tickets} = socket.assigns
+    ctx = %{owner: :person, projects: projects, tickets: tickets}
+
+    with {:ok, opts} <- TokenParams.parse(params, ctx),
+         {:ok, secret, token} <- Operator.issue_own_token(user, opts) do
+      {:noreply,
+       socket
+       |> assign(
+         issued: %{
+           secret: secret,
+           token: token,
+           default_branch: nil,
+           project_names: Map.new(projects, &{&1.id, &1.name}),
+           tickets: Map.new(tickets, &{&1.id, %{number: &1.number, project_id: &1.project_id}})
+         },
+         token_form: token_form(),
+         token_nonce: token_nonce(),
+         token_error: nil
+       )
+       |> load_tokens()
+       |> push_patch(to: ~p"/users/settings")}
+    else
+      {:error, reason} ->
+        {:noreply,
+         assign(socket,
+           token_form: to_form(TokenParams.draw(params), as: :token),
+           token_error: TokenParams.message(reason)
+         )}
+    end
+  end
+
+  def handle_event("dismiss", _params, socket), do: {:noreply, assign(socket, issued: nil)}
+
+  def handle_event("toggle-spent", _params, socket),
+    do: {:noreply, update(socket, :show_spent, &(not &1))}
+
+  # The id is the client's, and `Operator.revoke_own_token/2` answers `:not_found` for one that is
+  # not the caller's — which is why this does not distinguish the two.
+  def handle_event("revoke", %{"id" => id}, socket) do
+    case Operator.revoke_own_token(socket.assigns.current_scope.user, id) do
+      {:ok, _token} -> {:noreply, socket |> assign(revoke_error: nil) |> load_tokens()}
+      {:error, _reason} -> {:noreply, load_tokens(socket)}
+    end
+  end
+
   def handle_event("validate_email", params, socket) do
     %{"user" => user_params} = params
 

@@ -252,18 +252,27 @@ made it look true sorted the stored strings, so "admins first" held because 'adm
 `Forge.Operator` is the single place every human action exists, taking the acting user, and the
 guard goes at the entrance of each of its functions.
 
-The acting *user* is a `%User{}` or, for the operations a project token may do — `answer`,
+The acting *user* is a `%User{}` or, for the operations a token may do — `answer`,
 `answer_all`, `decide`, `transition`, `retry`, `extend`, `cancel`, `restore`, `edit`, `admit`,
 `accept_proposal`, `decline_proposal`, `decline_proposals`, `reopen_proposal`, the holds and
 milestones (`hold`, `release`, `stop_now`, `retitle`, `set_milestone`, `move_ticket`,
 `create_milestone`, `update_milestone`, `set_current_milestone`, `close_milestone`,
 `reopen_milestone`, `move_milestone`) and `dismiss_schedule` — a `%Forge.Git.Token{}`. (They are
-listed by name and not counted, because a count written here was wrong by the time it was read.) Both go through the same
-`Forge.Access` call, a token's scope being `:use` only on its own project and only with API write.
-Every other function still takes a `%User{}` only, so a token cannot reach one by construction.
-Below `Operator` the actor is `{:user, id}` or `{:api, id, name}`, and answers, approvals and
-proposal decisions carry `token_id` instead of `user_id` for the latter (a check constraint says
-exactly one is set).
+listed by name and not counted, because a count written here was wrong by the time it was read.)
+**There are three actors** (`tokens.md` is the standard): a person, `{:user, id}`; **a person
+through one of their tokens**, `{:user, id, {:via, token_id, name}}`; and a project's token,
+`{:api, id, name}`. A person is asked the capability alone. **A token is asked
+`Forge.Tokens.Guard.permit/4`**: the API area the function names (`allow/4` takes the need), then the
+token's reach, then the capability — for a person's token the person's own role in the project, so it
+is never more than the person, and for a project's token `:use` and never `:manage`. An area the token
+lacks is `{:error, {:forbidden, need}}`; what it does not reach is `{:error, :not_found}`. The need is
+asked again inside the engine's `allow:` callbacks, which is where the transaction that acts runs.
+Every other function still takes a `%User{}` only, so a token cannot reach one by construction (a
+token issues, lists and revokes no token). Below `Operator` a person through a token writes `user_id`
+with `via_token_id` beside it on answers, approvals, proposal decisions, restarts, extensions, cap
+raises, attachments, page entries and take-overs; a project's token writes `token_id` instead of
+`user_id` (a check constraint says exactly one of the two is set, and that a `via_token_id` has a
+person).
 
 That was a description of the intended design before it was a description of the code. A review
 found seven human writes reaching their context directly — a conversation answered from the
@@ -351,11 +360,13 @@ part of. The migration drops the trigger, backfills, and re-creates it, in one t
 The store endpoint (`/store/*key`) is unchanged: it is the worker's door, authorised by a
 short-lived token scoped to one key and one verb, and no user is involved.
 
-API tokens stay platform-issued. A **user** token acts as its user and inherits that user's
-memberships, so there is nothing to authorise separately. A **project** token (`git-hosting.md`
-§ One project token, two doors) acts as **API**, not as the person who issued it: it holds `:use`
-on its own project when its API access is *write*, never `:manage`, and nothing on any other
-project. Accepting IdP-issued JWTs on `/api/v1` would buy
+API tokens stay platform-issued, and are one kind (`tokens.md`). **A person's token is the person
+*and* its areas and reach**: it passes the guard a human write passes, as that person, on every use,
+so a project the person left, or a person suspended, takes the token's reach with it at the next
+request — nothing is cached. (This narrows the earlier "a user token acts as its user and inherits
+that user's memberships, so there is nothing to authorise separately".) A **project's** token acts as
+**API**, not as the person who issued it: it holds `:use` on its own project for the areas it holds,
+never `:manage`, and nothing on any other project. Accepting IdP-issued JWTs on `/api/v1` would buy
 service accounts at the cost of JWKS rotation, clock skew and a revocation story, for a surface
 whose clients are `curl` and the Mix tasks. Not now; it is an addition, not a migration.
 
@@ -584,12 +595,13 @@ What that comes to (taking a ticket out of the merge queue is `member`, as appro
 `take-out` action on a ticket page and on the project page, both `Forge.Operator.take_out/2`):
 
 - **`member`** is most of the product: the queue, every project, ticket, job, chat and artifact
-  page, the ticket and proposal endpoints of the JSON API (for a project token, classified in `test/support/token_routes.ex`),
+  page, the ticket and proposal endpoints of the JSON API (for a token, classified in `test/support/token_routes.ex`),
   and every
   conversation write.
 - **`manage`** is the settings actions — the model, the effort, the project's secrets, minting a
-  git token and revoking one, membership, mirrors, switching a schedule on or off (a `%User{}`
-  only: no project token holds `:manage`, so none can), and starting a release
+  git token and revoking one, membership, mirrors, switching a schedule on or off (a `%User{}`,
+  or a person's token holding Schedules *write* that reaches the project as a whole; no project token
+  holds `:manage`, so none can), and starting a release
   (`ticket-types.md` § Releases). A node admin who is not a member is not an admin of the project, and
   reaches nothing in it, so has no Release. The tokens are admin-only to *read* as well, because the
   token list names the ids the revoke button needs.
@@ -604,13 +616,15 @@ What that comes to (taking a ticket out of the merge queue is `member`, as appro
   else's. Minting into a project is an assignment too, and holds the same membership rule; the
   inventory records the action as `self` because without a project it reaches none.
 - **`node_admin`** is one page.
-- **Project tokens at `/api/v1`.** Every route is classified as readable by a token read, writable
-  by a token write, or never for a token (`/projects` registration, `/queue`). The inventory test
-  fails on an unclassified route (the table is `test/support/token_routes.ex`), and
-  `ForgeWeb.Api.ProjectTokenTest` drives each class against a token that must be refused.
+- **Tokens at `/api/v1` and `/mcp`.** Every route is classified by the API area and level it needs
+  (`tokens.md` § The areas), as the baseline every token has, or as a person's own (the queue,
+  switching a schedule, withdrawing a file, registering a project). The inventory test fails on an
+  unclassified route (the table is `test/support/token_routes.ex`), and the area test drives each
+  entry against a token lacking exactly its area. MCP's tools carry the same needs and a test says
+  they equal their API twin's.
 - **`/mcp`** is `member`, and the same door as the JSON API's tickets: `ApiAuth` (a job's token is
   refused, 401), an `Origin` the platform does not own refused (403), then per tool the API's own
-  rule — a write needs a token with API write, a ticket of another project is a 404 — and
+  rule — each tool needs its area (`tokens.md` § The areas), a ticket out of the token's reach is a 404 — and
   `Forge.Operator` for every write (`api-and-ui.md` § MCP). It is not a route of the API's token
   table (`test/support/token_routes.ex` lists `/api/v1`); `ForgeWeb.McpTest` drives each class.
 - **`token`** is six: `/git`, `/store/*key`, `/archive`, `/job/pages` and `/worker-streams/:id` —

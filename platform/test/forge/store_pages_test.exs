@@ -371,11 +371,14 @@ defmodule Forge.StorePagesTest do
       assert Pages.entry(page, "a").user_id == user.id
     end
 
-    test "a token needs write access and names a counter", %{project: project, page: page} do
+    test "a token needs Pages write and a project's names a counter", %{
+      project: project,
+      page: page
+    } do
       {:ok, _secret, reader} = Forge.Git.Tokens.issue(project, name: "ro", api: :read)
       {:ok, _secret, writer} = Forge.Git.Tokens.issue(project, name: "rw", api: :write)
 
-      assert {:error, :not_found} =
+      assert {:error, {:forbidden, {:pages, :write}}} =
                Operator.write_page(page, reader, "a", {:set, 1}, counter: nil)
 
       assert {:error, :counter_required} = Operator.write_page(page, writer, "a", {:set, 1})

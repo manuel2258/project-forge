@@ -1,14 +1,15 @@
 defmodule ForgeWeb.Api.ProjectTokenTest do
   @moduledoc """
-  A project token on the JSON API: what it reads, what it may write and as whom, and every way it
-  is refused. `docs/design/api-and-ui.md` § JSON API, `docs/design/git-hosting.md` § One project
-  token, two doors.
+  A project's token on the JSON API: what it reads, what it may write and as whom, and every way it
+  is refused to authenticate. What each route needs, area by area, is `ForgeWeb.Api.TokenAreasTest`'s;
+  `docs/design/tokens.md`.
   """
 
   use ForgeWeb.ConnCase, tier: :integration
 
   import Forge.AccountsFixtures
   import Forge.GitFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Forge.{Artifacts, Events, Projects, Repo, Storage, Tickets}
   alias Forge.Git.{Token, Tokens}
@@ -59,7 +60,6 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
     end
 
     test "every way of not being let in is the same 401", %{conn: conn, project: project} do
-      {none, _} = token!(project, api: :none)
       {revoked, row} = token!(project)
       {expired, expired_row} = token!(project)
       {:ok, _} = Tokens.revoke(row.id)
@@ -67,7 +67,7 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
       Repo.update!(Ecto.Changeset.change(expired_row, expires_at: past))
 
       bodies =
-        for secret <- [none, revoked, expired, "nonsense", Base.url_encode64("x", padding: false)] do
+        for secret <- [revoked, expired, "nonsense", Base.url_encode64("x", padding: false)] do
           conn |> as(secret) |> get("/api/v1/tickets") |> json_response(401)
         end
 
@@ -75,7 +75,7 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
       assert one["error"]["reason"] == "unauthorized"
     end
 
-    # The mutation that matters: drop `nil <- token.job_id` from `authenticate_api/1` and force
+    # The mutation that matters: drop `nil <- token.job_id` from `authenticate/2` and force
     # the row past the changeset, which refuses the same thing for its own reason.
     test "a job's token never reaches the API, whatever it is made to hold", ctx do
       %{conn: conn, project: project, ticket: ticket} = ctx
@@ -84,7 +84,11 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
       {:ok, secret, row} =
         Tokens.issue(project, job_id: job.id, ref: "refs/heads/" <> ticket.branch)
 
-      Repo.update!(Ecto.Changeset.change(row, api_access: :write))
+      # Past the changeset, which refuses a job's token that opens the API: straight in the table.
+      {1, _} =
+        Repo.update_all(from(t in Token, where: t.id == ^row.id),
+          set: [areas: Forge.Tokens.Areas.all(:write)]
+        )
 
       assert conn |> as(secret) |> get("/api/v1/tickets") |> json_response(401)
       assert conn |> as(secret) |> get("/api/v1/me") |> json_response(401)
@@ -96,7 +100,7 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
       assert {:error, changeset} =
                Tokens.issue(project, job_id: job.id, ref: "refs/heads/ticket/1", api: :read)
 
-      assert [_] = Keyword.get_values(changeset.errors, :api_access)
+      assert [_] = Keyword.get_values(changeset.errors, :areas)
     end
 
     test "a git use marks it used via git", ctx do
@@ -134,11 +138,22 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
       {secret, row} = token!(project, name: "dashboard")
 
       assert %{
-               "token" => %{"id" => id, "name" => "dashboard", "git" => "reader", "api" => "read"}
-             } =
-               conn |> as(secret) |> get("/api/v1/me") |> json_response(200)
+               "project" => project_name,
+               "token" => %{
+                 "id" => id,
+                 "name" => "dashboard",
+                 "git" => "reader",
+                 "owner" => %{"kind" => "project", "name" => project_name},
+                 "reach" => %{"kind" => "project"},
+                 "register_projects" => false,
+                 "areas" => %{"tickets" => "read", "decisions" => "none", "documents" => "read"}
+               }
+             } = body = conn |> as(secret) |> get("/api/v1/me") |> json_response(200)
 
       assert id == row.id
+      assert project_name == project.name
+      refute Map.has_key?(body["token"], "api")
+      refute Map.has_key?(body, "email")
     end
   end
 
@@ -449,70 +464,6 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
         end
 
       assert Enum.uniq(bodies) |> length() == 1
-    end
-  end
-
-  describe "every route, by its class" do
-    # Drives `ForgeWeb.TokenRoutes.all/0`, so a route added with the wrong
-    # class, or a plug dropped from one, is a failing request rather than a line in a table.
-    defp fill(path, project, ticket) do
-      path
-      |> String.replace(":project", project.name)
-      |> String.replace(":number", to_string(ticket.number))
-      |> String.replace(":name", "doc.md")
-      |> String.replace(":version_id", Ecto.UUID.generate())
-      |> String.replace(":version", "1")
-      |> String.replace(":id", Ecto.UUID.generate())
-      |> String.replace(":job_id", Ecto.UUID.generate())
-    end
-
-    defp call(conn, verb, url),
-      do: Phoenix.ConnTest.dispatch(conn, ForgeWeb.Endpoint, verb, url, %{})
-
-    test "a read token is refused every write with 403, ticket or no ticket", ctx do
-      %{conn: conn, project: project, ticket: ticket} = ctx
-      {secret, _} = token!(project, api: :read)
-
-      for {{verb, path}, :token_write} <- ForgeWeb.TokenRoutes.all() do
-        for target <- [ticket, %{number: 424_242}] do
-          assert %{"error" => %{"reason" => "forbidden"}} =
-                   conn
-                   |> as(secret)
-                   |> call(verb, fill(path, project, target))
-                   |> json_response(403)
-        end
-      end
-    end
-
-    test "no token, even a write one, gets what is a person's", ctx do
-      %{conn: conn, project: project, ticket: ticket} = ctx
-      {secret, _} = token!(project, api: :write)
-
-      for {{verb, path}, :token_never} <- ForgeWeb.TokenRoutes.all() do
-        assert conn |> as(secret) |> call(verb, fill(path, project, ticket)) |> json_response(403)
-      end
-    end
-
-    test "another project's write token finds nothing, with a missing ticket's body", ctx do
-      %{conn: conn, project: project, ticket: ticket} = ctx
-      other_owner = user_fixture()
-
-      {:ok, other} =
-        Projects.register(%{name: "oth-#{n()}", repo_path: seeded_repo()}, other_owner)
-
-      {secret, _} = token!(other, api: :write)
-
-      missing =
-        conn |> as(secret) |> get("/api/v1/tickets/#{other.name}/99999") |> json_response(404)
-
-      for {{verb, path}, class} <- ForgeWeb.TokenRoutes.all(),
-          class in [:token_read, :token_write],
-          String.contains?(path, ":number") do
-        response = conn |> as(secret) |> call(verb, fill(path, project, ticket))
-
-        assert json_response(response, 404)["error"]["reason"] == missing["error"]["reason"],
-               "#{verb} #{path}"
-      end
     end
   end
 

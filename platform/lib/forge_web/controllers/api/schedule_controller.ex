@@ -5,12 +5,12 @@ defmodule ForgeWeb.Api.ScheduleController do
 
   - `GET /projects/:project/schedules` — every schedule its files declare, with whether it is on,
     who by, when it fires next, the ticket it last admitted and its problem. The project's members
-    and its project tokens with API read, and nobody else: a project the caller is not in is a 404.
-  - `POST …/schedules/on` and `…/schedules/off`, `{type, name}` — **a project admin's, by session
-    or by their own user token, and no project token's whatever its access**: `:person_only` here,
-    and `Forge.Operator` refuses a member in any case.
-  - `POST …/schedules/dismiss` — any member, a project token with API write included, as answering a
-    question is.
+    and the tokens that reach it with Schedules *read*: a project the token does not reach as a whole
+    is a 404.
+  - `POST …/schedules/on` and `…/schedules/off`, `{type, name}` — **a project admin's, through a
+    person's token with Schedules *write*, and no project token's whatever it holds**: the plug
+    says so, and `Forge.Operator` refuses a member in any case.
+  - `POST …/schedules/dismiss` — any member's token with Schedules *write*, a project's included.
 
   `type` is the ticket type whose file declares the schedule, absent for the single
   `.forge/workflow.yml`.
@@ -18,17 +18,23 @@ defmodule ForgeWeb.Api.ScheduleController do
 
   use ForgeWeb, :controller
 
-  alias Forge.{Operator, Projects, Schedules}
-  alias ForgeWeb.Api.Render
+  alias Forge.{Operator, Schedules}
+  alias ForgeWeb.Api.{Reach, Render}
 
   action_fallback ForgeWeb.Api.FallbackController
 
-  plug ForgeWeb.Plugs.ApiAccess, :person_only when action in [:on, :off]
+  # Refuses a token without the area before the project is looked up, so the refusal says nothing of
+  # whether the project it names exists. Switching one on or off is a person's token only, and the
+  # operation still asks that the person be a project admin.
+  plug ForgeWeb.Plugs.ApiAccess,
+    needs: %{
+      index: {:schedules, :read},
+      on: {:person, {:schedules, :write}},
+      off: {:person, {:schedules, :write}},
+      dismiss: {:schedules, :write}
+    }
 
-  # Refuses a read token before the project is looked up, so the refusal says nothing of whether the
-  # project it names exists: the operation's own `:use` would refuse it too, but after a 404.
-  plug ForgeWeb.Plugs.ApiAccess, :writable when action in [:dismiss]
-  plug :load_project
+  plug ForgeWeb.Api.Reach, :project
 
   def index(conn, _params) do
     project = conn.assigns.project
@@ -50,7 +56,7 @@ defmodule ForgeWeb.Api.ScheduleController do
          {:ok, row} <-
            Operator.switch_schedule_on(
              conn.assigns.project,
-             conn.assigns.current_scope.user,
+             Reach.actor(conn),
              type,
              name
            ) do
@@ -63,7 +69,7 @@ defmodule ForgeWeb.Api.ScheduleController do
          {:ok, row} <-
            Operator.switch_schedule_off(
              conn.assigns.project,
-             conn.assigns.current_scope.user,
+             Reach.actor(conn),
              type,
              name
            ) do
@@ -74,7 +80,7 @@ defmodule ForgeWeb.Api.ScheduleController do
   def dismiss(conn, params) do
     with {:ok, type, name} <- address(params),
          {:ok, row} <-
-           Operator.dismiss_schedule(conn.assigns.project, actor(conn), type, name) do
+           Operator.dismiss_schedule(conn.assigns.project, Reach.actor(conn), type, name) do
       json(conn, %{schedule: Render.schedule(type, nil, row)})
     end
   end
@@ -89,28 +95,4 @@ defmodule ForgeWeb.Api.ScheduleController do
   end
 
   defp address(_params), do: {:error, {:bad_request, "name is the schedule's name"}}
-
-  defp load_project(%{params: %{"project" => name}} = conn, _opts) do
-    case find_project(conn, name) do
-      %{} = project ->
-        assign(conn, :project, project)
-
-      nil ->
-        conn
-        |> put_status(:not_found)
-        |> json(%{error: %{reason: "not_found", detail: nil}})
-        |> halt()
-    end
-  end
-
-  # The caller's own projects, never the node's.
-  defp find_project(%{assigns: %{current_scope: %{token: %{} = token, project: project}}}, name),
-    do: if(project.name == name and project.id == token.project_id, do: project)
-
-  defp find_project(conn, name) do
-    conn.assigns.current_scope.user |> Projects.list() |> Enum.find(&(&1.name == name))
-  end
-
-  defp actor(%{assigns: %{current_scope: %{token: %{} = token}}}), do: token
-  defp actor(conn), do: conn.assigns.current_scope.user
 end

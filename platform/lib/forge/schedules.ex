@@ -162,16 +162,16 @@ defmodule Forge.Schedules do
   `{:error, :schedule_unreadable}` (it cannot be read: its file does not parse, or there is no
   workflow) or `{:error, :already_on}`. It fires only for times **after** now.
   """
-  @spec switch_on(Project.t(), User.t(), String.t() | nil, String.t()) ::
+  @spec switch_on(Project.t(), User.t(), String.t() | nil, String.t(), Events.actor() | nil) ::
           {:ok, Schedule.t()} | {:error, term()}
-  def switch_on(%Project{} = project, %User{} = admin, type, name) do
+  def switch_on(%Project{} = project, %User{} = admin, type, name, actor \\ nil) do
     with {:ok, schedule} <- declared_schedule(project, type, name) do
       now = DateTime.utc_now(:second)
 
       Multi.new()
       |> Multi.run(:row, fn _repo, _ -> lock_or_create(project, type, name) end)
       |> Multi.run(:on, fn repo, %{row: row} -> turn_on(repo, row, admin, schedule, now) end)
-      |> Events.log(:event, "schedule.switched_on", {:user, admin.id}, fn %{on: row} ->
+      |> Events.log(:event, "schedule.switched_on", actor || {:user, admin.id}, fn %{on: row} ->
         %{project_id: project.id, payload: payload(row, %{"cron" => schedule.cron})}
       end)
       |> Repo.transaction()
@@ -201,15 +201,15 @@ defmodule Forge.Schedules do
   Switches a schedule off, by `user`. `{:error, :already_off}` when it is not on. Clears its
   problem and its open queue item with it.
   """
-  @spec switch_off(Project.t(), User.t(), String.t() | nil, String.t()) ::
+  @spec switch_off(Project.t(), User.t(), String.t() | nil, String.t(), Events.actor() | nil) ::
           {:ok, Schedule.t()} | {:error, term()}
-  def switch_off(%Project{} = project, %User{} = user, type, name) do
+  def switch_off(%Project{} = project, %User{} = user, type, name, actor \\ nil) do
     Multi.new()
     |> Multi.run(:row, fn _repo, _ -> lock_existing(project, type, name, :already_off) end)
     |> Multi.run(:off, fn repo, %{row: row} ->
       if Schedule.on?(row), do: repo.update(off_changeset(row)), else: {:error, :already_off}
     end)
-    |> Events.log(:event, "schedule.switched_off", {:user, user.id}, fn %{off: row} ->
+    |> Events.log(:event, "schedule.switched_off", actor || {:user, user.id}, fn %{off: row} ->
       %{project_id: project.id, payload: payload(row, %{})}
     end)
     |> Repo.transaction()

@@ -19,6 +19,7 @@ defmodule Forge.Pages.Entry do
     belongs_to :user, Forge.Accounts.User
     belongs_to :job, Forge.Jobs.Job
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
   end
 
   @type t :: %__MODULE__{}

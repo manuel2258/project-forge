@@ -124,7 +124,7 @@ defmodule Forge.TakeoverTest do
       {:ok, _secret, reader} = Tokens.issue(project, name: "ro", git: :reader, api: :read)
       {:ok, _secret, writer} = Tokens.issue(project, name: "bot", git: :reader, api: :write)
 
-      assert {:error, :forbidden} = Operator.take_over(ticket, reader)
+      assert {:error, {:forbidden, {:tickets, :write}}} = Operator.take_over(ticket, reader)
       assert takeovers(ticket) == []
 
       assert {:ok, _taken} = Operator.take_over(ticket, writer, via: :mcp)
@@ -372,7 +372,7 @@ defmodule Forge.TakeoverTest do
       assert {:error, :not_taken_over} = Operator.hand_back(ticket, user)
 
       {:ok, taken} = Operator.take_over(ticket, user)
-      assert {:error, :forbidden} = Operator.hand_back(taken, reader)
+      assert {:error, {:forbidden, {:tickets, :write}}} = Operator.hand_back(taken, reader)
       assert fresh(ticket).takeover_id
     end
 

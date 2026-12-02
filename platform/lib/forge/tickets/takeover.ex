@@ -37,8 +37,10 @@ defmodule Forge.Tickets.Takeover do
     belongs_to :ticket, Forge.Tickets.Ticket
     belongs_to :user, Forge.Accounts.User
     belongs_to :token, Forge.Git.Token
+    belongs_to :via_token, Forge.Git.Token
     belongs_to :back_user, Forge.Accounts.User
     belongs_to :back_token, Forge.Git.Token
+    belongs_to :back_via_token, Forge.Git.Token
     belongs_to :changeset_version, Forge.Artifacts.Version
 
     timestamps(type: :utc_datetime)
@@ -55,7 +57,16 @@ defmodule Forge.Tickets.Takeover do
   @doc "Changeset for a take-over being made: who, through which door, where the ticket was."
   def take_changeset(takeover, attrs) do
     takeover
-    |> cast(attrs, [:ticket_id, :user_id, :token_id, :via, :state, :head, :taken_at])
+    |> cast(attrs, [
+      :ticket_id,
+      :user_id,
+      :token_id,
+      :via_token_id,
+      :via,
+      :state,
+      :head,
+      :taken_at
+    ])
     |> validate_required([:ticket_id, :via, :state, :taken_at])
     |> validate_inclusion(:via, @vias)
     |> validate_at_most_one(:user_id, :token_id)
@@ -69,6 +80,7 @@ defmodule Forge.Tickets.Takeover do
     |> cast(attrs, [
       :back_user_id,
       :back_token_id,
+      :back_via_token_id,
       :back_via,
       :to_state,
       :note,
@@ -96,10 +108,16 @@ defmodule Forge.Tickets.Takeover do
   def open?(%__MODULE__{}), do: false
 
   @doc """
-  Who took it over, as an actor (`Forge.Actor`): the token's name is read from the row when it
-  was preloaded, and `nil` for a person or token that has since been deleted.
+  Who took it over, as an actor (`Forge.Actor`): a person through a token is `{:user, id, {:via,
+  token_id, name}}`. The token's name is read from the row when `:via_token` or `:token` was
+  preloaded (`"token"` when it was not), and the result is nil for a person or token that has since
+  been deleted.
   """
   @spec taker(t()) :: Forge.Actor.t() | nil
+  def taker(%__MODULE__{user_id: id, via_token_id: tid} = takeover)
+      when is_binary(id) and is_binary(tid),
+      do: {:user, id, {:via, tid, token_name(takeover.via_token)}}
+
   def taker(%__MODULE__{user_id: id}) when is_binary(id), do: {:user, id}
 
   def taker(%__MODULE__{token_id: id, token: %Forge.Git.Token{name: name}}) when is_binary(id),
@@ -110,6 +128,10 @@ defmodule Forge.Tickets.Takeover do
 
   @doc "Who handed it back, as `taker/1` reads who took it over."
   @spec returner(t()) :: Forge.Actor.t() | nil
+  def returner(%__MODULE__{back_user_id: id, back_via_token_id: tid} = takeover)
+      when is_binary(id) and is_binary(tid),
+      do: {:user, id, {:via, tid, token_name(takeover.back_via_token)}}
+
   def returner(%__MODULE__{back_user_id: id}) when is_binary(id), do: {:user, id}
 
   def returner(%__MODULE__{back_token_id: id, back_token: %Forge.Git.Token{name: name}})
@@ -118,4 +140,7 @@ defmodule Forge.Tickets.Takeover do
 
   def returner(%__MODULE__{back_token_id: id}) when is_binary(id), do: {:api, id, "token"}
   def returner(%__MODULE__{}), do: nil
+
+  defp token_name(%Forge.Git.Token{name: name}) when is_binary(name), do: name
+  defp token_name(_unloaded), do: "token"
 end

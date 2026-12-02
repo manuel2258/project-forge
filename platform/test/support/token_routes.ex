@@ -1,79 +1,116 @@
 defmodule ForgeWeb.TokenRoutes do
   @moduledoc """
-  What a **project token** may do at each `/api/v1` route, which the inventory's `:member` cannot
-  say: a token is a member of one project only when its API access is write, and never of what is
-  a person's.
+  What a **token** needs at each `/api/v1` route (`docs/design/tokens.md` § The route table): the
+  suite's independent expectation of the guard, written by hand and read by nothing in `lib`.
 
-  - `:token_read` — a token with API read or write; another project's token gets 404.
-  - `:token_write` — only a token with API write; read gets 403 *before* any lookup.
-  - `:token_never` — no token, whatever it can do: 403.
+  Each route maps to `%{need: need, person: boolean, whole_project: boolean}`:
+
+  - `need` is `{area, :read | :write}` (write includes read), `:baseline` (every token has it) or
+    `:register_projects`;
+  - `person: true` — a person's token only: a project's is refused whatever it holds (the queue, a
+    schedule's switch, a withdrawal, registering a project);
+  - `whole_project: true` — a thing about a project as a whole (opening a ticket, proposals,
+    milestones, schedules): a ticket token does not reach it and it answers as if it did not exist.
 
   `ForgeWeb.AuthorizationInventoryTest` fails on a route missing from here, and
-  `ForgeWeb.Api.ProjectTokenTest` drives every class against a token that must be refused.
+  `ForgeWeb.Api.TokenAreasTest` drives every entry against a token that must be refused, one that
+  holds exactly the need, and a token of every reach. `ForgeWeb.McpTest` holds each MCP tool's need
+  equal to its twin's entry.
   """
 
-  @routes %{
-    {:get, "/api/v1/me"} => :token_read,
-    {:get, "/api/v1/queue"} => :token_never,
-    {:get, "/api/v1/projects"} => :token_read,
-    {:post, "/api/v1/projects"} => :token_never,
-    {:delete, "/api/v1/tickets/:project/:number/attachments/:file"} => :token_never,
-    {:delete, "/api/v1/tickets/:project/:number/attachments/:file/:version"} => :token_never,
-    {:get, "/api/v1/tickets"} => :token_read,
-    {:get, "/api/v1/projects/:project"} => :token_read,
-    {:post, "/api/v1/projects/:project/tickets"} => :token_write,
-    {:get, "/api/v1/tickets/:project/:number"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/events"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/review"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/jobs/:job_id"} => :token_read,
-    # A command's log, and a ticket's kept copies looked into on their machines: every one a read, so a
-    # token of either access reaches all of them (`ForgeWeb.Api.BuildController`).
-    {:get, "/api/v1/tickets/:project/:number/jobs/:job_id/log"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/builds"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/builds/:job_id/folder"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/builds/:job_id/file"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/builds/:job_id/download"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/artifacts"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/artifacts/:name"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/artifacts/:name/:version/raw"} => :token_read,
-    {:post, "/api/v1/tickets/:project/:number/artifacts/:name"} => :token_write,
-    {:get, "/api/v1/tickets/:project/:number/pages"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/pages/:name/data"} => :token_read,
-    {:get, "/api/v1/tickets/:project/:number/pages/:name/data/:key"} => :token_read,
-    {:put, "/api/v1/tickets/:project/:number/pages/:name/data/:key"} => :token_write,
-    {:delete, "/api/v1/tickets/:project/:number/pages/:name/data/:key"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/answers"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/approve"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/transition"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/retry"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/jobs/:job_id/extend"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/cancel"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/restore"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/hold"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/release"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/stop"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/take-over"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/hand-back"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/keep-work"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/clear-warm-build"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/title"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/milestone"} => :token_write,
-    {:post, "/api/v1/tickets/:project/:number/move"} => :token_write,
-    {:get, "/api/v1/projects/:project/milestones"} => :token_read,
-    {:post, "/api/v1/projects/:project/milestones"} => :token_write,
-    {:post, "/api/v1/projects/:project/milestones/:id"} => :token_write,
-    {:post, "/api/v1/projects/:project/milestones/:id/current"} => :token_write,
-    {:post, "/api/v1/projects/:project/milestones/:id/close"} => :token_write,
-    {:post, "/api/v1/projects/:project/milestones/:id/reopen"} => :token_write,
-    {:post, "/api/v1/projects/:project/milestones/:id/move"} => :token_write,
-    {:get, "/api/v1/projects/:project/schedules"} => :token_read,
-    {:post, "/api/v1/projects/:project/schedules/on"} => :token_never,
-    {:post, "/api/v1/projects/:project/schedules/off"} => :token_never,
-    {:post, "/api/v1/projects/:project/schedules/dismiss"} => :token_write,
-    {:get, "/api/v1/projects/:project/proposals"} => :token_read,
-    {:post, "/api/v1/proposals/:version_id/accept"} => :token_write,
-    {:post, "/api/v1/proposals/:version_id/decline"} => :token_write
-  }
+  @doc "Every `/api/v1` route and what it needs."
+  @spec all() :: %{{atom(), String.t()} => map()}
+  def all do
+    %{
+      {:get, "/api/v1/me"} => route(:baseline),
+      {:get, "/api/v1/queue"} => route({:tickets, :read}, person: true),
+      {:get, "/api/v1/projects"} => route(:baseline),
+      {:post, "/api/v1/projects"} => route(:register_projects, person: true),
+      {:delete, "/api/v1/tickets/:project/:number/attachments/:file"} =>
+        route({:documents, :write}, person: true),
+      {:delete, "/api/v1/tickets/:project/:number/attachments/:file/:version"} =>
+        route({:documents, :write}, person: true),
+      {:get, "/api/v1/tickets"} => route(:baseline),
+      {:get, "/api/v1/projects/:project"} => route(:baseline),
+      {:post, "/api/v1/projects/:project/tickets"} =>
+        route({:tickets, :write}, whole_project: true),
+      {:get, "/api/v1/tickets/:project/:number"} => route({:tickets, :read}),
+      {:get, "/api/v1/tickets/:project/:number/events"} => route({:tickets, :read}),
+      {:get, "/api/v1/tickets/:project/:number/review"} => route({:tickets, :read}),
+      {:get, "/api/v1/tickets/:project/:number/jobs/:job_id"} => route({:tickets, :read}),
+      {:get, "/api/v1/tickets/:project/:number/jobs/:job_id/log"} => route({:tickets, :read}),
+      {:get, "/api/v1/tickets/:project/:number/builds"} => route({:builds, :read}),
+      {:get, "/api/v1/tickets/:project/:number/builds/:job_id/folder"} => route({:builds, :read}),
+      {:get, "/api/v1/tickets/:project/:number/builds/:job_id/file"} => route({:builds, :read}),
+      {:get, "/api/v1/tickets/:project/:number/builds/:job_id/download"} =>
+        route({:builds, :read}),
+      {:get, "/api/v1/tickets/:project/:number/artifacts"} => route({:documents, :read}),
+      {:get, "/api/v1/tickets/:project/:number/artifacts/:name"} => route({:documents, :read}),
+      {:get, "/api/v1/tickets/:project/:number/artifacts/:name/:version/raw"} =>
+        route({:documents, :read}),
+      {:post, "/api/v1/tickets/:project/:number/artifacts/:name"} => route({:documents, :write}),
+      {:get, "/api/v1/tickets/:project/:number/pages"} => route({:pages, :read}),
+      {:get, "/api/v1/tickets/:project/:number/pages/:name/data"} => route({:pages, :read}),
+      {:get, "/api/v1/tickets/:project/:number/pages/:name/data/:key"} => route({:pages, :read}),
+      {:put, "/api/v1/tickets/:project/:number/pages/:name/data/:key"} => route({:pages, :write}),
+      {:delete, "/api/v1/tickets/:project/:number/pages/:name/data/:key"} =>
+        route({:pages, :write}),
+      {:post, "/api/v1/tickets/:project/:number/answers"} => route({:decisions, :write}),
+      {:post, "/api/v1/tickets/:project/:number/approve"} => route({:decisions, :write}),
+      {:post, "/api/v1/tickets/:project/:number/transition"} => route({:decisions, :write}),
+      {:post, "/api/v1/tickets/:project/:number/retry"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/jobs/:job_id/extend"} =>
+        route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/cancel"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/restore"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/hold"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/release"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/stop"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/take-over"} => route({:tickets, :write}),
+      # Tickets write; a body naming another `to` also needs Decisions write, asked by
+      # `Operator.hand_back/3` (a transition by another name) and tested in `token_areas_test.exs`.
+      {:post, "/api/v1/tickets/:project/:number/hand-back"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/keep-work"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/clear-warm-build"} => route({:builds, :write}),
+      {:post, "/api/v1/tickets/:project/:number/title"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/milestone"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/move"} => route({:tickets, :write}),
+      {:get, "/api/v1/projects/:project/milestones"} =>
+        route({:milestones, :read}, whole_project: true),
+      {:post, "/api/v1/projects/:project/milestones"} =>
+        route({:milestones, :write}, whole_project: true),
+      {:post, "/api/v1/projects/:project/milestones/:id"} =>
+        route({:milestones, :write}, whole_project: true),
+      {:post, "/api/v1/projects/:project/milestones/:id/current"} =>
+        route({:milestones, :write}, whole_project: true),
+      {:post, "/api/v1/projects/:project/milestones/:id/close"} =>
+        route({:milestones, :write}, whole_project: true),
+      {:post, "/api/v1/projects/:project/milestones/:id/reopen"} =>
+        route({:milestones, :write}, whole_project: true),
+      {:post, "/api/v1/projects/:project/milestones/:id/move"} =>
+        route({:milestones, :write}, whole_project: true),
+      {:get, "/api/v1/projects/:project/schedules"} =>
+        route({:schedules, :read}, whole_project: true),
+      {:post, "/api/v1/projects/:project/schedules/on"} =>
+        route({:schedules, :write}, person: true, whole_project: true),
+      {:post, "/api/v1/projects/:project/schedules/off"} =>
+        route({:schedules, :write}, person: true, whole_project: true),
+      {:post, "/api/v1/projects/:project/schedules/dismiss"} =>
+        route({:schedules, :write}, whole_project: true),
+      {:get, "/api/v1/projects/:project/proposals"} =>
+        route({:tickets, :read}, whole_project: true),
+      {:post, "/api/v1/proposals/:version_id/accept"} =>
+        route({:tickets, :write}, whole_project: true),
+      {:post, "/api/v1/proposals/:version_id/decline"} =>
+        route({:tickets, :write}, whole_project: true)
+    }
+  end
 
-  def all, do: @routes
+  defp route(need, flags \\ []) do
+    %{
+      need: need,
+      person: Keyword.get(flags, :person, false),
+      whole_project: Keyword.get(flags, :whole_project, false)
+    }
+  end
 end

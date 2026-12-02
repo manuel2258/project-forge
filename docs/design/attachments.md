@@ -242,9 +242,11 @@ drawn as an image*.
 ## Withdrawing
 
 A file attached by mistake can be withdrawn. **By whom**: the person who attached it, or an admin of
-the project, and by nobody else; a file a project token attached, by an admin only; a project token
-may not withdraw. The guard is in `Forge.Attachments`, and the API's `DELETE` under a user token
-asks the same rule.
+the project, and by nobody else; a file a project's token attached, by an admin only; a project's token
+may not withdraw. The guard is in `Forge.Attachments`, and `Forge.Operator.withdraw/5` — the API's
+`DELETE` and the page's — asks the same rule **of the person** for a person's token holding Documents
+*write* (`tokens.md`): a file attached through one is the person's, whichever door it came by, and
+the event names the person via the token.
 
 **What it does.** One version, or every version of a name, as the person chooses. The bytes are
 deleted from the store. The record stays — name, size, who attached it and when — with who
@@ -278,8 +280,10 @@ read every project secret (`secrets.md`).
 
 - **Attaching has the guard of the act it rides on.** Whoever may send the message, write the
   document, admit the ticket, answer, approve, transition, retry or extend may attach to it, and
-  nobody else. The context refuses, not just the page. A project token with *write* may; one with
-  *read* is refused 403 as every write is; a job's token is refused.
+  nobody else. The context refuses, not just the page. **Files are Documents *write* whatever the
+  act's own area**: a token holding the act's area but not Documents is refused before the act runs
+  (`Forge.Operator`'s `attach/6`), a token holding neither read nor write is refused 403 as every
+  write is, and a job's token is refused. Files staged through a person's token are the person's.
 - **A staged file is its stager's.** The claim checks the owner and the project of each staged id.
 - **The limits count the bytes received** and hold under concurrent claims (§ Limits).
 - **A name never becomes a path**, in the pool or in the folder (§ Names, § The folder).

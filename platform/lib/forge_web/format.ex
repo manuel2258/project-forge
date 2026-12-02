@@ -16,7 +16,28 @@ defmodule ForgeWeb.Format do
   """
   @spec author(map() | nil) :: String.t() | nil
   def author(%{"kind" => "api", "name" => name}) when is_binary(name), do: "API · " <> name
+  def author(%{"kind" => "user"} = actor), do: via(actor)
   def author(_actor), do: nil
+
+  @doc """
+  How a person's act through one of their tokens says so: `via token ci-reader`, named as the token
+  was when it acted (`docs/design/tokens.md` § Who did it). Nil for a person acting as themselves,
+  and for everyone else.
+  """
+  @spec via(map() | nil) :: String.t() | nil
+  def via(%{"kind" => "user", "via" => %{"name" => name}}) when is_binary(name),
+    do: "via token " <> name
+
+  def via(_actor), do: nil
+
+  @doc "`words`, and ` · via token <name>` after them when `actor` acted through a token."
+  @spec with_via(String.t(), map() | nil) :: String.t()
+  def with_via(words, actor) do
+    case via(actor) do
+      nil -> words
+      via -> words <> " · " <> via
+    end
+  end
 
   @doc """
   `author/1`, and a person too, by the address in `addresses` (`Forge.Accounts.addresses/1`): who
@@ -24,7 +45,13 @@ defmodule ForgeWeb.Format do
   address is not in the map, and the engine, are nil.
   """
   @spec author(map() | nil, %{String.t() => String.t()}) :: String.t() | nil
-  def author(%{"kind" => "user", "id" => id}, addresses), do: Map.get(addresses, id)
+  def author(%{"kind" => "user", "id" => id} = actor, addresses) do
+    case Map.get(addresses, id) do
+      nil -> via(actor)
+      address -> with_via(address, actor)
+    end
+  end
+
   def author(actor, _addresses), do: author(actor)
 
   @doc """

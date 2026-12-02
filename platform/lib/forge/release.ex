@@ -54,7 +54,7 @@ defmodule Forge.Release do
     with_app(fn ->
       case Forge.Accounts.get_user_by_email(email) do
         nil -> fail("unknown user #{email}")
-        user -> IO.puts(Forge.Accounts.create_api_token(user, name))
+        user -> IO.puts(Forge.Git.Tokens.issue_for_host(user, name))
       end
     end)
   end
@@ -64,19 +64,23 @@ defmodule Forge.Release do
     with_app(fn ->
       case Forge.Accounts.get_user_by_email(email) do
         nil -> fail("unknown user #{email}")
-        user -> Enum.each(Forge.Accounts.list_api_tokens(user), &print_token/1)
+        user -> Enum.each(Forge.Git.Tokens.list(user), &print_token/1)
       end
     end)
   end
 
-  defp print_token(token), do: IO.puts("#{token.name}\t#{token.inserted_at}\t#{token.id}")
+  defp print_token(token),
+    do:
+      IO.puts(
+        "#{token.name}\t#{token.inserted_at}\t#{Forge.Git.Tokens.state(token)}\t#{token.id}"
+      )
 
   @doc "Revokes the user's API tokens with that name."
   def revoke_token(email, name) do
     with_app(fn ->
       case Forge.Accounts.get_user_by_email(email) do
         nil -> fail("unknown user #{email}")
-        user -> IO.puts("revoked #{Forge.Accounts.revoke_api_tokens(user, name)} token(s)")
+        user -> IO.puts("revoked #{Forge.Git.Tokens.revoke_owned_by_name(user, name)} token(s)")
       end
     end)
   end

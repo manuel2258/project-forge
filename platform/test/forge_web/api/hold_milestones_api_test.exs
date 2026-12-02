@@ -11,7 +11,7 @@ defmodule ForgeWeb.Api.HoldMilestonesApiTest do
   import Forge.AccountsFixtures
   import Forge.GitFixtures
 
-  alias Forge.{Accounts, Events, Projects, Repo, Tickets}
+  alias Forge.{Events, Projects, Repo, Tickets}
   alias Forge.Git.Tokens
 
   setup %{conn: conn} do
@@ -20,7 +20,7 @@ defmodule ForgeWeb.Api.HoldMilestonesApiTest do
     on_exit(fn -> ForgeTest.Config.put(:forge, Forge.Storage, store) end)
 
     user = user_fixture()
-    token = Accounts.create_api_token(user, "test")
+    token = api_token_fixture(user, "test")
     {:ok, project} = Projects.register(%{name: "hm-#{n()}", repo_path: seeded_repo()}, user)
 
     %{

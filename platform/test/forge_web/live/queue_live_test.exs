@@ -1238,7 +1238,8 @@ defmodule ForgeWeb.QueueLiveTest do
       # Nothing is preselected: the dock's button names no way and takes none until one is picked.
       refute has_element?(view, ways <> " input[checked]")
       assert has_element?(view, ~s(#queue-take[form="ways-#{ticket.id}"][disabled]), "Pick a way")
-      refute has_element?(view, "#queue-item [phx-click]")
+      # A document read in place toggles and commits nothing (`ui.md` § Reading an artifact).
+      refute has_element?(view, "#queue-item [phx-click]:not(.peek-head)")
 
       # Picking changes what the dock says, and nothing else.
       view |> element(ways) |> render_change(%{"ticket" => ticket.id, "way" => "to:review_ready"})

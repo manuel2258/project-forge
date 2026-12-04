@@ -834,7 +834,13 @@ defmodule ForgeWeb.JobLive do
       </button>
     </div>
 
-    <.scroll_pane :if={@show == "transcript"} id="job-stream" height={nil} class="job-pane">
+    <.scroll_pane
+      :if={@show == "transcript"}
+      id="job-stream"
+      height={nil}
+      class="job-pane"
+      chains_on_phone
+    >
       <WorkScreen.load_older :if={@stream.more} id="job-earlier" event="more" class="job-earlier">
         ▸ {if @earlier > 0, do: "#{@earlier} earlier", else: "earlier"}
       </WorkScreen.load_older>
@@ -910,7 +916,7 @@ defmodule ForgeWeb.JobLive do
       )
 
     ~H"""
-    <.scroll_pane id="job-raw-pane" height={nil} class="job-pane">
+    <.scroll_pane id="job-raw-pane" height={nil} class="job-pane" chains_on_phone>
       <WorkScreen.load_older :if={@raw.more} id="job-raw-earlier" event="more" class="job-earlier">
         ▸ {if @earlier > 0, do: "#{@earlier} earlier", else: "earlier"}
       </WorkScreen.load_older>
@@ -1038,8 +1044,9 @@ defmodule ForgeWeb.JobLive do
   attr :written, :list, required: true
   attr :pages, :list, default: []
 
-  # What the job produced, each with its type's tile and linked to its exact bytes (`ui.md`
-  # § Addressable artifact versions) — a page, once, and linked to the page (§ Pages).
+  # What the job produced, each with its type's tile: a text one read where it is with its bytes
+  # one button further (`ui.md` § Reading an artifact), anything else linked to its exact bytes
+  # (§ Addressable artifact versions) — a page, once, and linked to the page (§ Pages).
   defp wrote(assigns) do
     ~H"""
     <ul id="job-wrote" class="job-wrote">
@@ -1052,17 +1059,18 @@ defmodule ForgeWeb.JobLive do
         </.link>
       </li>
       <li :for={{artifact, version} <- @written}>
-        <.link
-          href={
-            ~p"/tickets/#{@project.name}/#{@ticket.number}/artifacts/#{artifact.name}/#{version.version}"
-          }
+        <ForgeWeb.Peek.peek
+          id={ForgeWeb.Peek.id("wrote", artifact.name, version.version)}
+          where={ForgeWeb.ArtifactRead.ticket(@project.name, @ticket)}
+          name={artifact.name}
+          version={version.version}
+          kind={artifact.kind}
           class="job-file"
         >
           <FileType.file_icon artifact={artifact} />
           <span class="job-file-name">{artifact.name}</span>
           <span class="job-dim">v{version.version}</span>
-          <span class="job-dim" aria-hidden="true">›</span>
-        </.link>
+        </ForgeWeb.Peek.peek>
       </li>
       <li :if={@written == [] and @pages == []} class="job-none">this run wrote nothing</li>
     </ul>
@@ -1162,18 +1170,19 @@ defmodule ForgeWeb.JobLive do
             <span class="job-file-name">Explore this build</span>
             <span class="job-dim" aria-hidden="true">›</span>
           </.link>
-          <.link
+          <ForgeWeb.Peek.peek
             :if={@log}
-            href={
-              ~p"/tickets/#{@project.name}/#{@ticket.number}/artifacts/#{elem(@log, 0).name}/#{elem(@log, 1).version}"
-            }
+            id="command-log-file"
+            where={ForgeWeb.ArtifactRead.ticket(@project.name, @ticket)}
+            name={elem(@log, 0).name}
+            version={elem(@log, 1).version}
+            kind={elem(@log, 0).kind}
             class="job-file"
           >
             <FileType.file_icon artifact={elem(@log, 0)} />
             <span class="job-file-name">{elem(@log, 0).name}</span>
             <span class="job-dim">v{elem(@log, 1).version}</span>
-            <span class="job-dim" aria-hidden="true">›</span>
-          </.link>
+          </ForgeWeb.Peek.peek>
           <p :if={!@log} class="job-none">{@no_log}</p>
         </div>
       </section>

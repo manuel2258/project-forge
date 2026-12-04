@@ -110,7 +110,16 @@ defmodule ForgeWeb.Layouts do
       )
 
     ~H"""
-    <div id="frame" phx-hook=".ViewportFrame" class={["frame", @fill && "frame--fill"]}>
+    <%!-- `style` is the client's on `#frame` and `#frame-content`: the height the keyboard leaves
+          (`.ViewportFrame`) and the dock's (`.Dock`). The server draws none, and without the
+          ignore every patch — a keystroke in a form with `phx-change` — removed them, and the
+          frame's foot went back under the keyboard. --%>
+    <div
+      id="frame"
+      phx-hook=".ViewportFrame"
+      phx-mounted={JS.ignore_attributes("style")}
+      class={["frame", @fill && "frame--fill"]}
+    >
       <%!-- The connection's state is drawn on the bars themselves (`docs/design/ui.md`
             § Connection state): LiveView runs these bindings after its own half-second grace,
             and the `Connection` hook (`assets/js/connection.js`) does the rest. --%>
@@ -245,7 +254,12 @@ defmodule ForgeWeb.Layouts do
 
       <div :if={@decision != []} class="frame-decision">{render_slot(@decision)}</div>
 
-      <main id="frame-content" class="frame-content" data-scroller>
+      <main
+        id="frame-content"
+        class="frame-content"
+        data-scroller
+        phx-mounted={JS.ignore_attributes("style")}
+      >
         <div class={["frame-columns", (@resizable and @aside != []) && "frame-columns--resizable"]}>
           <aside :if={@list != []} class="frame-list">{render_slot(@list)}</aside>
           <%!-- The content and what sits under it share one column: from 768px the composer,
@@ -257,7 +271,9 @@ defmodule ForgeWeb.Layouts do
             <div class="frame-body">
               {render_slot(@inner_block)}
             </div>
-            <div :if={@composer != []} class="frame-composer">{render_slot(@composer)}</div>
+            <div :if={@composer != []} id="frame-composer" phx-hook=".Dock" class="frame-composer">
+              {render_slot(@composer)}
+            </div>
           </div>
           <%!-- The line between the content and the column, drawn from 1440px: a separator that
                 resizes the column, by pointer or arrow keys (`.AsideResize`, below). Its value is
@@ -396,6 +412,26 @@ defmodule ForgeWeb.Layouts do
           covers the bottom of a layout viewport that stays the same height, and what is left
           above it is the visual viewport: so the frame is sized to that, and moved to where it
           is, and the composer rises with the keyboard instead of going under it. --%>
+    <%!-- The dock's height on the scroller, for its `scroll-padding-bottom` (`frame.css`): kept
+          as the dock grows and shrinks — a reply box, a question card, a chip — and gone with it. --%>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".Dock">
+      export default {
+        mounted() {
+          this.scroller = this.el.closest("[data-scroller]")
+          if (!this.scroller) return
+          this.watch = new ResizeObserver(() =>
+            this.scroller.style.setProperty("--dock-height", `${this.el.offsetHeight}px`)
+          )
+          this.watch.observe(this.el)
+        },
+
+        destroyed() {
+          this.watch?.disconnect()
+          this.scroller?.style.removeProperty("--dock-height")
+        }
+      }
+    </script>
+
     <script :type={Phoenix.LiveView.ColocatedHook} name=".ViewportFrame">
       export default {
         mounted() {

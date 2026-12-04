@@ -330,7 +330,12 @@ defmodule ForgeWeb.BuildViews do
 
   defp scroll_log(assigns) do
     ~H"""
-    <ForgeWeb.Operator.Components.scroll_pane id="job-log-pane" height={nil} class="job-pane">
+    <ForgeWeb.Operator.Components.scroll_pane
+      id="job-log-pane"
+      height={nil}
+      class="job-pane"
+      chains_on_phone
+    >
       <WorkScreen.load_older
         :if={@earlier > 0}
         id="job-log-earlier"

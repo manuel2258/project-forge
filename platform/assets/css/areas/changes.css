@@ -245,19 +245,11 @@
   .changes-doc-version { color: var(--ink-3); }
   .changes-doc-approved { color: var(--success); }
   .changes-doc-body { margin-bottom: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--surface-1); }
-  .changes-doc-source {
-    display: flex;
-    min-height: var(--target-min);
-    align-items: center;
-    color: var(--link);
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-  }
   .changes-answers { display: flex; flex-direction: column; gap: 16px; font-size: 13.5px; line-height: 1.55; }
   .changes-answer { display: flex; flex-direction: column; gap: 4px; }
   .changes-answer-anchor { padding-left: 10px; border-left: 2px solid var(--border); color: var(--ink-2); }
   .changes-answer-meta { color: var(--ink-3); font-family: var(--font-mono); font-size: 12px; }
-  .changes-answer-meta a { color: var(--link); }
+  .changes-answer-meta a, .changes-answer-doc { color: var(--link); }
   .changes-usage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .changes-usage-figure { font-family: var(--font-mono); font-size: 15px; }
   .changes-usage-bar { display: block; height: 5px; min-width: 120px; flex: 1; background: var(--track); }

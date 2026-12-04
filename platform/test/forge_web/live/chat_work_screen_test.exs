@@ -12,6 +12,9 @@ defmodule ForgeWeb.ChatWorkScreenTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
+  # The id of a Docs row's peek (`ForgeWeb.Peek.id/3`), as a selector.
+  defp pk(name, version \\ nil), do: "#" <> ForgeWeb.Peek.id("docs-peek", name, version)
+
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures, only: [chat_started!: 1]
@@ -953,7 +956,7 @@ defmodule ForgeWeb.ChatWorkScreenTest do
 
     # Rendered, which until now a conversation's documents never were: the rail could only
     # link their source.
-    test "renders the latest of each document and links the earlier", %{conn: conn, chat: chat} do
+    test "renders the latest of each document and lists the earlier", %{conn: conn, chat: chat} do
       wrote(chat, 1, %{"notes.md" => "# First notes\n"})
       wrote(chat, 2, %{"notes.md" => "# Better notes\n\nWith *emphasis*.\n"})
 
@@ -963,26 +966,24 @@ defmodule ForgeWeb.ChatWorkScreenTest do
       assert docs =~ "<h1>Better notes</h1>"
       refute docs =~ "*emphasis*"
       refute docs =~ "First notes"
-      assert has_element?(view, ~s(#docs a[href="/chats/#{chat.id}/artifacts/notes.md/1"]), "v1")
+      assert has_element?(view, "#{pk("notes.md", 1)} > button", "v1")
       assert view |> element("#tab-docs") |> render() =~ ~r/>\s*1\s*</
     end
 
-    test "links the earlier versions newest first, and not the latest", %{conn: conn, chat: chat} do
+    test "lists the earlier versions newest first, and not the latest", %{conn: conn, chat: chat} do
       wrote(chat, 1, %{"notes.md" => "# One\n"})
       wrote(chat, 2, %{"notes.md" => "# Two\n"})
       wrote(chat, 3, %{"notes.md" => "# Three\n"})
 
       {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?tab=docs")
 
-      links =
-        view
-        |> element("#docs")
-        |> render()
-        |> Floki.parse_fragment!()
-        |> Floki.find("a")
-        |> Enum.map(&(&1 |> Floki.text() |> String.split() |> Enum.join(" ")))
+      docs = view |> element("#docs") |> render() |> Floki.parse_fragment!()
+      text = &(&1 |> Floki.text() |> String.split() |> Enum.join(" "))
 
-      assert ["v3 ›", "v2 · superseded" <> _, "v1 · superseded" <> _] = links
+      assert ["v3"] = docs |> Floki.find(".work-doc-version") |> Enum.map(text)
+
+      assert ["v2 · superseded" <> _, "v1 · superseded" <> _] =
+               docs |> Floki.find(".work-doc-earlier") |> Enum.map(text)
     end
 
     # Approval is a ticket's, and a project conversation's documents belong to no ticket: there

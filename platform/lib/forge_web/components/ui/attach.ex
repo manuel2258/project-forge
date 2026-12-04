@@ -32,27 +32,44 @@ defmodule ForgeWeb.UI.Attach do
   alias Forge.Attachments
 
   @doc """
-  The names of the files that came with something a person wrote, each a link to that file's
-  version (`docs/design/ui.md` § Attaching files): under a chat message, a note, an answer, the
+  The names of the files that came with something a person wrote, each naming that file's
+  version (`docs/design/ui.md` § Attaching files): a link to its bytes, or, given `where`, a text
+  file that expands in place. They go under a chat message, a note, an answer, the
   ticket's text and a document's version. **No thumbnail, gallery or preview.** A long name is cut
   on screen with the whole name in its title, markup in a name is text (HEEx escapes it), an
   `.svg` stays a download (the route serves it as one), a file withdrawn says *withdrawn* where its
   link was, and one whose upload failed says *not received*.
 
   `files` are `Forge.Attachments.entries/1`; `path` turns a live entry into the address of its
-  version, which the caller knows (a ticket's, or a project chat's).
+  version, which the caller knows (a ticket's, or a project chat's). Given `where`, the pool's
+  scope (`ForgeWeb.ArtifactRead`), a text file expands under the names instead
+  (`ForgeWeb.Peek`, `ui.md` § Reading an artifact), and `id`, unique on the page, names each.
   """
   attr :files, :list, required: true
   attr :path, :any, required: true
+  attr :where, :map, default: nil, doc: "the pool's scope: text files expand in place"
+  attr :id, :string, default: "attached", doc: "unique on the page when `where` is given"
   attr :class, :any, default: nil
 
   def names(assigns) do
     ~H"""
-    <p :if={@files != []} class={["ui-attached", @class]} data-attached>
+    <div :if={@files != []} class={["ui-attached", @class]} data-attached>
       <span class="ui-attached-label">Attached</span>
       <span :for={file <- @files} class="ui-attached-file" data-state={file.state}>
+        <ForgeWeb.Peek.peek
+          :if={file.state == :live and @where != nil}
+          id={"#{@id}-#{file.id}"}
+          where={@where}
+          name={file.name}
+          version={file.version}
+          kind={:blob}
+          class="ui-attached-link"
+          title={file.original}
+        >
+          {file.file}
+        </ForgeWeb.Peek.peek>
         <.link
-          :if={file.state == :live}
+          :if={file.state == :live and @where == nil}
           href={@path.(file)}
           class="ui-attached-link"
           title={file.original}
@@ -66,7 +83,7 @@ defmodule ForgeWeb.UI.Attach do
           {file.original}<span class="ui-attached-state"> · not received</span>
         </span>
       </span>
-    </p>
+    </div>
     """
   end
 

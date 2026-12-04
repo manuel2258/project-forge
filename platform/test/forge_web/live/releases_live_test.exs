@@ -286,10 +286,14 @@ defmodule ForgeWeb.ReleasesLiveTest do
                "1.5 MB"
              )
 
-      assert has_element?(view, "article a", "12 B")
-      assert has_element?(view, "article a", "size unknown")
-      assert has_element?(view, "article a", "1 KB")
-      assert has_element?(view, "article a", "1.0 MB")
+      # A file is a link to its bytes, and a text one opens where it is (`ui.md` § Reading an
+      # artifact); either says its size.
+      for size <- ["12 B", "size unknown", "1 KB", "1.0 MB"],
+          do: assert(has_element?(view, "article .release-file", size), size)
+
+      assert has_element?(view, "article button.release-file", "dist/tiny.txt")
+      refute has_element?(view, "article a.release-file", "dist/tiny.txt")
+      assert has_element?(view, "article a.release-file", "dist/kib.bin")
       assert has_element?(view, ~s|a[href="https://ghcr.io/x/forge"][rel~=noopener]|, "Image")
     end
 

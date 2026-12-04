@@ -169,9 +169,16 @@ defmodule ForgeWeb.OperatorLiveTest do
     assert has_element?(view, "#decision-row", "refining → planning")
     open!(view)
 
+    # What it pins is read in the panel, its bytes one button further (`ui.md` § Reading an
+    # artifact).
+    pin = "#" <> ForgeWeb.Peek.id("decision-#{ticket.id}-pin", "refinement.md")
+    assert has_element?(view, pin <> " > button", "Read refinement.md v1")
+    view |> element(pin <> " > button") |> render_click()
+
     assert has_element?(
              view,
-             ~s(#decision-pins a[href="/tickets/#{project.name}/#{ticket.number}/artifacts/refinement.md/1"])
+             ~s(#{pin}-body a[href="/tickets/#{project.name}/#{ticket.number}/artifacts/refinement.md/1"]),
+             "Raw"
            )
 
     # This approval does not merge, so the panel draws no box for what a merge would say.

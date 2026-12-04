@@ -10,6 +10,9 @@ defmodule ForgeWeb.ChatLiveTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
+  # The id of a Docs row's peek (`ForgeWeb.Peek.id/3`), as a selector.
+  defp pk(name, version \\ nil), do: "#" <> ForgeWeb.Peek.id("docs-peek", name, version)
+
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures, only: [chat_started!: 1]
   import Forge.GitFixtures
@@ -111,8 +114,9 @@ defmodule ForgeWeb.ChatLiveTest do
       {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
       html = said(view)
 
+      # A link in a sentence opens the version's page (`ui.md` § Reading an artifact).
       assert Floki.attribute(Floki.find(html, "a"), "href") ==
-               ["/chats/#{chat.id}/artifacts/notes.md/1"]
+               ["/chats/#{chat.id}/artifacts/notes.md/1/read"]
 
       assert Floki.find(html, "img") == []
       assert Floki.text(html) =~ "is not in this conversation"
@@ -142,7 +146,7 @@ defmodule ForgeWeb.ChatLiveTest do
       {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
 
       assert Floki.attribute(Floki.find(said(view), "a"), "href") ==
-               ["/chats/#{chat.id}/artifacts/notes.md/2"]
+               ["/chats/#{chat.id}/artifacts/notes.md/2/read"]
     end
 
     defp ticket_shot!(ticket, versions) do
@@ -1330,9 +1334,11 @@ defmodule ForgeWeb.ChatLiveTest do
       })
   end
 
-  # Every artifact name in the product links to its exact version (ui.md § Addressable artifact
-  # versions), and the rail listed a conversation's by bare name because it had no address.
-  test "what it wrote links to each exact version, at the conversation's address", %{
+  # Every artifact name in the product opens its exact version (ui.md § Reading an artifact,
+  # § Addressable artifact versions), and the rail listed a conversation's by bare name because it
+  # had no address: an earlier version is read in place from the conversation's own scope, and
+  # each Raw is at the conversation's address.
+  test "what it wrote opens each exact version, at the conversation's address", %{
     conn: conn,
     chat: chat
   } do
@@ -1341,8 +1347,15 @@ defmodule ForgeWeb.ChatLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?tab=docs")
 
-    assert has_element?(view, ~s(#docs a[href="/chats/#{chat.id}/artifacts/notes.md/1"]))
-    assert has_element?(view, ~s(#docs a[href="/chats/#{chat.id}/artifacts/notes.md/2"]))
+    assert has_element?(view, ~s(#docs a[href="/chats/#{chat.id}/artifacts/notes.md/2"]), "Raw")
+
+    view |> element("#{pk("notes.md", 1)} > button") |> render_click()
+    assert has_element?(view, "#{pk("notes.md", 1)}-body h1", "Notes")
+
+    assert has_element?(
+             view,
+             ~s(#{pk("notes.md", 1)}-body a[href="/chats/#{chat.id}/artifacts/notes.md/1"])
+           )
   end
 
   # A ticket chat writes against its ticket, so its documents are the ticket's and have the

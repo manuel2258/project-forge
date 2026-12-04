@@ -942,17 +942,26 @@ defmodule ForgeWeb.QueueLive do
         <span class="queue-doc-version">v{page.version}</span>
         <span class="queue-doc-read">Open ›</span>
       </.link>
-      <.link
+      <%!-- A document is read where it is, its bytes one button further (`ui.md` § Reading an
+            artifact); the column and the item each draw it, so each has ids of its own. --%>
+      <ForgeWeb.Peek.peek
         :for={doc <- @detail[:documents] || []}
-        navigate={
-          ~p"/tickets/#{@item.project}/#{@item.ticket.number}/artifacts/#{doc.name}/#{doc.version}"
+        id={
+          ForgeWeb.Peek.id(
+            "#{if(@wide, do: "queue-wide-doc", else: "queue-doc")}-#{@item.ticket.id}",
+            doc.name
+          )
         }
+        where={ForgeWeb.ArtifactRead.ticket(@item.project, @item.ticket)}
+        name={doc.name}
+        version={doc.version}
+        kind={:document}
         class="queue-doc"
       >
         <span class="queue-doc-name">{doc.name}</span>
         <span class="queue-doc-version">v{doc.version}</span>
-        <span class="queue-doc-read">Read ›</span>
-      </.link>
+        <span class="queue-doc-read">Read</span>
+      </ForgeWeb.Peek.peek>
     </section>
     """
   end
@@ -1091,15 +1100,16 @@ defmodule ForgeWeb.QueueLive do
         >
           The whole job ›
         </.link>
-        <.link
-          id="queue-read-version"
-          navigate={
-            ~p"/tickets/#{@item.project}/#{@item.ticket.number}/artifacts/#{@item.version.artifact.name}/#{@item.version.version}"
-          }
+        <ForgeWeb.Peek.peek
+          id={"queue-read-version-#{@item.ticket.id}"}
+          where={ForgeWeb.ArtifactRead.ticket(@item.project, @item.ticket)}
+          name={@item.version.artifact.name}
+          version={@item.version.version}
+          kind={@item.version.artifact.kind}
           class="queue-link"
         >
-          Read {@item.version.artifact.name} v{@item.version.version} ›
-        </.link>
+          Read {@item.version.artifact.name} v{@item.version.version}
+        </ForgeWeb.Peek.peek>
       </div>
     </section>
     """
@@ -1398,16 +1408,17 @@ defmodule ForgeWeb.QueueLive do
         text={ForgeWeb.Transcript.asked(@item.detail.text)}
       />
       <div class="queue-links">
-        <.link
+        <ForgeWeb.Peek.peek
           :for={doc <- @detail[:produced] || []}
-          id={"queue-produced-#{doc.name}"}
-          navigate={
-            ~p"/tickets/#{@item.project}/#{@item.ticket.number}/artifacts/#{doc.name}/#{doc.version}"
-          }
+          id={ForgeWeb.Peek.id("queue-produced-#{@item.ticket.id}", doc.name)}
+          where={ForgeWeb.ArtifactRead.ticket(@item.project, @item.ticket)}
+          name={doc.name}
+          version={doc.version}
+          kind={:document}
           class="queue-link"
         >
-          Read {doc.name} v{doc.version} ›
-        </.link>
+          Read {doc.name} v{doc.version}
+        </ForgeWeb.Peek.peek>
         <.link navigate={~p"/chats/#{@item.detail.chat_id}"} class="queue-link">
           Open the chat ›
         </.link>

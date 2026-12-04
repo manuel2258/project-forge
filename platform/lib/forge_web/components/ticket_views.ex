@@ -637,8 +637,10 @@ defmodule ForgeWeb.TicketViews do
     <.ticket_text :if={!@release and @ticket_text} text={@ticket_text} class="mb-5" />
     <ForgeWeb.UI.Attach.names
       :if={!@release}
+      id="ticket-attached"
       files={@ticket_files}
       path={& &1.href}
+      where={ForgeWeb.ArtifactRead.ticket(@project.name, @ticket)}
       class="mb-5"
     />
 
@@ -676,9 +678,10 @@ defmodule ForgeWeb.TicketViews do
             <div :if={step.artifacts != []} class="mt-2 flex flex-wrap gap-2">
               <.artifact_chip
                 :for={entry <- step.artifacts}
+                id={"step-#{i}-chip"}
                 entry={entry}
                 project={@project.name}
-                number={@ticket.number}
+                ticket={@ticket}
               />
             </div>
             <.current_step :if={i == @last} {assigns} />
@@ -1234,20 +1237,24 @@ defmodule ForgeWeb.TicketViews do
   # creating v3 does not carry v2's approval. A presentation has no approval slot at all, and
   # neither has an artifact the pinned workflow never approves — see docs/design/ui.md.
   #
-  # The chip is a link to the exact version's bytes, which is also why it is bordered: a border
-  # means you can tap it. A changeset is a commit rather than a file and the controller sends it
-  # to the review page, where a diff is rendered.
+  # The chip opens the exact version: a text one expands under the chips, with its bytes one
+  # button further (`ForgeWeb.Peek`, ui.md § Reading an artifact), and anything else is a link to
+  # them — which is also why it is bordered: a border means you can tap it. A changeset is a commit
+  # rather than a file and the controller sends it to the review page, where a diff is rendered.
+  attr :id, :string, required: true, doc: "unique on the page with the artifact's name"
   attr :entry, :map, required: true
   attr :project, :string, required: true
-  attr :number, :integer, required: true
+  attr :ticket, :map, required: true
 
   defp artifact_chip(assigns) do
     ~H"""
-    <.link
+    <ForgeWeb.Peek.peek
       :if={@entry.latest}
-      href={
-        ~p"/tickets/#{@project}/#{@number}/artifacts/#{@entry.artifact.name}/#{@entry.latest.version}"
-      }
+      id={ForgeWeb.Peek.id(@id, @entry.artifact.name)}
+      where={ForgeWeb.ArtifactRead.ticket(@project, @ticket)}
+      name={@entry.artifact.name}
+      version={@entry.latest.version}
+      kind={@entry.artifact.kind}
       class={[
         "ticket-chip",
         @entry.artifact.kind == :presentation && "ticket-chip--dashed"
@@ -1261,7 +1268,7 @@ defmodule ForgeWeb.TicketViews do
       </span>
       <span :if={@entry.approvable and @entry.approved} class="text-success">✓ approved</span>
       <span :if={@entry.approvable and not @entry.approved} class="text-accent-text">◇ unapproved</span>
-    </.link>
+    </ForgeWeb.Peek.peek>
     """
   end
 
@@ -1315,7 +1322,9 @@ defmodule ForgeWeb.TicketViews do
                 · {made_by(event, @current_scope.user.id, @addresses)}
               </span>
               <ForgeWeb.UI.Attach.names
+                id={"event-#{event.seq}-attached"}
                 files={Map.get(@attached_events, event.seq, [])}
+                where={ForgeWeb.ArtifactRead.ticket(@project.name, @ticket)}
                 path={
                   &~p"/tickets/#{@project.name}/#{@ticket.number}/artifacts/#{&1.name}/#{&1.version}"
                 }
@@ -1545,9 +1554,10 @@ defmodule ForgeWeb.TicketViews do
         <div class="mt-2 flex flex-wrap gap-2">
           <.artifact_chip
             :for={entry <- @artifacts}
+            id="held-chip"
             entry={entry}
             project={@project.name}
-            number={@ticket.number}
+            ticket={@ticket}
           />
         </div>
         <p :if={@artifacts == []} class="text-[12.5px] text-ink-3">

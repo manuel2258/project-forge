@@ -201,7 +201,9 @@ defmodule ForgeWeb.CommandsLiveTest do
     refute html =~ "timeout 1200s"
     assert html =~ String.slice(Jobs.spec(finished).command["at"], 0, 12)
     assert has_element?(view, ~s(a[href$="/jobs/#{parent.id}"]), "invoked by implementing")
-    assert has_element?(view, ~s(a[href$="/artifacts/build.log/1"] [data-file-type="log"]))
+    # Its log, read where it is, its bytes one button further (`ui.md` § Reading an artifact).
+    assert has_element?(view, ~s(#command-log-file > button [data-file-type="log"]))
+    assert has_element?(view, "#command-log-file > button", "build.log")
 
     # None of an agent's: no turns, no budget, no prompt.
     refute has_element?(view, "#job-shows")

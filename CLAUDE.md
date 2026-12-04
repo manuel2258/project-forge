@@ -302,9 +302,13 @@ writes to a checkout: it can rewrite `mix.lock` where `mix.exs` has moved on. No
 relaxes a check — the suite runs against a real database either way.
 
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
-`installed_app_test.exs` and `sandbox_pages_browser_test.exs` go through `Forge.Look`, so a broken
-browser setup fails here and not on the next UI ticket. Their 29 tests (20, 7 and 2: counted at
-ticket 86, which found the third module; this note said 27) start a Chromium each, in the e2e tier.
+`installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs` and
+`sim_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
+UI ticket. Their 37 tests (20, 7, 2, 7 and 1: counted when the fifth module was added; ticket 86 counted
+29 in the first three) start a Chromium each, in the e2e tier. The fourth photographs nothing: it asks
+what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The
+phone). The fifth draws a simulation page as a refinement writes one (`bin/look-sim`,
+`docs/design/look.md` § Simulating a change).
 The wall time, CPU and memory this note once gave (about 100 seconds, 110 CPU-seconds and 450 MiB)
 were timed at ticket 68's 25 tests and **have not been timed since**.
 The gate builds the assets it loads (`tailwind forge`, `esbuild forge`) first, and needs `FORGE_CHROMIUM` and `FORGE_CHROMEDRIVER`, which

@@ -207,6 +207,7 @@ defmodule ForgeWeb.ChatViews do
           interrupt={if @responding, do: Forge.Conversations.oldest_queued(@messages)}
           attached={@attached}
           attach_path={@attach_path}
+          attach_where={@attach_where}
           transcripts={@transcripts}
         />
       </ol>

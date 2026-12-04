@@ -257,6 +257,14 @@
     opacity: .6;
   }
   .ui-strip-tab[aria-current] { border-color: var(--border); background: var(--bg); font-weight: 500; opacity: 1; }
+  /* A narrow phone: five tabs with their counts (a project's, `Tickets 209 · Milestones 4 · …`)
+     needed 377px at 360 and drew over each other. Tighter, they fit; a tab that still cannot is cut
+     at its own edge rather than drawn over the next. */
+  .ui-strip-tab { overflow: hidden; }
+  @media (max-width: 400px) {
+    .ui-strip { gap: 2px; padding: 0 4px; }
+    .ui-strip-tab { gap: 3px; padding: 0 3px; font-size: 12px; }
+  }
 
   /* The strip's desktop form, the view tabs in the title row. */
   .ui-tabs { display: flex; gap: 2px; font-size: 13.5px; }
@@ -350,6 +358,17 @@
   .ui-drop-title { font-size: 16px; font-weight: 600; line-height: 1.3; }
   .ui-drop-body { font-size: 13px; line-height: 1.5; opacity: .7; }
   .ui-drop-actions { display: flex; gap: 8px; }
+  /* A panel taller than the room under its bar scrolls inside itself; its actions stay pinned at its
+     foot, so typing a note never scrolls Approve or Reject out of sight (ui.md § Drop panels). The
+     negative bottom is the panel's own padding, so they sit flush on its edge, over what scrolls. */
+  .ui-drop .ui-drop-actions {
+    position: sticky;
+    bottom: -16px;
+    z-index: 1;
+    margin: 0 calc(-1 * var(--gutter-phone)) -16px;
+    padding: 12px var(--gutter-phone) 16px;
+    background: var(--surface-1);
+  }
 
   /* forms/Field: label above, hint or error below, the error in the server's words. */
   .ui-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
@@ -423,6 +442,75 @@
   .ui-field-hint { font-size: 12.5px; line-height: 1.45; opacity: .6; }
   .ui-field-error { font-size: 13px; color: var(--danger); }
 
+  /* Peek (`ForgeWeb.Peek`, ui.md § Reading an artifact): a text artifact expanded where it is named.
+     The wrapper draws nothing, so a link inline in a sentence stays inline; the head keeps the
+     row's or the link's own look, the button's own drawing undone at no specificity so the site's
+     class wins; the body takes a line of its own, in a flex row as in a sentence. */
+  .peek { display: contents; }
+  :where(.peek-head) {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    cursor: pointer;
+  }
+  .peek-body {
+    box-sizing: border-box;
+    flex: 1 0 100%;
+    width: 100%;
+    min-width: 0;
+    margin: 6px 0 12px;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    background: var(--surface-1);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .peek-note { margin: 0; color: var(--ink-2); font-size: 13.5px; }
+  .peek-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  /* A row that was a link and is now the peek's button keeps the link's full width: a button
+     laid out as flex is as wide as what it holds. */
+  .peek-head:is(.work-doc-row, .work-doc-earlier, .queue-doc, .job-file, .release-file, .decision-built-from-doc) {
+    width: 100%;
+  }
+
+  /* An open chip among chips, and a file among a message's files, takes a line of its own. */
+  .ui-attached-file:has(> .peek > .peek-body) { flex: 1 0 100%; }
+
+  /* One version read on a page of its own (ForgeWeb.ArtifactLive): its name and Raw, then it. */
+  .artifact-read-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+  .artifact-read-name { min-width: 0; overflow-wrap: anywhere; }
+  .artifact-read-version { color: var(--ink-3); }
+  .artifact-read-head > .ui-btn { margin-left: auto; }
+
+  /* What next, where a presentation ends (docs/design/ui.md § Changes, *What next*). */
+  .next-step {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+  .next-step-title { font-size: 15px; font-weight: 600; color: var(--ink); }
+  .next-step-why { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+
   /* forms/Segmented: 2–4 equal options, never wraps. */
   .ui-seg {
     display: flex;
@@ -461,6 +549,15 @@
   /* A count is the grey bubble beside its label, never run into it (UX pass, C9). */
   .ui-seg-opt > .ui-count { margin-left: 6px; }
   .ui-seg-opt[aria-current="page"] { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--ink-4); color: var(--ink); font-weight: 500; }
+  /* A narrow phone: four options with counts (the project's `All 209 · Waiting 0 · Running 1 ·
+     On hold 72`) needed 363px of the 320 a 360px phone leaves and ran off its edge. Tighter, they
+     fit; an option that still cannot is cut at its own edge rather than run past the switch. */
+  .ui-seg-opt { min-width: 0; overflow: hidden; }
+  @media (max-width: 400px) {
+    .ui-seg { gap: 2px; padding: 2px; }
+    .ui-seg-opt { padding: 0 5px; }
+    .ui-seg-opt > .ui-count { margin-left: 4px; }
+  }
 
   /* forms/ChoiceRow: a radio, or a checkbox with `multi`, as a full-width row. It selects; it
      never commits. Drawn from the input's own :checked, so it answers before the server does. */
@@ -551,8 +648,11 @@
     padding: 8px 12px;
     border-top: 1px solid var(--border);
   }
+  /* `min-width: 0`, or the textarea's own default width (about 160px) props the field open past its
+     row: beside the Chats list's project picker the send button was cut off below 390px. */
   .ui-composer-field {
     display: flex;
+    min-width: 0;
     min-height: 48px;
     box-sizing: border-box;
     flex: 1 1 0%;
@@ -901,7 +1001,9 @@
     font-size: 12px;
   }
   .qcard-tab--on { border-color: var(--ink); color: var(--ink); }
-  .qcard-body { min-height: 0; max-height: var(--split-limit, 45dvh); overflow-y: auto; overscroll-behavior: contain; }
+  /* The person's limit, and never more than fits beside the composer (`--split-fit`, measured by the
+     `.SplitPane` hook; ui.md § The question card). */
+  .qcard-body { min-height: 0; max-height: min(var(--split-limit, 45dvh), var(--split-fit, 100dvh)); overflow-y: auto; overscroll-behavior: contain; }
   .qcard-question { display: flex; flex-direction: column; gap: 10px; padding-bottom: 4px; }
   .qcard-position { font-family: var(--font-mono); font-size: 11px; opacity: .6; }
   .qcard-anchor { padding: 4px 0 4px 10px; border-left: 2px solid var(--border-strong); background: var(--surface-2); font-size: 13.5px; line-height: 1.5; opacity: .85; }

@@ -93,6 +93,8 @@ defmodule ForgeWeb.Operator.Decision do
       shown: shown(pending, Enum.map(pins, &{&1.name, &1.version})),
       project: project,
       ticket: ticket,
+      # Where the pins and the documents are read from in place (`ForgeWeb.Peek`).
+      where: ForgeWeb.ArtifactRead.ticket(project.name, ticket),
       from: pending["from"],
       to: pending["to"],
       pins: pins,
@@ -202,6 +204,7 @@ defmodule ForgeWeb.Operator.Decision do
     %{
       name: name,
       version: version.version,
+      kind: Artifacts.find(ticket.id, name).kind,
       changeset: changeset?,
       at: version.inserted_at,
       href:
@@ -221,6 +224,7 @@ defmodule ForgeWeb.Operator.Decision do
         do: %{
           name: artifact.name,
           version: version.version,
+          kind: artifact.kind,
           href:
             ~p"/tickets/#{project.name}/#{ticket.number}/artifacts/#{artifact.name}/#{version.version}"
         }
@@ -296,6 +300,15 @@ defmodule ForgeWeb.Operator.Decision do
       decision_open: true,
       decision_note: to_text(params["note"]),
       decision_pick: blank_to_nil(params["outcome"])
+    )
+  end
+
+  # The picker at the foot of the presentation (`next/1`): the way picked and the note, which is
+  # the panel's — one note, whichever form it was written in — without opening the panel.
+  defp dispatch("decision:next", params, socket, _reload) do
+    Component.assign(socket,
+      decision_note: to_text(params["note"]),
+      decision_next: if(params["decision"] in ~w(approved rejected), do: params["decision"])
     )
   end
 
@@ -426,6 +439,7 @@ defmodule ForgeWeb.Operator.Decision do
       decision_open: false,
       decision_note: "",
       decision_pick: nil,
+      decision_next: nil,
       decision_error: nil
     )
   end
@@ -496,7 +510,7 @@ defmodule ForgeWeb.Operator.Decision do
         label: Enum.map_join(d.pins, " · ", &"#{&1.name} v#{&1.version}"),
         changeset: Enum.find(d.pins, & &1.changeset),
         blank: String.trim(assigns.note) == "",
-        approvable: not (d.merges and is_nil(d.commit_message) and not d.legacy),
+        approvable: approvable?(d),
         subject: subject(d)
       )
 
@@ -535,12 +549,18 @@ defmodule ForgeWeb.Operator.Decision do
 
             <ul :if={Enum.any?(@decision.pins, & &1.href)} id="decision-pins" class="flex flex-col">
               <li :for={pin <- @decision.pins} :if={pin.href}>
-                <.link
-                  href={pin.href}
+                <%!-- Read where it is, its bytes one button further (`ui.md` § Reading an
+                      artifact). --%>
+                <ForgeWeb.Peek.peek
+                  id={ForgeWeb.Peek.id("decision-#{@decision.ticket.id}-pin", pin.name)}
+                  where={@decision.where}
+                  name={pin.name}
+                  version={pin.version}
+                  kind={pin.kind}
                   class="flex min-h-[46px] items-center gap-2 font-mono text-[12.5px] text-link"
                 >
-                  Read {pin.name} v{pin.version} ›
-                </.link>
+                  Read {pin.name} v{pin.version}
+                </ForgeWeb.Peek.peek>
               </li>
             </ul>
 
@@ -565,13 +585,17 @@ defmodule ForgeWeb.Operator.Decision do
                   line of its own and linked to it, never cut by an ellipsis (UX pass, B12). --%>
             <.fact_list :if={@decision.merges} id="decision-built-from">
               <:fact :if={@decision.built_from != []} label="built from">
-                <.link
+                <ForgeWeb.Peek.peek
                   :for={doc <- @decision.built_from}
-                  href={doc.href}
+                  id={ForgeWeb.Peek.id("decision-#{@decision.ticket.id}-from", doc.name)}
+                  where={@decision.where}
+                  name={doc.name}
+                  version={doc.version}
+                  kind={doc.kind}
                   class="decision-built-from-doc"
                 >
                   {doc.name} v{doc.version}
-                </.link>
+                </ForgeWeb.Peek.peek>
               </:fact>
               <:fact label="answered">{answered(@decision.answered)}</:fact>
               <:fact :if={@decision.spent} label="spent">{@decision.spent}</:fact>
@@ -878,6 +902,97 @@ defmodule ForgeWeb.Operator.Decision do
   # The age alone: `written just …` cut the one word that mattered (UX re-check #19).
   defp written([%{changeset: false, at: at}]), do: " · #{Format.ago_phrase(at)}"
   defp written(_pins), do: ""
+
+  @doc """
+  The next step, picked at the foot of what was read (`docs/design/ui.md` § Changes, *What
+  next*): the approval the row holds, as two choices — approve, or send it back with a note — and
+  one button that takes the one picked. The same press as the panel's (`decision:decide`, with
+  the approval it was drawn on), so the same rules hold: a rejection needs a note, and a press on
+  an approval that is no longer what waits does nothing. The note is the panel's.
+  """
+  attr :decision, :map, required: true, doc: "`approval/3`"
+  attr :note, :string, default: ""
+  attr :pick, :string, default: nil, doc: "`approved`, `rejected` or nil"
+  attr :error, :string, default: nil
+
+  def next(assigns) do
+    d = assigns.decision
+
+    assigns =
+      assign(assigns,
+        approvable: approvable?(d),
+        blank: String.trim(assigns.note) == "",
+        subject: subject(d),
+        merge_into: d.merges && d.project.default_branch
+      )
+
+    ~H"""
+    <section id="next-step" class="next-step" aria-labelledby="next-step-title">
+      <h2 id="next-step-title" class="next-step-title">What next</h2>
+      <form id="next-step-form" phx-change="decision:next" phx-submit="decision:decide">
+        <div class="flex flex-col gap-2">
+          <.choice_row
+            :if={@approvable}
+            id="next-approve"
+            name="decision"
+            value="approved"
+            label={approve_label(@decision.pins)}
+            detail={approve_detail(@decision, @merge_into, @subject)}
+            selected={@pick == "approved"}
+          />
+          <.choice_row
+            id="next-reject"
+            name="decision"
+            value="rejected"
+            label="Send it back"
+            detail={"Rejected with your note: it stays in #{@decision.from}, and Steps offers the ways forward"}
+            selected={@pick == "rejected"}
+          />
+          <p :if={not @approvable} class="next-step-why">
+            It cannot be approved until the job writes the message the merge will carry.
+          </p>
+
+          <.input
+            :if={@pick == "rejected"}
+            id="next-step-note"
+            name="note"
+            value={@note}
+            multiline
+            label="Note"
+            hint="What should change. The next job reads it."
+          />
+          <input :if={@pick != "rejected"} type="hidden" name="note" value={@note} />
+          <input type="hidden" name="shown" value={@decision.shown} />
+
+          <.refusal error={@error} />
+
+          <.button
+            id="next-step-button"
+            type="submit"
+            variant={if @pick == "rejected", do: "danger", else: "decision"}
+            diamond={false}
+            fill
+            disabled={is_nil(@pick) or (@pick == "rejected" and @blank)}
+            phx-disable-with="Sending…"
+          >
+            {next_label(@pick, @decision.pins)}
+          </.button>
+        </div>
+      </form>
+    </section>
+    """
+  end
+
+  defp approvable?(d), do: not (d.merges and is_nil(d.commit_message) and not d.legacy)
+
+  defp approve_detail(d, nil, _subject), do: "#{d.from} → #{d.to}"
+  defp approve_detail(_d, branch, nil), do: "Merges into #{branch}"
+  defp approve_detail(_d, branch, subject), do: "Merges into #{branch} as “#{subject}”"
+
+  # Until a way is picked the button says so and does nothing, as Ways forward's does.
+  defp next_label(nil, _pins), do: "Pick what happens next"
+  defp next_label("rejected", _pins), do: "Send it back"
+  defp next_label("approved", pins), do: approve_label(pins)
 
   # Until an outcome is picked the button says why it does nothing, rather than naming an act it
   # cannot take (UX pass, B20).

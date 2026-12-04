@@ -283,14 +283,21 @@ defmodule ForgeWeb.Diff do
   defp sign(:del), do: "−"
   defp sign(_kind), do: ""
 
-  @doc "A path as the design draws one: its directory muted, its name at full ink."
+  @doc """
+  A path as the design draws one: its directory muted, its name at full ink. It wraps after a `/`
+  only (`ForgeWeb.Operator.Components.breakable/1`), so a narrow phone draws `assets/audio/` over
+  `boom.ogg` and never `assets/audio/b` over `oom.ogg`; a part longer than the line still wraps
+  inside itself.
+  """
   attr :path, :string, required: true
 
   def path_name(assigns) do
     assigns = assign(assigns, split: split_path(assigns.path))
 
     ~H"""
-    <span class="diff-path"><span class="diff-dir">{elem(@split, 0)}</span>{elem(@split, 1)}</span>
+    <span class="diff-path"><span :if={elem(@split, 0) != ""} class="diff-dir">{ForgeWeb.Operator.Components.breakable(
+      elem(@split, 0)
+    )}</span><wbr /><span class="ui-unbroken">{elem(@split, 1)}</span></span>
     """
   end
 

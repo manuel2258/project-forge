@@ -50,6 +50,11 @@ defmodule ForgeWeb.Transcript do
     default: nil,
     doc: "a file entry's address (`ForgeWeb.UI.Attach.names/1`)"
 
+  attr :attach_where, :map,
+    default: nil,
+    doc:
+      "the pool's scope, which a text file is read from in place (`ForgeWeb.UI.Attach.names/1`)"
+
   attr :transcripts, :list,
     default: [],
     doc: "`ForgeWeb.WorkScreen.transcript_links/3`: what the swept line links"
@@ -86,6 +91,8 @@ defmodule ForgeWeb.Transcript do
           :if={@attach_path}
           files={Map.get(@attached, String.to_integer(message.id), [])}
           path={@attach_path}
+          where={@attach_where}
+          id={"msg-#{message.id}-attached"}
           class={String.trim(message.text) == "" && "ui-attached--alone"}
         />
         <%!-- One button, on the oldest queued message only, and only while a turn is in flight:

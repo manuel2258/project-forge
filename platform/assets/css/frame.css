@@ -34,6 +34,11 @@
     flex-direction: column;
     overflow-y: auto;
     overscroll-behavior: contain;
+    /* What the browser brings into view — a field's caret as it is typed in, a focused control —
+       it brings to above the dock, which is sticky over the scroller's foot (`--dock-height`, kept
+       by the `.Dock` hook in `layouts.ex`). Without it the lines a person was typing went under
+       New chat's Start with the keyboard up. */
+    scroll-padding-bottom: calc(var(--dock-height, 0px) + 8px);
   }
   .frame-columns { display: flex; width: 100%; flex: 1 0 auto; flex-direction: column; }
   /* The middle column: the content, and under it the composer — sticky at the scroller's foot, so
@@ -76,6 +81,11 @@
     background: var(--bg);
   }
   .frame-strip { flex-shrink: 0; padding-bottom: env(safe-area-inset-bottom); background: var(--surface-strip); }
+  /* While the keyboard is up, the strip steps aside (ui.md § The phone): on a touch screen a text
+     field with the focus means a keyboard covering the frame's foot, and the strip only navigates. */
+  @media (pointer: coarse) {
+    .frame:has(:is(textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="number"], input[type="password"], input[type="tel"], [contenteditable]):focus) .frame-strip { display: none; }
+  }
 
   /* Drop panels hang from the bottom edge of what dropped them; nothing below them moves. */
   .frame-drop { position: absolute; top: 100%; right: 0; left: 0; height: 0; }

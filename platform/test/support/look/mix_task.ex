@@ -78,14 +78,22 @@ defmodule Mix.Tasks.Forge.Look do
 
   # The data directory and the store are this run's own; the endpoint takes any free port on the
   # loopback and the URL host the browser uses, or LiveView's origin check refuses the socket.
+  #
+  # **The node's own environment, not `ForgeTest.Config.put/3`.** This process is no test's, and the
+  # overlay drops a put from a process no test owns (`ForgeTest.Config`), so every setting here was
+  # silently lost — the endpoint kept `localhost`, refused the browser's socket, and every look
+  # failed at login with the guard's token unset. The readers (`ForgeTest.Config.get_env/3`,
+  # `Forge.Config.get_env/2`) fall back to the application environment for a process no test owns,
+  # which is what this node is. No suite test runs this function — one would write the node's
+  # environment that every other test reads — and `bin/look` itself is its check.
   defp configure(tmp, token) do
-    jobs = ForgeTest.Config.get_env(:forge, Forge.Jobs, [])
-    ForgeTest.Config.put(:forge, Forge.Jobs, Keyword.put(jobs, :data_dir, Path.join(tmp, "jobs")))
-    ForgeTest.Config.put(:forge, Forge.Storage, dir: Path.join(tmp, "store"))
+    jobs = Application.get_env(:forge, Forge.Jobs, [])
+    Application.put_env(:forge, Forge.Jobs, Keyword.put(jobs, :data_dir, Path.join(tmp, "jobs")))
+    Application.put_env(:forge, Forge.Storage, dir: Path.join(tmp, "store"))
 
-    endpoint = ForgeTest.Config.get_env(:forge, ForgeWeb.Endpoint, [])
+    endpoint = Application.get_env(:forge, ForgeWeb.Endpoint, [])
 
-    ForgeTest.Config.put(
+    Application.put_env(
       :forge,
       ForgeWeb.Endpoint,
       endpoint
@@ -93,7 +101,7 @@ defmodule Mix.Tasks.Forge.Look do
       |> Keyword.put(:url, host: "127.0.0.1")
     )
 
-    Look.Guard.put_token(token)
+    Application.put_env(:forge, Look.Guard, token: token)
   end
 
   defp migrate do

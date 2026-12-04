@@ -9,6 +9,7 @@ defmodule Forge.Look.Steps do
       wait ".flash"                    wait text "Saved"
       text ".count"
       shot page queue-empty-phone.png  shot ".card" card.png
+      html "#frame" ticket-phone.html
 
   Pure: it parses and validates and starts nothing. **A `visit` is refused here, before any
   browser exists**, unless it is a path on the app the look started (`docs/design/look.md`
@@ -36,6 +37,7 @@ defmodule Forge.Look.Steps do
           | {:wait, target}
           | {:text, String.t()}
           | {:shot, :page | {:css, String.t()}, String.t()}
+          | {:html, String.t(), String.t()}
           # the gate's browser test only; never parsed
           | {:call, (Wallaby.Session.t() -> term)}
   @type step :: %{n: pos_integer, text: String.t(), op: op}
@@ -97,7 +99,10 @@ defmodule Forge.Look.Steps do
   defp op(["shot", "page", file]), do: file_op(:page, file)
   defp op(["shot", css, file]), do: file_op({:css, css}, file)
 
-  defp op([word | _]) when word in ~w(click fill wait text shot),
+  # An empty quoted file name never reaches here: the split drops it, and the line is two words.
+  defp op(["html", css, file]), do: {:ok, {:html, css, file}}
+
+  defp op([word | _]) when word in ~w(click fill wait text shot html),
     do: {:error, "wrong arguments for #{word}"}
 
   defp op([word | _]), do: {:error, "unknown step #{inspect(word)}"}

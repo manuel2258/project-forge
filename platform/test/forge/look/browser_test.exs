@@ -61,6 +61,7 @@ defmodule Forge.Look.BrowserTest do
   } do
     page = Path.join(dir, "ticket-phone.png")
     part = Path.join(dir, "top-bar-phone.png")
+    markup = Path.join(dir, "top-bar.html")
 
     output =
       capture_io(fn ->
@@ -75,13 +76,14 @@ defmodule Forge.Look.BrowserTest do
                    wait "#tab-docs[aria-current=page]"
                    shot page #{page}
                    shot "#top-bar" #{part}
+                   html "#top-bar" #{markup}
                    """,
                    opts
                  )
       end)
 
     assert output =~ "= Persist the high score table"
-    assert output =~ "ok: 8 steps"
+    assert output =~ "ok: 9 steps"
     # The browser's own console stays out of the line per step.
     refute output =~ "received diff"
     refute output =~ opts[:token]
@@ -90,6 +92,9 @@ defmodule Forge.Look.BrowserTest do
     assert File.read!(part) |> binary_part(0, 8) == @png
     # The page is the whole page and the element only itself.
     assert File.stat!(page).size > File.stat!(part).size
+    # The element's markup as the browser drew it, for a simulation to start from.
+    assert File.read!(markup) =~ ~r/\A<[a-z]+ [^>]*id="top-bar"/
+    assert File.read!(markup) =~ "Persist the high score table"
   end
 
   test "a wait for what never appears fails its step with the reason", %{opts: opts} do

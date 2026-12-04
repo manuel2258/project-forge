@@ -8,6 +8,9 @@ defmodule ForgeWeb.TicketWorkScreenTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
+  # The id of a Docs row's peek (`ForgeWeb.Peek.id/3`), as a selector.
+  defp pk(name, version \\ nil), do: "#" <> ForgeWeb.Peek.id("docs-peek", name, version)
+
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
@@ -721,11 +724,12 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       docs = view |> element("#docs") |> render()
 
       assert docs =~ "<h1>Better plan</h1>"
-      assert has_element?(view, ~s(#docs a[href$="/artifacts/plan.md/1"]), "v1")
+      assert has_element?(view, "#{pk("plan.md", 1)} > button", "v1")
     end
 
-    # The latest is the one drawn; the rest are linked, the newest of them first.
-    test "links the earlier versions newest first, and not the latest", %{
+    # The latest is the one drawn; the rest open where they are, the newest of them first, each
+    # as its own version (`ui.md` § Docs, § Reading an artifact).
+    test "lists the earlier versions newest first, and not the latest", %{
       conn: conn,
       project: project,
       ticket: ticket
@@ -739,16 +743,17 @@ defmodule ForgeWeb.TicketWorkScreenTest do
 
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=docs"))
 
-      links = found(view, ~s(section[id="doc-plan.md"] a), "#docs")
+      earlier = found(view, ~s(section[id="doc-plan.md"] .work-doc-earlier), "#docs")
 
-      assert [latest, "v2 · superseded" <> _, "v1 · superseded" <> _] =
-               Enum.map(links, &(&1 |> Floki.text() |> String.split() |> Enum.join(" ")))
+      assert ["v2 · superseded" <> _, "v1 · superseded" <> _] =
+               Enum.map(earlier, &(&1 |> Floki.text() |> String.split() |> Enum.join(" ")))
 
-      assert latest == "v3 ›"
+      assert [latest] = found(view, ~s(section[id="doc-plan.md"] > .work-doc-version), "#docs")
+      assert Floki.text(latest) =~ "v3"
 
-      # Each to its own version's address: the latest's link is the latest's.
-      assert links |> Enum.flat_map(&Floki.attribute(&1, "href")) |> Enum.map(&Path.basename/1) ==
-               ["3", "2", "1"]
+      # Each opens its own version: the ids say which, and the latest is not among them.
+      ids = found(view, ~s(section[id="doc-plan.md"] .peek), "#docs") |> Floki.attribute("id")
+      assert Enum.map(ids, &("#" <> &1)) == [pk("plan.md", 2), pk("plan.md", 1)]
 
       # The earlier ones are folded under a count (`ui.md` § Docs), the latest is not.
       assert has_element?(
@@ -757,8 +762,9 @@ defmodule ForgeWeb.TicketWorkScreenTest do
                "2 earlier versions"
              )
 
-      assert has_element?(view, ~s(section[id="doc-plan.md"] details a[href$="/1"]))
-      refute has_element?(view, ~s(section[id="doc-plan.md"] details a[href$="/3"]))
+      view |> element("#{pk("plan.md", 1)} > button") |> render_click()
+      assert has_element?(view, "#{pk("plan.md", 1)}-body h1", "Plan 1")
+      assert has_element?(view, ~s(#{pk("plan.md", 1)}-body a[href$="/plan.md/1"]), "Raw")
     end
 
     # `docs/design/ui.md` § Docs: collapsed until it is opened, so one long plan does not push
@@ -781,25 +787,26 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       assert mounted =~ "open"
 
       assert details |> Floki.find("summary") |> Floki.text() =~ "plan.md"
-      # The version once, at the row's end where it is a link: not after the name as well, which
-      # read `plan.md v1 … v1 ›` (UX pass, B29).
+      # The version once, at the row's end: not after the name as well, which read
+      # `plan.md v1 … v1 ›` (UX pass, B29).
       refute details |> Floki.find("summary") |> Floki.text() =~ "v1"
       assert Floki.raw_html(details) =~ "<h1>Plan</h1>"
+      assert [version] = found(view, ~s(section[id="doc-plan.md"] > .work-doc-version), "#docs")
+      assert Floki.text(version) == "v1"
+      assert found(view, ~s(section[id="doc-plan.md"] > a), "#docs") == []
 
-      assert Floki.find(details, "a") == []
-      assert [link] = found(view, ~s(section[id="doc-plan.md"] > a), "#docs")
+      # Its bytes are the one link, under what was read (`ui.md` § Reading an artifact).
+      assert [raw] = Floki.find(details, ".work-doc-body .peek-foot a")
+      assert Floki.text(raw) =~ "Raw"
 
-      assert Floki.attribute(link, "href") == [
+      assert Floki.attribute(raw, "href") == [
                "/tickets/#{project.name}/#{ticket.number}/artifacts/plan.md/1"
              ]
-
-      # "v1" alone says nothing to a screen reader, out of the row it sits beside.
-      assert Floki.attribute(link, "aria-label") == ["plan.md v1"]
     end
 
-    # A presentation is not rendered and has no approval slot (`ui.md` § Semantics that must not
-    # be lost): its row is its link, marked view only.
-    test "draws a presentation as its link, view only", %{
+    # A presentation has no approval slot (`ui.md` § Semantics that must not be lost) and is not
+    # drawn until asked for: its row is marked view only, and opens it where it is.
+    test "draws a presentation as a row that opens it, view only", %{
       conn: conn,
       project: project,
       ticket: ticket
@@ -810,9 +817,12 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=docs"))
 
       assert found(view, ~s(section[id="doc-deck"] details), "#docs") == []
-      assert [link] = found(view, ~s(section[id="doc-deck"] > a), "#docs")
-      assert Floki.text(link) =~ "view only"
-      refute Floki.raw_html(link) =~ "<h1>"
+      assert [row] = found(view, "#{pk("deck")} > button", "#docs")
+      assert Floki.text(row) =~ "view only"
+      refute view |> element(~s(section[id="doc-deck"])) |> render() =~ "<h1>"
+
+      view |> element("#{pk("deck")} > button") |> render_click()
+      assert has_element?(view, "#{pk("deck")}-body h1", "Deck")
     end
 
     # Markdown would join a log's lines into one paragraph and make a heading of a `#` comment.
@@ -906,7 +916,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       # The chip's own size, smaller than a row's tile.
       assert has_element?(
                view,
-               ~s(#frame-details a[href$="/artifacts/plan.md/1"] [data-file-type="markdown"].size-5)
+               ~s(#frame-details #{"#" <> ForgeWeb.Peek.id("held-chip", "plan.md")} > button [data-file-type="markdown"].size-5)
              )
 
       assert has_element?(

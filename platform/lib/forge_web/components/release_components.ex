@@ -96,15 +96,19 @@ defmodule ForgeWeb.ReleaseComponents do
         <.eyebrow>Files</.eyebrow>
         <ul>
           <li :for={file <- @record.files}>
-            <a
-              href={
-                ~p"/tickets/#{@project.name}/#{@record.ticket.number}/artifacts/#{file["name"]}/#{file["version"]}"
-              }
+            <%!-- A text file is read where it is and the rest open at their bytes
+                  (`ui.md` § Reading an artifact). --%>
+            <ForgeWeb.Peek.peek
+              id={ForgeWeb.Peek.id("release-#{@record.id}-file", file["name"])}
+              where={ForgeWeb.ArtifactRead.ticket(@project.name, @record.ticket)}
+              name={file["name"]}
+              version={file["version"]}
+              kind={:blob}
               class="release-target release-file"
             >
               <span class="release-file-name">{file["name"]}</span>
               <span class="release-file-size">{bytes(file["size"])}</span>
-            </a>
+            </ForgeWeb.Peek.peek>
           </li>
         </ul>
       </section>

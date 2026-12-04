@@ -403,8 +403,30 @@ Width reference 412px. Top to bottom, every band a fixed height except the conte
 so the composer is never below the fold and the strip never scrolls away. The composer and the
 strip sit above the safe-area inset. The viewport declares `interactive-widget=resizes-content`,
 and a hook sizes the frame from `visualViewport` where the browser ignores that, so the on-screen
-keyboard pushes the composer up rather than covering it. When the frame is shorter than everything
-fixed in it, the content is what gives way, never the composer.
+keyboard pushes the composer up rather than covering it. **The height it sets lasts through the
+page's patches**: until December 2026 every patch — a keystroke in a form that validates as it is
+typed — removed it, so the composer went back under the keyboard at the first letter (seen in
+Chromium with the height set as the hook sets it; an iPhone has not shown it here). When the frame
+is shorter than everything fixed in it, the content is what gives way, never the composer.
+
+**What the browser brings into view, it brings to above the dock.** The scroller keeps the dock's
+height as its bottom scroll padding, so the line being typed in a field of the page — New chat's
+first message, with the keyboard up — is never under the Start beneath it (in December 2026 the
+last three of eight lines were), and a control reached by Tab is not left behind the composer.
+
+**What is pinned is held to what fits, and the act in it stays in sight.** A band that can grow — the
+hold or take-over band with its hand-back picker open, a question card, a drop panel holding a note —
+never pushes the composer, a Send or the strip off the bottom of a short phone. Each is capped and
+scrolls inside itself, and the button that acts is pinned to its foot, so it is in view while the
+person types: a drop panel's actions, the band's **Hand back**. A question card is capped at what the
+scroller can hold beside the composer, as well as at the person's own limit (§ The question card).
+Found in December 2026 at 375×667, and at 412 wide with the keyboard up: the hand-back form's submit
+was 75px below a frame that did not scroll, and a step's reply box sat under the strip.
+
+**While the keyboard is up, the strip steps aside.** On a touch screen (`pointer: coarse`), a text
+field with the focus anywhere in the frame hides the bottom strip, so typing has its 56px back; it
+returns when the field loses the focus. It only navigates (§ The bottom strip), and nobody switches
+views mid-sentence. A pointer that is not coarse keeps it: a desktop's keyboard covers nothing.
 
 **Both ends of the top bar always mean the same thing** (`5j`): left is the queue, right is the
 parent object — or, on a page with no parent, its one action: a project's `+ New`, and the queue's
@@ -641,7 +663,9 @@ state, which a row of nav labels never did.
 component: a panel that drops from the bar it belongs to, full width on a phone and anchored to its
 trigger on a desktop, over a 60 % scrim, with the 14px radius on its outer corners and a handle at
 its foot. **Nothing below it moves.** A tap outside, the trigger again, or the handle folds it;
-Escape does on a keyboard.
+Escape does on a keyboard. A panel taller than the room under its bar scrolls inside itself, and
+**its actions stay pinned at its foot** (§ The phone): a note being typed never scrolls Approve or
+Reject out of sight.
 
 A drop panel that holds a form — a decision's note, a release's note — holds it in a form with an
 `id` and a `phx-change` (§ A reconnect is not a reload), and **its errors are drawn inside it**
@@ -734,7 +758,7 @@ row until it is dismissed (`ForgeWeb.Operator.Decision`).
 **A merge approval shows what it merges from.** `decisions.md` puts the documents the change was
 built from, the questions answered and the cost beside the merge approval; they are under Files in
 the Changes view (§ Changes) and in the approval's panel, above the commit message. In the panel
-*built from* is one version a line, each linked to the version it names — joined into one string it
+*built from* is one version a line, each opening the version it names where it is (§ Reading an artifact) — joined into one string it
 was the one fact a reviewer could not read, cut by an ellipsis — and *spent* is left out while the
 ticket has spent nothing.
 
@@ -757,7 +781,11 @@ starts from; its secondary is *Answer first*, which folds the panel and opens th
 with a border and weight 500, a grey count bubble where a count means something. **A count of zero
 is drawn muted, never hidden, so tabs never move.** At most five: the project has six views, and a
 phone's strip draws all but Workflow, which the project page's details link to (six, at a phone's
-width, had their labels cut and colliding). Every page that draws the project's strip — its
+width, had their labels cut and colliding). Five fit a 360px phone only drawn tighter: below 400px
+the tabs' padding and gaps shrink and the label is 12px, and a tab that still cannot hold its label
+cuts it at its own edge rather than drawing over the next (December 2026: the project's five, with
+their counts, needed 377px at 360 and ran into each other). A segmented switch tightens the same
+way, which the project's four filters with their counts need there. Every page that draws the project's strip — its
 repository, a commit, its releases and its settings too — leaves Workflow out of it the same way,
 and reaches it through the project page. **It only navigates**: a new
 view of an object is a new tab, never a special button, and no decision is ever in it. The view
@@ -1222,7 +1250,10 @@ the first answer that closed the last blocking one, and read whichever answers h
 
 **It sits in a split pane** under the content it is about: a 16px handle above it, the card sized
 to fit what it holds up to a limit the person sets by dragging, so the context above can still be
-read or dragged away. Tapping the handle folds the card to its tabs and Send (`2c`). **The limit is
+read or dragged away. Tapping the handle folds the card to its tabs and Send (`2c`). **The card never
+takes the composer's place**: the `.SplitPane` hook also caps it at what the scroller can hold beside
+the rest of the dock with a line of the content still showing, and measures again whenever the
+scroller is resized — the keyboard, a turn of the phone. **The limit is
 kept per device**, in the browser's storage: no part of this redesign asked for it to follow a
 person, and a limit that suits a phone does not suit a monitor. On a desktop the split is vertical
 at every width and an option is a 34px row (`2d`).
@@ -1467,7 +1498,9 @@ preset to the one it rests in, each row marked *transition* when a declared edge
 reaches it and *jump* when it does not, and naming the document a step needs and does not have; an
 optional **note** (a draft that survives a reconnect, § A reconnect is not a reload; at most 2,000
 characters, a longer one refused *where it was pressed* with the limit stated and never cut; drawn as text,
-never as markup). A refusal is said in the band and the ticket stays taken over. **Take over** is in the
+never as markup). **The band is capped at half the frame and scrolls inside itself, with Hand back pinned
+at its foot** (§ The phone): the open picker once ran past the bottom of a short phone with nothing
+to scroll. A refusal is said in the band and the ticket stays taken over. **Take over** is in the
 details beside *Put on hold*; with a run going it asks in place, *Stop it now* or *Let it finish*, neither
 preselected.
 
@@ -1753,7 +1786,9 @@ against its base, bounded per § Semantics that must not be lost, under a segmen
 (`19d`) — in review meaning that what waits is an approval of the change, one that merges or pins
 the changeset; otherwise on Files. With no presentation the option is dimmed and says why (*No
 presentation yet*), and Files says it is the work in progress on the ticket's branch (`19f`). The
-approval row is pinned above all three, so a person approves after reading either. The sub-view is
+approval row is pinned above all three, so a person approves after reading either. **The
+presentation ends in the decision too** (*What next*, below), so a person who read it to the end
+decides there rather than scrolling back up. The sub-view is
 in the address (`?tab=changes&sub=presentation|files|commits`, and `&file=…&lines=…&para=…` for a
 whole file), so a link and a reload land on it, and what a sub-view reads — a presentation's
 Markdown and git, a whole file, the documents' renders — is read only while it is on screen.
@@ -1780,7 +1815,7 @@ fail the page.
 
 **Images and links resolve, and are not bounded.** `![queue](screenshots/queue.png)` in the prose
 is drawn as that image, pinned to the version current when the presentation was written, and
-`[the plan](plan.md)` links to the document (§ Documents → References). The bounds above stay for
+`[the plan](plan.md)` opens the document's page (§ Reading an artifact). The bounds above stay for
 quotes and prose, but **images are the exception to "what is drawn is bounded"**: every resolved
 image is drawn and each is fetched only when scrolled near (`loading="lazy"`), so a presentation
 naming a hundred files costs the reader a hundred requests only if they scroll past a hundred. An
@@ -1798,6 +1833,17 @@ other's: a path the branch gained later, or one outside the tree, is a miss like
 existed. **On a wide screen** the presentation reads at 680px on the left, its excerpts become
 links, and the right pane shows the whole file the paragraph in view points at, those lines
 marked, following as the reader scrolls; a file tab switches it by hand (`19g`).
+
+**What next** is where the presentation ends (`Decision.next/1`): while the approval the row
+holds waits, the same decision as two choice rows — *Approve vN*, which says where it merges and
+the subject the merge commit will carry, and *Send it back*, rejected with a note that is then
+asked for — and one button that takes the one picked and says *Pick what happens next* until one
+is. It is the panel's press (`decision:decide`, with the approval it was drawn on), so a rejection
+needs a note and a press on an approval that is no longer what waits does nothing; the note is the
+panel's, whichever form it was written in, and writing it here does not open the panel. An
+approval that cannot be approved yet (no commit message) offers only *Send it back*, and says why.
+A ticket that stopped, with nothing waiting, ends the presentation with *Pick a way forward*, which
+goes to Steps' ways forward. With neither, nothing is drawn.
 
 **Files** is the file list with each file's `+ −` (`DiffStat`), never truncated; a row opens its
 patch in place, rows tinted for added and removed lines (16 % in dark, where 10 % was a few percent
@@ -1843,8 +1889,8 @@ whose pin has a producer and no version is the case above, with no Approve.
 files alike — **grouped by what each asks of you**: *Waiting* first (a document an approval or a
 step waits on), then *Built from* (what the ticket was built from), then *Produced* (what its jobs
 wrote). A row is the type's tile (§ Artifact types), the name, who wrote it and where it is
-pinned, approval marks only where approval is possible, and the version at the row's end, linked
-to its address; earlier versions fold under it as links. What the last turn wrote that was not
+pinned, approval marks only where approval is possible, and the version at the row's end; earlier
+versions fold under it, each opening where it is (§ Reading an artifact). What the last turn wrote that was not
 recorded is listed beneath, with why. A document waiting for approval takes the decision row, and
 its `◇` goes once it is approved. (The handoff turns it into `◆` there, which is already the mark
 for *waits on you*; this note does not.)
@@ -1853,9 +1899,10 @@ for *waits on you*; this note does not.)
 **rendered** per § Documents — or its text as written, when its name says it is text, a log or code.
 Open, one long plan pushed every row after it a screen down, and the view is read for what is there
 before it is read for any one thing in it. An opened row stays open while the view is patched
-(§ Motion and structure). The version link is beside the summary and never inside it: the row is a
-control of its own (§ The affordance rule). The diff between two versions is not drawn: nothing
-computes one, and the version links are the way to each.
+(§ Motion and structure). Its **Raw** is at the body's foot, under what was read, and the version
+beside the summary is a number, not a control: the row is a control of its own (§ The affordance
+rule). The diff between two versions is not drawn: nothing computes one, and the earlier versions,
+each read in place, are the way to each.
 
 **A closed row fetches nothing.** A document that refers to an image draws it with a lazy `img`
 inside the row's `<details>`, which a browser does not request until the row is opened.
@@ -1869,6 +1916,11 @@ refusal is drawn above the rows, where the press was. A project chat's Docs does
 chat's files, and a ticket's and a document's text name the files that came with their latest
 version under the row.
 
+**A row opens where it is.** A document's row unfolds its body, with **Raw** — the version's
+bytes at its address — at the body's foot; the version beside the summary is its number, not a
+link. A text file's row (a log, code, a `.txt`) and every earlier version that is text expand in
+place the same way (§ Reading an artifact). A file that is not text keeps its link.
+
 **A page is one row** (`pages.md`, § Pages): under *Produced* — or, for a project chat, in the chat's
 Docs — with the `page` tile, its name as text (cut with the whole name in its `title`, as other names
 are), who wrote it (*agent · `<state>`*, or *chat*) and its version, and the row opens the page
@@ -1877,9 +1929,11 @@ fold under the row as links that **download** — each earlier version's own fil
 `index.html` — and are never run, because the store is shared
 across versions and an old page may not fit today's data. A page that has no version yet has no row.
 
-**A file has no body here**: its whole row is the link to its bytes, drawn at the same height.
-Reading every one of a build's outputs from the store to draw its row would be a store read per
-row per patch, and a file's bytes are one tap away at its address.
+**A file has no body until it is opened**: its row is drawn at the same height with nothing read,
+and a text file's body is read from the store when its row is tapped and not before (§ Reading an
+artifact). Reading every one of a build's outputs from the store to draw its row would be a store
+read per row per patch. A file that is not text is a link to its bytes, one tap away at its
+address.
 
 ### Activity
 
@@ -1984,7 +2038,8 @@ the person reads one that failed.
   minute**, as a small divider over the row that opens it, rather than on every row, where the
   same `21:50:56` nine times took a fifth of the width. The manifest is the pinned input manifest,
   led by **the prompt the job was given**, folded: it is an input like the rest. Wrote is what the
-  job produced, each with its type's tile and linked to its version — a page's one row opens the
+  job produced, each with its type's tile, opening its exact version where it is (§ Reading an artifact; a
+  file that is not text is a link to its bytes) — a page's one row opens the
   page, and its member files are not listed beside it.
 - **Its plan** — the agent's latest `TodoWrite` — **and its facts**, and **the earlier attempts at
   this state in this visit**, each linked. The facts name **the harness with its model**, `Codex ·
@@ -2008,7 +2063,10 @@ the person reads one that failed.
 
 **On a wide screen** (`21a`) what it did is on the left and where it stands — plan, facts, earlier
 attempts — on the right; **on a portrait screen** (`21b`) plan and facts are a band under the title
-and the transcript takes the rest of the height.
+and the transcript takes the rest of the height. **On a phone the stream's pane hands the scroll on to
+the page at its end** (as the command's log and the raw log do): the pane is most of what shows there,
+with the plan and the attempts under it, and a pane that held the scroll left a thumb on it no way
+down to them (December 2026: three turns of the wheel at the stream's end moved the page by nothing).
 
 **There is no Stop on a workflow job's page.** The handoff draws one; no operation stops a
 workflow job, and a stop with nothing behind it is a hidden refusal. Cancelling the ticket is the
@@ -3591,8 +3649,9 @@ act's refusal is shown (§ Errors stay where you acted).
 **What was sent says what came with it.** Under a person's chat message, a note or an answer on the
 ticket's Activity (a rejection or approval, a transition's comment, *Run again*, *Extend*; an answer
 is listed there when it came with files), under the ticket's text on Steps and on its Docs row, and
-under a human document's version on its Docs row, the names of the files attached with it, each a
-link to that file's version (`ForgeWeb.UI.Attach.names/1`). A long name is cut on screen with the whole name in the title;
+under a human document's version on its Docs row, the names of the files attached with it, each
+opening that file's version where it is, when it is text, and a link to its bytes when it is not
+(`ForgeWeb.UI.Attach.names/1`, § Reading an artifact). A long name is cut on screen with the whole name in the title;
 markup in a name is text; an `.svg` stays a download. A withdrawn file's link says *withdrawn*, and
 one that was attached but not received says *not received*.
 
@@ -3601,7 +3660,8 @@ Activity says `attachment.added` and `attachment.withdrawn`. *Withdraw* is in §
 ## Documents
 
 An agent's document is rendered, not shown as source. Source is one tap away — every ticket
-artifact's name is a link to its exact version (below) — and the roadmap's margin-questions view
+artifact's name opens its exact version, read in place with **Raw** beside it (§ Reading an
+artifact) — and the roadmap's margin-questions view
 needs structure, which source text cannot carry. A document whose name says it is text, a log or
 code and data (§ Artifact types) is the exception: it is shown as its text, in a `pre` that scrolls
 inside itself, because Markdown would join its lines into one paragraph. This holds wherever a
@@ -3650,8 +3710,8 @@ this conversation (a project chat's own files), no such version, not drawn as an
 resolved by the caller (*is not shown*), or *withdrawn* (an attached file a person withdrew,
 `attachments.md`). A remote
 URL, a `data:` URI, `//host` and a path into the app are among those: no `<img>` for them exists in
-the page. A link that resolves goes to the numbered address of the version in its own scope; one
-that does not keeps its text and loses its target, except `http:`, `https:`, `mailto:` and
+the page. A link that resolves goes to that version's read page, `…/read` in its own scope (§ Reading an
+artifact), and a link to an image to the image's bytes; one that does not keeps its text and loses its target, except `http:`, `https:`, `mailto:` and
 `#fragment`, which stay.
 
 **Where a name is searched.** The ticket for a ticket's text and a ticket conversation's; a project
@@ -3766,8 +3826,9 @@ here: it is tested as headers, and no package has yet been installed from a forg
 ## Addressable artifact versions
 
 `…/artifacts/:name/:version` serves the exact bytes of one version, to an authenticated operator. It
-is what every artifact name in the product links to: rows in Docs, the produced list on a job,
-transcripts, a decision's panel, the queue item, a conversation's details.
+is what a name that is not text links to, and **Raw** wherever a text version is read (§ Reading an
+artifact): rows in Docs, the produced list on a job, transcripts, a decision's panel, the queue
+item, a conversation's details.
 
 **An artifact has the address of its scope.** A ticket's is under the ticket,
 `/tickets/:project/:number/artifacts/:name/:version`. One scoped to a conversation
@@ -3776,7 +3837,7 @@ conversation, `/chats/:id/artifacts/:name/:version`, and served to whoever may o
 conversation: a member of its project, the same guard as `/chats/:id`. `ArtifactController`
 resolves the name within the one scope the address names and nowhere else, so a version of the same
 name in another scope is not reachable through it. A ticket chat's documents are the ticket's, so
-they are under the ticket. A conversation's Docs lists every version it wrote, the row the link.
+they are under the ticket. A conversation's Docs lists every version it wrote, each row opening it (§ Reading an artifact).
 
 **There is no versionless form.** `…/artifacts/:name` would have to mean "latest", and the word
 appears nowhere in this product for the same reason approval attaches to a version and not to a
@@ -3808,9 +3869,40 @@ browser pipeline's policy, and the API's errors are JSON.
 - A **changeset** is not a file. `git:<sha>` names a commit, so the changeset's address redirects to
   the ticket's Changes view, which is the rendering of a diff. Nothing tries to serve it as bytes.
 
-Serving raw bytes is what the route does *today*, not what the path means. When the
-margin-questions view lands it takes this route's HTML representation and raw moves behind a
-parameter; the address of a version does not change.
+The version's page in forge's frame is `…/artifacts/:name/:version/read` (§ Reading an artifact),
+and this address stays the bytes: a version has one address, and its reading is a path beside it
+rather than a parameter on it, so that what an agent or a script fetched at the address is what it
+was always given.
+
+## Reading an artifact
+
+**A text artifact expands where it is named, with Raw beside it.** A tap on a row, a chip or a link
+that names a version — Docs' rows and earlier versions, the chips on Steps and under *What it
+holds*, the files that came with a message, a note or the ticket's text, a decision's pins and
+*built from*, the queue's documents and *Read* links, a job's *Wrote* and its command's log, the
+document an answer was asked in, a release's files — unfolds the version underneath, drawn as Docs
+draws it (§ Documents), with **Raw** (its bytes at its address) and *Close* at its foot. A second
+tap folds it. `ForgeWeb.Peek` is that control and `ForgeWeb.ArtifactRead` what it reads.
+
+- **Text is decided from the name and kind, never from the bytes**, as the tile is (§ Artifact
+  types): Markdown, text, a log and code expand; an image, an archive, an app, the changeset, a page
+  and a file of no known type keep their link to their address (a page opens its own screen).
+- **Nothing is read until it is opened**: a list of forty rows reads nothing, and an open body is
+  the server's, so a patch of the page around it keeps it. When the row comes to name a newer
+  version while it is open, that version is read in its place.
+- **A text larger than a document may be is drawn as its head and its tail**, with how much was
+  left out said between them (`Forge.Artifacts.excerpt/3`): a log says what it was doing at the top
+  and why it stopped at the bottom. Its whole is Raw.
+- A withdrawn file says *withdrawn* where its body would be, and has no Raw.
+
+**A link in prose opens the version's page**, `…/artifacts/:name/:version/read` (`ForgeWeb.ArtifactLive`):
+a reference in a document, a presentation or a reply (§ Documents → References) cannot unfold inside
+a sentence. The page is the version under its name and number with **Raw** in its head, in the
+frame of the ticket or the conversation it belongs to, guarded as that page is. An image reference
+is still drawn as the image, from its bytes.
+
+**Not here:** the jsonl transcript a swept line links to (§ Activity) is a whole session's log at a
+versionless address, and stays a link.
 
 ## Where the previous sections went
 

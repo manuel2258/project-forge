@@ -72,6 +72,19 @@ defmodule Forge.Look.Setups do
       else: base
   end
 
+  @doc """
+  Sets `scope` of `app` for what a setup builds: the test's own value when a test builds it
+  (`setups_test.exs`, the browser tests), and the node's application environment under `bin/look`,
+  whose process no test owns and from which `ForgeTest.Config.put/3` is dropped. A setup that
+  called `ForgeTest.Config.put/3` itself configured nothing for a look.
+  """
+  @spec put_config(atom(), term(), term()) :: :ok
+  def put_config(app, scope, value) do
+    if ForgeTest.Owner.info(self()),
+      do: ForgeTest.Config.put(app, scope, value),
+      else: Application.put_env(app, scope, value)
+  end
+
   @doc "The registered setups, by name."
   @spec all() :: %{String.t() => module}
   def all, do: @setups

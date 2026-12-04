@@ -106,11 +106,15 @@ defmodule ForgeWeb.Router do
       live "/tickets/new", TicketNewLive
       live "/tickets/:project/:number", TicketLive
       live "/tickets/:project/:number/jobs/:job_id", JobLive
+      # A version read in the frame, where a link in prose goes; its address is its bytes
+      # (`docs/design/ui.md` § Reading an artifact).
+      live "/tickets/:project/:number/artifacts/:name/:version/read", ArtifactLive
       # One kept command copy, looked at on the machine that holds it (`ui.md` § The explorer).
       live "/tickets/:project/:number/builds/:job_id", ExploreLive
       live "/chats", ChatsLive
       live "/chats/new", ChatNewLive
       live "/chats/:id", ChatLive
+      live "/chats/:id/artifacts/:name/:version/read", ArtifactLive
       live "/usage", UsageLive
     end
 

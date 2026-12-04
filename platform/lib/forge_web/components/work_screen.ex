@@ -16,7 +16,7 @@ defmodule ForgeWeb.WorkScreen do
   import ForgeWeb.UI.Data, only: [eyebrow: 1]
 
   alias Forge.Artifacts
-  alias ForgeWeb.FileType
+  alias ForgeWeb.{FileType, Peek}
 
   @doc """
   The object's views as the frame takes them, from `{key, label, count | nil}` in order: each
@@ -129,18 +129,33 @@ defmodule ForgeWeb.WorkScreen do
         </summary>
         <div class="work-doc-body">
           <FileType.document_body body={@doc.latest.body} />
+          <%!-- The bytes, one button under what was read (`ui.md` § Reading an artifact). --%>
+          <div class="peek-foot">
+            <.link href={@doc.latest.href} class="ui-btn ui-btn--outline ui-btn--md">Raw</.link>
+          </div>
         </div>
       </details>
-      <.link
-        :if={@doc.latest.body}
-        href={@doc.latest.href}
-        aria-label={"#{@doc.name} v#{@doc.latest.version}"}
-        class="work-doc-version"
-      >
-        v{@doc.latest.version} <span aria-hidden="true">›</span>
-      </.link>
+      <span :if={@doc.latest.body} class="work-doc-version">v{@doc.latest.version}</span>
 
-      <.link :if={!@doc.latest.body} href={@doc.latest.href} class="work-doc-row">
+      <%!-- A file expands where it is when it is text, and opens at its address when it is not;
+            a page opens on a screen of its own. --%>
+      <Peek.peek
+        :if={!@doc.latest.body and peeks?(@doc)}
+        id={Peek.id("docs-peek", @doc.name)}
+        where={@doc.where}
+        name={@doc.name}
+        version={@doc.latest.version}
+        kind={@doc.kind}
+        class="work-doc-row"
+      >
+        <.doc_name entry={@doc} now={@now} />
+        <span class="work-doc-version-inline">v{@doc.latest.version}</span>
+      </Peek.peek>
+      <.link
+        :if={!@doc.latest.body and not peeks?(@doc)}
+        href={@doc.latest.href}
+        class="work-doc-row"
+      >
         <.doc_name entry={@doc} now={@now} />
         <span class="work-doc-version-inline">
           v{@doc.latest.version} <span aria-hidden="true">›</span>
@@ -149,7 +164,9 @@ defmodule ForgeWeb.WorkScreen do
 
       <ForgeWeb.UI.Attach.names
         :if={@doc[:came_with] && @doc.came_with != []}
+        id={"docs-attached-#{dom_id(@doc.name)}"}
         files={@doc.came_with}
+        where={@doc[:where]}
         path={& &1.href}
       />
 
@@ -163,15 +180,19 @@ defmodule ForgeWeb.WorkScreen do
             else: "versions"}
         </summary>
         <div :for={version <- @doc.earlier} class="work-doc-earlier-version">
-          <.link href={version.href} class="work-doc-earlier">
-            <span>
-              {meta([
-                "v#{version.version}",
-                if(version[:withdrawn], do: "withdrawn", else: "superseded"),
-                version.author,
-                ago(version.at, @now)
-              ])}
-            </span>
+          <Peek.peek
+            :if={peeks?(@doc)}
+            id={Peek.id("docs-peek", @doc.name, version.version)}
+            where={@doc.where}
+            name={@doc.name}
+            version={version.version}
+            kind={@doc.kind}
+            class="work-doc-earlier"
+          >
+            <span>{earlier_meta(version, @now)}</span>
+          </Peek.peek>
+          <.link :if={not peeks?(@doc)} href={version.href} class="work-doc-earlier">
+            <span>{earlier_meta(version, @now)}</span>
             <span aria-hidden="true">›</span>
           </.link>
           <%!-- A page's earlier version also has its other files, each a download. --%>
@@ -229,6 +250,19 @@ defmodule ForgeWeb.WorkScreen do
   end
 
   defp dom_id(name), do: String.replace(name, ~r/[^A-Za-z0-9_-]/, "-")
+
+  # A row knows where it lives when `doc/5` made it; a page's row (`ForgeWeb.PageViews`) opens the
+  # page, and is never read in place.
+  defp peeks?(doc), do: doc.kind != :page and is_map(doc[:where])
+
+  defp earlier_meta(version, now) do
+    meta([
+      "v#{version.version}",
+      if(version[:withdrawn], do: "withdrawn", else: "superseded"),
+      version.author,
+      ago(version.at, now)
+    ])
+  end
 
   @doc """
   Marks a Docs entry that is a person's file (`Forge.Attachments`): each version's state, which a
@@ -349,6 +383,8 @@ defmodule ForgeWeb.WorkScreen do
       name: artifact.name,
       kind: artifact.kind,
       type: FileType.of(artifact),
+      # Where it lives, which a row that expands in place reads it from (`ForgeWeb.Peek`).
+      where: scope,
       latest: %{
         version: latest.version,
         href: href.(latest.version),

@@ -62,12 +62,16 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     "/tickets/:project/:number/builds/:job_id" => :member,
     "/tickets/:project/:number/builds/:job_id/download" => :member,
     "/tickets/:project/:number/artifacts/:name/:version" => :member,
+    # One version read in the frame (`ForgeWeb.ArtifactLive`): the page's own membership check,
+    # and the name looked for in the one scope the address names, as the bytes' route does.
+    "/tickets/:project/:number/artifacts/:name/:version/read" => :member,
     "/chats" => :member,
     "/chats/new" => :member,
     "/chats/:id" => :member,
     "/chats/:id/pages/:name" => :member,
     "/tickets/:project/:number/pages/:name" => :member,
     "/chats/:id/artifacts/:name/:version" => :member,
+    "/chats/:id/artifacts/:name/:version/read" => :member,
     "/projects/:name/uploads" => :member,
     "/projects/:name/uploads/:id" => :member,
 
@@ -501,6 +505,13 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"operator/decision.ex", "decision:open"} => :local,
     {"operator/decision.ex", "decision:close"} => :local,
     {"operator/decision.ex", "decision:change"} => :local,
+    # The picker at the foot of the presentation: the note and the way picked, page state only;
+    # its press is `decision:decide`.
+    {"operator/decision.ex", "decision:next"} => :local,
+    # A text artifact expanded in place (`ForgeWeb.Peek`): it reads the one version the page put
+    # in its assigns, never one the event names (it takes no params), on a page whose mount
+    # already asked for membership.
+    {"peek.ex", "toggle"} => :local,
     {"operator/decision.ex", "decision:decide"} => :member,
     {"operator/decision.ex", "decision:accept"} => :member,
     {"operator/decision.ex", "decision:merge"} => :member

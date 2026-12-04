@@ -15,7 +15,9 @@ defmodule ForgeWeb.MarkdownTest do
   test "strips front matter, with or without a BOM, and leaves a lone rule alone" do
     assert html("---\noutcome: done\n---\n# Plan\n") =~ "<h1>Plan</h1>"
     refute html("---\noutcome: done\n---\n# Plan\n") =~ "outcome"
-    assert html("﻿---\noutcome: done\r\n---\r\n# Plan\n") =~ "<h1>Plan</h1>"
+    bom = html("﻿---\noutcome: done\r\n---\r\n# Plan\n")
+    assert bom =~ "<h1>Plan</h1>"
+    refute bom =~ "outcome"
     assert Markdown.strip_front_matter("---\n\nnot front matter") =~ "not front matter"
   end
 
@@ -189,10 +191,16 @@ defmodule ForgeWeb.MarkdownTest do
   end
 
   describe "links" do
-    test "one that resolved goes to the numbered address, whatever it is" do
+    # A link in a sentence cannot open in place, so it opens the version's page, with Raw one
+    # button further; a picture's link is its bytes, which is what an image is read as
+    # (`ui.md` § Reading an artifact).
+    test "one that resolved goes to the numbered version's page, an image to its bytes" do
       found = %{@png | raster?: false, name: "plan.md"}
       out = drawn("[the plan](plan.md)", %{"plan.md" => {:ok, found}})
-      assert out =~ ~s(<a href="/tickets/game/3/artifacts/plan.md/2">the plan</a>)
+      assert out =~ ~s(<a href="/tickets/game/3/artifacts/plan.md/2/read">the plan</a>)
+
+      out = drawn("[the shot](q.png)", %{"q.png" => {:ok, @png}})
+      assert out =~ ~s(<a href="#{@addr}">the shot</a>)
     end
 
     test "one that did not keeps its words and loses its target" do
@@ -308,6 +316,8 @@ defmodule ForgeWeb.MarkdownTest do
       for href <- [
             "/tickets/p/1/artifacts/a/1",
             "/chats/c1/artifacts/n.md/1",
+            "/tickets/p/1/artifacts/a/1/read",
+            "/chats/c1/artifacts/n.md/1/read",
             "#top",
             "https://x.test/a",
             "HTTP://x.test",
@@ -328,10 +338,96 @@ defmodule ForgeWeb.MarkdownTest do
             "/oidc/github",
             "//x.test",
             "javascript:alert(1)",
-            "data:text/html,x"
+            "data:text/html,x",
+            # `/read` is a suffix on an artifact route and on nothing else.
+            "/read",
+            "/tickets/p/1/read",
+            "/tickets/p/1/artifacts/a/0/read",
+            "/tickets/p/1/artifacts/../1/read",
+            "/tickets/p/1/artifacts/a/1/readx",
+            "/tickets/p/1/artifacts/a/1/read/read",
+            "/oidc/github/read"
           ] do
         refute scrub(~s(<a href="#{href}">x</a>)) =~ "href", href
       end
+
+      # An image is the version's bytes, never its page.
+      refute scrub(~s(<img src="/tickets/p/1/artifacts/a/1/read">)) =~ "src=", "img /read"
+    end
+  end
+
+  describe "what the parser loses, put back" do
+    test "the space after inline code that opens bold, emphasis or a list item" do
+      assert html("**`bin/look` is broken**") =~ ~s|bin/look</code> is broken|
+      assert html("- `foo` does x") =~ ~s|foo</code> does x|
+      assert html("_`a` b_") =~ ~s|a</code> b|
+      # Written without a space, it stays without one: the source decides.
+      assert html("- `Job`s and more") =~ ~s|Job</code>s and more|
+      # Punctuation was never trimmed, and gains nothing.
+      assert html("**`a`, b**") =~ ~s|a</code>, b|
+
+      # A source with both, for the same code and text, cannot say which a span was: neither gains.
+      both = html("- `a`bc\n\n**`a` bc**")
+      assert both =~ ~s|a</code>bc</li>|
+    end
+
+    # A list of code-first items is what an agent writes for a file list or a test report, and the
+    # space is decided for each from the source, which is read once. How long that takes is not
+    # asserted: a timing is not a test's to wait for (`docs/design/testing.md` § Time is not waited
+    # for). Review measured it, twice, by hand: reading the source for each item took 43 s for 4,000
+    # items with different codes, and scanning what followed a code for each item took 24 s for
+    # 4,000 items with the same code and short texts. What a test can say is that every item of both
+    # shapes still gets its space, and the second shape is the one that needs a short text looked
+    # up among the texts that followed the same code.
+    test "every item of a long list of code-first items keeps the space after its code" do
+      distinct = Enum.map_join(1..400, "\n", &"- `code_#{&1}` does thing #{&1}")
+      out = html(distinct)
+
+      for n <- [1, 200, 400], do: assert(out =~ "code_#{n}</code> does thing #{n}")
+      refute out =~ "</code>does"
+
+      same = Enum.map_join(1..400, "\n", &"- `ok` t#{&1}")
+      out = html(same)
+
+      # `t1` is a prefix of what follows others (`t10`, `t100`), and `t400` of nothing else: all get it.
+      for n <- [1, 10, 100, 399, 400], do: assert(out =~ "ok</code> t#{n}</li>")
+      refute out =~ "</code>t"
+    end
+
+    test "a list nested in an item is drawn inside that item" do
+      assert html("1. one\n   - sub\n2. two") =~
+               ~s|<ol><li>one<ul><li>sub</li></ul></li><li>two</li></ol>|
+    end
+
+    test "an ordered list keeps the number it starts at" do
+      assert html("4. four\n5. five") =~ ~s|<ol start="4"><li>four</li>|
+      refute html("1. one\n2. two") =~ "start="
+      # The second list of a text, after a paragraph, and a nested one inside a first.
+      out = html("1. a\n   3. nested\n   4. more\n2. b\n\nText.\n\n7. seven")
+      assert out =~ ~s|<ol start="3"><li>nested</li>|
+      assert out =~ ~s|<ol start="7"><li>seven</li>|
+      # A numbered line in fenced code is not an item and does not shift the count.
+      assert html("```\n9. not a list\n```\n\n2. two") =~ ~s|<ol start="2">|
+      # `md` reads `1.` and not `1)`, so a `1)` line is no item and takes no number from the list.
+      assert html("1) not a list\n\n3. three\n4. four") =~ ~s|<ol start="3"><li>three</li>|
+    end
+
+    test "an item's next line after code stays in the item, and the items after it in the list" do
+      assert html("- `mix test`\n  runs it\n- next") ==
+               "<ul><li><code class=\"code-inline\">mix test</code>\nruns it</li><li>next</li></ul>"
+
+      # Twice in one list, and numbered: the count goes on across the rejoined items.
+      assert html("3. `a`\n   x\n4. `b`\n   y\n5. c") ==
+               ~s|<ol start="3"><li><code class="code-inline">a</code>\nx</li><li><code class="code-inline">b</code>\ny</li><li>c</li></ol>|
+
+      # A paragraph after a list with no item after it is a paragraph.
+      assert html("- `a`\n\nAfter.") ==
+               ~s(<ul><li><code class="code-inline">a</code></li></ul><p>After.</p>)
+    end
+
+    test "emphasis and strong as CommonMark has them" do
+      assert html("*em* _em_ **strong** __strong__") ==
+               "<p><em>em</em> <i>em</i> <strong>strong</strong> <strong>strong</strong></p>"
     end
   end
 end

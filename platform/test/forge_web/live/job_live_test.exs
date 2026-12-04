@@ -355,11 +355,38 @@ defmodule ForgeWeb.JobLiveTest do
 
       view |> element(~s(#job-panes button[value="wrote"])) |> render_click()
 
-      # What the run produced, linked to its exact version, with its type's tile.
-      assert has_element?(
-               view,
-               ~s(#job-wrote a[href$="/artifacts/refinement.md/1"] [data-file-type="markdown"])
-             )
+      # What the run produced, with its type's tile, opening its exact version where it is with
+      # its bytes one button further (`ui.md` § Reading an artifact).
+      row = "#" <> ForgeWeb.Peek.id("wrote", "refinement.md", 1)
+      assert has_element?(view, row <> ~s( > button [data-file-type="markdown"]))
+
+      view |> element(row <> " > button") |> render_click()
+
+      assert has_element?(view, row <> ~s(-body a[href$="/artifacts/refinement.md/1"]))
+    end
+
+    # A run that was resumed or extended is still one job, and writes a document again: two rows
+    # of Wrote name `refinement.md`, and LiveView raises on two components with one id.
+    test "a run that wrote a document twice has a row for each version", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      job = run_pending(ticket, "success", "refinement.md")
+
+      {:ok, _v2} =
+        Forge.Artifacts.record_version(ticket.id, "refinement.md", :document, {:job, job.id}, %{
+          content: "# Second\n\nWritten after the first.\n"
+        })
+
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      view |> element(~s(#job-panes button[value="wrote"])) |> render_click()
+
+      for v <- [1, 2] do
+        row = "#" <> ForgeWeb.Peek.id("wrote", "refinement.md", v)
+        view |> element(row <> " > button") |> render_click()
+        assert has_element?(view, row <> ~s(-body a[href$="/artifacts/refinement.md/#{v}"]))
+      end
     end
 
     # `docs/design/ui.md` § The job page: a page is one row of Wrote, which opens it, and its
@@ -398,7 +425,7 @@ defmodule ForgeWeb.JobLiveTest do
 
       refute has_element?(view, ~s(#job-wrote a[href*="form%2Findex.html"]))
       refute render(view) =~ "form/index.html"
-      assert has_element?(view, ~s(#job-wrote a[href$="/artifacts/refinement.md/1"]))
+      assert has_element?(view, "#" <> ForgeWeb.Peek.id("wrote", "refinement.md", 1))
       html = view |> element("#job-wrote") |> render()
       assert length(Regex.scan(~r{/pages/form"}, html)) == 1
     end

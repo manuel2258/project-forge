@@ -42,7 +42,15 @@ defmodule ForgeWeb.Markdown do
 
     try do
       state = Md.parse(text)
-      {:md, text, %{state | ast: Enum.map(state.ast, &escape_inline_code(&1, nil))}}
+
+      # What the parser loses — a space after code, a nested list's place, a list's first number —
+      # is put back first, against the source (`ForgeWeb.Markdown.Repair`).
+      ast =
+        state.ast
+        |> ForgeWeb.Markdown.Repair.repair(text)
+        |> Enum.map(&escape_inline_code(&1, nil))
+
+      {:md, text, %{state | ast: ast}}
     rescue
       # The renderer is a dependency and its parser raises on markdown people actually write:
       # `md` 0.13.1 dies on reference links (`[a][1]`) and on footnotes (`[^1]`), which is what
@@ -132,7 +140,7 @@ defmodule ForgeWeb.Markdown do
 
     case {href =~ @kept, Map.get(resolved, href)} do
       {true, _} -> [{:a, attrs, inner}]
-      {false, {:ok, found}} -> [{:a, %{href: address(found)}, inner}]
+      {false, {:ok, found}} -> [{:a, %{href: link(found)}, inner}]
       # A link that does not resolve keeps its words and loses its target.
       {false, _} -> inner
     end
@@ -180,6 +188,11 @@ defmodule ForgeWeb.Markdown do
     {:span, %{class: "ref-note"}, lead ++ name}
   end
 
+  # A link in prose opens the version read in the frame (`ForgeWeb.ArtifactLive`, `ui.md`
+  # § Reading an artifact), where its bytes are one button further; a link to an image is the image.
+  defp link(%{raster?: true} = found), do: address(found)
+  defp link(found), do: address(found) <> "/read"
+
   defp address(%{where: {:ticket, project, number}, name: name, version: version}),
     do: ~p"/tickets/#{project}/#{number}/artifacts/#{name}/#{version}"
 
@@ -196,7 +209,15 @@ defmodule ForgeWeb.Markdown do
 
   @doc "The Markdown without its leading YAML front matter, whether or not it parses."
   @spec strip_front_matter(String.t()) :: String.t()
-  def strip_front_matter(markdown), do: Regex.replace(@front_matter, markdown, "", global: false)
+  #
+  # Asked of the first bytes before the expression: this runs on every paragraph of a presentation,
+  # and a regular expression in a module attribute costs about four times a compiled one's match
+  # on OTP 28 (31 µs against 7, measured on Elixir 1.18.6), where a binary match is under one.
+  def strip_front_matter(markdown) do
+    if String.starts_with?(markdown, ["---", "\uFEFF---"]),
+      do: Regex.replace(@front_matter, markdown, "", global: false),
+      else: markdown
+  end
 
   # `md` escapes text nodes and fenced blocks but not inline code; do it here. Fenced code
   # arrives as {:pre, _, [{:code, _, [already_escaped]}]} and must not be escaped twice.

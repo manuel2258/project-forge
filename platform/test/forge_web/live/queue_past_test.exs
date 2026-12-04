@@ -601,10 +601,14 @@ defmodule ForgeWeb.QueuePastTest do
       assert has_element?(view, "#queue-reply-said.queue-said--clamped")
       assert has_element?(view, "#queue-reply-said-more", "more")
 
-      assert html(view, "#queue-produced-refinement\\.md") =~
+      # Read where it is, its bytes one button further (`ui.md` § Reading an artifact).
+      peek = "#" <> ForgeWeb.Peek.id("queue-produced-#{ticket.id}", "refinement.md")
+      assert has_element?(view, peek <> " > button", "Read refinement.md v1")
+      view |> element(peek <> " > button") |> render_click()
+
+      assert html(view, peek <> "-body") =~
                "/tickets/#{project.name}/#{ticket.number}/artifacts/refinement.md/1"
 
-      assert has_element?(view, "#queue-produced-refinement\\.md", "Read refinement.md v1")
       assert html(view, "#queue-step-refining") =~ "refining · 1 run"
     end
 
@@ -612,7 +616,7 @@ defmodule ForgeWeb.QueuePastTest do
       reply(chat, "What should it be called?")
 
       {:ok, view, _html} = live(conn, ~p"/")
-      refute has_element?(view, ~s(a[id^="queue-produced-"]))
+      refute has_element?(view, ~s([id^="queue-produced-"]))
       refute has_element?(view, "#queue-reply-said-more")
     end
 
@@ -722,9 +726,11 @@ defmodule ForgeWeb.QueuePastTest do
 
     {:ok, view, _html} = live(conn, ~p"/")
 
-    assert has_element?(view, "#queue-read-version", "Read plan.md v#{version.version}")
+    peek = "#queue-read-version-#{ticket.id}"
+    assert has_element?(view, peek <> " > button", "Read plan.md v#{version.version}")
+    view |> element(peek <> " > button") |> render_click()
 
-    assert html(view, "#queue-read-version") =~
+    assert html(view, peek <> "-body") =~
              "/tickets/#{project.name}/#{ticket.number}/artifacts/plan.md/#{version.version}"
 
     assert has_element?(view, "#queue-past")

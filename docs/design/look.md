@@ -32,6 +32,7 @@ reusable, the list of what to click is a throwaway. One step a line, `#` comment
 | `text <css>` | print an element's text |
 | `shot page <file>` | the whole page: the window is grown to the document's height, plus what the frame's own scroller holds below the fold and the browser's own bars above the viewport (capped at 12,000 px), and restored |
 | `shot <css> <file>` | one element, by WebDriver's own element screenshot |
+| `html <css> <file>` | one element's markup as the page has it now (`outerHTML`), for a simulation to start from (§ Simulating a change) |
 
 It prints a line a step as it runs, and on a failure `FAILED step N: <the step as written>` and the
 reason. **Exit 0** every step passed; **1** something the caller gave or changed is wrong; **2**
@@ -50,8 +51,8 @@ implementer from pictures on a 2 and the review lens decides nothing on one:
   throwaway postgres that would not start, a browser that would not start, a login that failed
   without the page breaking.
 
-A relative `shot` path is relative to where `bin/look` was run. No step writes anywhere but the
-paths a `shot` names; the run's own temporary directory (data directory and store) is removed when
+A relative `shot` or `html` path is relative to where `bin/look` was run. No step writes anywhere but the
+paths a `shot` or an `html` names; the run's own temporary directory (data directory and store) is removed when
 it ends. The code is
 `platform/test/support/look/`, compiled in `test` only and counted by the coverage floor.
 
@@ -246,7 +247,9 @@ and starting the app; a step is a fraction of a second. The gate's browser modul
 **about 14 s** when it was five tests and **about 38 s** at eleven; the figures are stale. At ticket
 68 there were two modules and **25 tests** (`browser_test.exs` 19, `installed_app_test.exs` 6) by its count;
 counted again at ticket 86 there are **29** in three modules (`browser_test.exs` 20, `installed_app_test.exs` 7,
-`sandbox_pages_browser_test.exs` 2: ticket 80's count of 27 missed the third), all of them **e2e**
+`sandbox_pages_browser_test.exs` 2: ticket 80's count of 27 missed the third), and **37** in five since
+`phone_fit_browser_test.exs` (7) held the phone's pinned bands, docks and strips to what fits and
+`sim_browser_test.exs` (1) drew a simulation page, all of them **e2e**
 (`docs/design/testing.md`), and the figures that follow were timed at 25 and not re-timed. The plan of
 ticket 86 was to cut them to four journeys that share a browser session; that is **not built**. Each starts a browser and logs in: about **100 s** of wall time alone and about **110 CPU-seconds**
 run alone (the BEAM 13.5 of it); in the diagnosis's run of the gate (1659 CPU-seconds) Chromium was about 90,
@@ -294,6 +297,35 @@ reads the result.
 Who sees them is whoever can open the ticket, behind the artifact route's existing check; nothing
 is new. Nothing in a screenshot is masked and nothing looks for a secret in one.
 
+## Simulating a change
+
+**A change to what a person sees is shown before it is planned.** `refining` (and `refining` in
+`bug.yml` when the fix is one a person sees) settles it on a page of options drawn on forge's own
+stylesheet, with the ticket's real data, side by side with the screen as it is today, and the person
+chooses on the page (`.forge/agents/refine.md` § Simulating what a person sees). The tools:
+
+- `bin/look`'s `html` step saves a screen's markup as the app drew it — `html "#frame" today.html`
+  after a `visit` at the width that matters — with the setup's data or, where no setup has it, a
+  setup the job writes in its own checkout.
+- `bin/look-sim DIR` writes a page into `DIR` (usually `$FORGE_JOB/out/workbench/`): `forge.css`, the
+  built stylesheet with its fonts inlined, since a page is sandboxed to an opaque origin and reaches
+  nothing outside its own files; `sim.js` and `sim.css`; and an `index.html` to fill in, which it
+  never overwrites. Each `<section class="sim-option">` holds a `<template>` with a screen's markup;
+  the script draws it in frames of a phone (412×915), a short phone (375×667), a phone with the
+  keyboard up (412×442), a portrait screen and a wide one, in the light theme or the dark, so the
+  layout's media queries and `100dvh` answer to the frame as they would to the device.
+- The person chooses an option and comments on each: the page's store keeps `choice`,
+  `comment:<id>` and `comment`, read live from `$FORGE_PAGES_URL` and afterwards from
+  `archive/<n>/workbench@data.json`. What was chosen is copied into `refinement.md` § Decisions,
+  which is what `planning` reads; the page is not an input.
+
+**What it is not.** The options are markup changed by hand on today's stylesheet; a rule a new
+stylesheet would need is written into the section's `<template>` as a `<style>`. It shows the layout
+and the words, not behaviour: a hook, a patch or a keyboard is not simulated, and `pointer: coarse`
+answers for the device the page is read on, not for the frame's size. `sim_browser_test.exs` checks, at phone width, that the
+page draws at the size it says, in the light theme, on the platform's fonts, inside a sandboxed frame
+as a page is served; it does not assert the other frames' sizes.
+
 ## Budgets
 
 Raised without a measurement, and said so where they are written (`.forge/common.yml`):
@@ -307,6 +339,11 @@ estimates to be corrected from the first tickets that run the new states.
   also passed on the `check` command's machine.
 - That an agent following `agents/implement.md` produces good pictures, and that the lens judges
   them well: the prompts are untried. The pictures this note's author looked at were three.
+- That a refinement following `agents/refine.md` § Simulating what a person sees builds options a
+  person can choose between, and that a person chooses on the page from a phone: no ticket has run
+  it. The flow was walked once by hand (December 2026): `bin/look-sim`, an `html` step from the
+  `decision` setup, two options filled in, and the page photographed through `bin/look` from
+  `priv/static/images/look-sim/` — not served as a page with its store.
 - `nix build .#forge` and the worker image with the new devshell: the release's dependency hash
   was recomputed with the new lock and **did not change** (`fetchMixDeps` runs `mix deps.get` for
   production, which does not fetch a `only: :test` dependency), so no hash was edited; the release

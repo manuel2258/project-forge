@@ -1,0 +1,18 @@
+/* The simulation page's own chrome, apart from the screens, which are drawn on forge.css in frames. */
+body { margin: 0; padding: 16px; background: #eef0f3; color: #14171c; font: 15px/1.5 system-ui, sans-serif; }
+.sim-head h1 { margin: 0 0 4px; font-size: 20px; }
+.sim-head p { margin: 0 0 12px; color: #555; }
+.sim-sizes { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; background: #eef0f3; }
+.sim-sizes button, .sim-choose { min-height: 40px; padding: 0 12px; border: 1px solid #9aa1ab; border-radius: 8px; background: #fff; font: inherit; cursor: pointer; }
+.sim-sizes button[aria-pressed="true"] { border-color: #14171c; font-weight: 600; }
+.sim-option, .sim-overall { margin: 16px 0; padding: 12px; border-radius: 12px; background: #fff; }
+.sim-option h2, .sim-overall h2 { margin: 0 0 4px; font-size: 16px; }
+.sim-option > p { margin: 0 0 10px; color: #555; }
+.sim-option[data-chosen] { outline: 2px solid #f5a524; }
+.sim-today { background: #f7f7f8; }
+.sim-screen { position: relative; overflow: hidden; border: 1px solid #c9ced6; border-radius: 6px; }
+.sim-screen iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; }
+.sim-foot { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.sim-choose { align-self: flex-start; }
+.sim-option[data-chosen] .sim-choose { border-color: #f5a524; background: #f5a524; font-weight: 600; }
+textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #c9ced6; border-radius: 8px; font: inherit; }

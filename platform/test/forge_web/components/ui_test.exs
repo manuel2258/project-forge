@@ -917,4 +917,27 @@ defmodule ForgeWeb.UITest do
       assert ForgeWeb.Operator.Components.breakable(line) == line
     end
   end
+
+  describe "Diff.path_name/1" do
+    # A changeset's file list on a 360px phone drew `assets/audio/b` over `oom.ogg`: a path breaks
+    # after a `/` only, its directory still muted, its text still the path.
+    test "breaks only after a slash, with the directory muted" do
+      html = render_component(&ForgeWeb.Diff.path_name/1, path: "assets/audio/boom.ogg")
+      doc = LazyHTML.from_fragment(html)
+
+      assert doc |> LazyHTML.query(".ui-unbroken") |> Enum.map(&LazyHTML.text/1) ==
+               ["assets/", "audio/", "boom.ogg"]
+
+      assert doc |> LazyHTML.query(".diff-dir") |> LazyHTML.text() == "assets/audio/"
+      assert LazyHTML.text(doc) == "assets/audio/boom.ogg"
+    end
+
+    test "a file at the root has no directory" do
+      html = render_component(&ForgeWeb.Diff.path_name/1, path: "mix.exs")
+      doc = LazyHTML.from_fragment(html)
+
+      assert doc |> LazyHTML.query(".diff-dir") |> Enum.to_list() == []
+      assert doc |> LazyHTML.query(".ui-unbroken") |> Enum.map(&LazyHTML.text/1) == ["mix.exs"]
+    end
+  end
 end

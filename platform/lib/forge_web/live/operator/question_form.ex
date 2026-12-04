@@ -258,7 +258,10 @@ defmodule ForgeWeb.Operator.QuestionForm do
   § The question card): a 16px handle above the card, which is sized to what it holds up to a
   limit the person sets by dragging the handle. Tapping the handle folds the card to its tabs and
   Send. **The limit is kept per device**, in the browser's storage, by the `.SplitPane` hook;
-  the server never draws it, so a patch does not take it away.
+  the server never draws it, so a patch does not take it away. **The card never takes the
+  composer's place**: the hook also caps it (`--split-fit`) at what the page's scroller can hold
+  beside the rest of the dock with a line of the content still showing, measured again whenever
+  the scroller or the dock is resized (`docs/design/ui.md` § The question card).
   """
   attr :id, :string, required: true
   slot :inner_block, required: true
@@ -282,6 +285,10 @@ defmodule ForgeWeb.Operator.QuestionForm do
       // suits a phone does not suit a monitor, and nothing asked for it to follow a person.
       const KEY = "forge:split-limit"
       const MIN = 120
+      // What the scroller keeps of the content above the dock, and the least a capped card shows:
+      // a line of the conversation, and an option's row.
+      const CONTEXT = 48
+      const LEAST = 72
 
       const stored = () => {
         try { return parseInt(localStorage.getItem(KEY), 10) || null } catch (_) { return null }
@@ -292,6 +299,22 @@ defmodule ForgeWeb.Operator.QuestionForm do
           const handle = this.el.querySelector(".qpane-handle")
           const apply = (px) => { if (px) this.el.style.setProperty("--split-limit", `${px}px`) }
           apply(stored())
+
+          // The dock is what sticks at the scroller's foot — the card, Send and, in a chat, the
+          // composer. Everything in it but the card's body is fixed, so the body gets what is left.
+          const scroller = this.el.closest("[data-scroller]")
+          const dock = this.el.closest(".frame-composer") || this.el
+          this.fit = () => {
+            const body = this.el.querySelector(".qcard-body")
+            if (!scroller || !body) return
+            const rest = dock.getBoundingClientRect().height - body.getBoundingClientRect().height
+            const room = Math.max(Math.floor(scroller.clientHeight - rest - CONTEXT), LEAST)
+            this.el.style.setProperty("--split-fit", `${room}px`)
+          }
+          this.watch = new ResizeObserver(() => this.fit())
+          if (scroller) this.watch.observe(scroller)
+          this.watch.observe(dock)
+          this.fit()
 
           handle.addEventListener("pointerdown", (down) => {
             const body = this.el.querySelector(".qcard-body")
@@ -331,7 +354,11 @@ defmodule ForgeWeb.Operator.QuestionForm do
           handle.addEventListener("click", (event) => {
             if (event.detail === 0) this.el.toggleAttribute("data-folded")
           })
-        }
+        },
+
+        updated() { this.fit() },
+
+        destroyed() { this.watch.disconnect() }
       }
     </script>
     """

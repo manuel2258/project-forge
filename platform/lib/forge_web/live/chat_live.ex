@@ -147,6 +147,7 @@ defmodule ForgeWeb.ChatLive do
       # whenever the page loads: a file withdrawn since is *withdrawn* where its link was.
       attach_room: Attachments.room(Conversations.pool(chat)),
       attach_path: attach_path(chat, project, ticket),
+      attach_where: attach_where(chat, project, ticket),
       attached_ids: nil,
       unrecorded: Conversations.unrecorded(id),
       diff: chat_diff(project, chat),
@@ -300,6 +301,12 @@ defmodule ForgeWeb.ChatLive do
 
   defp attach_path(chat, _project, nil),
     do: &~p"/chats/#{chat.id}/artifacts/#{&1.name}/#{&1.version}"
+
+  # The same pool as a scope, which a text file under a message is read from in place.
+  defp attach_where(_chat, project, %Tickets.Ticket{} = ticket),
+    do: ForgeWeb.ArtifactRead.ticket(project.name, ticket)
+
+  defp attach_where(chat, project, nil), do: ForgeWeb.ArtifactRead.chat(project, chat.id)
 
   # What its latest run could not hold because it was deleted since the conversation was opened
   # (`docs/design/secrets.md` § Conversations): said on the page, rather than left for the agent

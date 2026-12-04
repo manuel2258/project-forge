@@ -24,18 +24,24 @@ defmodule Forge.Look.SetupsTest do
       on_exit(&Forge.Provider.Fake.allow/0)
 
       # A look builds one setup into a database of its own, so two setups may name the same
-      # person: it is built here and rolled back.
-      Forge.Repo.transaction(fn ->
-        assert %{users: users, paths: paths} = @setup_module.build()
-        assert map_size(users) > 0, "#{@setup_name} has no user to log in as"
+      # person: it is built here and rolled back. The transaction has no time limit of its own:
+      # `milestones` places two hundred tickets in it, and on a busy machine that outran the
+      # driver's 15 seconds for a transaction, which closed the connection under the test (the
+      # gate's partition 3, ticket 98). The test's own `timeout` above is the bound.
+      Forge.Repo.transaction(
+        fn ->
+          assert %{users: users, paths: paths} = @setup_module.build()
+          assert map_size(users) > 0, "#{@setup_name} has no user to log in as"
 
-        for {path_name, path} <- paths do
-          assert :ok == Forge.Look.Steps.check_path(path),
-                 "#{@setup_name}: #{path_name} is not a path"
-        end
+          for {path_name, path} <- paths do
+            assert :ok == Forge.Look.Steps.check_path(path),
+                   "#{@setup_name}: #{path_name} is not a path"
+          end
 
-        Forge.Repo.rollback(:built)
-      end)
+          Forge.Repo.rollback(:built)
+        end,
+        timeout: :infinity
+      )
     end
   end
 

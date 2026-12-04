@@ -162,6 +162,11 @@
     padding: 12px 0;
     border-top: 1px solid var(--border);
   }
+  /* The card's Send stays at the pane's foot while its questions scroll above it (ui.md § The
+     phone): it was below the pane's edge on a short phone. The negative bottom is the pane's own
+     padding, so the row sits flush on the edge over what scrolls. It is the foot's attach wrapper
+     that sticks: the foot fills it exactly, so the foot alone had no room to move in. */
+  .ticket-questions .qcard > :has(> .qcard-foot) { position: sticky; bottom: -12px; z-index: 1; margin-bottom: -12px; padding-bottom: 12px; background: var(--bg); }
   .ticket-dock { display: flex; padding: 10px 0; }
   .ticket-dock--chip { justify-content: flex-end; padding: 6px 0; }
   .ticket-job-chip {
@@ -193,6 +198,10 @@
   /* A plain value (answered, spent) on its key's line: the key is padded down to a 32px link's
      text, and a value with no link sat 6px above it (UX re-check #19). */
   #decision-built-from .ui-fact-value:not(:has(.decision-built-from-doc)) { padding-top: 6px; }
+  /* A document opened in place takes the row's whole width, the versions dropping under the key,
+     rather than reading in the value's column (docs/design/ui.md § Reading an artifact). */
+  #decision-built-from .ui-fact:has(.peek-body) { flex-wrap: wrap; }
+  #decision-built-from .ui-fact-value:has(.peek-body) { flex: 1 0 100%; }
   .decision-built-from-doc { display: flex; min-height: 32px; align-items: center; justify-content: flex-end; color: var(--link); overflow-wrap: anywhere; }
 
   /* -- the wide screen's document (`16i`) -------------------------------------------------- */
@@ -321,7 +330,7 @@
   /* -- on hold (docs/design/ui.md § The ticket) -----------------------------------------------
      A neutral band where a status goes: the surface and the quiet ink, never the accent, because
      nothing waits on you. */
-  .ticket-hold { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px var(--gutter, 16px); border-bottom: 1px solid var(--border-soft); background: var(--surface-1); }
+  .ticket-hold { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px var(--gutter, 16px); border-bottom: 1px solid var(--border-soft); background: var(--surface-1); max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain; }
   .ticket-hold-line { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
   .ticket-hold-word { font-family: var(--font-mono); font-size: 12px; letter-spacing: var(--tracking-eyebrow); text-transform: uppercase; color: var(--ink-2); }
   .ticket-hold-waits { min-width: 0; overflow-wrap: anywhere; color: var(--ink-3); font-size: 13px; }
@@ -333,6 +342,10 @@
   .ticket-handback > summary::-webkit-details-marker { display: none; }
   .ticket-handback[open] { flex: 1 1 100%; }
   .ticket-handback-form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+  /* The band is pinned under the top bar and the picker can be taller than a short phone: the band
+     is capped and scrolls (`.ticket-hold`), and Hand back stays at its foot (ui.md § The ticket). The
+     shadow is the band's own surface, so what scrolls under the button does not show around it. */
+  .ticket-handback-form > button[type="submit"] { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 0 0 10px var(--surface-1); }
   .ticket-handback-steps { display: flex; flex-direction: column; gap: 2px; min-width: 0; border: 0; padding: 0; margin: 0; }
   .ticket-handback-step { display: flex; min-height: 44px; min-width: 0; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 14px; }
   .ticket-handback-name { overflow-wrap: anywhere; }

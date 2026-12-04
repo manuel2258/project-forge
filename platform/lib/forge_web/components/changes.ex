@@ -305,6 +305,33 @@ defmodule ForgeWeb.Changes do
         <p :if={is_nil(@changes.head)} class="changes-empty">
           No job has produced a changeset on this ticket yet, so nothing it quotes can be drawn.
         </p>
+
+        <%!-- What next, where the reading ends (`ui.md` § Changes, *What next*): the approval
+              the row holds, or the way to the ways forward of a ticket that stopped. --%>
+        <ForgeWeb.Operator.Decision.next
+          :if={match?(%{kind: :approval}, assigns[:decision])}
+          decision={@decision}
+          note={assigns[:decision_note] || ""}
+          pick={assigns[:decision_next]}
+          error={assigns[:decision_error]}
+        />
+        <section
+          :if={!match?(%{kind: :approval}, assigns[:decision]) and @ticket.status == :stuck}
+          id="next-step"
+          class="next-step"
+        >
+          <h2 class="next-step-title">What next</h2>
+          <p class="next-step-why">
+            It stopped in {@ticket.state}. Its ways forward are on Steps.
+          </p>
+          <.link
+            id="next-step-ways"
+            patch={"#{@path}?tab=steps"}
+            class="ui-btn ui-btn--primary ui-btn--lg ui-btn--fill"
+          >
+            Pick a way forward
+          </.link>
+        </section>
       </div>
 
       <%!-- The wide screen's pane (`19g`): the whole file the paragraph in view points at. The
@@ -656,14 +683,17 @@ defmodule ForgeWeb.Changes do
         </summary>
         <div class="changes-doc-body">
           <FileType.document_body body={doc.body} />
-          <.link
-            href={
-              ~p"/tickets/#{@project.name}/#{@ticket.number}/artifacts/#{doc.name}/#{doc.version.version}"
-            }
-            class="changes-doc-source"
-          >
-            source ›
-          </.link>
+          <%!-- Its bytes, one button under what was read (`ui.md` § Reading an artifact). --%>
+          <div class="peek-foot">
+            <.link
+              href={
+                ~p"/tickets/#{@project.name}/#{@ticket.number}/artifacts/#{doc.name}/#{doc.version.version}"
+              }
+              class="changes-doc-source ui-btn ui-btn--outline ui-btn--md"
+            >
+              Raw
+            </.link>
+          </div>
         </div>
       </details>
     </section>
@@ -691,11 +721,17 @@ defmodule ForgeWeb.Changes do
           </p>
           <div class="changes-answer-meta">
             {entry.question.key} ·
-            <.link href={
-              ~p"/tickets/#{@project.name}/#{@ticket.number}/artifacts/#{entry.artifact}/#{entry.version}"
-            }>
+            <%!-- The document it was asked in, read where it is (`ui.md` § Reading an artifact). --%>
+            <ForgeWeb.Peek.peek
+              id={ForgeWeb.Peek.id("answer-#{entry.question.key}", entry.artifact)}
+              where={ForgeWeb.ArtifactRead.ticket(@project.name, @ticket)}
+              name={entry.artifact}
+              version={entry.version}
+              kind={:document}
+              class="changes-answer-doc"
+            >
               {entry.artifact} v{entry.version}
-            </.link>
+            </ForgeWeb.Peek.peek>
           </div>
         </li>
       </ol>

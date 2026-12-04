@@ -113,6 +113,13 @@ defmodule ForgeWeb.FrameTest do
 
       chat = chat_fixture(%{project: project})
 
+      # A version of a document in each scope, which a version's page names
+      # (`…/artifacts/:name/:version/read`): its `:name` is the document's, not the project's.
+      for scope <- [ticket.id, {:job, chat.id}] do
+        {:ok, _version} =
+          Forge.Artifacts.record_version(scope, "plan.md", :document, :system, %{content: "# P\n"})
+      end
+
       {:ok, worker, _token} =
         Forge.Workers.create(%{provider: "fake", managed: false, user_id: user.id})
 
@@ -140,6 +147,7 @@ defmodule ForgeWeb.FrameTest do
       ids = %{
         "/workers/:id" => worker.id,
         "/chats/:id" => chat.id,
+        "/chats/:id/artifacts/:name/:version/read" => chat.id,
         "/projects/:name/releases/:id" => release.id
       }
 
@@ -174,6 +182,12 @@ defmodule ForgeWeb.FrameTest do
 
             ":job_id" ->
               if String.contains?(path, "/builds/"), do: kept_id, else: params["job_id"]
+
+            ":name" ->
+              if String.contains?(path, "/artifacts/"), do: "plan.md", else: params["name"]
+
+            ":version" ->
+              "1"
 
             ":" <> param ->
               Map.fetch!(params, param)

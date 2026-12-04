@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Write a page that simulates a change to what a person sees into DIR — usually $FORGE_JOB/out/<name>/,
+# which publishes it as a page:
+#
+#   bin/look-sim DIR
+#
+# The platform's stylesheet with its fonts inlined (forge.css), the script that draws each option
+# in frames of a phone's and a desktop's size (sim.js, sim.css), and index.html to fill in, which is
+# never overwritten. `docs/design/look.md` § Simulating a change says how a refinement uses it.
+set -euo pipefail
+
+[ "$#" -eq 1 ] || {
+  echo "usage: bin/look-sim DIR" >&2
+  exit 1
+}
+
+FORGE_LOOK_CALLER_DIR="$PWD"
+export FORGE_LOOK_CALLER_DIR
+cd "$(dirname "$0")/.."
+root="$PWD"
+
+# shellcheck source=bin/lib/mix-cache.sh
+. bin/lib/mix-cache.sh
+forge_mix_cache_ensure "$root"
+
+cd platform
+(mix deps.get > /dev/null 2>&1) || {
+  echo "could not run: mix deps.get failed" >&2
+  exit 2
+}
+export MIX_ENV=test
+mix tailwind forge > /dev/null
+mix forge.look.sim "$1"

@@ -22,7 +22,10 @@ states:
     inputs: [ticket]
     produces: [refinement.md, workbench@]
     # The page is for when a person should fill in or work through something over time (a form, a
-    # checklist, a mock-up to react to); most refinements write none, so it is excused.
+    # checklist, a mock-up to react to), and for every change to what an operator sees, which is
+    # chosen from a simulation of it (`agents/refine.md` § Simulating what a person sees,
+    # `docs/design/look.md` § Simulating a change). A ticket with neither writes none, so it is
+    # excused.
     optional: [workbench]
     budget: { turns: 300, tokens: 5M }
 

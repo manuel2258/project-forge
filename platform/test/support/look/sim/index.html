@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simulation</title>
+  <link rel="stylesheet" href="sim.css">
+</head>
+<body>
+  <!-- A simulation of a change to what a person sees (docs/design/look.md § Simulating a change).
+       Replace the head's words, keep one section per option, and paste a screen's markup into each
+       template: start from `html "#frame" today.html` in a `bin/look` run and change it. -->
+  <header class="sim-head">
+    <h1>What this changes</h1>
+    <p>One sentence on the problem, and what to look at in each option.</p>
+  </header>
+
+  <section class="sim-option sim-today">
+    <h2>Today</h2>
+    <p>The screen as it is now.</p>
+    <template><!-- the frame's markup as bin/look's html step saved it --></template>
+  </section>
+
+  <section class="sim-option" data-option="a">
+    <h2>A · A name for the option</h2>
+    <p>What it changes, and what it costs.</p>
+    <template><!-- the changed markup --></template>
+  </section>
+
+  <section class="sim-overall">
+    <h2>Anything else</h2>
+    <textarea class="sim-comment" rows="3" placeholder="What none of these get right"></textarea>
+  </section>
+
+  <script src="forge-page.js"></script>
+  <script src="sim.js"></script>
+</body>
+</html>

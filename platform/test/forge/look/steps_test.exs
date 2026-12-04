@@ -26,6 +26,7 @@ defmodule Forge.Look.StepsTest do
     assert parse!("text .count") == {:text, ".count"}
     assert parse!("shot page queue-empty-phone.png") == {:shot, :page, "queue-empty-phone.png"}
     assert parse!(~s|shot ".card h2" card.png|) == {:shot, {:css, ".card h2"}, "card.png"}
+    assert parse!(~s|html "#frame" today.html|) == {:html, "#frame", "today.html"}
   end
 
   test "steps keep their line numbers, skipping blanks and comments" do
@@ -72,6 +73,7 @@ defmodule Forge.Look.StepsTest do
              Steps.parse("width tablet")
 
     assert {:error, %{reason: "wrong arguments for fill"}} = Steps.parse("fill input")
+    assert {:error, %{reason: "wrong arguments for html"}} = Steps.parse("html #frame")
     assert {:error, %{reason: "unbalanced quote"}} = Steps.parse(~s|click text "Save|)
     assert {:error, %{reason: reason}} = Steps.parse(~s|click text "it's \\"x\\""|)
     assert reason =~ "not both"

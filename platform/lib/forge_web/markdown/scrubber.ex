@@ -9,7 +9,8 @@ defmodule ForgeWeb.Markdown.Scrubber do
   is kept only when it is exactly an artifact route of the product —
   `/tickets/:project/:number/artifacts/:name/:version` or `/chats/:id/artifacts/:name/:version`,
   with no `.` or `..` segment, however percent-encoded — and an `a`'s `href` only when it is such a
-  route, a `#fragment`, or `http`, `https` or `mailto`. A relative `href` is dropped: the renderer
+  route or such a route read in the frame (`…/read`, `ForgeWeb.ArtifactLive`), a `#fragment`, or
+  `http`, `https` or `mailto`. A relative `href` is dropped: the renderer
   never leaves one, and a path an agent typed would resolve against the page's own address.
   """
 
@@ -29,6 +30,14 @@ defmodule ForgeWeb.Markdown.Scrubber do
 
   defp dots?(segment), do: segment in [".", ".."]
 
+  # A link's own form: the version read in the frame. An image's `src` is never one.
+  defp read_route?(path) do
+    case String.split_at(path, -5) do
+      {route, "/read"} -> artifact_route?(route)
+      _other -> false
+    end
+  end
+
   def scrub_attribute("img", {"src", value}) do
     if artifact_route?(value), do: {"src", value}
   end
@@ -36,7 +45,7 @@ defmodule ForgeWeb.Markdown.Scrubber do
   def scrub_attribute("a", {"href", value}) do
     cond do
       String.starts_with?(value, "#") -> {"href", value}
-      artifact_route?(value) -> {"href", value}
+      artifact_route?(value) or read_route?(value) -> {"href", value}
       match?([_, _], Regex.run(@scheme, value)) -> scheme_href(value)
       true -> nil
     end
@@ -51,6 +60,8 @@ defmodule ForgeWeb.Markdown.Scrubber do
        do: {"href", value}
   end
 
+  # An ordered list's first number, which `ForgeWeb.Markdown.Repair` reads from the source.
+  allow_tag_with_these_attributes("ol", ["start"])
   allow_tag_with_these_attributes("img", ["loading", "decoding"])
   allow_tag_with_these_attributes("a", ["name", "title"])
   # `span` must be registered here, or the parent scrubs it and the class is dropped.

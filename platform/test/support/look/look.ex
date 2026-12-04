@@ -392,7 +392,7 @@ defmodule Forge.Look do
     Browser.resize_window(session, w, height)
 
     try do
-      write_png(file, session.driver.take_screenshot(session))
+      write_file(file, session.driver.take_screenshot(session))
     after
       Browser.resize_window(session, w, h)
     end
@@ -412,7 +412,16 @@ defmodule Forge.Look do
     element = Browser.find(session, Query.css(css))
 
     {:ok, %{"value" => data}} = Wallaby.HTTPClient.request(:get, element.url <> "/screenshot")
-    write_png(file, Base.decode64!(data))
+    write_file(file, Base.decode64!(data))
+    state
+  end
+
+  # The element's markup as the browser has it now — after the LiveView joined and every patch —
+  # for a simulation page to start from (`docs/design/look.md` § Simulating a change).
+  defp apply_step({:html, css, file}, session, state, _io) do
+    Browser.find(session, Query.css(css))
+    markup = js(session, "return document.querySelector(#{Jason.encode!(css)}).outerHTML")
+    write_file(file, markup)
     state
   end
 
@@ -434,7 +443,7 @@ defmodule Forge.Look do
 
   # A relative path is relative to where `bin/look` was run, which `bin/look` says in
   # `FORGE_LOOK_CALLER_DIR` because the task itself runs in `platform/`.
-  defp write_png(file, png) do
+  defp write_file(file, bytes) do
     file =
       Path.expand(
         file,
@@ -444,7 +453,7 @@ defmodule Forge.Look do
       )
 
     File.mkdir_p!(Path.dirname(file))
-    File.write!(file, png)
+    File.write!(file, bytes)
   end
 
   # -- after every step -------------------------------------------------------------------------

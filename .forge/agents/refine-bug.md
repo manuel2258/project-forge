@@ -35,6 +35,15 @@ The same five areas as `refine.md`'s phases, aimed at what is wrong:
    regression test: a test showing the function under the page now returns the right value does
    not show the page draws it, and a criterion written about the function is how a bug gets closed
    while the person still sees it.
+
+   **When the right fix is a choice about how a forge screen looks** — where a control goes when
+   it no longer fits, what gives way on a short phone — build the simulation `refine.md`
+   § Simulating what a person sees describes, with today's broken screen and two or three options,
+   and ask a **blocking** question naming the page: no assumption is safe about a layout nobody has
+   seen. When you are resumed, read the choice and the comments from the page's store
+   (`$FORGE_PAGES_URL`) as well as `answers.md`, and record the chosen option under *Decisions*. A
+   fix with one obvious look — a clipped button made to fit, a wrong colour — needs no page; say so
+   in *Decisions*.
 3. **Security.** First, whether the bug is itself a security defect: something read or written by
    someone who should not reach it, a guard that can be passed, a secret shown. If it is, say so
    before anything else. It changes what the criteria must cover — every path to the same data, not

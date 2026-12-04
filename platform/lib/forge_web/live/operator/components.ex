@@ -159,6 +159,17 @@ defmodule ForgeWeb.Operator.Components do
     doc: "max height; the pane scrolls past it. Nil fills what its flex parent leaves"
 
   attr :class, :string, default: nil
+
+  attr :chains_on_phone, :boolean,
+    default: false,
+    doc: """
+    Below the `md` breakpoint, hand the scroll on to the page at the pane's end rather than holding
+    it. For a pane that is one part of a page that scrolls — the job page's stream, with the plan
+    and attempts under it — where on a phone the pane is most of what shows and a thumb in it could
+    otherwise never move the page (`docs/design/ui.md` § The job page). A pane that is the frame's
+    one scroller, a chat's messages, holds it.
+    """
+
   slot :inner_block, required: true
 
   def scroll_pane(assigns) do
@@ -167,7 +178,12 @@ defmodule ForgeWeb.Operator.Components do
       <div
         id={@id}
         phx-hook=".StickToBottom"
-        class={["overflow-y-auto overscroll-contain", is_nil(@height) && "min-h-0 flex-1", @class]}
+        class={[
+          "overflow-y-auto overscroll-contain",
+          @chains_on_phone && "max-md:overscroll-auto",
+          is_nil(@height) && "min-h-0 flex-1",
+          @class
+        ]}
         style={@height && "max-height: #{@height}"}
       >
         {render_slot(@inner_block)}
@@ -520,7 +536,8 @@ defmodule ForgeWeb.Operator.Components do
 
   defp break_after_separators(value) do
     value
-    |> String.split(~r{(?<=[/:])})
+    # `trim`: a value ending in a separator (a directory, `assets/`) leaves no empty block.
+    |> String.split(~r{(?<=[/:])}, trim: true)
     |> Enum.map_join(
       "<wbr>",
       &~s(<span class="ui-unbroken">#{&1 |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()}</span>)

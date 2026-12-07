@@ -3475,6 +3475,70 @@ same shape as a template's projects, because it is the same decision about whose
 which project. Revoked rows stay, dimmed and without controls: what was spent through them is still
 attributed to them.
 
+**Follows and the *now* line** (ticket 100, `credentials.md` § Rules and rulesets). Each live row
+has a **Follows** select — the viewer's own rulesets and *no ruleset (priority 0)* — that **saves as
+soon as one is chosen**, with no button, and choosing again undoes it. With no ruleset to choose the
+row says *no ruleset · priority 0* in plain text. Under it a line says the credential's priority
+now and the rule that set it: *now: off, by weekend-off*, *now: priority 0, by before-5h-reset*,
+*now: priority 0, no ruleset*, with *off* in the warning colour. **When the priority depends on the
+work** — a rule before the first that holds for any work is about a project, chat or job, or a model —
+the line lists the cases (*now: chats 0, by chats-first; jobs off, by jobs-off*): by chat or job, by
+project, or by model when one of them decides alone, and when two or all three decide together by their
+combinations (*chats in game 0, by chats-0; jobs in game 1, by game-1*), each named as the credential's
+own sample of work names it. It says *depends on the work* only when the line would pass 160
+characters. Like the row's other figures it is as of
+the page's last action. A revoked row shows neither, as it shows no Funds. **The section's opening
+paragraph says how a pool picks**: the lowest priority now first, and among equals the one that has
+used least today; a credential's priority now comes from its ruleset, and with none it is 0. After the
+rows a **Rules and rulesets ›** link leads to § Credential rules, which is reached from nowhere else
+(not the title menu).
+
+### Credential rules
+
+`/users/settings/rules` (ticket 100, drawn on the `workbench` page of that ticket, option B and the
+drawings marked *Both*): where a person writes the rules and rulesets that decide which of their
+credentials is preferred (`credentials.md` § Rules and rulesets). It is their own and nobody else's, a
+node admin included. It is in the settings' `live_session` under the section **You**, with *‹ You*
+back; it is **not behind sudo mode**, because it holds no secret and a sudo timeout would throw away
+a draft.
+
+**Two tabs**, *Rulesets* and *Rules* (`?tab=rules`), under a short paragraph saying what a rule does
+and that days and hours are UTC. *Rulesets* lists each one: its name, how many rules and which
+credentials follow it (*followed by no credential* when none), its rules numbered in order, each as
+its name and its sentence (*weekly resets within 1d → priority 0*), and **Edit**; then **+ New
+ruleset**. *Rules* lists each rule: name, sentence, the rulesets that hold it, **Edit**, then **+ New
+rule**. **With nothing to show** either tab says that without a ruleset each credential is at priority
+0 and a pool spreads by what each has used today, says what a rule and a ruleset do, and offers
+**+ New rule**; the empty *Rulesets* tab offers **+ New ruleset** beside it, since a first ruleset is
+reached from nowhere else.
+
+**An editor takes the column's place** at every width, with *‹ Credential rules* to go back, as
+issuing a token does (`?rule=new|<id>`, `?ruleset=new|<id>`); an id that is not the viewer's draws the
+not-found page.
+
+**The rule editor** is one form: a name; **When**, a select of the ten kinds, *always* first, and
+beneath it that kind's own fields — days as seven toggles (each at least 44px both ways, with an edge
+when not chosen, wrapping on a phone too narrow for seven), a window as *5-hour* or *weekly* with a
+time (`30m`, `2h`, `1d`), above or below as a segmented pair, projects as toggles of the viewer's
+projects (at least 46px tall), models as a text box of values separated by commas; for *always*, a line
+saying it belongs last in a ruleset as its "otherwise"; **Then**, *priority* with a stepper (0–99) or *off*; a line naming the
+rulesets that hold it (a change reaches them all); **Save rule** and **Delete**. **The ruleset
+editor**: a name; *Rules · the first that holds decides*, numbered, each with its name, its sentence
+and ↑, ↓ and `×` at 46px tall, the order kept in hidden inputs of the form; *add a rule…* offering
+the rules not in it yet, and **Add**; a line saying what the priority is when none holds; *Followed
+by* the credentials that follow it; **Save ruleset** and **Delete**.
+
+**A refused value** stores nothing and says why beside its field, keeping what was typed. **A refused
+delete** is a danger notice at the top of the editor naming the rulesets that hold the rule or the
+credentials that follow the ruleset, and saying to take the rule out of them first or to choose another
+ruleset for the credentials. **Long and hostile
+names** (up to 100 characters) are cut with an ellipsis in lists and given whole in their title
+(the editor's sentence naming the rulesets that hold a rule prints them whole and wraps),
+never push a control off its line and are shown as text. **A reconnect is not a reload** (§ A
+reconnect is not a reload): each editor is a form whose draft, the condition's kind included, comes
+back from the replayed change. A project the viewer has since left is drawn *a project you are no
+longer in*.
+
 ### Tokens (You)
 
 **The viewer's own tokens** (`tokens.md`, ticket 96), a section after the credentials, seen by its

@@ -55,7 +55,8 @@ defmodule Forge.Look.Setups do
     "pages" => Forge.Look.Setups.Pages,
     "ticket_text" => Forge.Look.Setups.TicketText,
     "takeover" => Forge.Look.Setups.Takeover,
-    "explore" => Forge.Look.Setups.Explore
+    "explore" => Forge.Look.Setups.Explore,
+    "credential_rules" => Forge.Look.Setups.CredentialRules
   }
 
   @doc """

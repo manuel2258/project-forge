@@ -1241,6 +1241,104 @@ defmodule Forge.FlowTest do
     assert Jobs.current_wait(job) |> Events.summary() =~ "Waiting for a limit to reset"
   end
 
+  # **Off is a rule's, and the pass notices when it stops matching**: the ticket stays active, no
+  # machine is made, and the sentence names no credential, rule or person
+  # (`docs/design/credentials.md` § How a job picks, criterion 34).
+  test "a project whose every credential is switched off by its owner waits, active, and says so",
+       %{project: project, user: user, worker: worker} do
+    Forge.Provider.Fake.watch()
+    Registry.unregister(Forge.Workers.Registry, worker.id)
+    [credential] = Forge.Credentials.pool(project.id, "claude_code")
+    owner = Forge.Repo.get!(Forge.Accounts.User, credential.user_id)
+
+    {:ok, rule} =
+      Forge.Credentials.Rules.create_rule(owner, %{
+        "name" => "parked-by-hand",
+        "kind" => "always",
+        "effect" => "off"
+      })
+
+    {:ok, ruleset} =
+      Forge.Credentials.Rules.create_ruleset(owner, %{"name" => "parked", "rules" => [rule.id]})
+
+    {:ok, _} = Forge.Credentials.Rules.follow(owner, credential.id, ruleset.id)
+
+    {:ok, template} =
+      Forge.Provisioning.create_template(user, %{
+        name: "would-make-one-off",
+        provider: "fake",
+        memory: 64 * 1024 * 1024 * 1024,
+        cores: 64,
+        max_workers: 1
+      })
+
+    {:ok, _} = Forge.Provisioning.assign(user, template.id, project.id)
+    {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
+    start_server!(Forge.Jobs.Scheduler)
+
+    assert Forge.Jobs.Scheduler.tick() == 0
+    # The pass is synchronous, so a machine it asked for has already been announced.
+    refute_received {:provider_create, _opts}
+
+    assert Tickets.get!(ticket.id).status == :active
+    refute "ticket.stuck" in event_types(ticket)
+    assert %Job{status: :pending, worker_id: nil} = job = only_pending(ticket)
+    assert waits_and_starts(job) == ["off"]
+
+    sentence = Jobs.current_wait(job) |> Events.summary()
+    assert sentence =~ "switched off by its owner's rules for now"
+    refute sentence =~ "parked"
+    refute sentence =~ credential.name
+  end
+
+  # Limited beside off is its own sentence and code, so that the wait is re-recorded when the limit
+  # ends and only the rules are left (`Jobs.record_wait/3` records a change of code).
+  test "a project with one credential limited and one switched off says both", %{
+    project: project,
+    user: user,
+    worker: worker
+  } do
+    Registry.unregister(Forge.Workers.Registry, worker.id)
+    [credential] = Forge.Credentials.pool(project.id, "claude_code")
+    owner = Forge.Repo.get!(Forge.Accounts.User, credential.user_id)
+    second = Forge.ForgeFixtures.pool!(project, Forge.ForgeFixtures.credential_fixture(owner))
+
+    {:ok, rule} =
+      Forge.Credentials.Rules.create_rule(owner, %{
+        "name" => "parked",
+        "kind" => "always",
+        "effect" => "off"
+      })
+
+    {:ok, ruleset} =
+      Forge.Credentials.Rules.create_ruleset(owner, %{"name" => "parked", "rules" => [rule.id]})
+
+    {:ok, _} = Forge.Credentials.Rules.follow(owner, second.id, ruleset.id)
+
+    earlier = chat_fixture(%{project: project})
+
+    Repo.update_all(from(j in Job, where: j.id == ^earlier.id),
+      set: [credential_id: credential.id]
+    )
+
+    :ok =
+      Jobs.record_harness_event(earlier.id, %{
+        type: "job.harness.rate_limit",
+        payload: %{status: "rejected", resets_at: System.os_time(:second) + 3600}
+      })
+
+    {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
+    start_server!(Forge.Jobs.Scheduler)
+
+    assert Forge.Jobs.Scheduler.tick() == 0
+    assert Tickets.get!(ticket.id).status == :active
+    assert %Job{status: :pending} = job = only_pending(ticket)
+    assert waits_and_starts(job) == ["limited_off"]
+
+    assert Jobs.current_wait(job) |> Events.summary() =~
+             "rate-limited or switched off by its owner's rules for now"
+  end
+
   # A conversation has no ticket to stick, so an empty pool is its wait reason instead, in the
   # sentence a ticket would have been stuck with — the same answer a chat gets for a template.
   test "a chat in a project with nothing in its pool waits, saying who can fix it", %{

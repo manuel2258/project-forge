@@ -6,6 +6,7 @@ defmodule ForgeWeb.UserLive.Settings do
   import ForgeWeb.ProjectAssign, only: [project_assign: 1]
 
   alias Forge.{Accounts, Credentials, Harness, Operator, Projects}
+  alias Forge.Credentials.Rules
   alias Forge.Git.Tokens
   alias ForgeWeb.{Capacity, Format, PushEvents, SignIn, Toast, TokenParams, TokenRows}
   alias ForgeWeb.Components.Tokens, as: TokenViews
@@ -139,6 +140,8 @@ defmodule ForgeWeb.UserLive.Settings do
         in_use={@in_use}
         windows={@windows}
         projects={@projects}
+        rulesets={@rulesets}
+        lines={@lines}
         form={@credential_form}
         seq={@credential_seq}
         error={@credential_error}
@@ -279,15 +282,34 @@ defmodule ForgeWeb.UserLive.Settings do
     user = socket.assigns.current_scope.user
     credentials = Credentials.list(user)
     ids = Enum.map(credentials, & &1.id)
+    funds = Map.new(credentials, &{&1.id, Credentials.projects(&1)})
+    spent = Credentials.used_today(ids)
+    windows = Credentials.windows(ids)
+    projects = Projects.list(user)
 
     assign(socket,
       credentials: credentials,
-      funds: Map.new(credentials, &{&1.id, Credentials.projects(&1)}),
-      spent: Credentials.used_today(ids),
+      funds: funds,
+      spent: spent,
       detail: Credentials.detail_today(ids),
-      windows: Credentials.windows(ids),
+      windows: windows,
       in_use: Credentials.in_use(ids),
-      projects: Projects.list(user)
+      projects: projects,
+      # Which ruleset each follows and what that makes its priority now: the owner's alone, read as
+      # of this action like the figures beside it (`ui.md` § Account settings).
+      rulesets: Rules.list_rulesets(user),
+      lines:
+        Rules.now_lines(
+          user,
+          credentials,
+          %{
+            funds: funds,
+            windows: windows,
+            spent: spent,
+            names: Map.new(projects, &{&1.id, &1.name})
+          },
+          DateTime.utc_now()
+        )
     )
   end
 
@@ -496,6 +518,14 @@ defmodule ForgeWeb.UserLive.Settings do
     end
   end
 
+  # Saved as soon as a ruleset is chosen. The ids are the client's: `Rules.follow/3` answers
+  # `:not_found` for a credential or a ruleset that is not the caller's, and the page is read again
+  # either way, so what a refused choice leaves on screen is what is stored.
+  def handle_event("follow", %{"credential" => id, "ruleset" => ruleset_id}, socket) do
+    Rules.follow(socket.assigns.current_scope.user, id, ruleset_id)
+    {:noreply, load_credentials(socket)}
+  end
+
   def handle_event("unassign-credential", %{"credential" => id, "project" => project_id}, socket) do
     Credentials.unassign(socket.assigns.current_scope.user, id, project_id)
     {:noreply, load_credentials(socket)}
@@ -602,6 +632,8 @@ defmodule ForgeWeb.UserLive.Settings do
   attr :windows, :map, required: true
   attr :in_use, :any, required: true
   attr :projects, :list, required: true
+  attr :rulesets, :list, default: []
+  attr :lines, :map, default: %{}
   attr :form, :any, required: true
   attr :seq, :integer, required: true
   attr :error, :string, default: nil
@@ -615,6 +647,11 @@ defmodule ForgeWeb.UserLive.Settings do
         when you have assigned it to that job's project, and a project with several picks between
         them per job. Each is tried against the provider when you add it — a Codex credential only
         for its shape, its first job being the check — and the token is never shown again.
+      </p>
+      <p id="credentials-picks" class="you-lede">
+        A pool tries the lowest priority first, and among credentials of the same priority the one
+        that has used least today. A credential's priority now comes from the ruleset it follows;
+        with none it is 0.
       </p>
 
       <%!-- Rows separated by a rule, not boxed: a row is not something to tap, and § The
@@ -680,6 +717,12 @@ defmodule ForgeWeb.UserLive.Settings do
               {window_line(type, window)}{if window.limited, do: " · rate-limited"}
             </span>
           </div>
+          <.follows
+            :if={not Credentials.revoked?(credential)}
+            credential={credential}
+            rulesets={@rulesets}
+            line={Map.get(@lines, credential.id)}
+          />
           <div :if={not Credentials.revoked?(credential)} class="you-credential-actions">
             <.button
               :if={not checked_by_shape?(credential)}
@@ -710,6 +753,11 @@ defmodule ForgeWeb.UserLive.Settings do
           None yet, so none of your projects can run a job on your account.
         </li>
       </ul>
+
+      <.link id="credential-rules-link" navigate={~p"/users/settings/rules"} class="you-row">
+        <span>Rules and rulesets</span>
+        <span class="you-row-value">›</span>
+      </.link>
 
       <.error_note :if={@error} class="you-error">{@error}</.error_note>
 
@@ -812,6 +860,53 @@ defmodule ForgeWeb.UserLive.Settings do
   defp line_percent(%{limited: true}), do: 100
   defp line_percent(%{utilization: u}) when is_number(u), do: round(u * 100)
   defp line_percent(_window), do: nil
+
+  attr :credential, :map, required: true
+  attr :rulesets, :list, required: true
+  attr :line, :map, default: nil
+
+  # The ruleset this credential follows, and what that makes its priority now. With nothing to
+  # follow the row says so in plain text, since a select with one empty option is a control that
+  # does nothing. The select saves on change: no button (`ui.md` § Account settings).
+  defp follows(assigns) do
+    ~H"""
+    <div class="you-follows">
+      <form
+        :if={@rulesets != []}
+        id={"follows-#{@credential.id}"}
+        phx-change="follow"
+        class="project-assign-form"
+      >
+        <input type="hidden" name="credential" value={@credential.id} />
+        <label for={"follows-select-#{@credential.id}"} class="project-assign-label">Follows</label>
+        <select
+          id={"follows-select-#{@credential.id}"}
+          name="ruleset"
+          class="machine-select project-assign-select h-[46px]"
+        >
+          <option value="" selected={is_nil(@credential.ruleset_id)}>no ruleset (priority 0)</option>
+          <option
+            :for={%{ruleset: ruleset} <- @rulesets}
+            value={ruleset.id}
+            selected={@credential.ruleset_id == ruleset.id}
+          >
+            {ruleset.name}
+          </option>
+        </select>
+      </form>
+      <p :if={@rulesets == []} id={"follows-none-#{@credential.id}"} class="you-credential-fact">
+        no ruleset · priority 0
+      </p>
+      <p
+        :if={@line}
+        id={"credential-#{@credential.id}-now"}
+        class={["you-credential-fact", @line.off? && "text-warning"]}
+      >
+        {@line.text}
+      </p>
+    </div>
+    """
+  end
 
   attr :credential, :map, required: true
   attr :assigned, :list, required: true

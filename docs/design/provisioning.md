@@ -254,8 +254,10 @@ permanent machine).
 saying why, which is what there was: `Scheduler` dropped the reason on the floor, with no event, log
 line or count. A pending job the pass cannot place now gets a `job.waiting` event carrying the
 reason — `creating`, `at_capacity`, `create_failed`, `credential_refused`, `image_refused`,
-`limited` when every credential in the project's pool is rate-limited (`docs/design/credentials.md`
-§ How a job picks), `reserving` and `behind` for a job holding machines and one waiting behind it
+`limited` when something is rate-limited and nothing is off (a login held beside it is not named), `off` when none is free and something is switched
+off by its owner's rules, none limited (a login held beside them is not named), and `limited_off`
+when something is limited and something is off
+(`docs/design/credentials.md` § How a job picks), `reserving` and `behind` for a job holding machines and one waiting behind it
 (below), `concurrent` for a command its invoker's grant holds back (`commands.md` § Limits), and
 for a chat the three template answers below and `no_credential` — beside
 the sentence the operator reads. The refusals are separate because their reasons are in two

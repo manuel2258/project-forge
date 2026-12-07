@@ -309,6 +309,88 @@ defmodule Forge.Look.PhoneFitBrowserTest do
     ])
   end
 
+  test "a ruleset's ↑, ↓ and × are each 46px tall and stay on the line of a long rule's name",
+       %{token: token} do
+    look(Setups.CredentialRules.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :long_ruleset",
+      ~s|wait "#ruleset-rules .rules-row"|,
+      fn session ->
+        # Three rules, the first two with a 55- and a 100-character name: every control of every
+        # entry is as tall as a finger and sits on one line with its name.
+        shape =
+          Look.script(session, """
+          return Array.from(document.querySelectorAll('#ruleset-rules .rules-row')).map(row => {
+            const top = row.getBoundingClientRect().top
+            return Array.from(row.querySelectorAll('.rules-move')).map(b => {
+              const r = b.getBoundingClientRect()
+              return [Math.round(r.height), Math.abs(r.top - top) < 40, r.right <= innerWidth]
+            })
+          })
+          """)
+
+        assert length(shape) == 3
+
+        for controls <- shape, [height, on_the_line, inside] <- controls do
+          assert height >= 46
+          assert on_the_line
+          assert inside
+        end
+
+        assert spilled(session, ".rules-sentence") == []
+        assert Look.script(session, "return document.documentElement.scrollWidth <= innerWidth")
+      end
+    ])
+  end
+
+  test "the days and the projects of a rule are each a finger's target, 44px both ways for a day",
+       %{token: token} do
+    look(Setups.CredentialRules.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :days_rule",
+      ~s|wait "#rule-days label"|,
+      fn session ->
+        targets =
+          Look.script(session, """
+          return Array.from(document.querySelectorAll('#rule-days label')).map(l => {
+            const r = l.getBoundingClientRect()
+            return [Math.round(r.width), Math.round(r.height), r.left >= 0 && r.right <= innerWidth]
+          })
+          """)
+
+        assert length(targets) == 7
+
+        for [width, height, inside] <- targets do
+          assert width >= 44
+          assert height >= 44
+          assert inside
+        end
+
+        assert Look.script(session, "return document.documentElement.scrollWidth <= innerWidth")
+      end,
+      "visit :project_rule",
+      ~s|wait "#rule-project .rules-toggle"|,
+      fn session ->
+        targets =
+          Look.script(session, """
+          return Array.from(document.querySelectorAll('#rule-project .rules-toggle')).map(l => {
+            const r = l.getBoundingClientRect()
+            return [Math.round(r.height), r.left >= 0 && r.right <= innerWidth]
+          })
+          """)
+
+        assert targets != []
+
+        for [height, inside] <- targets do
+          assert height >= 44
+          assert inside
+        end
+
+        assert Look.script(session, "return document.documentElement.scrollWidth <= innerWidth")
+      end
+    ])
+  end
+
   defp touch(session),
     do:
       Device.cdp(session, "Emulation.setTouchEmulationEnabled", %{

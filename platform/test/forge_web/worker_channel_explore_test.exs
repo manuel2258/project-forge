@@ -230,9 +230,10 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
          ctx do
       # The answer time and the pauses are a real timer's. The pauses are 60% of it, so each
       # leaves it running and the three together outlast it; 120 ms in 200 left 80 ms of slack,
-      # which a loaded machine overran (the gate failed once on a commit that had passed it before).
-      # Wider, the slack is 400 ms and the test is two seconds slower.
-      put_answer_ms(1_000)
+      # which a loaded machine overran (the gate failed once on a commit that had passed it before),
+      # and 600 in 1000 left 400, which it overran again (ticket 100's `check`, the one failure).
+      # The slack is now 800 ms and the test about three seconds slower.
+      put_answer_ms(2_000)
 
       test = self()
 
@@ -245,7 +246,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
 
       for done <- [10, 20] do
         # to be converted: the answer time's clock, which the test does not drive
-        Process.sleep(600)
+        Process.sleep(1_200)
 
         push(ctx.socket, "explored", %{
           "ref" => ref,
@@ -254,7 +255,7 @@ defmodule ForgeWeb.WorkerChannelExploreTest do
       end
 
       # to be converted: the answer time's clock, which the test does not drive
-      Process.sleep(600)
+      Process.sleep(1_200)
 
       push(ctx.socket, "explored", %{
         "ref" => ref,

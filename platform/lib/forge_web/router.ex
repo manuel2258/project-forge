@@ -319,6 +319,7 @@ defmodule ForgeWeb.Router do
     live_session :require_authenticated_user,
       on_mount: @owner_mount ++ [{UserAuth, :require_approved}, {Frame, :signed_in}] do
       live "/users/settings", UserLive.Settings, :edit
+      live "/users/settings/rules", UserLive.Rules, :index
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
     end
 

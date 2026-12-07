@@ -119,7 +119,10 @@ outside forge: one open, one taken over by the member, one by a token, one stuck
 with real `ticket` versions: a long text (headings, a list, single newlines, a wide code line, table
 and URL, markup, every remote kind of picture, and two real PNGs, one above and one below the cut), a
 short one, one with only a title and a file, one rewritten after admission, and a release whose note is a
-long Markdown text, for Steps' text and its cut (`ui.md` § Steps); `schedules` draws a body as Markdown.
+long Markdown text, for Steps' text and its cut (`ui.md` § Steps); `schedules` draws a body as Markdown; `credential_rules` — `work-max` following `max-account`,
+`spare-pro` following `spare`, a ruleset followed by nothing, a 55-character and a 100-character name,
+a chat/job split and a second user with nothing, for the You rows' Follows and *now* line and the
+Credential rules page (`ui.md` § Credential rules).
 **Never a project secret's value** in
 a setup: nothing masks a picture (`secrets.md`, which this leaves as written).
 
@@ -216,11 +219,14 @@ A step list cannot drop the socket, move a button by script or wait out a toast,
 transient states (`ui.md` § Transient states) are the gate's browser test's: a lost connection
 (the bar's words, a sender disabled at its own place and size, the way back), the moved-button
 guard on a static page loading the app's own script and styles (a scroll arms nothing, the
-keyboard is never swallowed, a moved button ignores a click and takes one 600 ms later), and a
-toast gone 4.5 s after logging out put it there. Each runs as a `{:call, fun}` between ordinary
-steps, an operation `Forge.Look.Steps` never parses, so a list cannot name it. The guard test
-clicks within 500 ms of a move: a machine slow enough to take longer between two WebDriver calls
-would fail it.
+keyboard is never swallowed, a moved button ignores a click and takes one once its window has
+passed), and a toast gone 4.5 s after logging out put it there. Each runs as a `{:call, fun}` between
+ordinary steps, an operation `Forge.Look.Steps` never parses, so a list cannot name it. The guard test
+holds the window itself (`--moved-guard` set on the `html` element, which the guard reads like any
+other value of the token): a minute while the button has just moved, so the click is ignored however
+late a loaded machine's WebDriver delivers it, then a millisecond, so a click 50 ms later meets a
+button that has stayed put. With the shipped 500 ms the test failed now and then on a machine running
+the gate's three e2e partitions.
 
 **The installed app's** (`ui.md` § The installed app): the service worker's functions loaded into a
 page with fakes (`received`, `tidy`, `opened`, `page`, `install`, `activate`); a real service worker

@@ -153,7 +153,10 @@ defmodule ForgeWorker.Job.SessionTest do
     # wrote it (`docs/design/codex.md` § The version check), and one recorded with none is not.
     test "a Codex rollout written by another version is not restored" do
       rollout = ~s({"type":"session_meta","payload":{"id":"#{@thread}"}}\n)
-      opts = [id: @thread, opts: [codex_executable: "/nonexistent/codex"]]
+      # The release this machine runs is given, as none: asking an executable starts a subprocess
+      # and then looks beside it for the code-mode host, and an integration test may do neither
+      # (`docs/design/testing.md` § The guard). `codex_test.exs` does the same for the same reason.
+      opts = [id: @thread, opts: [codex_executable: "/nonexistent/codex", codex_version: nil]]
 
       for version <- ["0.46.0", nil] do
         assert {harness_opts, nil} = restore(rollout, Codex, [{:version, version} | opts])

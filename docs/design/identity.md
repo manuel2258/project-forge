@@ -390,6 +390,11 @@ secret, and `daily_limit` (nullable, in weighted tokens). Revoked rather than de
 `docs/design/credentials.md` is the standard for it: what it is, how it is checked, how a job
 picks one and how it reaches a machine.
 
+**Rules and rulesets are their owner's alone** (ticket 100, `credentials.md` § Rules and rulesets), as
+a worker template is: a person writes them about their own credentials, a credential follows only its
+owner's ruleset, no member, project admin or node admin sees or changes one, and nothing of them
+reaches a job, a conversation, a token or the API.
+
 One type covering both kinds, because the union already exists in the code: the worker harness
 takes `{:api_key, value} | {:oauth, value}`. What changes is where it comes from — a row a person
 owns rather than one variable for the whole node — and, since `credentials.md`, **what holds it: a

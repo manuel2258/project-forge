@@ -189,12 +189,21 @@ through its template instead. `design/identity.md` § Workers.
 
 **credential** — `user_id`, `name`, `harness`, `kind` (the harness's kinds of secret — for Claude
 Code `oauth` or `api_key`), `secret` (encrypted, never selected by default), `daily_limit`,
-`models` (what the check on save found it may use), `checked_at`, `check_error`, `revoked_at`. An
+`models` (what the check on save found it may use), `checked_at`, `check_error`, `revoked_at`,
+`ruleset_id` (the one ruleset it follows, nullable, cleared when it is revoked). An
 inference credential: what an agent authenticates with, owned by a user and never by a machine.
 Revoked rather than deleted, because spend stays attributed to it. `design/credentials.md`.
 
 **project_credential** — `project_id`, `credential_id` (unique together). A project's pool: the
 credentials its jobs may be paid for with, assigned by each credential's owner.
+
+**credential_rule** — `user_id`, `name` (unique per user), `condition` (jsonb with a `kind`, one of
+ten) and `off` or `priority` (0–99; a check holds that exactly one is set). **credential_ruleset** —
+`user_id`, `name` (unique per user). **credential_ruleset_rule** — `ruleset_id`, `rule_id`, `user_id`,
+`position`, primary key `(ruleset_id, rule_id)`; composite keys with `user_id` hold that a ruleset
+holds only its owner's rules and a credential follows only its owner's ruleset, and neither a rule in
+a ruleset nor a ruleset a credential follows can be deleted under it. Their owner's alone.
+`design/credentials.md` § Rules and rulesets.
 
 **project_secret** — `project_id`, `name` (unique among the project's live ones), `value`
 (encrypted, never selected by default), `version`, `set_by_id`, `set_at`, `deleted_at`. A value a

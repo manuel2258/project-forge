@@ -55,6 +55,20 @@ defmodule Forge.Look.BrowserTest do
 
   defp run(source, opts), do: Look.run(elem(Steps.parse(source), 1), opts)
 
+  # Makes `table` unreadable to the page for this test's transaction, without touching the table.
+  # A shadow schema first on the `search_path` holds a view of that name with the wrong columns,
+  # so the platform's query fails and the page is a 500. `ALTER TABLE … RENAME` did this once and
+  # took an exclusive lock on the real table that the sandbox's transaction kept for as long as
+  # the test ran, a browser's seconds: every other async test of the partition that touched the
+  # table waited behind it, past the pool's 15 s, and failed with `query_canceled` (ticket 100's
+  # check log). `SET LOCAL` ends with the transaction like the rest.
+  defp break_table!(table) do
+    schema = "look_broken_#{System.unique_integer([:positive])}"
+    Forge.Repo.query!("CREATE SCHEMA #{schema}")
+    Forge.Repo.query!("CREATE VIEW #{schema}.#{table} AS SELECT 1 AS not_a_column")
+    Forge.Repo.query!("SET LOCAL search_path TO #{schema}, public")
+  end
+
   test "a logged-in page is shown, acted on, and photographed whole and by element", %{
     opts: opts,
     dir: dir
@@ -119,10 +133,10 @@ defmodule Forge.Look.BrowserTest do
   test "a page the server crashes on fails its step, naming what the platform reported", %{
     opts: opts
   } do
-    # The table the page reads is gone for this test's transaction, which rolls the rename back:
-    # the page cannot be drawn, and the browser alone would show an error page it cannot tell
-    # from any other.
-    Forge.Repo.query!("ALTER TABLE artifacts RENAME TO artifacts_gone")
+    # The table the page reads is not the one it expects for this test's transaction, which rolls
+    # that back: the page cannot be drawn, and the browser alone would show an error page it cannot
+    # tell from any other.
+    break_table!("artifacts")
 
     output =
       capture_io(fn ->
@@ -219,7 +233,7 @@ defmodule Forge.Look.BrowserTest do
   test "a page the platform cannot draw at login fails the run and is not could-not-run", %{
     opts: opts
   } do
-    Forge.Repo.query!("ALTER TABLE users_tokens RENAME TO users_tokens_gone")
+    break_table!("users_tokens")
 
     output =
       capture_io(fn ->

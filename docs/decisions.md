@@ -168,10 +168,14 @@ These decisions are settled. They are not to be reopened.
   they are a member of; nobody else can. The node's own `ANTHROPIC_API_KEY` and
   `CLAUDE_CODE_OAUTH_TOKEN` stop being read — neither fallback nor seed. See
   `design/credentials.md`.
-- **A job picks the credential that has used least today (weighted tokens) among those not rate-limited and not held by their kind's limit of jobs, and keeps
-  it while it is not limited.** The oldest wins a tie. A job whose own credential is limited moves
-  to a free one; a pool that is all limited leaves the job pending and the ticket active until the
-  earliest reset, because time resolves it and nobody is being asked for anything.
+- **A job picks, among the credentials that are free (not rate-limited, not held by their kind's
+  limit of jobs, not switched off by their owner's rules), those of the lowest priority now, and of
+  those the one that has used least today (weighted tokens); the oldest wins a tie.** A credential's
+  priority now comes from the ruleset its owner gave it, and is 0 with none. **At a later start it
+  keeps its credential while it is free, unless a free credential has a better priority** — it moves
+  up and never sideways, and never mid-run. A job whose own credential is limited or off moves to a
+  free one; a pool with nothing free leaves the job pending and the ticket active, because time or
+  the owner resolves it and nobody is being asked for anything.
 - **A job stopped by its credential's limit mid-run is not failed.** It goes back to pending with
   its session, lets its machine go, and resumes — on another credential at once if one is free,
   on its own after the reset if not. Spend is recorded per run, so a job that moved is on each

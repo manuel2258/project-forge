@@ -345,7 +345,9 @@ defmodule ForgeWeb.UserLive.SettingsCredentialsTest do
              "week 15% · resets #{Calendar.strftime(week, "%a %H:%M")} UTC"
 
     refute has_element?(view, "#credential-#{reported.id} .text-warning")
-    refute has_element?(view, "[id^=credential-#{silent.id}-]")
+
+    for window <- ~w(five_hour seven_day),
+        do: refute(has_element?(view, "#credential-#{silent.id}-#{window}"))
 
     # Each its usage line, the one the frame draws for that window.
     assert has_element?(
@@ -479,5 +481,155 @@ defmodule ForgeWeb.UserLive.SettingsCredentialsTest do
     assert has_element?(view, "#credential-#{credential.id}", "models not listed")
     refute has_element?(view, "#credential-#{credential.id}", "0 models")
     assert has_element?(view, "#credential-form h2", "Add a credential")
+  end
+
+  describe "Follows and the now line (ticket 100)" do
+    alias Forge.Credentials.Rules
+
+    defp rule!(user, name, params) do
+      {:ok, rule} = Rules.create_rule(user, Map.put(params, "name", name))
+      rule
+    end
+
+    defp ruleset!(user, name, rules) do
+      {:ok, ruleset} =
+        Rules.create_ruleset(user, %{"name" => name, "rules" => Enum.map(rules, & &1.id)})
+
+      ruleset
+    end
+
+    defp follow_form(view, credential),
+      do: form(view, "#follows-#{credential.id}")
+
+    test "with no ruleset the row says priority 0 in plain text, and the link is there", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      {view, html} = open(conn)
+
+      assert has_element?(view, "#follows-none-#{credential.id}", "no ruleset · priority 0")
+      refute has_element?(view, "#follows-#{credential.id}")
+      assert has_element?(view, "#credential-#{credential.id}-now", "now: priority 0, no ruleset")
+      assert has_element?(view, ~s(#credential-rules-link[href="/users/settings/rules"]))
+      assert html =~ "lowest priority"
+      assert html =~ "with none it is 0"
+    end
+
+    test "choosing a ruleset saves at once, the line follows, and choosing none undoes it", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      off = rule!(user, "always-off", %{"kind" => "always", "effect" => "off"})
+      ruleset = ruleset!(user, "parked", [off])
+      {view, _html} = open(conn)
+
+      assert has_element?(view, "#follows-select-#{credential.id} option", "parked")
+
+      # What the select shows as chosen is what the credential follows.
+      assert has_element?(view, "#follows-select-#{credential.id} option[selected]", "no ruleset")
+      refute has_element?(view, "#follows-select-#{credential.id} option[selected]", "parked")
+
+      view |> follow_form(credential) |> render_change(%{"ruleset" => ruleset.id})
+      assert Repo.get!(Credentials.Credential, credential.id).ruleset_id == ruleset.id
+      assert has_element?(view, "#follows-select-#{credential.id} option[selected]", "parked")
+      refute has_element?(view, "#follows-select-#{credential.id} option[selected]", "no ruleset")
+      assert has_element?(view, "#credential-#{credential.id}-now", "now: off, by always-off")
+      assert has_element?(view, "#credential-#{credential.id}-now.text-warning")
+
+      view |> follow_form(credential) |> render_change(%{"ruleset" => ""})
+      assert Repo.get!(Credentials.Credential, credential.id).ruleset_id == nil
+      assert has_element?(view, "#credential-#{credential.id}-now", "now: priority 0, no ruleset")
+      refute has_element?(view, "#credential-#{credential.id}-now.text-warning")
+      assert has_element?(view, "#follows-select-#{credential.id} option[selected]", "no ruleset")
+    end
+
+    test "a rule's name never turns a live line warning-coloured, only an effect that is off", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      named = rule!(user, "an off, by hand", %{"kind" => "always", "priority" => "5"})
+      {:ok, _} = Rules.follow(user, credential.id, ruleset!(user, "named", [named]).id)
+      {view, _html} = open(conn)
+
+      assert has_element?(
+               view,
+               "#credential-#{credential.id}-now",
+               "now: priority 5, by an off, by hand"
+             )
+
+      refute has_element?(view, "#credential-#{credential.id}-now.text-warning")
+    end
+
+    test "the line says the priority and the rule, and the cases when it depends on the work", %{
+      conn: conn,
+      user: user
+    } do
+      one = Forge.ForgeFixtures.credential_fixture(user)
+      split = Forge.ForgeFixtures.credential_fixture(user)
+      project = Forge.ForgeFixtures.project_fixture() |> Forge.ForgeFixtures.join!(user, :member)
+      Forge.ForgeFixtures.pool!(project, split)
+
+      five =
+        rule!(user, "default-5", %{"kind" => "always", "effect" => "priority", "priority" => "5"})
+
+      chats =
+        rule!(user, "chats-first", %{
+          "kind" => "chat_or_job",
+          "is" => "chat",
+          "effect" => "priority",
+          "priority" => "0"
+        })
+
+      jobs = rule!(user, "jobs-off", %{"kind" => "chat_or_job", "is" => "job", "effect" => "off"})
+
+      {:ok, _} = Rules.follow(user, one.id, ruleset!(user, "plain", [five]).id)
+      {:ok, _} = Rules.follow(user, split.id, ruleset!(user, "by-kind", [chats, jobs]).id)
+
+      {_view, html} = open(conn)
+      assert html =~ "now: priority 5, by default-5"
+      assert html =~ "now: chats 0, by chats-first; jobs off, by jobs-off"
+    end
+
+    test "a revoked credential shows neither the select nor the line", %{conn: conn, user: user} do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      ruleset!(user, "one", [])
+      {:ok, _} = Credentials.revoke(user, credential.id)
+
+      {view, _html} = open(conn)
+      refute has_element?(view, "#follows-#{credential.id}")
+      refute has_element?(view, "#follows-none-#{credential.id}")
+      refute has_element?(view, "#credential-#{credential.id}-now")
+    end
+
+    test "a hand-sent follow with somebody else's ruleset is refused and stores nothing", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      stranger = user_fixture()
+      theirs = ruleset!(stranger, "theirs", [])
+      ruleset!(user, "mine", [])
+      {view, html} = open(conn)
+
+      refute html =~ "theirs"
+      render_change(view, "follow", %{"credential" => credential.id, "ruleset" => theirs.id})
+      assert Repo.get!(Credentials.Credential, credential.id).ruleset_id == nil
+    end
+
+    test "a hand-sent follow of somebody else's credential changes nothing", %{
+      conn: conn,
+      user: user
+    } do
+      stranger = user_fixture()
+      theirs = Forge.ForgeFixtures.credential_fixture(stranger)
+      mine = ruleset!(user, "mine", [])
+      {view, _html} = open(conn)
+
+      render_change(view, "follow", %{"credential" => theirs.id, "ruleset" => mine.id})
+      assert Repo.get!(Credentials.Credential, theirs.id).ruleset_id == nil
+    end
   end
 end

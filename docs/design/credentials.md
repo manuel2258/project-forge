@@ -117,41 +117,122 @@ thing that now does the spending. A project admin cannot reach for somebody else
 the owner decides which projects their money funds.
 
 A project's **pool** is its assigned, unrevoked credentials. Several of them is pooling; one is
-the common case and needs nothing else.
+the common case and needs nothing else. **A credential ranks the same in every project it funds**:
+its ranking comes from the ruleset its owner gave it (§ Rules and rulesets), and an assignment
+carries no number of its own. A credential that should rank differently in one project says so with
+a rule about the project.
 
 When the owner leaves the project, their assignments to it go in the same transaction as the
 membership: a credential, a template or a machine does not keep funding a project its owner can no
 longer see. The same holds for `project_template` and `project_worker`, which had the gap before
 this note found it.
 
+## Rules and rulesets
+
+**Which of a pool's credentials is tried first is its owner's to say, and when.** Three tables, all
+a person's own, as a worker template is (`identity.md` § Credentials):
+
+- **credential_rule** — `user_id`, `name` (unique per user, 1–100 characters), `condition` (a JSON
+  object with a `kind`), and an effect: `priority` (0–99, lower is tried first) or `off`. A database
+  check keeps the two apart: `off` has no priority and anything else has one.
+- **credential_ruleset** — `user_id`, `name` (unique per user).
+- **credential_ruleset_rule** — which rules a ruleset holds, in order, each at most once. A rule may
+  be in any number of rulesets. The keys are composite with `user_id`, so that the database itself
+  refuses a ruleset of somebody else's, or a rule of somebody else's in your ruleset, behind the
+  context's own guard.
+- **`credentials.ruleset_id`**, nullable: the one ruleset a credential follows. Revoking a credential
+  clears it, so a revoked row never blocks the deletion of a ruleset.
+
+**A credential's priority now is the effect of the first rule of its ruleset, in the ruleset's order,
+whose condition holds.** *Always* holds every time, so placed last it is the ruleset's "otherwise".
+With no ruleset, or no rule holding, the priority is **0**: a credential nobody has written a rule for,
+which is every existing one, behaves exactly as before.
+
+**One condition to a rule; combining is the ruleset's order.** "Both A and B" is the rules that hold
+when either is false, first, with the credential's usual effect, then the combined effect under
+*always*. That is why every condition can say its other side. The kinds, all of them UTC where they
+read a clock:
+
+| Kind | Holds when |
+|---|---|
+| always | every time |
+| days | the day is one of the chosen ISO days, Monday 1 to Sunday 7; at least one |
+| hours | the time is from `HH:MM` (included) to `HH:MM` (not); an end before the start crosses midnight; equal ends are refused |
+| dates | the date is from one to another, both included; an end before the start is refused |
+| resets within | the five-hour or weekly window resets within `Nm`, `Nh` or `Nd` (1 minute to 7 days) and the reset is still ahead |
+| window used | the window's utilization is above, or below, a whole percentage, strictly |
+| used today | what `used_today/2` says is above, or below, a figure in the token notation, strictly; no usage is 0, a known figure |
+| project | the job's project is one of, or none of, a list that is not empty |
+| chat or job | the work is a conversation (a workflow's chat step included: a person is in it), or any other job |
+| model | the work's model (`Jobs.model_for/1`: the job's, else its project's) is one of, or none of, a list of up to 100-character values; with no model at all, *one of* does not hold and *none of* does |
+
+**A condition whose figure is unknown does not hold**: a reset or utilization the credential never
+reported, or of a window that has rolled over since. Conditions about the work are read from the
+job doing the picking, so one credential may have two priorities at the same moment for two jobs.
+
+**Off** is a third reason a credential is not free, beside limited and held. A rule *always → off* is
+how an owner parks a credential by hand.
+
+**Editing a rule changes every ruleset that holds it, and editing a ruleset every credential that
+follows it, from the next pick on.** Nothing running moves. **Deleting what is in use is refused**,
+naming the rulesets or the credentials, and nothing is deleted or detached; the foreign keys are the
+backstop for a race, and are `no action` rather than `restrict` because deleting a user cascades to
+credentials and rulesets in one statement.
+
+**Only the owner sees or changes any of it.** Every function takes the acting user and an id that is
+not theirs is `:not_found`; a project condition names only projects the owner is a member of when it
+is saved (a rule that names a project they later leave keeps it and matches nothing, since their
+credentials leave that pool with them). No other member, project admin or node admin reads a rule, a
+ruleset, which one a credential follows or its priority now, and **nothing reaches a job, a
+conversation, a token, the JSON API or MCP**.
+
+**Recorded.** `credential_rule.created`, `.changed` and `.deleted`, the same three for
+`credential_ruleset`, and `credential.ruleset_changed`, each by the owner, with no project and no
+ticket (so in no project's Activity), naming what changed with its old and new content. A job's move
+between credentials stays `job.credential_changed`, with no reason.
+
+Where it is drawn: `ui.md` § Account settings (Follows and the *now* line) and § Credential rules.
+
 ## How a job picks
 
 At a job's **first** start, from its project's pool, for the job's harness:
 
 1. Drop revoked credentials and credentials for another harness.
-2. Drop credentials that are **rate-limited**: their latest `rate_limit` event reports a status
-   not beginning `allowed`, with `resets_at` still in the future (§ Rate limits are per
-   credential).
-3. Of the rest, take the one that has **spent least today**; the oldest wins a tie.
+2. Drop credentials that are **rate-limited** (their latest `rate_limit` event reports a status not
+   beginning `allowed`, with `resets_at` still in the future, § Rate limits are per credential),
+   **held** by another run (§ Holding a login) and **off** by their owner's rules now.
+3. Keep only the credentials with the **lowest priority now** (§ Rules and rulesets).
+4. Of those take the one that has **spent least today**; the oldest wins a tie.
+
+A pool whose owners wrote no rule is at one priority throughout, so step 3 keeps all of it and the
+pick is the one it always was. **Lower priorities are reached only by falling through**: a credential
+is picked only when every credential with a better priority now is limited, held or off.
 
 `jobs.credential_id` records the choice, written in the transaction that marks the job running.
 
 **At every later start** — a job resuming after a question, re-queued after its worker was lost
 or after its credential's limit stopped it, extended by a person after it ran out of budget, a
-conversation reopened — **the job keeps its
-credential while it is usable and not rate-limited**: not revoked, still in the project's pool,
-same harness, and no window of it blocking.
+conversation reopened — **the job keeps its credential while it is usable**: not revoked, still in
+the project's pool, same harness, not rate-limited, not held by another run and not off — **unless a
+free credential with a better priority now exists**, in which case it picks again by steps 1–4.
+It moves up a tier or off a credential it cannot use, **never sideways**: a free credential of the
+same priority that has used less is no reason to move, since that only evens out the day's spend and
+may cost a prompt cache. Spreading inside a tier is for first picks. **Never mid-run**: a rule that
+starts or stops matching moves no running job and stops none, and a conversation keeps its
+credential until it is next opened. A job that starts again on a fallback credential moves back to a
+free better one, whatever the length of the pause (nothing measures it), which is the point of
+ranking; the cost is the prompt cache the session built, which lasts under an hour.
 
-- **Rate-limited, it moves if it can.** It picks again from the rest of the pool by the same
-  rule, and starts on that. Only when every credential in the pool is limited does it wait,
-  pending, until the earliest reset (§ A limit reached mid-run). Moving costs the prompt cache
-  the session built on its first account; waiting hours for a reset with a free credential
-  beside it costs more.
+- **Rate-limited, off or held, it moves if it can.** It picks again from the rest of the pool by the
+  same steps, and starts on that. Only when nothing is free does it wait, pending (§ A limit reached
+  mid-run). Moving costs the prompt cache the session built on its first account; waiting hours for a
+  reset with a free credential beside it costs more.
 - **Unusable, it picks again** — its credential revoked, or taken out of the project.
 
-Either move is an event, `job.credential_changed`, naming both. **Spend does not move with the
-job**: each run is a row of its own carrying the credential it ran on (§ Spend), so a job that
-ran on two credentials is on both of their figures, each for what it spent there.
+Either move is an event, `job.credential_changed`, naming both and no reason, so a move up reads the
+same as a move off a limited credential. **Spend does not move with the job**: each run is a row of
+its own carrying the credential it ran on (§ Spend), so a job that ran on two credentials is on both
+of their figures, each for what it spent there.
 
 What a pick cannot do is refuse loudly or wait silently for the wrong reason, so the outcomes are
 kept apart:
@@ -160,8 +241,14 @@ kept apart:
 |---|---|---|
 | nothing in the pool for this harness | the ticket sticks: *no credential is assigned to this project* | a person assigns one |
 | everything in the pool is rate-limited | the job waits pending; the ticket stays active; the pass after the earliest reset starts it (**a job of a ticket on hold is not placed at all**, so it does not resume until a person releases the ticket — `workflow-grammar-v1.md` § Holding a ticket) | time |
-| its own credential is limited, another is free | the job moves to the free one and starts at once | — |
+| everything in the pool is off | the job waits pending and the ticket stays active: *Waiting for a credential: every one this project may use is switched off by its owner's rules for now.* Off is a rule's, and the pass (every few seconds) notices when none matches | time, or the owner |
+| everything is limited or off, at least one of each | the same, with *…is rate-limited or switched off by its owner's rules for now.* | time, or the owner |
+| everything is off or held, none limited | the same as everything off: the hold is not named, as a limit's sentence does not name holds | time, or the owner |
+| everything is held | the job waits on the holds, as before | a run ending |
+| its own credential is limited or off, another is free | the job moves to the free one and starts at once | — |
 | a credential is found | the job goes on to be placed on a machine | — |
+
+Neither new sentence names a credential, a rule or a person, as a limit's and a hold's do not.
 
 **The credential is resolved before a machine is.** A job with no credential does not ask for
 capacity, so an empty pool never creates a machine that could run nothing — the loop
@@ -355,8 +442,10 @@ credential and its whole cost at its first start — exactly what both figures s
 
 `daily_limit` is shown beside it and **enforced nowhere**, as `identity.md` § Credentials
 decided. The ticket allowance and the node-wide daily cap keep enforcing exactly as before. The
-pick does read spend, but only to prefer a credential; a credential over its limit is still
-picked when it is the only one. `Forge.Credentials.used_today/2` is the query.
+pick does read spend, but only to prefer a credential among those of one priority; a credential
+over its limit is still picked when it is the only one. **A rule may read it too**: *used today above
+4M* is the owner's own rule about their credential, and it does not make the limit enforced.
+`Forge.Credentials.used_today/2` is the query.
 
 Each row on `/users/settings` says what the credential spent today, the limit beside it with
 *not enforced* written out, and *rate-limited until* the reset when it is (`ui.md` § Account
@@ -478,9 +567,10 @@ and one still on the old layout needs `bin/worker-update` or a reinstall.
   the machine would save a download at the price of an idle machine billing for up to a week.
 - **A conversation resuming by itself after a limit.** A person is in it, and they decide when it
   goes on; the pick moves it to a free credential when they do.
-- **A pick weighted by anything but spend.** Least spent today is a spread, not a schedule; a
-  pool whose members differ in size (an API key against a subscription) is served by the owner
-  assigning the right ones.
+- **A pick weighted by anything but spend and priority.** Inside a priority tier, least spent today
+  is a spread and not a share. **Weights** — spreading in proportion to account size, so that a big
+  account takes more of the work than a small one at the same priority — are a possible later step;
+  a pool whose members differ in size is served meanwhile by ranking them.
 - **Refusing to pool a subscription across people.** A subscription is individual-use, and
   assigning one to a project other people work in lets their jobs spend it. The owner does that
   on purpose now, where before it happened because a machine was shared; that is narrower, and it
@@ -568,6 +658,16 @@ and one still on the old layout needs `bin/worker-update` or a reinstall.
     the gauge in the top bar — `Forge.Credentials.gauge/2` for the figure, `ForgeWeb.Capacity`
     for whose credentials, mounted on every approved page and switched to the project's pool by
     the six pages about one, after each has allowed the viewer.
+
+11. **Built** (ticket 100). Rules and rulesets: the three tables and `credentials.ruleset_id`, the
+    ten kinds of condition, the pick by priority now (`Forge.Credentials.Pick`) with *off* as a third
+    way not to be free and a job moving up a tier at a later start and never sideways, the two new
+    waits, the owner-only context and its events, the Follows control and *now* line on `/users/settings`
+    and the Credential rules page (`ui.md`).
+
+    **Not verified here:** no rule has run against a real window's reset — a *resets within* or
+    *window used* rule is tested against reports the suite writes, and what a real provider's window
+    does around its reset, and what Claude Code reports of it, is the first real account's to show.
 
 ## Codex kinds, holds and returns (ticket 43)
 

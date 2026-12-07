@@ -311,4 +311,56 @@
     color: var(--ink-2);
     font-size: 14px;
   }
+
+  /* -- Credential rules (ticket 100, `ui.md` § Credential rules) ------------------------------- */
+
+  /* A credential's Follows select and its *now* line: long rule names wrap, they never push the
+     select off the row. */
+  .you-follows { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+  .you-follows .you-credential-fact { overflow-wrap: anywhere; }
+  /* `.project-assign-form` is `flex: 1 1 16rem`, which in a column is a height of 16rem. */
+  .you-follows .project-assign-form { flex: none; }
+
+  .rules-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  /* One entry on one line: the controls keep their size and the name gives way (an ellipsis, the
+     whole of it in its title), so a 100-character name never wraps a control onto a line of its
+     own. */
+  .rules-row { display: flex; min-width: 0; align-items: center; gap: 8px; }
+  .rules-n { flex: none; min-width: 1.4em; color: var(--ink-3); font-family: var(--font-mono); font-size: 12px; }
+  .rules-text { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 1px; font-size: 13px; }
+  .rules-name { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .rules-name-inline { display: inline-block; max-width: 100%; overflow: hidden; vertical-align: bottom; text-overflow: ellipsis; white-space: nowrap; }
+  .rules-sentence { color: var(--ink-3); font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+  .rules-move {
+    flex: none;
+    min-width: 44px;
+    min-height: 46px;
+    border: 0;
+    background: none;
+    color: var(--ink-3);
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .rules-move:hover:not(:disabled) { color: var(--ink); }
+  .rules-move:disabled { opacity: .3; cursor: default; }
+  .rules-add { display: flex; min-width: 0; align-items: center; gap: 8px; }
+  .rules-fields { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+  .rules-pair { flex-direction: row; flex-wrap: wrap; }
+  .rules-pair > .ui-field { min-width: 9rem; flex: 1 1 9rem; }
+  .rules-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+  /* A toggle is a finger's target on its own (`ui.md` § Space, sizes and targets), with the edge
+     that says it is one when it is not chosen. A day is the narrowest that is still one, and the
+     seven wrap to a second line on a phone too narrow for them. */
+  .rules-toggle {
+    max-width: 100%;
+    min-height: 46px;
+    flex: 0 1 auto;
+    padding: 0 14px;
+    border: 1px solid var(--border-control);
+  }
+  .rules-day { min-width: 44px; flex: 1 1 44px; padding: 0; }
+  .rules-toggle > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rules-priority { display: flex; align-items: center; gap: 10px; }
+  .rules-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+  .rules-empty .you-lede { margin-top: 12px; }
 }

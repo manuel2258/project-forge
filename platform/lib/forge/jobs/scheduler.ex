@@ -160,8 +160,9 @@ defmodule Forge.Jobs.Scheduler do
       # pass, and the pass continues to the jobs behind it. What it does is say why, which it
       # used to drop on the floor.
       #
-      # So does a job whose every credential is rate-limited, `{:limited, until}`: time
-      # resolves that, not a person, so the ticket stays active and nothing is created for it
+      # So does a job whose every credential is rate-limited, `{:limited, until}`, or switched off by
+      # its owner's rules, `:off`, or both, `{:limited_or_off, until}`: time resolves that, not a
+      # person, so the ticket stays active and nothing is created for it
       # (`docs/design/credentials.md` § How a job picks).
       {:error, reason} ->
         wait(job, reason)
@@ -415,6 +416,25 @@ defmodule Forge.Jobs.Scheduler do
     do:
       {"limited",
        "Waiting for a limit to reset: every credential this project may use is rate-limited."}
+
+  # Nothing in the pool is free and something is switched off by its owner's rules, with nothing
+  # limited (a login held beside it is not named), or, with something limited as well, `limited_off`
+  # (`docs/design/credentials.md` § Rules and rulesets). A rule stops matching by the clock, which
+  # the pass notices within seconds, so the ticket stays active and the job is offered again.
+  # **Neither sentence names a credential, a rule or a person**: what an owner does with their own
+  # accounts is theirs alone to see (criterion 34). Two codes, so that `record_wait/3` records the
+  # change when a limit ends and only the rules are left.
+  defp waiting(:off),
+    do:
+      {"off",
+       "Waiting for a credential: every one this project may use is switched off by its owner's " <>
+         "rules for now."}
+
+  defp waiting({:limited_or_off, _until}),
+    do:
+      {"limited_off",
+       "Waiting for a credential: every one this project may use is rate-limited or switched off " <>
+         "by its owner's rules for now."}
 
   # Every login in the pool is held by a run that is live, and a run ending resolves it
   # (`docs/design/credentials.md` § Holding a login). **It names nothing that holds them**: whose

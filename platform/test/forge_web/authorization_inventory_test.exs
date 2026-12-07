@@ -88,6 +88,9 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     # The caller's own account.
     "/users/settings" => :self,
     "/users/settings/confirm-email/:token" => :self,
+    # The caller's own credential rules and rulesets, behind the same guard as the credentials they
+    # rank (`Forge.Credentials.Rules`: every id is read scoped to the caller).
+    "/users/settings/rules" => :self,
     "/users/update-password" => :self,
     # What a device is told about its own person's queue: answered only for a signed-in, approved
     # session, and a 401 with no body for everybody else (`Forge.Push.state/1`).
@@ -430,6 +433,9 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"user_live/settings.ex", "add-credential"} => :self,
     {"user_live/settings.ex", "check-credential"} => :self,
     {"user_live/settings.ex", "revoke-credential"} => :self,
+    # Chooses the caller's ruleset for the caller's credential: `Rules.follow/3` reads both scoped
+    # to the caller, whatever ids arrive.
+    {"user_live/settings.ex", "follow"} => :self,
     {"user_live/settings.ex", "credential-change"} => :local,
     # Both reach a project's pool, and both are refused unless the caller owns the credential *and*
     # is a member of that project — `Credentials.assign/3` and `unassign/3`.
@@ -443,6 +449,18 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"user_live/settings.ex", "validate"} => :local,
     {"user_live/settings.ex", "dismiss"} => :local,
     {"user_live/settings.ex", "toggle-spent"} => :local,
+    # The credential rules page. Every write goes through `Forge.Credentials.Rules`, which reads
+    # the rule, ruleset or credential scoped to the caller; the rest only change what is drawn.
+    {"user_live/rules.ex", "rule:change"} => :local,
+    {"user_live/rules.ex", "rule:save"} => :self,
+    {"user_live/rules.ex", "rule:delete"} => :self,
+    {"user_live/rules.ex", "ruleset:change"} => :local,
+    {"user_live/rules.ex", "ruleset:save"} => :self,
+    {"user_live/rules.ex", "ruleset:delete"} => :self,
+    {"user_live/rules.ex", "ruleset:add"} => :local,
+    {"user_live/rules.ex", "ruleset:up"} => :local,
+    {"user_live/rules.ex", "ruleset:down"} => :local,
+    {"user_live/rules.ex", "ruleset:remove"} => :local,
     {"user_live/settings.ex", "update_email"} => :self,
     {"user_live/settings.ex", "update_password"} => :self,
     {"user_live/settings.ex", "validate_email"} => :self,

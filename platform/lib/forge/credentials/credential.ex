@@ -44,6 +44,10 @@ defmodule Forge.Credentials.Credential do
     field :check_error, :string
     field :revoked_at, :utc_datetime
 
+    # The one ruleset of its owner's this credential follows, or none (`credentials.md` § Rules and
+    # rulesets). Cleared when the credential is revoked.
+    field :ruleset_id, :binary_id
+
     timestamps(type: :utc_datetime)
   end
 

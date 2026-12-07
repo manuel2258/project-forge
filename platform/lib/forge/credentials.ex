@@ -17,7 +17,7 @@ defmodule Forge.Credentials do
 
   alias Ecto.Multi
   alias Forge.Accounts.User
-  alias Forge.Credentials.{Credential, ProjectCredential}
+  alias Forge.Credentials.{Credential, Pick, Priority, ProjectCredential, Rules}
   alias Forge.{Engine, Events, Harness, Projects, Repo, Spend}
   alias Forge.Events.Event
   alias Forge.Jobs.{Job, Run}
@@ -202,7 +202,7 @@ defmodule Forge.Credentials do
     |> Multi.update_all(
       :revoke,
       from(c in Credential, where: c.id == ^credential.id and is_nil(c.revoked_at)),
-      set: [revoked_at: now, secret: nil, updated_at: now]
+      set: [revoked_at: now, secret: nil, ruleset_id: nil, updated_at: now]
     )
     |> Multi.run(:won, fn _repo, %{revoke: {count, _rows}} ->
       if count == 1, do: {:ok, count}, else: {:error, :already_revoked}
@@ -322,34 +322,80 @@ defmodule Forge.Credentials do
   The credential `job` runs on (`docs/design/credentials.md` § How a job picks).
 
   **At a job's first start**, from its project's pool: drop the credentials that are rate-limited
-  now, and of the rest take the one that has used least today — the oldest on a tie, which is
-  the pool's order. Everything limited is `{:limited, until}`, the earliest reset: the job waits,
-  and nobody is being asked to do anything.
+  now, held by another run or switched off by their owner's rules now; keep the ones of the lowest
+  priority now (`Forge.Credentials.Priority`); of those take the one that has used least today, the
+  oldest on a tie, which is the pool's order (`Forge.Credentials.Pick`). **With nothing free the
+  answer says why**: `{:limited, until}` (the earliest reset), `:off`, `{:limited_or_off, until}` or
+  `{:held, harness}`, and the job waits, so nobody is being asked to do anything.
 
-  **At every later start it keeps the one it is on** while that is still in the pool and not
-  limited — a resumed session keeps the account whose prompt cache it built. Limited, it picks
-  again by the same rule, which moves it to a free credential or, with none free, answers
-  `{:limited, until}` for the earliest reset of them all; revoked or taken out of the project, it
-  picks again. `Forge.Jobs` records a move as `job.credential_changed`, and the job's spend
-  follows its runs, each on its own credential (`Forge.Jobs.Runs`).
+  **At every later start it keeps the one it is on** while that is usable — still in the pool, not
+  limited, not held, not off — a resumed session keeps the account whose prompt cache it built,
+  **unless a free credential has a better priority now**: it moves up a tier and never sideways.
+  Limited, held or off, it picks again by the same rule; revoked or taken out of the project, it
+  picks again. `Forge.Jobs` records a move as `job.credential_changed`, and the job's spend follows
+  its runs, each on its own credential (`Forge.Jobs.Runs`).
+
+  **Conditions about the work are read from this job** (its project, whether it is a chat, its model),
+  so a credential may rank differently for two jobs at the same moment.
   """
   @spec for_job(Job.t(), DateTime.t()) ::
           {:ok, Credential.t()}
           | {:error,
-             {:no_credential, :none_assigned} | {:limited, DateTime.t()} | {:held, atom()}}
+             {:no_credential, :none_assigned}
+             | {:limited, DateTime.t()}
+             | {:limited_or_off, DateTime.t()}
+             | :off
+             | {:held, atom()}}
   def for_job(%Job{} = job, now \\ DateTime.utc_now()) do
     harness = Forge.Jobs.harness(job)
-    pool = pool(job.project_id, harness)
+
+    case pool(job.project_id, harness) do
+      [] -> {:error, {:no_credential, :none_assigned}}
+      pool -> choose(job, pool, harness, now)
+    end
+  end
+
+  defp choose(job, pool, harness, now) do
     ids = Enum.map(pool, & &1.id)
-    limited = limited(ids, now)
+    windows = windows(ids, now)
+    limited = limited_from(windows)
     held = held(ids, job.id)
+    used = used_today(ids, DateTime.to_date(now))
+    rules = Rules.for_credentials(ids)
 
-    kept = Enum.find(pool, &(&1.id == job.credential_id))
+    work = %{
+      project_id: job.project_id,
+      chat?: job.kind == :chat,
+      model: Forge.Jobs.model_for(job)
+    }
 
-    if kept != nil and not is_map_key(limited, kept.id) and kept.id not in held do
-      {:ok, kept}
-    else
-      pick(pool, limited, held, DateTime.to_date(now), harness)
+    candidates =
+      pool
+      |> Enum.with_index()
+      |> Enum.map(fn {credential, order} ->
+        facts =
+          Map.merge(work, %{
+            now: now,
+            windows: Map.get(windows, credential.id, %{}),
+            used: Map.get(used, credential.id, 0)
+          })
+
+        %{
+          id: credential.id,
+          order: order,
+          limited_until: Map.get(limited, credential.id),
+          held?: credential.id in held,
+          priority: rules |> Map.get(credential.id, []) |> Priority.effect(facts),
+          used: Map.get(used, credential.id, 0)
+        }
+      end)
+
+    case Pick.choose(candidates, job.credential_id) do
+      {:ok, %{id: id}} -> {:ok, Enum.find(pool, &(&1.id == id))}
+      # **Busy is not stuck**, and a limit is time's to resolve where a hold is a run's: when
+      # nothing is merely limited or off the job waits on the holds.
+      :held -> {:error, {:held, String.to_existing_atom(harness)}}
+      other -> {:error, other}
     end
   end
 
@@ -386,25 +432,6 @@ defmodule Forge.Credentials do
     )
     |> Repo.all()
     |> MapSet.new()
-  end
-
-  defp pick([], _limited, _held, _today, _harness),
-    do: {:error, {:no_credential, :none_assigned}}
-
-  defp pick(pool, limited, held, today, harness) do
-    case Enum.reject(pool, &(Map.has_key?(limited, &1.id) or &1.id in held)) do
-      [] ->
-        # **Busy is not stuck**, and a limit is time's to resolve where a hold is a run's: when
-        # nothing is merely limited the job waits on the holds, and when something is, on the
-        # earliest reset, as an all-limited pool always did.
-        if map_size(limited) == 0,
-          do: {:error, {:held, String.to_existing_atom(harness)}},
-          else: {:error, {:limited, limited |> Map.values() |> Enum.min(DateTime)}}
-
-      free ->
-        used = used_today(Enum.map(free, & &1.id), today)
-        {:ok, Enum.min_by(free, &Map.get(used, &1.id, 0))}
-    end
   end
 
   @doc """
@@ -473,8 +500,11 @@ defmodule Forge.Credentials do
   (`docs/design/credentials.md` § Rate limits are per credential).
   """
   @spec limited([String.t()], DateTime.t()) :: %{String.t() => DateTime.t()}
-  def limited(ids, now \\ DateTime.utc_now()) do
-    for {id, windows} <- windows(ids, now),
+  def limited(ids, now \\ DateTime.utc_now()), do: ids |> windows(now) |> limited_from()
+
+  # `limited/2` over windows already read, which a pick reads once for the rules and the limit.
+  defp limited_from(windows) do
+    for {id, windows} <- windows,
         blocking = for({_type, %{limited: true, resets_at: at}} <- windows, do: at),
         blocking != [],
         into: %{},

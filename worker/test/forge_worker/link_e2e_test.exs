@@ -134,11 +134,12 @@ defmodule ForgeWorker.LinkE2ETest do
 
   # Every push from the client is a blocking call that a matching assert_push answers, so a
   # test that waits for one message has to consume the ones before it. A job pushes an event
-  # per harness line before its result.
-  defmacrop take_push(until) do
+  # per harness line before its result. `within` is how long each wait may take: a wait ends the
+  # moment its push arrives, so a long one costs a passing test nothing.
+  defmacrop take_push(until, within \\ 5_000) do
     quote do
       Enum.reduce_while(1..50, [], fn _i, seen ->
-        assert_push(@topic, name, payload, ref, 5_000)
+        assert_push(@topic, name, payload, ref, unquote(within))
         Process.put(:last_push_ref, ref)
 
         if name == unquote(until),
@@ -1026,7 +1027,11 @@ defmodule ForgeWorker.LinkE2ETest do
     defp run_command(client, job) do
       job_id = job["job_id"]
       push(client, @topic, "assign", job)
-      {%{"job_id" => ^job_id, "result" => result}, _before} = take_push("result")
+
+      # A command's script is a real process, and the Mix build of `warm_start` runs `mix deps.get`
+      # and `mix compile` in it: with no push between its start and its result, a busy machine took
+      # more than the 5 s a push is otherwise given.
+      {%{"job_id" => ^job_id, "result" => result}, _before} = take_push("result", 60_000)
       path = "/store/" <> job["store"]["log_key"]
       assert_receive {:uploaded, ^path, _auth, _query, log}
       {result, log}
@@ -2649,9 +2654,15 @@ defmodule ForgeWorker.LinkE2ETest do
 
       push(client, @topic, "assign", Map.put(job, "spec", spec))
 
+      # The replay is on the machine once the job has begun, which a busy machine took longer
+      # over than the half second below: the file is waited for, and the half second is then
+      # spent after the start rather than before it.
+      conversation = Path.join([root, "jobs", job_id, "conversation.md"])
+      wait_until(fn -> match?({:ok, text} when text != "", File.read(conversation)) end)
+
       # Not a turn and not an event: the harness has been given nothing to answer.
       refute_push(@topic, _event, _payload, 500)
-      assert File.read!(Path.join([root, "jobs", job_id, "conversation.md"])) =~ "hello"
+      assert File.read!(conversation) =~ "hello"
 
       push(client, @topic, "message", %{
         "job_id" => job_id,

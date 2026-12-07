@@ -10,6 +10,10 @@ until it changes) or **may adopt** (new and optional). A project records the rel
 brought up to in `.forge/forge-release`; `platform.md` § Upgrading to a newer forge says how an
 upgrade goes.
 
+## 0.31.1
+
+Nothing for projects in this release.
+
 ## 0.31.0
 
 Nothing for projects in this release.

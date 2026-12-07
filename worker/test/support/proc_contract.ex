@@ -246,6 +246,22 @@ defmodule ForgeWorker.Job.ProcContract do
                  launch |> start_lines() |> heard()
       end
 
+      # The pipe wrapper is the one every conversation and every Codex job runs through, and it
+      # has its own `env -i`: the worker holds its own token in its environment, and on a machine
+      # with no slice this is the only thing between it and the harness.
+      test "a harness run on a pipe sees the environment it was given, and nothing the worker held" do
+        ForgeTest.Config.put(:forge_worker, :spawn_env, [{"FORGE_PROC_HELD", "held"}])
+
+        launch =
+          lines_launch([{:echo, "x=$FORGE_PROC_X held=[$FORGE_PROC_HELD]"}],
+            env: [{"FORGE_PROC_X", "given"}],
+            stdin: :pipe
+          )
+
+        assert {[{:data, {:eol, "x=given held=[]"}}, :eof], 0} =
+                 launch |> start_lines() |> heard()
+      end
+
       test "a pipe is written to, and the program ends when it is closed" do
         launch = lines_launch([:cat_stdin], stdin: :pipe)
         handle = start_lines(launch)

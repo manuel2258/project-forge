@@ -117,7 +117,7 @@ conversation, just before *Context*): for each take-over, oldest first, who took
 handed it back and when, the step it was in and the step it was handed back to, the commits pushed
 meanwhile (at most 20 and a count of the rest) and, when the hander wrote one, the note — in a
 fence under *They wrote:*, as a comment is, so it is data. It comes from the spec's `outside`,
-filled at **assignment** (`Forge.Jobs.runtime_spec/1`), not at creation: what a job is told is what
+filled at **assignment** (`Forge.Jobs.assignment/4`, through its private `runtime_spec/4`), not at creation: what a job is told is what
 is true when it is placed. A ticket nobody took
 over has no section, and a worker from before `outside` existed ignores the field.
 

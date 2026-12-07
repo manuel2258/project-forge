@@ -578,8 +578,17 @@ defmodule ForgeWeb.JobLiveTest do
     test "marks the row that opens each minute", %{conn: conn, project: project, ticket: ticket} do
       [job] = Jobs.for_ticket(ticket.id)
       job = progress!(job, %{status: :running})
-      # Each call and its result a second apart: a at 12:00:10, b at 12:00:30, c at 12:01:10.
-      at = ~U[2026-09-15 12:00:10Z]
+
+      # Each call and its result a second apart: a at :10 of a minute, b at :30 of it, c at :10 of the
+      # next. The minute is an hour ago and never this one: a row opens its minute only when the one
+      # above it differs, and something recorded as the test runs sits above these. With these rows
+      # in the current minute the first was not marked (seen), so a fixed `12:00` failed whenever
+      # the suite ran in that minute of the day.
+      hour_ago = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.truncate(:second)
+      at = %{hour_ago | second: 10}
+      minute = &Calendar.strftime(&1, "%H:%M")
+      first_minute = minute.(at)
+      next_minute = minute.(DateTime.add(at, 60))
 
       [a, b, c] =
         for {id, offset} <- [{"a", 0}, {"b", 20}, {"c", 60}] do
@@ -603,12 +612,12 @@ defmodule ForgeWeb.JobLiveTest do
 
       {:ok, view, _html} = live(conn, page(project, ticket, job))
 
-      assert has_element?(view, ~s(#job-events-#{a.seq}[data-minute="12:00"]))
+      assert has_element?(view, ~s(#job-events-#{a.seq}[data-minute="#{first_minute}"]))
       refute has_element?(view, "#job-events-#{b.seq}[data-minute]")
-      assert has_element?(view, ~s(#job-events-#{c.seq}[data-minute="12:01"]))
+      assert has_element?(view, ~s(#job-events-#{c.seq}[data-minute="#{next_minute}"]))
 
       view |> element("#job-raw-toggle") |> render_click()
-      assert has_element?(view, ~s(#job-raw-#{a.seq}[data-minute="12:00"]))
+      assert has_element?(view, ~s(#job-raw-#{a.seq}[data-minute="#{first_minute}"]))
       refute has_element?(view, "#job-raw-#{b.seq}[data-minute]")
     end
 

@@ -143,14 +143,14 @@ now and carries on as the job's own outcome would have:
 **Every job created on a ticket after a hand-back is told**, beside what already ran: who took it
 over, from when to when, who handed it back, the steps, the commits pushed meanwhile and the note.
 It is not a workflow input, so no workflow changes and none can forget it. The spec's `outside`
-(`ForgeCore.Job.Spec`) is filled by `Forge.Jobs.runtime_spec/1` **at assignment**, beside `base`,
+(`ForgeCore.Job.Spec`) is filled by `Forge.Jobs.assignment/4`, through its private `runtime_spec/4`, **at assignment**, beside `base`,
 for agent jobs and for a ticket's conversation alike — at assignment and not at creation, so what
 a job is told is what is true when it is placed. (A take-over withdraws every job not yet running, so a
 job placed after a hand-back is in practice one the hand-back made; no test can tell the two apart.) It holds every handed-back
 take-over of the ticket, oldest first, one map each: `by` and `at` (who took it, as an event
 actor, and when), `via`, `state`, `back_by`, `back_at`, `back_via`, `to`, `commits` (`{sha,
 subject}`, at most 20, and `more`) and `note`. A take-over still open is not in it. The manifest
-(`Forge.Prompt`) draws **## Worked on outside forge** after *How you got here*, a conversation's
+(`ForgeCore.Prompt`) draws **## Worked on outside forge** after *How you got here*, a conversation's
 just before *Context*; the note is in a fence under *They wrote:* as a comment is, so it is never
 markup. A ticket nobody took over has no such section.
 

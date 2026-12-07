@@ -105,7 +105,7 @@ Three properties this must have, and why:
   number to all of them. Most live `token_max_age`, fifteen minutes. The transcript `put` is minted
   at assignment and used when the job stops, and between the two lie the job's preparation as well
   as its time limit: the worker starts the clock only once the clone and the seed are ready
-  (`ForgeWorker.Link`'s `prepare_and_run/3`, and `ForgeWorker.Job.Conversation` for a chat), so a
+  (`ForgeWorker.Link`'s `prepare_and_run/5`, and `ForgeWorker.Job.Conversation` for a chat), so a
   slow first seed fetch is time the clock never sees. So it lives the run's time limit
   (`Forge.Jobs.timeout_ms/1`), plus a preparation margin — `preparation_margin_ms` under `config
   :forge, Forge.Jobs`, an hour — plus the ordinary fifteen minutes: three hours and a quarter for a
@@ -181,7 +181,7 @@ The reserved name `forge-page.js` is served from the platform's own library and 
 **A copy's download is not served from here.** A download of a ticket's command copy passes
 through the platform from the machine that holds it to the browser or the API client, as it is packed,
 and **nothing of it is stored**: not in the store, not on the platform's disk (`worker-channel.md` §
-Protocol 18). It is the one thing the platform serves that `Forge.Storage` never sees.
+Protocol 18). Like LFS objects and the repositories, it is served without passing through `Forge.Storage`.
 
 ## The local implementation
 
@@ -264,7 +264,7 @@ six, each still read once its job is over:
 `forge_event_swept/1` keeps them for good and its list does not change. **A line of a command's
 output is not an event at all**: the page reads it live from memory, and after the command ends from
 a second blob beside the log, `job/<id>/times-<attempt>-<nonce>.txt`, one decimal millisecond per line
-(§ Serving: it is uploaded under its own key and token, and recorded as `times` on `job.finished`).
+(it is uploaded under its own key and token, and recorded as `times` on `job.finished`).
 
 **Swept:** every other `job.harness.*` type — `tool_use`, `tool_result`, `notice`, `retry`,
 `starting`, `correction`, `control`, `usage`, `unknown`, `malformed` today, and **any harness type added later**, unless

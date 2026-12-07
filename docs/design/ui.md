@@ -1490,8 +1490,7 @@ the ticket's **milestone**. A refusal is said where it was pressed.
 
 **A taken-over ticket** (`outside-work.md`) draws the same band with other words: *taken over by Manu · 2 h
 ago* (the person named as Activity names one — *you* for the viewer — and a token as `API · <name>`),
-the commits on `ticket/<n>` since it was taken over, said as *3 commits pushed since; they are
-recorded when it is handed back*, a **line to copy** that fetches the branch (`git fetch <git address>
+the commits on `ticket/<n>` since it was taken over, said as *3 commits pushed to the branch since; recorded when it is handed back*, a **line to copy** that fetches the branch (`git fetch <git address>
 ticket/<n>`, **no token in it**), **Hand back** in place of Release, and **Stop now** while a run of its
 state is going. **Hand back opens a picker in the band**: every state of the ticket's pinned workflow,
 preset to the one it rests in, each row marked *transition* when a declared edge from the current state
@@ -1616,7 +1615,7 @@ either row opens its fields inside `#ways-forward`, under the row, so the one bu
 a phone and on a laptop alike. *Extend*: a facts line (which ceiling ran out, what the job has used
 across its runs, the state's declared tokens and turns, what the ticket has left of its cap), a
 **tokens** box and — only for a harness whose runs have a turn ceiling (Claude Code) — a **turns**
-box, each starting at half the state's declared figure, rounded up, a **time** box (*Time for this run*, offered on every extension and for both harnesses) and a **note** box. **The time box starts at the state's whole limit**, not half of it: the limit is per run, and an extended run is a new one. The facts line ends *…and each run may take 2h.*, and a job a time limit stopped says *It reached its timeout.* The box takes a workflow's grammar (`90s`, `20m`, `3h`, with a unit: a bare number of seconds is a number in a workflow file or in the API's JSON, and text typed in the box is refused with the format spelled out) with no maximum; empty, the extended run gets the state's limit, and what it was allowed is recorded either way. **The
+box, each starting at half the state's declared figure, rounded up, a **time** box (*Time for this run*, offered on every extension and for both harnesses) and a **note** box. **The time box starts at the state's whole limit**, not half of it: the limit is per run, and an extended run is a new one. The facts line says the run's time (*…and each run may take 2h.*) and then what the ticket has left of its cap (*The ticket has {left} of {cap} left.*), and a job a time limit stopped says *It reached its timeout.* The box takes a workflow's grammar (`90s`, `20m`, `3h`, with a unit: a bare number of seconds is a number in a workflow file or in the API's JSON, and text typed in the box is refused with the format spelled out) with no maximum; empty, the extended run gets the state's limit, and what it was allowed is recorded either way. **The
 figures in these fields are in the grammar the boxes take** (`6M`, `800k`, with the exact weighted
 tokens in a title), not in windows: a person types an amount and reads the facts beside it in the
 same units (`ForgeWeb.Components.MoreRoom`); the job page's extensions and Activity's lines for an extension and a cap raise say `+6M` and `5M → 6M` for the same reason, and are the places a token figure is not drawn as windows. It says the

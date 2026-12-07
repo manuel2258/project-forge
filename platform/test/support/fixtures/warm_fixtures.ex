@@ -75,12 +75,17 @@ defmodule Forge.WarmFixtures do
     {:ok, _job} = FakeWorker.run(agent, FakeWorker.connect(), "success", written: written)
 
     ticket = Tickets.get!(ticket.id)
-    # In the order they were made. Rows made in one step may carry one timestamp, and the workflow
-    # puts `build` first, so a tie is broken by that.
+    # In the order they were made. `Commands.insert/4` numbers a ticket's commands one after the
+    # other (`attempt`), which is the order they were made in and does not depend on the clock: two
+    # rows of one step were seen reading back in the other order by `inserted_at` alone, which handed
+    # a test the `test` command where it asked for `build`. A tie in both is broken by the workflow,
+    # which puts `build` first.
     commands =
       ticket.id
       |> Jobs.commands_for_ticket()
-      |> Enum.sort_by(&{&1.inserted_at, get_in(&1.spec, ["command", "name"]) != "build"})
+      |> Enum.sort_by(
+        &{&1.attempt, &1.inserted_at, get_in(&1.spec, ["command", "name"]) != "build"}
+      )
 
     for command <- commands do
       command |> Ecto.Changeset.change(memory_max: 4_000, cores: 1) |> Repo.update!()

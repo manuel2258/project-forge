@@ -502,6 +502,13 @@ defmodule Forge.Look.BrowserTest do
                      click.(session)
                      assert clicks.(session) == 1
 
+                     window = fn session, value ->
+                       Look.script(
+                         session,
+                         "document.documentElement.style.setProperty('--moved-guard', '#{value}'); return true"
+                       )
+                     end
+
                      move = fn px ->
                        Look.script(
                          session,
@@ -514,12 +521,19 @@ defmodule Forge.Look.BrowserTest do
                      Wallaby.Browser.send_keys(session, Wallaby.Query.css("#target"), [:enter])
                      assert clicks.(session) == 2
 
+                     # The window is the page's own `--moved-guard`, 500 ms, and a click that
+                     # reaches a loaded machine's browser after that is let through, which is the
+                     # guard working and not this test failing. The test holds the window itself:
+                     # a minute while the button is fresh, so that the click is ignored whenever
+                     # it lands, then a millisecond, so that a click after the pause has stayed put.
+                     window.(session, "60s")
                      move.(80)
                      click.(session)
                      assert clicks.(session) == 2
 
+                     window.(session, "1ms")
                      # outside: Chromium
-                     Process.sleep(600)
+                     Process.sleep(50)
                      click.(session)
                      assert clicks.(session) == 3
                    end

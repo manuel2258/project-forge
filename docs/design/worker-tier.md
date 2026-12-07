@@ -475,7 +475,7 @@ systemd-run --pipe --wait --collect --expand-environment=no --unit=forge-job-<sh
      ticket's template, and a tree left by an earlier attempt, are handed over first and
      refreshed as the user — a template's `.git` is the last job's, and a `post-checkout` hook in
      it would otherwise run as root at the next job's `checkout`.
-  3. **Git runs as the user** (`Slice.as/3`: `setpriv` to the user's uid and gid, with a `HOME`
+  3. **Git runs as the user** (`ForgeWorker.Slice.as_user/1` runs each command through the slice's `run_as/3`, and `Slice.Systemd.run_as/3` is the `setpriv` to the user's uid and gid, with a `HOME`
      that does not exist so root's own configuration is not read): refresh, a command's detach,
      every conversation turn's commit and push, a job's commit and push, and the head the worker
      reports.
@@ -660,7 +660,7 @@ runs in:
   and deleted when the run ends, exactly as before.
 - **A fresh snapshot is still not cleaned, and a reused worktree still is.** The template is only
   ever a snapshot source, so `clean: false` keeps meaning "this tree has nothing a dead run left".
-- **The template's HEAD does not matter.** `Checkout.reset/3` does `checkout -B <branch>
+- **The template's HEAD does not matter.** `ForgeWorker.Checkout.Git`'s private `reset/4` does `checkout -B <branch>
   FETCH_HEAD` before `reset --hard`, for the seed's sake — a seed is on whatever commit it was
   built at — and that repoints a ticket volume sitting on the last job's commit just as well.
 - **A worktree is a volume however it was made, a cold clone included.** The warm paths snapshot
@@ -861,7 +861,7 @@ runs again from the start.
 **Failing is a colder next command, never a failed one.** A copy that cannot be taken falls back to
 the next source with a `copy.unused` warning in the worker's log; one that cannot be kept ends the
 command as it ended, with the last line of its log saying why (`failed`) and a `copy.unkept`
-warning (`docs/design/worker-log.md`). The old copy is left intact by either.
+warning (`docs/design/worker-log.md`). A keep that fails before or at its snapshot leaves the old copy and its marker intact. One that fails after (`CommandCopy.replace/5` removes the marker, then deletes the old copy or moves it aside when it is held, and only then renames the snapshot into place and writes the new marker) leaves the ticket with no usable copy, so its next command starts colder, never failed.
 
 **What stays cold, and nothing here measures it.** The first command of a ticket on a machine is
 cold, and a command on another machine than the copy's is too. A command that starts warm still
@@ -946,7 +946,7 @@ are. At keep the worker lists what git ignores with
 `git --no-optional-locks status --porcelain=v1 --ignored=matching --untracked-files=all -z`, keeping
 the `!!` lines (the traditional mode would list `platform/` for `platform/_build/`, which is wrong
 here), **as the job's user, before the hand-back**: git never runs as root in a tree a job wrote.
-Each path is resolved in the kept copy one component at a time with `lstat` before it is sized, and
+Each path is resolved in the tree the copy is about to be snapshotted from, one component at a time with `lstat` before it is sized, and
 one that crosses a link is dropped and counted in the rest. The keep's one `du -x -P -B1 -s -0
 --files0-from` replaces the walk that measured the copy: the ignored entries first and `.` last, and
 GNU du counts an inode once across its arguments, so `.` is everything else and the figures add up
@@ -977,7 +977,7 @@ opened once and its handle's stat must be the same regular file (device and inod
 a last component that is a link is answered with its target as text when its facts are asked, and is
 never followed: listing it is `not_a_folder`, hashing it `not_a_file`, and downloading it puts it into
 the archive as a link. A folder is
-handed to `tar` and `du`, and neither follows a link inside it. The BEAM has no `openat2`; the walk
+handed to `tar`, which does not follow a link inside it. The BEAM has no `openat2`; the walk
 is the same resolution the kernel does, because nothing can change the tree in between.
 
 **The hold.** Opening a copy keeps it as it was until ten minutes after the last action anyone took

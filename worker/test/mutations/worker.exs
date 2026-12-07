@@ -164,6 +164,13 @@
     tests: ["test/forge_worker/job/proc_memory_contract_test.exs"]
   },
   %{
+    id: "harness-on-a-pipe-keeps-the-workers-environment",
+    file: "lib/forge_worker/job/proc.ex",
+    find: ~S|/usr/bin/env -i "$@" 2>"$stderr"; status=$?;|,
+    replace: ~S|/usr/bin/env "$@" 2>"$stderr"; status=$?;|,
+    tests: ["test/forge_worker/job/proc_port_contract_test.exs"]
+  },
+  %{
     id: "proc-port-keeps-the-workers-environment",
     file: "lib/forge_worker/job/proc.ex",
     find: ~S|exec /usr/bin/env -i "$@" </dev/null|,

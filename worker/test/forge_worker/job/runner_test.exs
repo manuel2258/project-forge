@@ -266,15 +266,17 @@ defmodule ForgeWorker.Job.RunnerTest do
     refute File.read!(Path.join(job_dir, "fake-args.txt")) =~ "max-budget"
   end
 
-  test "the harness sees an allowlisted environment, a private HOME and no worker secrets",
+  # What the worker's own environment would add is not asserted here: this runs on `Proc.Memory`,
+  # which builds the harness's environment from the launch alone. That the worker's environment
+  # does not reach a harness is the process seam's contract (`ProcContract`, for a prompt file and
+  # for a pipe), and a release compiles `spawn_env/0` to `[]`, so a runner that passed it on in the
+  # launch could leak nothing there: in production only `env -i` stands in the way.
+  test "the harness sees an allowlisted environment, a private HOME and no secret in argv",
        context do
-    ForgeTest.Config.put(:forge_worker, :spawn_env, [{"FORGE_TEST_LEAK", "must-not-leak"}])
-
     {:ok, result} = context |> run("success") |> Runner.await(30_000)
     job_dir = job_dir(result)
     env = File.read!(Path.join(job_dir, "fake-env-all.txt"))
 
-    refute env =~ "FORGE_TEST_LEAK"
     assert env =~ "HOME=#{Path.join(job_dir, "home")}\n"
     assert env =~ "FORGE_JOB=#{job_dir}\n"
     # No `PATH=` is asserted: the script's own shell supplies one when it is given none, which is

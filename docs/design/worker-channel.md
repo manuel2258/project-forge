@@ -953,7 +953,7 @@ did not happen, the snapshot's with `"source"`, and `other` last, so the duratio
 run's time from the start of its task to just before the terminal message. A command's `failed`
 carries them too, so a command that died at its fetch still shows where the time went. The platform
 records one `command.step` event for each in the transaction that records the result or the failure,
-and `command.steps_unrecorded` (`{"protocol": 17}`) for a result from a worker below 18, which is how
+and `command.steps_unrecorded` (`{"protocol": P}`, the worker's own protocol, 14 to 17 since nothing below 14 takes a job) for a result from a worker below 18, which is how
 a page tells *the machine's release predates step timings* from *ran before forge recorded steps*
 (no event at all). `result` also gains `times`, a store key, and `warm.folders`
 (`ForgeCore.WarmBuild.folders/1`).

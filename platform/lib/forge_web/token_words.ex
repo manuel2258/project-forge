@@ -142,7 +142,7 @@ defmodule ForgeWeb.TokenWords do
   @doc """
   When it ends, as `{kind, words}`: `{:never, "never expires"}`, `{:live, "in 5 days"}`,
   `{:spent, "revoked 2h ago"}` or `{:spent, "expired 3d ago"}`. A token a job holds ends in hours
-  by design, so its end is `{:live, …}` and never a warning (`lapsing?/2`).
+  by design, so its end is `{:live, …}` and never a warning (`warn_expiry?/2`).
   """
   @spec expiry(Token.t(), DateTime.t()) :: {:never | :live | :spent, String.t()}
   def expiry(%Token{} = token, now) do

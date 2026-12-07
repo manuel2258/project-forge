@@ -82,7 +82,7 @@ defmodule ForgeWorker.Disk do
   The size in bytes of everything under `path`, 0 when it is not there. **`du -s -x -P -B1`**: one
   filesystem, no link followed (`argv/1`).
   """
-  @spec size(String.t(), (String.t(), [String.t()], keyword() -> {String.t(), integer()})) ::
+  @spec size(String.t(), (String.t(), [String.t()], keyword() -> {String.t(), integer()}) | nil) ::
           non_neg_integer()
   def size(path, run \\ nil) do
     case runner(run).("du", argv(path), stderr_to_stdout: false) do
@@ -98,7 +98,10 @@ defmodule ForgeWorker.Disk do
   directory whose entries are btrfs subvolumes, which `du -x` of the directory itself would not
   enter.
   """
-  @spec size_each(String.t(), (String.t(), [String.t()], keyword() -> {String.t(), integer()})) ::
+  @spec size_each(
+          String.t(),
+          (String.t(), [String.t()], keyword() -> {String.t(), integer()}) | nil
+        ) ::
           non_neg_integer()
   def size_each(path, run \\ nil) do
     case File.ls(path) do
@@ -129,8 +132,11 @@ defmodule ForgeWorker.Disk do
   the #{@max_folders} largest, largest first; the rest are `more`, and the loose files one total
   (`loose`), so a project that ignores files one by one cannot make the record huge.
   """
-  @spec sizes(String.t(), [{String.t(), :dir | :file}], (String.t(), [String.t()], keyword() ->
-                                                           {String.t(), integer()})) ::
+  @spec sizes(
+          String.t(),
+          [{String.t(), :dir | :file}],
+          (String.t(), [String.t()], keyword() -> {String.t(), integer()}) | nil
+        ) ::
           {:ok, non_neg_integer(), map()} | :error
   def sizes(dir, entries, run \\ nil) do
     kept = entries |> Enum.filter(fn {path, kind} -> inside?(dir, path, kind) end) |> Enum.uniq()

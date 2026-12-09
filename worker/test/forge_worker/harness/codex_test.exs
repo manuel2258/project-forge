@@ -639,6 +639,7 @@ defmodule ForgeWorker.Harness.CodexTest do
       assert prefix =~ "umask 077"
       assert prefix =~ ~s(> "$CODEX_HOME/auth.json")
       assert prefix =~ "unset FORGE_CODEX_AUTH"
+      assert prefix =~ ~s(else rm -f "$CODEX_HOME/auth.json")
       assert prefix =~ ~s(exec "$@")
 
       assert Enum.take(args, -4) == [

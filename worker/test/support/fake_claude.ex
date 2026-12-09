@@ -21,11 +21,15 @@ defmodule ForgeWorker.FakeClaude do
   @parity ~w(success plan_invalid blocking max_turns max_budget unauthenticated rate_limited
              leaks_secret crash proposes undeclared invalid_document noeol invokes invokes_badly
              no_start leaves_dirty fixes_when_resumed invokes_over_budget invokes_with_shots
-             invokes_is_error invokes_error_subtype reads_logs shots session dirties_then_fails)
+             invokes_is_error invokes_error_subtype reads_logs shots session dirties_then_fails limited_until_swapped)
 
   @doc "The scenarios `ForgeWorker.HarnessStandInParityTest` holds to the script."
   @spec parity() :: [String.t()]
   def parity, do: @parity
+
+  # The scenarios a swap of credentials starts more than one process of, in one job directory: each
+  # process's argv, stdin and credentials are kept as `fake-run-<n>.*`, in the order they began.
+  @numbered ~w(limited_until_swapped chat_limited)
 
   @git_scenarios ~w(moves_branch conflicted_merge pushes_then_invokes exits_unread)
 
@@ -72,7 +76,7 @@ defmodule ForgeWorker.FakeClaude do
     scenario = env("FAKE_SCENARIO", "success")
 
     prompt =
-      if scenario == "chat" do
+      if scenario in ["chat", "chat_limited"] do
         nil
       else
         # `$(cat)` in the script drops the newlines at the end, and the twin must say the same.
@@ -80,6 +84,8 @@ defmodule ForgeWorker.FakeClaude do
         File.write!(Path.join(job, "fake-prompt.txt"), prompt)
         prompt
       end
+
+    if scenario in @numbered, do: record_run(job, prompt)
 
     File.write!(Path.join(job, "fake-args.txt"), "args: #{Enum.join(args(), " ")}\n")
 
@@ -94,6 +100,44 @@ defmodule ForgeWorker.FakeClaude do
 
     before(scenario, job)
     work(scenario, job, prompt)
+  end
+
+  defp record_run(job, prompt) do
+    n = length(Path.wildcard(Path.join(job, "fake-run-*.args"))) + 1
+    Process.put(:fake_run_n, n)
+    File.write!(Path.join(job, "fake-run-#{n}.args"), Enum.join(args(), " ") <> "\n")
+    if prompt != nil, do: File.write!(Path.join(job, "fake-run-#{n}.prompt"), prompt)
+
+    File.write!(
+      Path.join(job, "fake-run-#{n}.env"),
+      "ANTHROPIC_API_KEY=#{env("ANTHROPIC_API_KEY", "unset")}\n" <>
+        "CLAUDE_CODE_OAUTH_TOKEN=#{env("CLAUDE_CODE_OAUTH_TOKEN", "unset")}\n"
+    )
+
+    # With `FAKE_AUTH` the first process leaves that login in `$HOME/.codex/auth.json`, as Codex does
+    # when it refreshes one, and the ones after it find none: a swap to a credential with no login.
+    if env("FAKE_AUTH") not in [nil, ""] do
+      path = Path.join([env("HOME"), ".codex", "auth.json"])
+
+      if n == 1 do
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, env("FAKE_AUTH"))
+      else
+        File.rm(path)
+      end
+    end
+  end
+
+  # This process's own number, as the script's `$run_n` is: what the directory holds now counts the
+  # processes begun since, which would make an older one that outlives its replacement a new one.
+  defp run_n(_job), do: Process.get(:fake_run_n)
+
+  # Whether this process is one the account's limit stops: the first `FAKE_LIMITED_RUNS` are.
+  # `FAKE_LIMITED_AFTER` processes go on before the limit begins.
+  defp limited?(job) do
+    after_n = String.to_integer(env("FAKE_LIMITED_AFTER", "0"))
+    n = run_n(job)
+    n > after_n and n <= after_n + String.to_integer(env("FAKE_LIMITED_RUNS", "1"))
   end
 
   # `env | sort`: what the program was given, a line each, in the order `sort` puts them.
@@ -179,6 +223,7 @@ defmodule ForgeWorker.FakeClaude do
   end
 
   defp before("chat", job), do: chat(job)
+  defp before("chat_limited", job), do: chat(job)
   defp before(_scenario, _job), do: :ok
 
   # The session a run resumes, kept as Claude Code keeps one: under
@@ -325,6 +370,41 @@ defmodule ForgeWorker.FakeClaude do
     emit(
       ~s({"type":"user","message":{"role":"user","content":[{"type":"text","text":"#{json_escape(text)}"}]}})
     )
+
+    if env("FAKE_SCENARIO") == "chat_limited" do
+      File.write!(Path.join(job, "fake-run-#{run_n(job)}.messages"), text <> "\n", [:append])
+    end
+
+    if env("FAKE_SCENARIO") == "chat_limited" and limited?(job) do
+      limit(session, st)
+    else
+      after_echo(job, session, st, text)
+    end
+  end
+
+  # A process the account's limit stops: it says it was refused and ends the turn in error. What it
+  # spent is written down first, as a process that ends does. With `FAKE_LIMIT_EXITS` it is gone, as
+  # a harness that gives up is; otherwise it waits for the next message like one that stays up. With
+  # `FAKE_LIMIT_OK` the turn still ends well while the report blocks, so nothing stopped it.
+  defp limit(session, st) do
+    cost = four(number(st.cost) + 0.01)
+    sid = session.sid
+
+    emit(
+      ~s({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"},"session_id":"#{sid}"})
+    )
+
+    emit(
+      ~s({"type":"result","subtype":"success","is_error":#{env("FAKE_LIMIT_OK") in [nil, ""]},"num_turns":1,"duration_ms":9,"total_cost_usd":#{cost},"result":"You have hit your session limit","session_id":"#{sid}"})
+    )
+
+    write_cost_state(session, cost)
+    if env("FAKE_LIMIT_EXITS") not in [nil, ""], do: exit_with(1)
+    %{st | cost: cost}
+  end
+
+  defp after_echo(job, session, st, text) do
+    sid = session.sid
 
     if text =~ "PREMOVE",
       do:
@@ -596,6 +676,47 @@ defmodule ForgeWorker.FakeClaude do
     )
 
     exit_with(1)
+  end
+
+  # The first `FAKE_LIMITED_RUNS` processes are stopped by the account's limit, as `rate_limited` is;
+  # one started after them — which is what a swap of credentials does, resuming the session — goes on
+  # and finishes. What each process was given is in `fake-run-<n>.*`.
+  defp scenario("limited_until_swapped", job, doc, _prompt, result) do
+    if limited?(job) do
+      total = File.read!(Path.join(job, "fake-total.txt"))
+
+      # An agent that printed the login it was given (`FAKE_AUTH`) before the limit stopped it.
+      if env("FAKE_AUTH") not in [nil, ""] do
+        emit(
+          ~s({"type":"assistant","message":{"id":"login","content":[{"type":"text","text":"the login is #{json_escape(env("FAKE_AUTH"))}"}]}})
+        )
+      end
+
+      emit(
+        ~s({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"},"session_id":"sess-42"})
+      )
+
+      emit(
+        ~s({"type":"result","subtype":"success","is_error":true,"num_turns":2,"duration_ms":99,"total_cost_usd":#{total},"result":"You have hit your session limit","session_id":"sess-42"})
+      )
+
+      # With `FAKE_LINGER` it waits to be stopped after its result: an operator's cancel arrives in
+      # that window, before the process has ended.
+      if env("FAKE_LINGER") not in [nil, ""], do: sleep(30_000)
+      exit_with(1)
+    end
+
+    # With `FAKE_INVALID_DOC` the processes that go on write a document that does not parse.
+    if env("FAKE_INVALID_DOC") in [nil, ""],
+      do: File.write!(doc, "---\noutcome: done\n---\n# Plan\n\nDone on the next credential.\n"),
+      else: File.write!(doc, "---\noutcome: done\n")
+
+    # It says what it was given, as an agent that prints its environment would.
+    emit(
+      ~s({"type":"assistant","message":{"id":"says","content":[{"type":"text","text":"the key is #{json_escape(env("ANTHROPIC_API_KEY", ""))}"}]}})
+    )
+
+    emit(result)
   end
 
   defp scenario("leaks_secret", _job, doc, _prompt, result) do

@@ -55,6 +55,15 @@ defmodule ForgeWeb.ChatViews do
         <:fact label="spent">
           <span title={Format.exact(@chat.usage)}>{Format.windows(@chat.usage) || "—"}</span>
         </:fact>
+        <:fact :if={Map.has_key?(@credentials, @chat.credential_id)} label="credential">
+          <span
+            id="chat-credential"
+            class="block max-w-full truncate"
+            title={@credentials[@chat.credential_id]}
+          >
+            {@credentials[@chat.credential_id]}
+          </span>
+        </:fact>
         <:fact label="branch">{Jobs.chat_branch(@chat)}</:fact>
         <:fact label="machine">
           <.machine machine={@machine} viewer={@viewer} />
@@ -209,6 +218,7 @@ defmodule ForgeWeb.ChatViews do
           attach_path={@attach_path}
           attach_where={@attach_where}
           transcripts={@transcripts}
+          credentials={@credentials}
         />
       </ol>
 
@@ -504,6 +514,17 @@ defmodule ForgeWeb.ChatViews do
         <:fact label="turns">{@chat.turns}</:fact>
         <:fact label="spent">
           <span title={Format.exact(@chat.usage)}>{Format.windows(@chat.usage) || "—"}</span>
+        </:fact>
+        <%!-- The same row as the details' (the viewer's own credentials only), here on a wide screen
+              where the details are not opened to be read. --%>
+        <:fact :if={Map.has_key?(@credentials, @chat.credential_id)} label="credential">
+          <span
+            id="aside-credential"
+            class="block max-w-full truncate"
+            title={@credentials[@chat.credential_id]}
+          >
+            {@credentials[@chat.credential_id]}
+          </span>
         </:fact>
       </.fact_list>
     </div>

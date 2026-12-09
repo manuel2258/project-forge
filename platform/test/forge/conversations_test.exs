@@ -2275,6 +2275,110 @@ defmodule Forge.ConversationsTest do
     end
   end
 
+  describe "the now line, while a credential is swapped" do
+    setup %{project: project} do
+      {:ok, chat} = Conversations.open(project, "first")
+      chat_started!(chat)
+      %{chat: chat}
+    end
+
+    test "is switching while another credential is being asked for", %{chat: chat} do
+      harness(chat, "job.harness.rate_limit", %{status: "rejected", resets_at: 1_790_000_000})
+      harness(chat, "job.harness.switching", %{state: "asking"})
+
+      assert {:switching} = Conversations.now(Events.for_job(chat.id))
+    end
+
+    # The ask that was refused or never answered is not what is happening: the limit is.
+    test "is the limit again once the ask came to nothing", %{chat: chat} do
+      for state <- ["none", "no_answer"] do
+        harness(chat, "job.harness.rate_limit", %{status: "rejected", resets_at: 1_790_000_000})
+        harness(chat, "job.harness.switching", %{state: "asking"})
+        harness(chat, "job.harness.switching", %{state: state})
+
+        assert {:rate_limited, %DateTime{}} = Conversations.now(Events.for_job(chat.id))
+      end
+    end
+
+    # The report before a swap described the credential the chat has left.
+    test "is not the limit it left once the swap is recorded", %{chat: chat} do
+      harness(chat, "job.harness.rate_limit", %{status: "rejected", resets_at: 1_790_000_000})
+      harness(chat, "job.harness.switching", %{state: "asking"})
+      swapped!(chat)
+
+      assert Conversations.now(Events.for_job(chat.id)) == nil
+
+      tool_use(chat, "t1", "Read", %{"file_path" => "lib/router.ex"})
+      assert {:action, %{id: "t1"}} = Conversations.now(Events.for_job(chat.id))
+    end
+
+    # A move at a start names no request: it is not a swap, and the limit stands.
+    test "is still the limit after a move that was not a swap", %{chat: chat} do
+      harness(chat, "job.harness.rate_limit", %{status: "rejected", resets_at: 1_790_000_000})
+      swapped!(chat, nil)
+
+      assert {:rate_limited, %DateTime{}} = Conversations.now(Events.for_job(chat.id))
+    end
+  end
+
+  # `docs/design/conversations.md` § A turn a usage limit cut off: one line where the answer was cut
+  # off and the work went on, in neither side's words.
+  describe "a turn a usage limit cut off" do
+    setup %{project: project} do
+      {:ok, chat} = Conversations.open(project, "first")
+      chat_started!(chat)
+      %{chat: chat}
+    end
+
+    test "is one line between the two parts of the answer, which neither side said", %{chat: chat} do
+      text(chat, "Part one.")
+      swapped!(chat)
+      text(chat, "Part two.")
+
+      transcript = Conversations.transcript(chat.id)
+
+      assert [:assistant, :continued, :assistant] =
+               for(%{role: r} <- transcript, r != :user, do: r)
+
+      assert %{to: "to-credential", text: ""} = Enum.find(transcript, &(&1.role == :continued))
+      assert Enum.all?(Conversations.said(transcript), &(&1.role in [:user, :assistant]))
+
+      assert [%{text: "Part one."}, %{text: "Part two."}] =
+               Enum.filter(transcript, &(&1.role == :assistant))
+    end
+
+    test "is not drawn for a move that was not a swap", %{chat: chat} do
+      text(chat, "Part one.")
+      swapped!(chat, nil)
+      text(chat, "Part two.")
+
+      assert [:assistant] =
+               for(%{role: r} <- Conversations.transcript(chat.id), r != :user, do: r)
+    end
+
+    # The agent has the ball between the swap and the continuation's first word.
+    test "leaves the turn open until the continuation has said something" do
+      user = %{role: :user, delivered: true, text: "q", at: DateTime.utc_now(), id: "1"}
+      line = %{role: :continued, text: "", at: DateTime.utc_now(), to: "x"}
+
+      assert Conversations.turn_open?([user, line])
+      refute Conversations.waiting?([user, line])
+    end
+
+    test "is in flight from the swap, before anything has been said again", %{chat: chat} do
+      chat = chat |> Jobs.Job.progress_changeset(%{status: :running}) |> Repo.update!()
+      text(chat, "Part one.")
+      {:ok, chat} = Conversations.record_turn(chat, turn(1, 0.01))
+      refute Conversations.in_flight?(chat)
+
+      swapped!(chat, nil)
+      refute Conversations.in_flight?(chat)
+
+      swapped!(chat)
+      assert Conversations.in_flight?(chat)
+    end
+  end
+
   describe "what the next process starts with" do
     setup %{project: project} do
       {:ok, chat} = Conversations.open(project, "hello")
@@ -4215,6 +4319,16 @@ defmodule Forge.ConversationsTest do
         excerpt: excerpt,
         parent_tool_use_id: parent
       })
+
+  # `job.credential_changed` as the platform records it for a swap (`Forge.Jobs.Swap`); with no
+  # request, as it records the move of a start.
+  defp swapped!(chat, request \\ "request-1") do
+    payload = %{"from" => "from-credential", "to" => "to-credential"}
+    payload = if request, do: Map.put(payload, "request", request), else: payload
+
+    {:ok, _event} =
+      Events.append("job.credential_changed", :system, %{job_id: chat.id, payload: payload})
+  end
 
   defp harness(chat, type, payload),
     do: :ok = Jobs.record_harness_event(chat.id, %{type: type, payload: payload})

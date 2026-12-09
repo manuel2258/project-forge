@@ -35,13 +35,18 @@ defmodule ForgeWorker.Job.Secrets do
   # `job_dir`, when given, is where to look for a login Codex rewrote: its refreshed tokens are
   # not in the sealed credential, so they are read from `auth.json` as it is when something is
   # masked, and a log line quoting one is masked like the delivered ones.
-  defstruct [:job_id, :sealed, :credential, :job_dir]
+  #
+  # `swapped` is every credential the run was swapped *to* (`add_credential/3`), sealed as each was
+  # delivered, **masked exactly as the first is**: a run that holds a credential it no longer runs on
+  # may still print it (`docs/design/credentials.md` § Swapping a credential in place).
+  defstruct [:job_id, :sealed, :credential, :job_dir, swapped: []]
 
   @type t :: %__MODULE__{
           job_id: String.t(),
           sealed: String.t() | nil,
           credential: String.t() | nil,
-          job_dir: String.t() | nil
+          job_dir: String.t() | nil,
+          swapped: [String.t()]
         }
 
   @doc "The sealed secrets an assignment carries, or nil for a job that holds none."
@@ -65,6 +70,38 @@ defmodule ForgeWorker.Job.Secrets do
   end
 
   def from_assignment(_assignment, _job_dir), do: nil
+
+  @doc """
+  `secrets` with a credential the run was swapped to added to what is masked: the map the platform
+  answered with (`%{"sealed" => …}`). A job that held nothing before holds this now.
+  """
+  @spec add_credential(t() | nil, String.t(), map()) :: t() | nil
+  def add_credential(secrets, job_id, %{"sealed" => sealed}) when is_binary(sealed) do
+    case secrets do
+      nil -> %__MODULE__{job_id: job_id, swapped: [sealed]}
+      %__MODULE__{} = held -> %{held | swapped: held.swapped ++ [sealed]}
+    end
+  end
+
+  def add_credential(secrets, _job_id, _no_credential), do: secrets
+
+  @doc """
+  The login Codex last wrote in this job's `HOME`, sealed as a credential is, or nil when there is
+  none. Masking knows a login's *refreshed* tokens only by reading `auth.json` when it masks, and a
+  swap replaces or removes that file: so the file as it stands when the run is about to be swapped
+  is added to what is masked (`add_credential/3`), and the tokens Codex refreshed before the swap
+  stay masked in a transcript and a session that are masked after it
+  (`docs/design/credentials.md` § Swapping a credential in place).
+  """
+  @spec retire(String.t(), String.t()) :: %{String.t() => String.t()} | nil
+  def retire(job_dir, job_id) do
+    with {:ok, text} <- ForgeWorker.Job.Dir.read_auth(job_dir),
+         {:ok, hash} <- Sealed.token_hash(Config.token()) do
+      %{"sealed" => Sealed.seal(text, hash, job_id)}
+    else
+      _none -> nil
+    end
+  end
 
   @doc """
   The secrets, opened: a map of name to value. `:error` when they will not open — another worker's
@@ -204,12 +241,23 @@ defmodule ForgeWorker.Job.Secrets do
   # The job's own credential: a token or key as it was, and for a ChatGPT login each of the three
   # tokens it holds and the file whole, so a log line quoting either is masked. A credential that
   # will not open masks nothing, as secrets that will not open mask nothing.
-  defp credential_values(%__MODULE__{credential: nil}), do: []
+  defp credential_values(%__MODULE__{credential: nil, swapped: []}), do: []
 
-  defp credential_values(%__MODULE__{job_id: job_id, credential: sealed, job_dir: job_dir}) do
+  defp credential_values(%__MODULE__{
+         job_id: job_id,
+         credential: first,
+         swapped: swapped,
+         job_dir: dir
+       }) do
+    sealed = Enum.reject([first | swapped], &is_nil/1)
+
+    Enum.flat_map(sealed, &opened_credential(&1, job_id)) ++ rewritten_tokens(dir)
+  end
+
+  defp opened_credential(sealed, job_id) do
     with {:ok, token_hash} <- Sealed.token_hash(Config.token()),
          {:ok, secret} <- Sealed.open(sealed, token_hash, job_id) do
-      [{"credential", secret} | login_tokens(secret)] ++ rewritten_tokens(job_dir)
+      [{"credential", secret} | login_tokens(secret)]
     else
       _unopened -> []
     end

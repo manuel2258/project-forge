@@ -418,9 +418,11 @@ defmodule ForgeWeb.WorkersUpdateLiveTest do
         machine(user, %{protocol: 3, update_state: %{"unable" => "layout"}}, connected: false)
 
       {_view, text} = page(conn, worker)
-      assert text =~ "refused: protocol 3, this platform accepts 4–18 — "
+      # The newest it speaks is read, not written down: every protocol bump moved the number.
+      accepts = "4–#{ForgeCore.WorkerProtocol.current()}"
+      assert text =~ "refused: protocol 3, this platform accepts #{accepts} — "
       assert text =~ "reinstall it once from the current image"
-      refute text =~ "accepts 4–18 — update it"
+      refute text =~ "accepts #{accepts} — update it"
     end
 
     test "with the switch on and an update that can run, it is updating itself", %{
@@ -431,7 +433,8 @@ defmodule ForgeWeb.WorkersUpdateLiveTest do
         machine(user, %{protocol: ForgeCore.WorkerProtocol.current() + 1}, connected: false)
 
       {_view, text} = page(conn, worker)
-      assert text =~ "this platform accepts 4–18 — it is updating itself"
+      accepts = "4–#{ForgeCore.WorkerProtocol.current()}"
+      assert text =~ "this platform accepts #{accepts} — it is updating itself"
     end
 
     test "with the switch off it says to turn it on, or to press Update now when connected", %{

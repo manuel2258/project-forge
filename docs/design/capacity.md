@@ -329,8 +329,9 @@ is blocking, leaving the ticket `active` — not `stuck`, and not in the queue �
 `PAUSED` until `resets_at`. **The gate is per credential, through the pick**: a job whose every
 credential is limited waits pending with its ticket active, and a job whose own credential is
 limited moves to a free one (`docs/design/credentials.md` § How a job picks). A job stopped by a
-limit *mid-run* goes back to pending the same way rather than failing (`credentials.md` § A limit
-reached mid-run). The `PAUSED · CAPACITY` surface on the ticket is not built. The gate keys on
+limit *mid-run* is first moved to a free credential of the pool **in place**, on its machine and
+session (`credentials.md` § Swapping a credential in place); when there is none free it goes back
+to pending the same way rather than failing (`credentials.md` § A limit reached mid-run). The `PAUSED · CAPACITY` surface on the ticket is not built. The gate keys on
 the status string: anything beginning `allowed` permits, anything else pauses. That is
 forward-compatible with statuses this sample does not contain, and it fails towards not spending an
 invocation rather than towards burning one. A rejecting status has not been observed, so until one
@@ -378,9 +379,10 @@ the worker sent that is not a whole number of bytes is left out of the line rath
 - **A report whose own type is the week is unobserved.** The week has been seen only in
   `unifiedWindows`, and is drawn as the five-hour window is, as its own line.
 - **The rejecting status is unobserved**, so the scheduler gate's trigger is inferred from naming.
-- **A job at a window edge** goes back to pending with its session and resumes — on another
-  credential if one is free, on its own after the reset if not (`docs/design/credentials.md`
-  § A limit reached mid-run). What is still unsettled is whether Claude Code, stopped by a limit,
+- **A job at a window edge** is swapped in place to another credential if one is free
+  (`docs/design/credentials.md` § Swapping a credential in place), and otherwise goes back to
+  pending with its session and resumes after the reset, on its own credential or one that is free
+  by then (`docs/design/credentials.md` § A limit reached mid-run). What is still unsettled is whether Claude Code, stopped by a limit,
   leaves a session that `--resume` continues cleanly; a resume that does not start at all already
   falls back to a fresh run from the branch.
 - **Whether dollars survive anywhere.** The recommendation is that they leave every operator

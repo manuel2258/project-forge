@@ -391,6 +391,37 @@ defmodule Forge.Look.PhoneFitBrowserTest do
     ])
   end
 
+  # A swap's two lines (`docs/design/ui.md` § Talk): the line where the work went on, and the now
+  # line while the credential is asked for. Each is a sentence on a phone, and neither is cut off or
+  # pushes the page sideways.
+  test "the words of a swap fit a phone's width", %{token: token} do
+    fits = """
+    const has = (e) => e.textContent.includes(arguments[1])
+    const e = [...document.querySelectorAll(arguments[0])].find(e => has(e) && ![...e.children].some(has))
+    if (!e) return 'missing'
+    const r = e.getBoundingClientRect()
+    return r.left >= 0 && r.right <= innerWidth && e.scrollWidth <= e.clientWidth + 1 &&
+      document.documentElement.scrollWidth <= innerWidth ? 'fits' : 'does not fit'
+    """
+
+    look(Setups.Chats.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :swapped",
+      ~s|wait ".chat-continued"|,
+      fn session ->
+        assert swap_words(session, fits, ".chat-continued span", "continued on") == "fits"
+      end,
+      "visit :switching",
+      ~s|wait text "switching credential"|,
+      fn session ->
+        assert swap_words(session, fits, "span, p, div", "switching credential") == "fits"
+      end
+    ])
+  end
+
+  defp swap_words(session, fits, css, text),
+    do: Look.script(session, "return (function () { #{fits} })('#{css}', '#{text}')")
+
   defp touch(session),
     do:
       Device.cdp(session, "Emulation.setTouchEmulationEnabled", %{

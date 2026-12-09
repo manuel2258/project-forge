@@ -35,7 +35,15 @@ defmodule Mix.Tasks.Forge.Look do
       configure(tmp, token)
       migrate()
       {:ok, _} = Application.ensure_all_started(:forge)
-      Ecto.Adapters.SQL.Sandbox.start_owner!(Forge.Repo, shared: true)
+
+      # The owner holds the connection for the whole look, the setup's build and every step: the
+      # sandbox's default of two minutes ended a look of thirty-odd steps over a large setup with the
+      # page's own queries refused (`cannot find ownership process`).
+      Ecto.Adapters.SQL.Sandbox.start_owner!(Forge.Repo,
+        shared: true,
+        ownership_timeout: :timer.minutes(30)
+      )
+
       built = setup.build()
 
       # The run's own data directory and store go with it, whatever the steps did.

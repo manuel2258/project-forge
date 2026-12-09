@@ -36,7 +36,7 @@ defmodule Forge.Jobs do
 
   alias Forge.Events.Event
   alias Forge.Git.{Tokens, Url}
-  alias Forge.Jobs.{Blobs, Commands, Extension, Extensions, Job, Run, Runs}
+  alias Forge.Jobs.{Blobs, Commands, Extension, Extensions, Job, Run, Runs, Swap}
   alias Forge.Projects.Project
   alias Forge.Tickets.Ticket
   alias Forge.Workers.Worker
@@ -2404,6 +2404,10 @@ defmodule Forge.Jobs do
     result = moved_without_outcome(result)
     job = get!(job_id)
     ticket = job.ticket_id && Tickets.get!(job.ticket_id)
+    # What a swap of this run's credential already counted is not counted again
+    # (`Forge.Jobs.Swap.netted/2`).
+    {harness, swapped?} = Swap.netted(job.id, result.harness)
+    result = %{result | harness: harness}
 
     cond do
       # A conversation never sends one: it ends by hibernating, because it has no outcome to
@@ -2421,7 +2425,7 @@ defmodule Forge.Jobs do
       result.status == :parked -> park(job, ticket, result)
       # Before a failed resume: a resume refused by the limit never got going either, and must
       # keep the session it will resume once there is a credential to resume it on.
-      stopped_by_limit(result) -> requeue_limited(job, ticket, result)
+      stopped_by_limit(result) -> requeue_limited(job, ticket, result, swapped?)
       resume_failed?(job, result) -> requeue_fresh(job, ticket, result)
       true -> record_and_follow_up(job, ticket, result)
     end
@@ -2482,9 +2486,16 @@ defmodule Forge.Jobs do
   # to its outcome. Its documents are not recorded: the job is not done, and its next run writes
   # them. Its machine is let go, because a wait may be a week; the pick decides on the next pass
   # whether it moves to a free credential or waits for the reset.
-  defp requeue_limited(job, ticket, result) do
+  #
+  # **`swapped?`: a swap already did the recording** (`Forge.Jobs.Swap`): the worker asked for another
+  # credential, the platform moved the job and sealed one for it, and the answer never reached the
+  # run. The part's usage, turns and login are counted, `job.rate_limited` is written and the run on
+  # the credential that was never used is the one closed here, with nothing on it — so none of them is
+  # done again.
+  defp requeue_limited(job, ticket, result, swapped?) do
     report = result.harness["rate_limit"]
     figure = Runs.figure(result.harness)
+    run_id = Runs.latest_id(job.id)
 
     Multi.new()
     |> put_transcript(ticket, job, result)
@@ -2492,22 +2503,18 @@ defmodule Forge.Jobs do
       :job,
       Job.progress_changeset(job, Map.put(accounting(job, result), :status, :pending))
     )
-    |> Credentials.put_renew(job, result.harness["credential_return"])
+    |> then(fn multi ->
+      if swapped?,
+        do: multi,
+        else: Credentials.put_renew(multi, job, result.harness["credential_return"])
+    end)
     |> Runs.close(job.id, DateTime.utc_now(:second), figure,
       resumed: Runs.resumed(result.harness)
     )
     |> Tickets.put_progress(:ticket_cost, ticket, %{usage: ticket.usage + figure.usage})
-    |> Events.log(:event, "job.rate_limited", {:job, job.id}, %{
-      ticket_id: ticket.id,
-      job_id: job.id,
-      payload: %{
-        "credential_id" => job.credential_id,
-        "rate_limit_type" => report["rate_limit_type"],
-        "status" => report["status"],
-        "resets_at" => report["resets_at"],
-        "result" => result_payload(result)
-      }
-    })
+    |> then(fn multi ->
+      if swapped?, do: multi, else: log_rate_limited(multi, job, ticket, result, report, run_id)
+    end)
     |> Repo.transaction()
     |> case do
       {:ok, %{job: job}} ->
@@ -2519,6 +2526,23 @@ defmodule Forge.Jobs do
       {:error, step, reason, _} ->
         {:error, {step, reason}}
     end
+  end
+
+  # The run it ended is named (`run_id`), which is how the job page says *stopped by its usage limit*
+  # of it (`docs/design/ui.md` § The job page).
+  defp log_rate_limited(multi, job, ticket, result, report, run_id) do
+    Events.log(multi, :event, "job.rate_limited", {:job, job.id}, %{
+      ticket_id: ticket.id,
+      job_id: job.id,
+      payload: %{
+        "credential_id" => job.credential_id,
+        "rate_limit_type" => report["rate_limit_type"],
+        "status" => report["status"],
+        "resets_at" => report["resets_at"],
+        "run_id" => run_id,
+        "result" => result_payload(result)
+      }
+    })
   end
 
   # A job's run that never got going ends in `error`, having written nothing; one that did not end
@@ -3004,6 +3028,7 @@ defmodule Forge.Jobs do
   def abandon(job_id, worker_id, message, reason, harness \\ nil) do
     now = DateTime.utc_now(:second)
     why = describe_refusal(reason)
+    harness = Swap.netted_result(job_id, %{"harness" => harness})["harness"]
     figure = Runs.figure(harness)
 
     Multi.new()
@@ -3418,6 +3443,8 @@ defmodule Forge.Jobs do
           {:ok, Job.t()} | {:error, term()}
   def hibernate(job_id, commit, reason, result \\ nil, kept \\ nil) do
     job = get!(job_id)
+    # What a swap of this run's credential already counted is not counted again.
+    result = Swap.netted_result(job.id, result)
 
     cond do
       # A re-sent report, about a job hibernated before a workflow job's hibernation re-queued it.

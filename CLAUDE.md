@@ -86,7 +86,9 @@ credential from its project's pool, sealed to the worker in its assignment — p
 over the rate-limited, held and *off* ones, keeping those of the best priority their owner's rules give
 them now (rules and rulesets on the credential, ticket 100) and preferring the one that has spent
 least today among them, moving off one that becomes limited, moving up (never sideways) when it
-starts again, and resuming rather than failing when a limit stops it mid-run. Spend is
+starts again, and resuming rather than failing when a limit stops it mid-run — in place on the same
+machine and session on a free credential of the pool when there is one (ticket 105, worker protocol
+19: `credentials.md` § Swapping a credential in place), by going back to the queue when there is not. Spend is
 recorded per run, and each credential's five-hour and weekly windows are drawn on its settings
 row and in the top bar. How a real limit reads is still third-party accounts, unobserved here.
 What it leaves out on purpose is in its § Deliberately not here.
@@ -306,8 +308,9 @@ relaxes a check — the suite runs against a real database either way.
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
 `installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs` and
 `sim_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
-UI ticket. Their 39 tests (20, 7, 2, 9 and 1: counted when the rule editor's toggles were added to the fourth; ticket 86 counted
-29 in the first three) start a Chromium each, in the e2e tier. The fourth photographs nothing: it asks
+UI ticket. Their 41 tests (21, 7, 2, 10 and 1: counted when ticket 105 added a swap's words to the fourth, nine before it, and a test of the
+chromedriver pool's size to the first; ticket 86 counted 29 in the first three) start a Chromium each, in the e2e tier, except that one,
+which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The
 phone). The fifth draws a simulation page as a refinement writes one (`bin/look-sim`,
 `docs/design/look.md` § Simulating a change).

@@ -68,8 +68,11 @@ defmodule ForgeWorker.Job.RunnerStreamingTest do
             credential: {:api_key, "secret-key"},
             mode: :streaming
           ] ++ Keyword.get(extra, :harness_opts, []),
-        extra_env: [{"FAKE_SCENARIO", "chat"} | Keyword.get(extra, :extra_env, [])]
-      ] ++ Keyword.drop(extra, [:spec, :extra_env, :harness_opts])
+        extra_env: [
+          {"FAKE_SCENARIO", Keyword.get(extra, :scenario, "chat")}
+          | Keyword.get(extra, :extra_env, [])
+        ]
+      ] ++ Keyword.drop(extra, [:spec, :extra_env, :harness_opts, :scenario])
 
     {:ok, pid} = Runner.start_link(opts)
     {pid, spec}
@@ -407,6 +410,156 @@ defmodule ForgeWorker.Job.RunnerStreamingTest do
       {:event, event} -> receive_all([event | acc])
     after
       0 -> Enum.reverse(acc)
+    end
+  end
+
+  # **A chat whose account is limited asks for another credential and goes on** (`docs/design/
+  # credentials.md` § Swapping a credential in place): the stand-in's first process is stopped by
+  # the limit (`chat_limited`), and the one started after it answers.
+  describe "swapping a credential in place" do
+    # Held, as a conversation is: its first message carries the composed context and what the person
+    # said, so that the process is sent the one message and is limited by it. A chat that is not held
+    # is sent its prompt at start and the person's words after, which race the limit it ends on.
+    defp limited_chat(context, extra \\ []) do
+      test_pid = self()
+
+      chat(
+        context,
+        Keyword.merge(
+          [
+            scenario: "chat_limited",
+            hold_prompt: true,
+            ask_credential: fn request -> send(test_pid, {:asked, request}) end
+          ],
+          extra
+        )
+      )
+    end
+
+    defp answer(key, job_id) do
+      %{
+        "harness" => "claude_code",
+        "kind" => "api_key",
+        "sealed" => ForgeCore.Job.Credential.seal(key, worker_token_hash(), job_id)
+      }
+    end
+
+    defp kept(pid, name) do
+      dir = pid |> :sys.get_state() |> Map.fetch!(:job_dir)
+
+      case File.read(Path.join(dir, name)) do
+        {:ok, text} ->
+          text
+
+        {:error, _} ->
+          {:messages, mail} = Process.info(self(), :messages)
+          seen = for {:event, %{type: type}} <- mail, do: type
+
+          flunk(
+            "#{name} is not kept; the job directory holds #{inspect(File.ls!(dir))}; " <>
+              "events seen after: #{inspect(seen)}; fake-messages: " <>
+              inspect(File.read(Path.join(dir, "fake-messages.txt"))) <>
+              "; run-1 messages: " <>
+              inspect(File.read(Path.join(dir, "fake-run-1.messages"))) <>
+              "; run-2 args: " <> inspect(File.read(Path.join(dir, "fake-run-2.args")))
+          )
+      end
+    end
+
+    for {name, extra} <- [
+          {"a process that stays up", []},
+          {"a process that has gone", [extra_env: [{"FAKE_LIMIT_EXITS", "1"}]]}
+        ] do
+      test "the turn it cut off is sent again on the credential it is given: #{name}", context do
+        {pid, spec} = limited_chat(context, unquote(extra))
+
+        assert Runner.send_message(pid, "hello") == :ok
+
+        # The turn is reported as the turn it is, labelled as one a swap follows, before the ask.
+        assert_receive {:turn, _job_id, 1, turn}, 5_000
+        assert turn.payload.swapping == true
+        assert_receive {:asked, request}, 5_000
+
+        assert request["rate_limit"]["status"] == "rejected"
+        assert request["harness"] == %{}
+
+        # Nothing can be written to it while the answer is awaited.
+        assert Runner.send_message(pid, "too soon") == {:error, :swapping}
+
+        send(pid, {:credential, request["ref"], answer("key-two", spec.job_id)})
+        job_id = spec.job_id
+        assert_receive {:credential_swapped, ^job_id, %{"sealed" => _}}, 5_000
+        assert_receive {:turn, _job_id, 2, second}, 5_000
+        refute Map.get(second.payload, :swapping)
+
+        # The process that was limited was sent the one message, and nothing after it: whatever
+        # answered the turn again was the new one.
+        sent_to_first = kept(pid, "fake-run-1.messages") |> String.split("\n", trim: true)
+        assert length(sent_to_first) == 1, inspect(sent_to_first, limit: :infinity)
+        assert kept(pid, "fake-run-2.args") =~ "--resume sess-42"
+        assert kept(pid, "fake-run-2.env") =~ "ANTHROPIC_API_KEY=key-two"
+        assert kept(pid, "fake-run-1.env") =~ "ANTHROPIC_API_KEY=secret-key"
+
+        # The one line saying why, then what the person said: and not the composed preamble.
+        sent = kept(pid, "fake-run-2.messages")
+        assert sent =~ "Your previous answer was cut off by a usage limit"
+        assert sent =~ "hello"
+        refute sent =~ "too soon"
+
+        Runner.close(pid)
+      end
+    end
+
+    test "none to give leaves the chat on the credential it had and free to be written to",
+         context do
+      {pid, _spec} = limited_chat(context)
+      assert Runner.send_message(pid, "hello") == :ok
+      assert_receive {:asked, request}, 5_000
+
+      send(pid, {:credential, request["ref"], nil})
+      job_id = :sys.get_state(pid).spec.job_id
+      assert_receive {:swap_over, ^job_id}, 5_000
+      assert Runner.send_message(pid, "again") == :ok
+      refute File.exists?(Path.join(:sys.get_state(pid).job_dir, "fake-run-2.args"))
+
+      Runner.close(pid)
+    end
+
+    test "an answer that never comes ends the chat, naming the request it did not take",
+         context do
+      {pid, spec} = limited_chat(context, swap_wait_ms: 50)
+      assert Runner.send_message(pid, "hello") == :ok
+      assert_receive {:asked, request}, 5_000
+
+      # A harness that survived its limit is ended with the wait, so that it cannot go on spending on
+      # a credential the platform may already have left; the result names the request it did not take.
+      assert_receive {:ended, _job_id, result}, 5_000
+      assert result.harness["credential_request"] == request["ref"]
+      refute File.exists?(Path.join(job_dir(context, spec), "fake-run-2.args"))
+    end
+
+    # The report blocks and the turn ended well all the same: nothing stopped it, and a swap would
+    # send its message a second time.
+    test "a turn that ended well under a blocking report is not swapped", context do
+      {pid, _spec} = limited_chat(context, extra_env: [{"FAKE_LIMIT_OK", "1"}])
+      assert Runner.send_message(pid, "hello") == :ok
+      assert_receive {:turn, _job_id, 1, turn}, 5_000
+      refute Map.get(turn.payload, :swapping)
+      assert Runner.send_message(pid, "again") == :ok
+      refute_received {:asked, _request}
+      refute File.exists?(Path.join(:sys.get_state(pid).job_dir, "fake-run-2.args"))
+
+      Runner.close(pid)
+    end
+
+    test "a chat that is not limited asks for nothing", context do
+      {pid, _spec} = limited_chat(context, scenario: "chat")
+      assert Runner.send_message(pid, "hello") == :ok
+      assert_receive {:turn, _job_id, 1, turn}, 5_000
+      refute Map.get(turn.payload, :swapping)
+      refute_received {:asked, _request}
+
+      Runner.close(pid)
     end
   end
 end

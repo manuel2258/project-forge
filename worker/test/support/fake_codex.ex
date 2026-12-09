@@ -16,7 +16,7 @@ defmodule ForgeWorker.FakeCodex do
 
   import ForgeWorker.StandIn
 
-  @parity ~w(success rotates rotates_then_fixes limit nohost huge linked linkdir)
+  @parity ~w(success rotates rotates_then_fixes limit nohost huge linked linkdir limited_until_swapped)
 
   # Every scenario this module has a clause for, read from its own source (see `FakeClaude`): the
   # named clauses and the arms of the one that handles the rest, and `success`, which is what a
@@ -59,8 +59,23 @@ defmodule ForgeWorker.FakeCodex do
     File.write!(Path.join(job, "fake-auth-env.txt"), env("FORGE_CODEX_AUTH", "unset"))
     File.write!(Path.join(job, "fake-token-env.txt"), env("CODEX_ACCESS_TOKEN", "unset"))
 
+    if env("FAKE_CODEX_SCENARIO") == "limited_until_swapped", do: record_run(job, auth)
+
     loop(job, 0)
   end
+
+  # Each process a swap of credentials starts, in order: its argv, its login and its token.
+  defp record_run(job, auth) do
+    n = length(Path.wildcard(Path.join(job, "fake-run-*.args"))) + 1
+    Process.put(:fake_run_n, n)
+    File.write!(Path.join(job, "fake-run-#{n}.args"), Enum.join(args(), " ") <> "\n")
+    if File.regular?(auth), do: File.cp!(auth, Path.join(job, "fake-run-#{n}.auth.json"))
+    File.write!(Path.join(job, "fake-run-#{n}.token"), env("CODEX_ACCESS_TOKEN", "unset"))
+  end
+
+  # This process's own number, as the script's `$run_n` is: what the directory holds now counts the
+  # processes begun since, which would make an older one that outlives its replacement a new one.
+  defp run_n(_job), do: Process.get(:fake_run_n)
 
   defp loop(job, turn) do
     case read_line() do
@@ -162,6 +177,43 @@ defmodule ForgeWorker.FakeCodex do
     )
 
     completed(turn)
+  end
+
+  # The first `FAKE_LIMITED_RUNS` processes hit the account's limit, the five-hour window full, and
+  # — with `FAKE_CODEX_ROTATES` — leave a refreshed login behind them; one started after them goes
+  # on and finishes.
+  defp scenario("limited_until_swapped", job, turn) do
+    if run_n(job) <= String.to_integer(env("FAKE_LIMITED_RUNS", "1")) do
+      emit(
+        ~s({"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":4102444800},"secondary":{"usedPercent":3,"resetsAt":4102444800}}}})
+      )
+
+      if env("FAKE_CODEX_ROTATES") not in [nil, ""] do
+        File.write!(
+          Path.join(env("CODEX_HOME", ""), "auth.json"),
+          ~s({"rotated":true,"tokens":{"refresh_token":"rotated-#{run_n(job)}"}})
+        )
+      end
+
+      emit(
+        ~s({"method":"turn/completed","params":{"turn":{"id":"t#{turn}","status":"failed","error":{"message":"You have hit your usage limit"}}}})
+      )
+    else
+      File.mkdir_p!(Path.join(job, "out"))
+
+      File.write!(
+        Path.join([job, "out", env("FAKE_DOC", "plan.md")]),
+        "---\noutcome: done\n---\n# Plan\n\nDone on the next login.\n"
+      )
+
+      usage(1200, 1000, 400, 200)
+
+      emit(
+        ~s({"method":"item/completed","params":{"item":{"type":"agentMessage","id":"i2","text":"All done."}}})
+      )
+
+      completed(turn)
+    end
   end
 
   defp scenario("limit", _job, _turn) do

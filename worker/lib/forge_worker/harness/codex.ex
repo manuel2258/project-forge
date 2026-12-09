@@ -25,10 +25,14 @@ defmodule ForgeWorker.Harness.Codex do
   # The shell prefix that delivers a ChatGPT login: the JSON reaches the process through the
   # loader file as one variable (`ForgeWorker.Job.Exec`), is written to `auth.json` under umask
   # 077 where Codex reads it, unset, and Codex is `exec`ed — **never argv, never the unit**. A
-  # token delivered the other way (`CODEX_ACCESS_TOKEN`) needs no file.
+  # token delivered the other way (`CODEX_ACCESS_TOKEN`) needs no file, **and removes the one there
+  # is**: a run swapped from a ChatGPT login to a token starts again in the same `HOME`, where the
+  # login it was handed back as refreshed would otherwise still be read — a login the platform has
+  # let another run hold (`docs/design/credentials.md` § Swapping a credential in place).
   @prefix ~S(umask 077; export CODEX_HOME="$HOME/.codex"; mkdir -p "$CODEX_HOME"; ) <>
             ~S(if [ -n "${FORGE_CODEX_AUTH-}" ]; then ) <>
-            ~S(printf '%s' "$FORGE_CODEX_AUTH" > "$CODEX_HOME/auth.json"; fi; ) <>
+            ~S(printf '%s' "$FORGE_CODEX_AUTH" > "$CODEX_HOME/auth.json"; ) <>
+            ~S(else rm -f "$CODEX_HOME/auth.json"; fi; ) <>
             ~S(unset FORGE_CODEX_AUTH; exec "$@")
 
   @probe_timeout_ms 10_000

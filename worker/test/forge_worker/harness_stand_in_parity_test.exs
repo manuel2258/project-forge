@@ -44,7 +44,10 @@ defmodule ForgeWorker.HarnessStandInParityTest do
       "says its result and then lingers: the script for two seconds, the twin until it is stopped, which is the window a cancel arrives in",
     "hangs_when_resumed" =>
       "writes a document that does not parse, and the runner's one correction resumes the session, which then waits to be stopped",
-    "chat" => "reads a conversation's messages from a pipe, which this test's one prompt never is"
+    "chat" =>
+      "reads a conversation's messages from a pipe, which this test's one prompt never is",
+    "chat_limited" =>
+      "is `chat` whose first process the account's limit stops: it reads messages from a pipe too"
   }
 
   @codex_not_compared %{

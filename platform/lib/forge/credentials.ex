@@ -528,14 +528,7 @@ defmodule Forge.Credentials do
   (`docs/design/credentials.md` § A limit reached mid-run).
   """
   @spec blocks_until(map() | nil, DateTime.t()) :: DateTime.t() | nil
-  def blocks_until(%{} = report, now) do
-    case open(type(report), window(report), now) do
-      [{_type, %{limited: true, resets_at: until}}] -> until
-      _permits -> nil
-    end
-  end
-
-  def blocks_until(_absent, _now), do: nil
+  defdelegate blocks_until(report, now), to: ForgeCore.RateLimit
 
   @doc """
   Each credential's current windows, by `rate_limit_type`: its utilization when the provider gave
@@ -729,6 +722,18 @@ defmodule Forge.Credentials do
   defp figure(%{utilization: u}) when is_number(u), do: u |> max(0) |> min(1) |> Kernel.*(1.0)
   defp figure(_unreported), do: nil
 
+  @doc """
+  The names of this user's credentials, by id — revoked ones and ones out of every pool included,
+  since a chat or a run names the credential it paid with whatever has become of it since. Another
+  user's credential is absent whatever its id: its name is its owner's to read
+  (`docs/design/credentials.md` § Swapping a credential in place).
+  """
+  @spec names(User.t()) :: %{String.t() => String.t()}
+  def names(%User{id: user_id}) do
+    Repo.all(from c in Credential, where: c.user_id == ^user_id, select: {c.id, c.name})
+    |> Map.new()
+  end
+
   @doc "The ids of this user's live credentials — what the top bar draws away from a project."
   @spec owned_ids(User.t()) :: [String.t()]
   def owned_ids(%User{id: user_id}) do
@@ -817,20 +822,12 @@ defmodule Forge.Credentials do
 
   defp open(_type, _window, _now), do: []
 
-  defp blocks?(status) when is_binary(status), do: not String.starts_with?(status, "allowed")
-  defp blocks?(_status), do: false
+  defp blocks?(status), do: ForgeCore.RateLimit.blocks?(status)
 
   # `resets_at` is the worker's integer, and `DateTime.from_unix!/1` raises on one outside the
   # calendar: a single report like that would crash every scheduler pass that read it, so it is a
-  # report that says nothing, like one without a reset at all.
-  defp at(unix) when is_integer(unix) do
-    case DateTime.from_unix(unix) do
-      {:ok, at} -> at
-      {:error, _outside} -> nil
-    end
-  end
-
-  defp at(_absent), do: nil
+  # report that says nothing, like one without a reset at all (`ForgeCore.RateLimit.at/1`).
+  defp at(unix), do: ForgeCore.RateLimit.at(unix)
 
   # -- what a run hands back ---------------------------------------------------------------------
 

@@ -109,6 +109,10 @@ defmodule ForgeWeb.JobLive do
       refusals: Jobs.refusals(job),
       archive_reads: Archive.reads(job.id),
       runs: Runs.for_job(job.id),
+      # The viewer's own credentials' names, and the runs a usage limit ended: what each run says it
+      # ran on and how it stopped (`docs/design/ui.md` § The job page, ticket 105).
+      credentials: Forge.Credentials.names(socket.assigns.current_scope.user),
+      limited_runs: limited_runs(job.id),
       extensions: extensions(job),
       # What the page says of the whole job, each read by a query of its own and not taken from the
       # page of the stream it holds (`docs/design/ui.md` § The job page).
@@ -283,6 +287,26 @@ defmodule ForgeWeb.JobLive do
   defp archive_line(0), do: "nothing opened"
   defp archive_line(1), do: "1 file opened"
   defp archive_line(count), do: "#{count} files opened"
+
+  # The runs a usage limit ended, by id, from the `run_id` each `job.rate_limited` names: a run from
+  # before the field carries none and so is not said to have been limited.
+  defp limited_runs(job_id) do
+    for %{payload: %{"run_id" => run_id}} <- Events.for_job_types(job_id, ["job.rate_limited"]),
+        is_binary(run_id),
+        into: MapSet.new(),
+        do: run_id
+  end
+
+  # What a run says it ran on: the credential's name for its owner, that it was another member's for
+  # anyone else, nothing for a run recorded with none.
+  defp run_credential(%{credential_id: nil}, _names), do: nil
+
+  defp run_credential(%{credential_id: id}, names) do
+    case Map.fetch(names, id) do
+      {:ok, name} -> {:own, name}
+      :error -> :other
+    end
+  end
 
   # What each run held, by name and version, from its `job.secrets` record — never a value, which
   # nothing on the platform side keeps in a form this page could show (`secrets.md` § Surfaces).
@@ -663,6 +687,30 @@ defmodule ForgeWeb.JobLive do
                   <span class="job-dim">run {n}</span>
                   <span title={Format.exact(run.usage)}>{Format.windows(run.usage) || "—"}</span>
                 </span>
+                <%!-- What it ran on, by the viewer's right to the name, and how it ended when a usage
+                      limit ended it. --%>
+                <span
+                  :if={match?({:own, _}, run_credential(run, @credentials))}
+                  id={"run-#{run.id}-credential"}
+                  class="job-run-kinds max-w-full truncate"
+                  title={elem(run_credential(run, @credentials), 1)}
+                >
+                  on {elem(run_credential(run, @credentials), 1)}
+                </span>
+                <span
+                  :if={run_credential(run, @credentials) == :other}
+                  id={"run-#{run.id}-credential"}
+                  class="job-run-kinds"
+                >
+                  on another member's credential
+                </span>
+                <span
+                  :if={MapSet.member?(@limited_runs, run.id)}
+                  id={"run-#{run.id}-limited"}
+                  class="job-run-kinds text-warning"
+                >
+                  stopped by its usage limit
+                </span>
                 <span :if={Format.kinds(run.tokens)} class="job-run-kinds">
                   {Format.kinds(run.tokens)}
                 </span>
@@ -705,6 +753,17 @@ defmodule ForgeWeb.JobLive do
               <span id="job-harness">{Forge.Jobs.harness_line(@job, @project)}</span>
             </:fact>
             <:fact label="model">{model(@job)}</:fact>
+            <%!-- The credential the job is on now, to its owner alone: a name is its owner's
+                  (`docs/design/credentials.md` § Swapping a credential in place). --%>
+            <:fact :if={Map.has_key?(@credentials, @job.credential_id)} label="credential">
+              <span
+                id="job-credential"
+                class="block max-w-full truncate"
+                title={@credentials[@job.credential_id]}
+              >
+                {@credentials[@job.credential_id]}
+              </span>
+            </:fact>
             <:fact :if={machine(@runs)} label="worker">{machine(@runs)}</:fact>
             <:fact label="branch">{@spec.branch}</:fact>
             <:fact label="base">{Diff.short(@ticket.base_commit)}</:fact>

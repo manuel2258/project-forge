@@ -1777,6 +1777,357 @@ defmodule ForgeWorker.LinkTest do
     refute inspect(:sys.get_state(client), limit: :infinity) =~ "sk-ant-oat01-the-jobs"
   end
 
+  # -- asking for another credential (`docs/design/worker-channel.md` § Protocol 19) ------------------
+
+  describe "a run that asks for another credential" do
+    import Slipstream.Signatures, only: [gen_server_call: 2, command: 1]
+
+    # What Codex leaves in `auth.json` when it refreshes a login: not the one the run was given.
+    @refreshed_login ~s({"tokens":{"refresh_token":"rt-refreshed"}})
+
+    # What the platform answers with: the ref it was asked under and a credential sealed for this
+    # machine and this job (`Forge.Jobs.Swap`).
+    defp swap_answer(request, key, job_id) do
+      {:ok, hash} = ForgeCore.Job.Credential.token_hash(ForgeWorker.Config.token())
+
+      {:ok,
+       %{
+         "ref" => request["ref"],
+         "credential" => %{
+           "harness" => "claude_code",
+           "kind" => "api_key",
+           "sealed" => ForgeCore.Job.Credential.seal(key, hash, job_id)
+         }
+       }}
+    end
+
+    defp swapping_job(origin, opts \\ []) do
+      job = assignment(origin, Keyword.merge([scenario: "limited_until_swapped"], opts))
+
+      # The platform's assignment names the job once, in itself and in its spec.
+      job
+      |> put_in(["spec", "job_id"], job["job_id"])
+      |> with_credential("key-one", "api_key")
+    end
+
+    # Takes what is pushed, one by one, until the line saying the run is asking for a credential, and
+    # returns the refs of the pushes that are acked (a turn, a delivery): events are not.
+    defp drain_to_asking(acked \\ []) do
+      assert_push(@topic, name, payload, ref, 5_000)
+
+      cond do
+        name == "event" and inspect(payload) =~ "asking" -> acked
+        name == "event" -> drain_to_asking(acked)
+        true -> drain_to_asking([ref | acked])
+      end
+    end
+
+    # The link is idle, nobody has asked: it answers a call only when nothing is pending on a push, and
+    # no push of a request is in the test's mailbox.
+    defp refute_asked(client) do
+      _ = :sys.get_state(client)
+
+      refute_received gen_server_call(
+                        command(%Slipstream.Commands.PushMessage{
+                          topic: @topic,
+                          event: "credential_wanted"
+                        }),
+                        _from
+                      )
+    end
+
+    defp run_file(root, job, name), do: File.read!(Path.join([root, "jobs", job["job_id"], name]))
+
+    test "the request goes to the platform, and the run goes on on the credential that comes back",
+         context do
+      %{client: client, origin: origin, root: root} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = swapping_job(origin)
+      job_id = job["job_id"]
+      push(client, @topic, "assign", job)
+
+      {request, _seen} = take_push("credential_wanted")
+      ref = last_push_ref()
+
+      assert request["job_id"] == job_id
+      assert is_binary(request["ref"])
+      assert request["rate_limit"]["status"] == "rejected"
+      assert request["harness"]["session_id"] == "sess-42"
+
+      reply(client, ref, swap_answer(request, "key-two", job_id))
+      {%{"job_id" => ^job_id}, _events} = take_push("result")
+
+      assert run_file(root, job, "fake-run-1.env") =~ "ANTHROPIC_API_KEY=key-one"
+      assert run_file(root, job, "fake-run-2.env") =~ "ANTHROPIC_API_KEY=key-two"
+      assert run_file(root, job, "fake-run-2.args") =~ "--resume sess-42"
+
+      # The second credential was printed by the agent (`limited_until_swapped`): it is masked in
+      # what leaves, the transcript included, as the first one is.
+      assert_receive {:uploaded, "/store/job/j1/transcript-1.jsonl", _auth, _query, transcript}
+      assert transcript =~ "[secret credential]"
+      refute transcript =~ "key-two"
+
+      # Nothing is left waiting, and the link holds no credential but sealed.
+      assert :sys.get_state(client).assigns.wanted == %{}
+      refute inspect(:sys.get_state(client), limit: :infinity) =~ "key-two"
+    end
+
+    # **Codex's refreshed tokens are masked after a swap too.** Masking knows them only from the
+    # `auth.json` as it is when something is masked, and the swap leaves none (the next credential has
+    # no login): what the file held when the run was swapped is kept in what is masked.
+    test "a login the stopped part refreshed stays masked in the transcript after the swap",
+         context do
+      %{client: client, origin: origin} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = swapping_job(origin, env: [{"FAKE_AUTH", @refreshed_login}])
+      job_id = job["job_id"]
+      push(client, @topic, "assign", job)
+
+      {request, _seen} = take_push("credential_wanted")
+      reply(client, last_push_ref(), swap_answer(request, "key-two", job_id))
+      {%{"job_id" => ^job_id}, _events} = take_push("result")
+
+      assert_receive {:uploaded, "/store/job/j1/transcript-1.jsonl", _auth, _query, transcript}
+      assert transcript =~ "[secret credential]"
+      refute transcript =~ "rt-refreshed"
+    end
+
+    test "an error is no credential: the run ends as the limited run it is", context do
+      %{client: client, origin: origin, root: root} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = swapping_job(origin)
+      push(client, @topic, "assign", job)
+
+      {_request, _seen} = take_push("credential_wanted")
+      reply(client, last_push_ref(), {:error, %{"reason" => "unknown message"}})
+      {%{"job_id" => _}, _events} = take_push("result")
+
+      refute File.exists?(Path.join([root, "jobs", job["job_id"], "fake-run-2.args"]))
+    end
+
+    test "an answer with the credential of another request is no credential", context do
+      %{client: client, origin: origin, root: root} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = swapping_job(origin)
+      push(client, @topic, "assign", job)
+
+      {request, _seen} = take_push("credential_wanted")
+
+      reply(
+        context.client,
+        last_push_ref(),
+        swap_answer(%{request | "ref" => "another"}, "key-two", job["job_id"])
+      )
+
+      {%{"job_id" => _}, _events} = take_push("result")
+      refute File.exists?(Path.join([root, "jobs", job["job_id"], "fake-run-2.args"]))
+    end
+
+    test "a request not answered is sent again after the connection comes back, as it was",
+         context do
+      %{client: client, origin: origin, root: root} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = swapping_job(origin)
+      job_id = job["job_id"]
+      push(client, @topic, "assign", job)
+      {first, _seen} = take_push("credential_wanted")
+
+      disconnect(client, :closed)
+      accept_connect(client)
+      assert_join(@topic, %{}, :ok)
+
+      {again, _seen} = take_push("credential_wanted")
+      assert again == first
+
+      reply(client, last_push_ref(), swap_answer(again, "key-two", job_id))
+      {%{"job_id" => ^job_id}, _events} = take_push("result")
+      assert run_file(root, job, "fake-run-2.env") =~ "ANTHROPIC_API_KEY=key-two"
+    end
+
+    test "the reply to a request of an earlier connection is not taken for the new one's",
+         context do
+      %{client: client, origin: origin, root: root} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = swapping_job(origin)
+      job_id = job["job_id"]
+      push(client, @topic, "assign", job)
+      {first, _seen} = take_push("credential_wanted")
+      old = last_push_ref()
+
+      disconnect(client, :closed)
+      accept_connect(client)
+      assert_join(@topic, %{}, :ok)
+      {again, _seen} = take_push("credential_wanted")
+      refute last_push_ref() == old
+
+      # The old connection's ref is not kept: it would name this job for whatever push is given it
+      # (a reply to the old ref is dropped from the map as it is read, so this is asked first).
+      refute Map.has_key?(:sys.get_state(client).assigns.wanted_refs, old)
+
+      # A late error on the old connection's ref, which the new connection may have reused.
+      reply(client, old, {:error, %{"reason" => "gone"}})
+      _ = :sys.get_state(client)
+      refute File.exists?(Path.join([root, "jobs", job_id, "fake-run-2.args"]))
+
+      reply(client, last_push_ref(), swap_answer(again, "key-two", job_id))
+      {%{"job_id" => ^job_id}, _events} = take_push("result")
+      assert first["ref"] == again["ref"]
+      assert run_file(root, job, "fake-run-2.env") =~ "ANTHROPIC_API_KEY=key-two"
+    end
+
+    # **What the stopped part reported is recorded before the platform moves the job**: the turn
+    # is acked, and only then is the request pushed, so a swap's record never lands before the
+    # turn that spent the credential.
+    test "a conversation's request waits until its turn is acknowledged", context do
+      %{client: client, origin: origin} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = origin |> chat(scenario: "chat_limited") |> with_credential("key-one", "api_key")
+      job_id = job["job_id"]
+      push(client, @topic, "assign", job)
+
+      # Everything the conversation says, taken, up to the line that says it is asking (it follows the
+      # turn's report, and the request would follow that): none of it is acked yet.
+      acked = drain_to_asking()
+      assert acked != []
+
+      # The request is held. Were it pushed, the link would be waiting on the push for this test to
+      # take it, and the sync below would not be answered.
+      refute_asked(client)
+
+      for ref <- acked, do: reply(client, ref, :ok)
+
+      {request, _seen} = take_push("credential_wanted")
+      assert request["job_id"] == job_id
+    end
+
+    # **Nothing is written to the harness while the credential is asked for** (`docs/design/
+    # credentials.md` § Swapping a credential in place): what the person says meanwhile is held, and
+    # goes once the continuation has answered the turn that was cut off.
+    test "a message that arrives while the credential is asked for is held, then sent", context do
+      %{client: client, origin: origin, root: root} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = origin |> chat(scenario: "chat_limited") |> with_credential("key-one", "api_key")
+      job_id = job["job_id"]
+      push(client, @topic, "assign", job)
+
+      for ref <- drain_to_asking(), do: reply(client, ref, :ok)
+      {request, _seen} = take_push("credential_wanted")
+      asked = last_push_ref()
+
+      push(client, @topic, "message", %{
+        "job_id" => job_id,
+        "message_id" => "m-2",
+        "text" => "second thing"
+      })
+
+      reply(client, asked, swap_answer(request, "key-two", job_id))
+
+      {%{"job_id" => ^job_id, "message_id" => "m-2"}, _seen} = take_push("delivered")
+
+      # The harness has answered it: what it was sent is written down by then.
+      {%{"job_id" => ^job_id}, _seen} = take_push("turn")
+
+      refute run_file(root, job, "fake-run-1.messages") =~ "second thing"
+      assert run_file(root, job, "fake-run-2.messages") =~ "second thing"
+      assert run_file(root, job, "fake-run-2.env") =~ "ANTHROPIC_API_KEY=key-two"
+    end
+
+    # **A conversation's session is uploaded after every turn, masked with what it holds now.** The
+    # second process writes `FAKE_WORD` into the session it resumes: here the credential it was given.
+    test "a conversation's session after a swap is masked with the credential it moved to",
+         context do
+      %{client: client, origin: origin} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job =
+        origin
+        |> chat(scenario: "chat_limited", env: [{"FAKE_WORD", "key-two"}])
+        |> with_credential("key-one", "api_key")
+        |> put_in(["store", "session_prefix"], "job/c1/session-s/")
+        |> put_in(["store", "session_token"], "session-token")
+
+      job_id = job["job_id"]
+      push(client, @topic, "assign", job)
+
+      for ref <- drain_to_asking(), do: reply(client, ref, :ok)
+      {request, _seen} = take_push("credential_wanted")
+      reply(client, last_push_ref(), swap_answer(request, "key-two", job_id))
+      {%{"turn" => 2}, _seen} = take_push("turn")
+
+      assert_receive {:uploaded, "/store/job/c1/session-s/2.jsonl", _auth, _query, session}
+      assert session =~ "remember [secret credential]"
+      refute session =~ "key-two"
+    end
+
+    test "a conversation's session after a swap is masked with the login it refreshed", context do
+      %{client: client, origin: origin} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job =
+        origin
+        |> chat(
+          scenario: "chat_limited",
+          env: [{"FAKE_AUTH", @refreshed_login}, {"FAKE_WORD", "rt-refreshed"}]
+        )
+        |> with_credential("key-one", "api_key")
+        |> put_in(["store", "session_prefix"], "job/c1/session-s/")
+        |> put_in(["store", "session_token"], "session-token")
+
+      job_id = job["job_id"]
+      push(client, @topic, "assign", job)
+
+      for ref <- drain_to_asking(), do: reply(client, ref, :ok)
+      {request, _seen} = take_push("credential_wanted")
+      reply(client, last_push_ref(), swap_answer(request, "key-two", job_id))
+      {%{"turn" => 2}, _seen} = take_push("turn")
+
+      assert_receive {:uploaded, "/store/job/c1/session-s/2.jsonl", _auth, _query, session}
+      assert session =~ "remember [secret credential]"
+      refute session =~ "rt-refreshed"
+    end
+
+    test "a request whose run has ended is not sent again", context do
+      %{client: client, origin: origin} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job = swapping_job(origin)
+      push(client, @topic, "assign", job)
+      {_request, _seen} = take_push("credential_wanted")
+
+      push(client, @topic, "cancel", %{"job_id" => job["job_id"], "reason" => "ticket_cancelled"})
+      {%{"reason" => "cancelled"}, _events} = take_push("hibernated")
+
+      disconnect(client, :closed)
+      accept_connect(client)
+      assert_join(@topic, %{}, :ok)
+
+      # What is sent again is the unacked ending, and the request is not among it.
+      {_ending, seen} = take_push("hibernated")
+      refute Enum.any?(seen, fn {name, _payload} -> name == "credential_wanted" end)
+      refute_asked(client)
+      assert :sys.get_state(client).assigns.wanted == %{}
+    end
+  end
+
   # The job's project secrets, sealed for this machine, this job and the purpose `:secrets`, the
   # way the platform seals them (`Forge.Secrets.for_wire/3`).
   defp with_secrets(job, secrets),
@@ -2105,7 +2456,7 @@ defmodule ForgeWorker.LinkTest do
       ForgeTest.Config.put(
         :forge_worker,
         :extra_env,
-        [{"FAKE_SCENARIO", "chat"} | Keyword.get(opts, :env, [])]
+        [{"FAKE_SCENARIO", Keyword.get(opts, :scenario, "chat")} | Keyword.get(opts, :env, [])]
       )
 
       # The branch exists before the conversation is assigned, the way a ticket's does: the

@@ -200,8 +200,62 @@ defmodule Forge.Look do
   defp sandbox_args,
     do: if(System.get_env("FORGE_LOOK_NO_SANDBOX") == "1", do: ["--no-sandbox"], else: [])
 
+  # **Two chromedrivers to a BEAM, not one to a scheduler.** Wallaby starts a pool of chromedrivers
+  # when it starts, one per online scheduler (`Wallaby.Chrome.init/1`), and each gives itself a fixed
+  # ten seconds to answer (`Chromedriver.Server`: raised in the library, not configurable from here).
+  # The gate runs three platform partitions side by side, so a machine of seven schedulers starts
+  # twenty-one chromedrivers at the same moment as it compiles; when that overran ten seconds the
+  # servers gave up together, the pool's supervisor went with them and every browser test after the
+  # first in that partition failed with "timeout waiting for chromedriver to be ready" or "the pool
+  # was not there" (four gate runs of one ticket, a different browser test each). A chromedriver takes
+  # any number of sessions, so the pool is two: the scheduler count is lowered for the moment Wallaby
+  # reads it (`min(schedulers, 10)` partitions) and put back, which nothing but a test that read the
+  # scheduler count would notice in the milliseconds it takes (so none does: `browser_test.exs` reads
+  # the pool). The lock is so that two tests starting at once read it once.
+  @chromedrivers 2
+
+  @doc false
+  @spec start_wallaby() :: {:ok, [atom]} | {:error, term}
+  def start_wallaby do
+    start_wallaby(%{
+      online: &System.schedulers_online/0,
+      started?: fn -> Process.whereis(Wallaby.Chromedrivers) != nil end,
+      set_online: &:erlang.system_flag(:schedulers_online, &1),
+      start: fn -> Application.ensure_all_started(:wallaby) end
+    })
+  end
+
+  # What `start_wallaby/0` does, with the four things it touches passed in, so that a test can watch
+  # the order on a machine of any size without writing the VM's scheduler count, which another test
+  # may be reading (`start_wallaby_test.exs`).
+  @doc false
+  @spec start_wallaby(%{
+          online: (-> pos_integer),
+          started?: (-> boolean),
+          set_online: (pos_integer -> any),
+          start: (-> term)
+        }) :: term
+  def start_wallaby(deps) do
+    :global.trans({{__MODULE__, :wallaby}, self()}, fn ->
+      count = deps.online.()
+
+      # Started already: nothing is read again, and the count is left alone.
+      if deps.started?.() do
+        deps.start.()
+      else
+        deps.set_online.(min(count, @chromedrivers))
+
+        try do
+          deps.start.()
+        after
+          deps.set_online.(count)
+        end
+      end
+    end)
+  end
+
   defp start_session(capabilities) do
-    case Application.ensure_all_started(:wallaby) do
+    case start_wallaby() do
       {:ok, _} ->
         try do
           case Wallaby.start_session(capabilities: capabilities) do

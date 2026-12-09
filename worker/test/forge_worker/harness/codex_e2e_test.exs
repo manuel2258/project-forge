@@ -6,7 +6,9 @@ defmodule ForgeWorker.Harness.CodexE2ETest do
 
   **Why end to end.** `Codex.probe/1` runs the executable it is given, `codex --version`, as a
   subprocess, and looks for the `codex-code-mode-host` beside it on a real file system, through
-  links and modes only a real directory has.
+  links and modes only a real directory has; and the shell prefix that delivers a login is a
+  `/bin/sh` script, whose writing and removing of `auth.json` only a real shell shows (the in-memory
+  process does the same in Elixir, and is held to the prefix's text, not its behaviour).
   """
 
   use ForgeTest.Case, tier: :e2e
@@ -119,6 +121,38 @@ defmodule ForgeWorker.Harness.CodexE2ETest do
       File.ln_s!("../a/bin/codex", Path.join(dir, "b/codex"))
 
       refute Map.has_key?(Codex.probe(codex_executable: Path.join(dir, "b/codex")), :problem)
+    end
+  end
+
+  # The prefix `command/3` starts Codex with: a login is written to `auth.json` for the process, and
+  # **no login given removes the one an earlier process left** — a run swapped from a ChatGPT login to
+  # an access token starts again in the same `HOME` (`docs/design/credentials.md` § Swapping a
+  # credential in place).
+  describe "the shell prefix that delivers a login" do
+    @describetag :tmp_dir
+
+    defp through_prefix(dir, auth, program) do
+      System.cmd(
+        "/bin/sh",
+        ["-c", Codex.shell_prefix(), "forge-codex", "/bin/sh", "-c", program],
+        env: [{"HOME", dir}, {"FORGE_CODEX_AUTH", auth}],
+        stderr_to_stdout: true
+      )
+    end
+
+    test "writes the login it is given for the process, and the variable is gone", %{tmp_dir: dir} do
+      program = ~S(cat "$CODEX_HOME/auth.json"; echo "[${FORGE_CODEX_AUTH-unset}]")
+
+      assert {out, 0} = through_prefix(dir, ~s({"tokens":{}}), program)
+      assert out == ~s({"tokens":{}}[unset]\n)
+    end
+
+    test "removes the login an earlier process left when it is given none", %{tmp_dir: dir} do
+      File.mkdir_p!(Path.join(dir, ".codex"))
+      File.write!(Path.join([dir, ".codex", "auth.json"]), ~s({"tokens":{"refresh_token":"old"}}))
+
+      assert {"", 0} = through_prefix(dir, nil, "true")
+      refute File.exists?(Path.join([dir, ".codex", "auth.json"]))
     end
   end
 

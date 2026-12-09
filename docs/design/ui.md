@@ -1945,7 +1945,11 @@ and the job page draws them the same way. **An event with a form in words is dra
 version written is `wrote commit-message v1 ›`, linked where Docs links that version; a person's
 message is `you: Yes, try it.`; a turn's end is a thin divider, `turn 1`, not a row; the agent's
 words are headed `agent`; a proposal's fate, logged against the job that proposed it, is
-`proposal-1 admitted as #44`, `declined` or `reopened` (review fixes 7, L3). **An update step's events are said the same way**: a visit is its sentence and what became of the pin (*moved forward to `abc1234`; re-pinned from `0123456` to `def5678`*), the engine's re-pin is *workflow re-pinned by the engine, `a` → `b`*, a base that moved *base moved `a` → `b`*, and a conversation's merge *a conversation's work merged as `abc1234`*. Never a `version_id` or a payload's keys — the raw form is the job
+`proposal-1 admitted as #44`, `declined` or `reopened` (review fixes 7, L3). **An update step's events are said the same way**: a visit is its sentence and what became of the pin (*moved forward to `abc1234`; re-pinned from `0123456` to `def5678`*), the engine's re-pin is *workflow re-pinned by the engine, `a` → `b`*, a base that moved *base moved `a` → `b`*, and a conversation's merge *a conversation's work merged as `abc1234`*. **A usage limit is said in its window and reset** — *five-hour limit, resets 14:00 UTC*, *weekly limit,
+resets Mon 14:00 UTC* for `seven_day`, *usage limit* when the type is unknown, no reset when none was
+given — and **a swap as *moved to another credential***, the same words for every member on a ticket's
+Activity, a job's stream and a chat's Activity, never a credential's id, name or owner. Never a
+`version_id` or a payload's keys — the raw form is the job
 page's raw log. Every other event keeps the job page's row, a `memory`
 row with its type in warning. **A row wraps rather than truncating**, and a line longer than 200
 characters — an agent's paragraph, a command on one long line — shows its first 200 and expands in
@@ -2057,6 +2061,17 @@ the person reads one that failed.
   (from itself, by a person). `extension N` names the run the extension was given to, and no later run of the job. **The ticket's allowance** is drawn as the figure in force once a person has raised it,
   `120 windows · raised from 100 windows` (`ForgeWeb.Format.allowance/2`), in the ticket's details and
   Changes' usage; the forms say the cap in the token grammar of their boxes.
+- **The credential, to its owner** (ticket 105; option J-B of the `workbench` page): *this job*'s facts
+  gain a `credential` row after *model* — **the name of the credential the job is on now**, drawn only
+  to its owner, anyone else seeing no row, and a job with none (never started, or from before
+  credentials) none. **Each run in the runs list says what it ran on**: *on {name}* for that
+  credential's owner, *on another member's credential* for anyone else, nothing for a run recorded
+  with no credential; a run a usage limit ended — whether a swap followed or the job went back to
+  pending — says *stopped by its usage limit* (the △ before it is the stylesheet's) to everyone (read from the job's `job.rate_limited`
+  events by their `run_id`, so runs from before 0.33 carry no label); a run that continues one an
+  extension reopened carries that extension's label as well. **A swap's run starts at the swap**, so
+  the page's *started* readouts show the swap's start. A credential revoked since is still named to its
+  owner on the runs it paid for: what was spent is history.
 - A job whose runs held project secrets has a *secrets* fact, a line per run — *`STRIPE_TEST_KEY`
   v2, `SENTRY_TOKEN` v1* — by name and version, **never a value**.
 
@@ -2171,6 +2186,15 @@ no longer holds it* in warning, from its latest run — `secrets.md` § Conversa
 with its confirm and the ending rule in its words — on an ordinary conversation that has not been
 ended, and never on a workflow step's, which ends with its step or its ticket. Views: Talk · Changes · Docs · Activity.
 
+**The details gain a `credential` row after *spent*** (ticket 105; the details sheet on a phone, the
+facts of the right-hand column on a wide screen): **the name of the credential the chat is on now**,
+drawn **only to that credential's owner** (`credentials.user_id`) — a node admin who does not own it
+is not its owner here, as on the usage panel — and no row at all, not an empty one, for anyone else
+and for a chat on no credential yet. The name is text, never markup; one up to the 100 characters a
+name may have is cut with an ellipsis at the column's edge and given whole in the element's title
+(`credentials.md` § Swapping a credential in place). Option C of the `workbench` page
+(`archive/105/workbench/`).
+
 **The merge is a neutral decision row** (`18e`): `⑂` the branch, its size and commits, Merge in
 outline, because nothing is waiting on anyone. Its panel shows the commit message read-only and
 Merge. **Where no `commit-message` version exists the row says there is nothing to merge yet and
@@ -2198,6 +2222,18 @@ the composer, the now line, the plan band, and any open question's card.
   and the open turn is always whole. What Talk draws from outside the turns it holds — the plan
   band, the now line, an open question's card, the heading — is a query of its own. A swept
   conversation's line (§ Activity) stands after the last thing said.
+- **A usage limit that was gone round is one line** (ticket 105): where a usage limit cut an answer off
+  and the chat went on, on another credential, the Talk draws one line in warning ink at the point it
+  happened — after what the cut-off part did, before what the continuation does — *usage limit ·
+  continued on {name}* to the new credential's owner and *usage limit · continued on another
+  credential* to everyone else (the △ before either is the stylesheet's, as for every
+  warning-coloured word, not part of the text). It is a line and not a message: the messages re-sent to the agent
+  are not drawn a second time. It is drawn from what is recorded (`job.credential_changed`), so it is
+  there after a reload and on another device, and it is in the chat's Activity as *moved to another
+  credential*. **While the worker waits for an answer the now line reads *△ limited · switching
+  credential*** instead of *rate limited, resumes …*, and reads as before when the answer is *no
+  credential* or the wait ends; the words fit the now line beside the plan count and Stop at 375
+  pixels.
 - **The transcript is the turn in the order it happened**, not one message per speaker. A turn
   is its text blocks with the agent's actions between them, read from the event log in sequence.
   Each text block is its own bubble — the person's and the agent's told apart by side and ground,

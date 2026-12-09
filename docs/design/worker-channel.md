@@ -132,6 +132,7 @@ Platform → worker:
 | `interrupt` | `job_id`, `message_id` (optional, protocol 15) | A chat only: end this turn, keep the process. With a `message_id`, only if the worker still holds that message (§ Protocol 15). |
 | `close` | `job_id`, reason | A chat only: end the conversation, release the machine. |
 | `explore` | `ref`, `op` (`list`, `file`, `hash`, `download`), `ticket`, `copy`, `path_b64`, `offset`; for `download` also `stream` and `secret` (protocol 18, § Protocol 18) | Answer about the ticket's command copy kept by job `copy`: list a folder, read a file, hash it, or post it to the platform's stream door. Dropped by a worker below 18, which the platform never asks. |
+| `credential` (the reply to `credential_wanted`) | `ref`, `credential` (sealed as at assignment, or null: no credential) | Protocol 19, § Protocol 19. |
 | `update` | `target`: `build`, `version`, `repository`, `digest`, `raw_sha256`, `raw_size` — or null, *stand down*; and `requested_by` (the owner's email) when *Update now* pressed it | Bring yourself to this build (protocol 13). Sent when the owner flips the switch on or presses *Update now*; **the join reply carries the same target** (§ Versions), which is how a machine learns it when it connects, refused or not. It carries no secret: the image is public, fetched by digest from the one repository the machine's own image names. |
 
 **There is no `drain`.** This table carried one — *take no new work* — meant to precede idle
@@ -154,6 +155,7 @@ Worker → platform:
 | `heartbeat` | running job ids | no |
 | `stats` | `cpu`, `memory_used`, `memory_total`, `disk_used`, `disk_total`, each only when readable | no |
 | `log` | `at`, `type`, `level`, `message`, and `job_id` on a line about a job | no |
+| `credential_wanted` | `job_id`, `ref`, `rate_limit`, `harness` (protocol 19, § Protocol 19) | answered by its reply |
 | `event` | `job_id`, normalised harness event | no |
 | `turn` | `job_id`, turn index, commit, `uncommitted` (why there is no commit, when there is none), the turn's proposals and documents, any `transition.json` it wrote (`conversations.md` § Taking a transition), and a harness summary carrying its cost | yes |
 | `delivered` | `job_id`, `message_id`: a chat's message written to its harness (protocol 15; `conversations.md` § The wire) | yes |
@@ -935,6 +937,42 @@ every visit); every other job is as it was. **A ticket
 chat is not gated**: its `moving` field gains `jumps`, which an older worker drops, and the
 request is made and applied by the platform, so it works unchanged. The scheduler's *Waiting for a
 newer worker image* reason and the workers page say so as they do for the other numbers.
+
+## Protocol 19 (ticket 105)
+
+Protocol 18 → 19, **not a new minimum**: a worker below 19 takes every job it took and ends a limited
+run as before, and `Forge.Jobs.protocol_needs/1` does not change. The platform answers a request only
+from a worker at 19 or above (a fixed `@swap_protocol 19`) and answers a worker's request that it does
+not know with *no credential*. The design is `credentials.md` § Swapping a credential in place; this
+is the wire. No migration.
+
+**`credential_wanted`** (worker → platform): `job_id`; `ref`, a string the worker makes for this stop;
+`rate_limit`, the window report of the stopped part (`status`, `resets_at`, `rate_limit_type`);
+`harness`, what the stopped part spent and returned — for a workflow job `usage`, `tokens`,
+`cost_usd`, `turns`, `session_id`, `session_cost_usd`, `resumed` and `credential_return` (the
+refreshed Codex login, sealed as a result's is), for a chat **an empty map**: its turn's report went
+first and was acked first, and carried the figure that set the run's usage and any login it returned
+(`credential_return`), so the request has nothing of the part to add. **The platform's reply is the answer**: `{"ref", "credential"}`,
+`credential` being the new credential sealed for this worker and this job (`ForgeCore.Job.Credential`,
+as an assignment carries it) or null for *no credential*. A reply that is an error reads as null.
+
+**Order.** The request goes **after everything the stopped part reported**: a workflow job's runner
+sends its events and then the request from one process, so they stay in order; a chat's request goes
+through the conversation after its turn report, and the link holds it until that job has nothing
+unacked, so the turn is recorded on the run that spent it and a late `rate_limit` event is stamped
+with the old credential. **Sent again after a rejoin** until it is answered or the worker gives up.
+The platform answers by `ref`: a swap already made for it is sealed again, and nothing is recorded
+twice.
+
+**The worker waits five minutes** (`:swap_wait_ms`) and takes the answer only while it waits; one that
+arrives later is ignored, and the result (or a chat's `hibernated`) carries
+`harness["credential_request"]` — the ref it did not take — which is how the platform closes the
+swap's run with nothing on it and counts nothing twice.
+
+**Events the worker adds** to a run's stream: `job.harness.switching` with `state` `asking`, `none`
+or `no_answer`, each emitted by the runner through its sink — for a chat the conversation relays it in
+the mailbox order it arrived, so `asking` follows the turn's report and precedes the request. The platform adds `job.credential_changed` (`from`, `to`, `request`) and gives
+`job.rate_limited` a `run_id`.
 
 ## Protocol 18 (ticket 84)
 

@@ -125,6 +125,18 @@ defmodule ForgeCore.Prompt do
     |> Kernel.<>("\n")
   end
 
+  @doc """
+  The one line a chat's resumed session is told before the messages it is sent again, when a usage
+  limit cut its answer off and the chat went on on another credential
+  (`docs/design/conversations.md` § A turn a usage limit cut off). The session already holds the
+  messages as they were first sent; this says why it is being asked again.
+  """
+  @spec cut_off() :: String.t()
+  def cut_off do
+    "Your previous answer was cut off by a usage limit and continues here on another credential. " <>
+      "Answer again, from where you were, what was asked:"
+  end
+
   defp answers(%Spec{inputs: inputs}, job_dir) do
     case Enum.find(inputs, &(&1.name == Workflow.answers_artifact())) do
       nil ->

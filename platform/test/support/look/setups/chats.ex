@@ -17,8 +17,17 @@ defmodule Forge.Look.Setups.Chats do
   not put where the agent reads them, one whose name is cut at 200 characters: the line under that turn in the
   transcript and in Activity (`files_lost_activity`).
 
+  Ticket 105 adds two conversations on the member's own credentials (`Personal account`, `Work
+  account`): `swapped`, whose usage limit cut an answer off and went on on the other credential
+  (the *usage limit · continued on Work account* line and the credential fact), and `switching`,
+  whose worker is asking for another credential right now (the *△ limited · switching credential*
+  now line); `swapped_activity` is the first one's Activity. `swapped_other` is a conversation that
+  went on on another member's credential: the line says *another credential*, and the member is
+  shown no credential fact.
+
   Users: `member`. Paths: `list`, `new`, `responding`, `changes`, `released`, `updated`, `ended`, `lost`, `conflict`,
-  `conflict_changes`, `step`, `step_ticket`, `queued`, `files_only`, `step_empty`, `files_lost`, `files_lost_activity`.
+  `conflict_changes`, `step`, `step_ticket`, `queued`, `files_only`, `step_empty`, `files_lost`, `files_lost_activity`,
+  `swapped`, `swapped_activity`, `swapped_other`, `switching`.
   """
 
   @behaviour Forge.Look.Setups
@@ -87,6 +96,17 @@ defmodule Forge.Look.Setups.Chats do
     files_lost = files_lost!(game)
     {_step_empty_ticket, step_empty} = step_empty!(game, member)
 
+    personal = pool!(game, credential_fixture(member, %{name: "Personal account"}))
+    work = pool!(game, credential_fixture(member, %{name: "Work account"}))
+    swapped = swapped!(game, machine, personal, work)
+    switching = switching!(game, machine, personal)
+
+    # Another member's credentials, which are not the viewer's to see named.
+    stranger = user_fixture()
+    theirs = pool!(game, credential_fixture(stranger, %{name: "Their personal account"}))
+    theirs_too = pool!(game, credential_fixture(stranger, %{name: "Their work account"}))
+    swapped_other = swapped!(game, machine, theirs, theirs_too)
+
     %{
       users: %{"member" => member},
       paths: %{
@@ -106,7 +126,11 @@ defmodule Forge.Look.Setups.Chats do
         "files_only" => "/chats/#{files_only.id}",
         "step_empty" => "/chats/#{step_empty.id}",
         "files_lost" => "/chats/#{files_lost.id}",
-        "files_lost_activity" => "/chats/#{files_lost.id}?tab=activity"
+        "files_lost_activity" => "/chats/#{files_lost.id}?tab=activity",
+        "swapped" => "/chats/#{swapped.id}",
+        "swapped_activity" => "/chats/#{swapped.id}?tab=activity",
+        "swapped_other" => "/chats/#{swapped_other.id}",
+        "switching" => "/chats/#{switching.id}"
       }
     }
   end
@@ -326,6 +350,76 @@ defmodule Forge.Look.Setups.Chats do
       })
 
     chat
+  end
+
+  # A usage limit cut the second answer off, the pool had another credential, and the conversation
+  # went on where it was (`docs/design/credentials.md` § Swapping a credential in place).
+  defp swapped!(project, machine, from, to) do
+    {:ok, chat} = Conversations.open(project, "Can you find why the save screen flickers?")
+    run!(chat)
+    chat_started!(chat)
+    on_credential!(chat, from)
+    said(chat, "It redraws the whole list on every tick. I can memoise the rows; want that?")
+    turn(chat, 1, "0.02")
+
+    {:ok, event} = Conversations.send(chat, "Yes, do it.")
+    taken!(chat, event)
+    said(chat, "Starting with the row component, then the list")
+    limit!(chat, from)
+    changed!(chat, from, to)
+    on_credential!(chat, to)
+    running!(chat, machine)
+    said(chat, "The rows are memoised now, and the flicker is gone in the profiler.")
+    turn(chat, 2, "0.03")
+    chat
+  end
+
+  # The worker has asked for another credential and has not been answered yet.
+  defp switching!(project, machine, from) do
+    {:ok, chat} = Conversations.open(project, "Why does the title screen take four seconds?")
+    run!(chat)
+    chat_started!(chat)
+    on_credential!(chat, from)
+    said(chat, "It loads every locale at boot. I can load only the one in use; want that?")
+    turn(chat, 1, "0.02")
+
+    {:ok, event} = Conversations.send(chat, "Yes, go ahead.")
+    taken!(chat, event)
+    running!(chat, machine)
+    limit!(chat, from)
+
+    :ok =
+      Jobs.record_harness_event(chat.id, %{
+        type: "job.harness.switching",
+        payload: %{state: "asking"}
+      })
+
+    chat
+  end
+
+  defp on_credential!(chat, credential) do
+    chat |> Jobs.Job.progress_changeset(%{credential_id: credential.id}) |> Repo.update!()
+  end
+
+  defp limit!(chat, credential) do
+    {:ok, _event} =
+      Forge.Events.append("job.rate_limited", {:job, chat.id}, %{
+        job_id: chat.id,
+        payload: %{
+          "credential_id" => credential.id,
+          "rate_limit_type" => "five_hour",
+          "status" => "rejected",
+          "resets_at" => System.os_time(:second) + 3 * 3600
+        }
+      })
+  end
+
+  defp changed!(chat, from, to) do
+    {:ok, _event} =
+      Forge.Events.append("job.credential_changed", :system, %{
+        job_id: chat.id,
+        payload: %{"from" => from.id, "to" => to.id, "request" => "look-ref"}
+      })
   end
 
   # A step with nothing produced yet and a card of two questions open: the dock on a phone is the

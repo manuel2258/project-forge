@@ -1000,4 +1000,17 @@ defmodule Forge.Look.BrowserTest do
                )
     end)
   end
+
+  test "Wallaby's chromedrivers are a pool of two at most, not one to a scheduler" do
+    assert {:ok, _started} = Look.start_wallaby()
+
+    # Reads the pool and nothing else: the scheduler count is the VM's, and another module's first
+    # browser test may be inside the moment `start_wallaby/0` has it lowered (every module is async),
+    # so a test that read it would be reading what another test writes. `<=`: on a machine of one
+    # scheduler the pool is one with the rule and without it, which this cannot tell apart.
+    #
+    # That the count is put back is not asserted for the same reason: it could only be seen by the
+    # first browser test of the BEAM, and by none after it. It is the `after` of `start_wallaby/0`.
+    assert PartitionSupervisor.partitions(Wallaby.Chromedrivers) <= 2
+  end
 end

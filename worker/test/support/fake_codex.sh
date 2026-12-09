@@ -26,6 +26,18 @@ fi
 printf '%s' "${FORGE_CODEX_AUTH-unset}" > "$FORGE_JOB/fake-auth-env.txt"
 printf '%s' "${CODEX_ACCESS_TOKEN-unset}" > "$FORGE_JOB/fake-token-env.txt"
 
+# `limited_until_swapped` starts several processes in one job directory (a swap of credentials, which
+# resumes the thread on another login): each one's argv, login and token are kept as
+# `fake-run-<n>.*`, in the order they began (docs/design/credentials.md § Swapping a credential in
+# place).
+run_n=0
+if [ "${FAKE_CODEX_SCENARIO:-}" = "limited_until_swapped" ]; then
+  run_n=$(($(find "$FORGE_JOB" -maxdepth 1 -name 'fake-run-*.args' | wc -l) + 1))
+  printf '%s\n' "$*" > "$FORGE_JOB/fake-run-$run_n.args"
+  [ -f "$CODEX_HOME/auth.json" ] && cp "$CODEX_HOME/auth.json" "$FORGE_JOB/fake-run-$run_n.auth.json"
+  printf '%s' "${CODEX_ACCESS_TOKEN-unset}" > "$FORGE_JOB/fake-run-$run_n.token"
+fi
+
 emit() { printf '%s\n' "$1"; }
 id_of() { printf '%s' "$1" | sed 's/.*"id":\([0-9"a-z-]*\),.*/\1/'; }
 usage() { # total input cached output
@@ -82,6 +94,21 @@ while IFS= read -r line; do
           mkdir -p "$FORGE_JOB/out"
           printf -- '---\noutcome: done\n---\n# Plan\n\nNothing ran.\n' > "$FORGE_JOB/out/${FAKE_DOC:-plan.md}"
           emit '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"i2","text":"I could not run anything."}}}'
+          ;;
+        limited_until_swapped)
+          # The first FAKE_LIMITED_RUNS processes hit the account's limit, the weekly window full, and
+          # — with FAKE_CODEX_ROTATES — leave a refreshed login behind them; one started after them
+          # goes on and finishes.
+          if [ "$run_n" -le "${FAKE_LIMITED_RUNS:-1}" ]; then
+            emit '{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":4102444800},"secondary":{"usedPercent":3,"resetsAt":4102444800}}}}'
+            [ -n "${FAKE_CODEX_ROTATES-}" ] && printf '{"rotated":true,"tokens":{"refresh_token":"rotated-%s"}}' "$run_n" > "$CODEX_HOME/auth.json"
+            emit "{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"t$turn\",\"status\":\"failed\",\"error\":{\"message\":\"You have hit your usage limit\"}}}}"
+            continue
+          fi
+          mkdir -p "$FORGE_JOB/out"
+          printf -- '---\noutcome: done\n---\n# Plan\n\nDone on the next login.\n' > "$FORGE_JOB/out/${FAKE_DOC:-plan.md}"
+          usage 1200 1000 400 200
+          emit '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"i2","text":"All done."}}}'
           ;;
         limit)
           emit '{"method":"turn/completed","params":{"turn":{"id":"t1","status":"failed","error":{"message":"You have hit your usage limit"}}}}'

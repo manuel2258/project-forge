@@ -1494,4 +1494,265 @@ defmodule ForgeWorker.Job.RunnerTest do
     {:ok, _} = Runner.await(pid, 30_000)
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
   end
+
+  # **A run whose account is limited asks for another credential and goes on** (`docs/design/
+  # credentials.md` § Swapping a credential in place): the stand-in's first process is stopped by the
+  # limit, and one started after it — which is what the swap does, resuming the session — finishes.
+  describe "swapping a credential in place" do
+    defp answer(key, job_id) do
+      %{
+        "harness" => "claude_code",
+        "kind" => "api_key",
+        "sealed" => ForgeCore.Job.Credential.seal(key, worker_token_hash(), job_id)
+      }
+    end
+
+    defp asking(extra \\ []) do
+      test_pid = self()
+      [ask_credential: fn request -> send(test_pid, {:asked, request}) end] ++ extra
+    end
+
+    defp kept(result, name), do: result |> job_dir() |> Path.join(name) |> File.read!()
+
+    test "it asks once with the report and what the part used, then runs on what it is given",
+         context do
+      job = spec()
+      pid = run(context, "limited_until_swapped", asking(spec: job))
+
+      assert_receive {:asked, request}, 30_000
+
+      assert request["rate_limit"] == %{
+               "status" => "rejected",
+               "resets_at" => 4_102_444_800,
+               "rate_limit_type" => "five_hour"
+             }
+
+      assert request["harness"]["usage"] == 3150
+      assert request["harness"]["session_id"] == "sess-42"
+      assert is_binary(request["ref"])
+
+      send(pid, {:credential, request["ref"], answer("key-two", job.job_id)})
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :converged
+      refute_received {:asked, _again}
+
+      # The same session, by `--resume`, on the credential it was given and not the first one.
+      refute kept(result, "fake-run-1.args") =~ "--resume"
+      assert kept(result, "fake-run-2.args") =~ "--resume sess-42"
+      assert kept(result, "fake-run-1.env") =~ "ANTHROPIC_API_KEY=secret-key"
+      assert kept(result, "fake-run-2.env") =~ "ANTHROPIC_API_KEY=key-two"
+
+      # The continuation, and only what the part had left of the budget: 40 turns less the 2 spent.
+      told = kept(result, "fake-run-2.prompt")
+      assert told != kept(result, "fake-run-1.prompt")
+      assert told =~ "- Turns: 38"
+
+      assert [%{payload: %{state: "asking"}}] =
+               Enum.filter(events(), &(&1.type == "job.harness.switching"))
+    end
+
+    test "a result reports the part that ended it, which is what the platform counts after the swap",
+         context do
+      job = spec()
+      pid = run(context, "limited_until_swapped", asking(spec: job))
+      assert_receive {:asked, request}, 30_000
+      send(pid, {:credential, request["ref"], answer("key-two", job.job_id)})
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      # 3,150 of the second process, not 6,300: the first was counted when the request was answered.
+      assert result.harness["usage"] == 3150
+      assert result.harness["credential_request"] == nil
+    end
+
+    test "none to give ends it as a limited run, with no second process", context do
+      pid = run(context, "limited_until_swapped", asking())
+      assert_receive {:asked, request}, 30_000
+      send(pid, {:credential, request["ref"], nil})
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :error
+      assert result.harness["rate_limit"]["status"] == "rejected"
+      assert result.harness["credential_request"] == nil
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+
+      assert ["asking", "none"] =
+               for(%{type: "job.harness.switching", payload: p} <- events(), do: p.state)
+    end
+
+    # **One run, one count of correction rounds** (`docs/design/credentials.md` § Swapping a
+    # credential in place): the process before the limit was corrected once, which is all
+    # `max_corrections: 1` allows, so the one after the swap that writes the same broken document is
+    # reported as it is and not corrected again.
+    test "the correction rounds a run had are counted across the swap", context do
+      job = spec()
+
+      pid =
+        run(
+          context,
+          "limited_until_swapped",
+          asking(
+            spec: job,
+            max_corrections: 1,
+            extra_env: [{"FAKE_LIMITED_AFTER", "1"}, {"FAKE_INVALID_DOC", "1"}]
+          )
+        )
+
+      assert_receive {:asked, request}, 30_000
+      send(pid, {:credential, request["ref"], answer("key-two", job.job_id)})
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :error
+      assert result.reason =~ "invalid documents: plan.md"
+      assert kept(result, "fake-run-3.args") =~ "--resume sess-42"
+      refute File.exists?(Path.join(job_dir(result), "fake-run-4.args"))
+    end
+
+    # A cancel that arrives after the harness printed its limited result and before it exited sets
+    # `kill_requested` and leaves `killed` unset (a prompt-mode run that has its result keeps its
+    # outcome): the run is a cancelled one, and must not ask for a credential and start again.
+    test "a cancelled run does not ask for a credential", context do
+      pid =
+        run(
+          context,
+          "limited_until_swapped",
+          asking(extra_env: [{"FAKE_LINGER", "1"}], grace_ms: 200)
+        )
+
+      events_until(&(&1.type == "job.harness.finished"))
+
+      Runner.cancel(pid)
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      refute_received {:asked, _request}
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+      assert result.harness["credential_request"] == nil
+    end
+
+    test "an answer that never comes ends it as a limited run that names its request", context do
+      pid = run(context, "limited_until_swapped", asking(swap_wait_ms: 50))
+      assert_receive {:asked, request}, 30_000
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :error
+
+      # The platform may have answered all the same; the ref is how it finds out (`Jobs.Swap.netted/2`).
+      assert result.harness["credential_request"] == request["ref"]
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+
+      assert "no_answer" in for(
+               %{type: "job.harness.switching", payload: p} <- events(),
+               do: p.state
+             )
+    end
+
+    test "an answer to a request it has given up is not taken", context do
+      job = spec()
+      pid = run(context, "limited_until_swapped", asking(spec: job, swap_wait_ms: 50))
+      assert_receive {:asked, request}, 30_000
+      {:ok, result} = Runner.await(pid, 30_000)
+      send(pid, {:credential, request["ref"], answer("key-two", job.job_id)})
+
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    test "an answer for another request is not the answer to this one", context do
+      job = spec()
+      pid = run(context, "limited_until_swapped", asking(spec: job, swap_wait_ms: 300))
+      assert_receive {:asked, _request}, 30_000
+      send(pid, {:credential, "another-ref", answer("key-two", job.job_id)})
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :error
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    test "a run that is not limited asks for nothing", context do
+      {:ok, result} = context |> run("success", asking()) |> Runner.await(30_000)
+      assert result.outcome == :converged
+      refute_received {:asked, _request}
+    end
+
+    test "a run with nothing to ask with ends as a limited run", context do
+      {:ok, result} = context |> run("limited_until_swapped") |> Runner.await(30_000)
+      assert result.outcome == :error
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    test "a run that asked twice is given two more credentials and its budget counts both",
+         context do
+      job = spec()
+
+      pid =
+        run(
+          context,
+          "limited_until_swapped",
+          asking(spec: job, extra_env: [{"FAKE_LIMITED_RUNS", "2"}])
+        )
+
+      assert_receive {:asked, first}, 30_000
+      send(pid, {:credential, first["ref"], answer("key-two", job.job_id)})
+      assert_receive {:asked, second}, 30_000
+      assert second["ref"] != first["ref"]
+      send(pid, {:credential, second["ref"], answer("key-three", job.job_id)})
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :converged
+      assert kept(result, "fake-run-3.env") =~ "ANTHROPIC_API_KEY=key-three"
+      # 40 turns, less 2 and 2 the two stopped parts spent.
+      assert kept(result, "fake-run-3.prompt") =~ "- Turns: 36"
+    end
+
+    test "a run with nothing left of its budget ends out of it and asks for nothing", context do
+      spec = %{spec() | budget: %{turns: 2, tokens: 400_000}}
+
+      {:ok, result} =
+        context |> run("limited_until_swapped", asking(spec: spec)) |> Runner.await(30_000)
+
+      refute_received {:asked, _request}
+      assert result.outcome == :budget_exhausted
+      assert result.exhausted == :turns
+    end
+
+    test "a cancel while the answer is awaited ends the run and starts nothing", context do
+      job = spec()
+      pid = run(context, "limited_until_swapped", asking(spec: job))
+      assert_receive {:asked, request}, 30_000
+      Runner.cancel(pid)
+      {:ok, result} = Runner.await(pid, 30_000)
+      send(pid, {:credential, request["ref"], answer("key-two", job.job_id)})
+
+      assert result.reason == "cancelled by the operator"
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    # The clock is a message the test sends, as the timer would: a run whose time is up while it waits
+    # is a limited run (`credentials.md` § Swapping a credential in place), not a timed-out one.
+    test "the run's clock running out during the wait ends it as a limited run", context do
+      pid = run(context, "limited_until_swapped", asking(swap_wait_ms: 600_000))
+      assert_receive {:asked, request}, 30_000
+      send(pid, :wall_clock)
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :error
+      assert result.killed == nil
+      assert result.harness["credential_request"] == request["ref"]
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    test "the credential it is given is masked in what it sends", context do
+      job = spec()
+      pid = run(context, "limited_until_swapped", asking(spec: job))
+      assert_receive {:asked, request}, 30_000
+      send(pid, {:credential, request["ref"], answer("key-two-SECRET", job.job_id)})
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      # The stand-in printed it (`limited_until_swapped`): the run's own masking is what stops it
+      # reaching the sink, which was made before the credential existed.
+      sent = events()
+      assert Enum.any?(sent, &(&1.type == "job.harness.text"))
+      refute inspect(sent) =~ "key-two-SECRET"
+      refute inspect(result) =~ "key-two-SECRET"
+    end
+  end
 end

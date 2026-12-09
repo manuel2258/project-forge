@@ -27,8 +27,9 @@ defmodule ForgeWorker.Job.Runner do
       assignment. Written to `platform/changelog.md`; see `ForgeWorker.Job.Dir.prepare/3`.
     * `:command_logs` - `[{file, path}]`, the logs of the commands a parked job invoked, copied
       to `commands/` in the job directory; see `ForgeWorker.Job.Dir.prepare/3`.
-    * `:head` - the commit the worktree is at. Named in the continuation a resumed run is
-      handed; see `ForgeCore.Prompt.continuation/3`.
+    * `:head` - the commit the worktree is at, or a function that reads it, which is asked again at a
+      swap of credentials, since the agent may have committed since. Named in the continuation a
+      resumed run is handed; see `ForgeCore.Prompt.continuation/3`.
     * `:max_corrections` - prompt mode only. How many times a run whose outputs could not be
       accepted is resumed with the problems listed, before it is reported (§ Correcting the
       outputs in `docs/design/claude-code-events.md`). Default 2.
@@ -40,6 +41,12 @@ defmodule ForgeWorker.Job.Runner do
       `docs/design/claude-code-events.md`).
     * `:memory_sample_ms` - how often the slice's reading of the job's memory is taken while the
       process runs (§ Memory in `docs/design/claude-code-events.md`). Default five seconds.
+    * `:ask_credential` - `fn request -> any`, called with the request for another credential when
+      this run's own is limited and the harness stopped on it (`docs/design/credentials.md` §
+      Swapping a credential in place): `%{"ref", "rate_limit", "harness"}`. The answer arrives as a
+      `{:credential, ref, credential | nil}` message within `:swap_wait_ms`. Nil: a limited run ends
+      as a limited run always did.
+    * `:swap_wait_ms` - how long to wait for that answer. Default five minutes.
     * `:hold_prompt` - streaming only. When true nothing is delivered at start: the composed
       prompt waits for the first `send_message/2` and goes down with it, as one message. A
       reopened conversation with nothing waiting to be answered is the case
@@ -61,6 +68,7 @@ defmodule ForgeWorker.Job.Runner do
 
   alias ForgeCore.Job.{Correction, Outcome, Result, Spec}
   alias ForgeCore.Prompt
+  alias ForgeCore.RateLimit
   alias ForgeCore.Usage
   alias ForgeWorker.Job.{Dir, Exec, Memory, Meter, Proc, Session}
   alias ForgeWorker.Log
@@ -68,6 +76,7 @@ defmodule ForgeWorker.Job.Runner do
   require Logger
 
   @default_max_corrections 2
+  @default_swap_wait_ms :timer.minutes(5)
   @default_start_notice_ms :timer.minutes(2)
   @default_start_timeout_ms :timer.minutes(30)
   @default_memory_sample_ms :timer.seconds(5)
@@ -209,8 +218,30 @@ defmodule ForgeWorker.Job.Runner do
       # closure prints as a function. The credential is kept the same way for the same reason
       # (`ForgeWorker.Job.Credential.put/3`).
       spawn_opts: fn -> opts end,
+      # The process this is: it goes up on every spawn, and tags what a process's own timers send
+      # (`:conclude`, `:force_kill`, `:start_check`, `:sample`) so that a stale one for an earlier
+      # process is dropped. **Not the correction round**, which is `corrections` and is counted
+      # across a swap of credentials (`docs/design/claude-code-events.md` § A swap's respawn).
+      generation: 0,
       corrections: 0,
       max_corrections: Keyword.get(opts, :max_corrections, @default_max_corrections),
+      # A swap of credentials (`docs/design/credentials.md` § Swapping a credential in place): the
+      # request in flight, nil otherwise; what earlier parts of the run spent, which the budget counts
+      # and the result does not report (the platform counted each part at its swap); and the
+      # run's own clock.
+      ask_credential: Keyword.get(opts, :ask_credential),
+      # Whether this run was given a credential at all: one that was not has none to swap.
+      credential?: Keyword.get(harness_opts, :credential) != nil,
+      # What the turn in flight is answering, as the person said it (a conversation): sent again,
+      # whole, after a swap (`docs/design/conversations.md` § A turn a usage limit cut off).
+      turn_text: nil,
+      swap_wait_ms: setting(opts, :swap_wait_ms, @default_swap_wait_ms),
+      swap: nil,
+      swaps: 0,
+      spent_before: nil,
+      secrets: Keyword.get(opts, :secrets),
+      started_at: System.monotonic_time(:millisecond),
+      wall_clock_ms: Keyword.get(opts, :wall_clock_ms, @default_wall_clock_ms),
       # What the rounds before this one spent, once a correction has run: the result reports the
       # whole job, not its last process.
       prior: nil,
@@ -306,10 +337,15 @@ defmodule ForgeWorker.Job.Runner do
   # (`docs/design/job-prompt.md` § The continuation prompt).
   defp prompt(spec, job_dir, true = _resume?, opts) do
     fork = opts |> Keyword.get(:harness_opts, []) |> Keyword.get(:fork_session, false)
-    Prompt.continuation(spec, job_dir, Keyword.get(opts, :head), fork: fork)
+    Prompt.continuation(spec, job_dir, resolve_head(Keyword.get(opts, :head)), fork: fork)
   end
 
   defp prompt(spec, job_dir, false = _resume?, _opts), do: Prompt.compose(spec, job_dir)
+
+  # The head is a commit, or a function that reads it now: a swap of credentials names the commit
+  # the agent has left, which is not the one the run started on.
+  defp resolve_head(head) when is_function(head, 0), do: head.()
+  defp resolve_head(head), do: head
 
   @impl true
   def handle_continue({:spawn, opts}, %{spec: spec, job_dir: job_dir, harness: harness} = state) do
@@ -410,7 +446,7 @@ defmodule ForgeWorker.Job.Runner do
       job_id: state.spec.job_id
     )
 
-    send(self(), {:conclude, state.corrections})
+    send(self(), {:conclude, state.generation})
     state
   end
 
@@ -448,17 +484,29 @@ defmodule ForgeWorker.Job.Runner do
     _ = if IO.iodata_length(first) > 0, do: write(state, first)
 
     # Read while the process lives, and only then: from its spawn, and from each round's own.
-    Process.send_after(self(), {:sample, state.corrections}, state.memory_sample_ms)
+    Process.send_after(self(), {:sample, state.generation}, state.memory_sample_ms)
 
     # The prompt is composed the same way for both modes and written to the same file; in
     # streaming mode it goes down the pipe as the first message instead of being redirected in.
     case {state.mode, stateful?(state)} do
-      {:streaming, _} when state.hold -> state
-      {:streaming, _} -> state |> deliver(File.read!(Dir.prompt_path(job_dir))) |> watch_start()
+      {:streaming, _} when state.hold ->
+        state
+
+      {:streaming, _} ->
+        # The person's words are what a swap sends again, and not the composed prompt: a first turn
+        # that was not held is answering the spec's prompt, a swap's own start the cut-off text.
+        state
+        |> deliver(File.read!(state.prompt_path))
+        |> Map.update!(:turn_text, &(&1 || state.spec.prompt))
+        |> watch_start()
+
       # A job on a driver with a conversation of its own is told its prompt as a first message, as
       # a conversation is: there is no stdin redirect to read it from.
-      {:prompt, true} -> state |> deliver(File.read!(state.prompt_path)) |> watch_start()
-      {:prompt, false} -> watch_start(state)
+      {:prompt, true} ->
+        state |> deliver(File.read!(state.prompt_path)) |> watch_start()
+
+      {:prompt, false} ->
+        watch_start(state)
     end
   end
 
@@ -562,6 +610,19 @@ defmodule ForgeWorker.Job.Runner do
   def handle_call(_request, _from, %{mode: :prompt} = state),
     do: {:reply, {:error, :unsupported}, state}
 
+  # **Nothing is written to a harness whose credential is being swapped**: the conversation holds
+  # what arrives, and a message that reached here anyway would be answered by a process about to be
+  # ended. A Stop does nothing for the same reason (no turn is open); a close gives the swap up.
+  def handle_call({:send_message, _text}, _from, %{swap: %{}} = state),
+    do: {:reply, {:error, :swapping}, state}
+
+  def handle_call(:close, _from, %{swap: %{answered: nil}} = state) do
+    case cancel_close(state) do
+      {:stop, reason, state} -> {:stop, reason, :ok, state}
+      {:noreply, state} -> {:reply, :ok, state}
+    end
+  end
+
   # The first message to a held prompt carries it: the context and what the person said arrive
   # as one message and are answered in one turn. Composed the way a first start would compose
   # it with this message as its opening, so what a reopened conversation is given differs from
@@ -571,14 +632,14 @@ defmodule ForgeWorker.Job.Runner do
     Dir.write_new!(Dir.prompt_path(state.job_dir), prompt)
 
     case send_text(state, prompt) do
-      {:ok, state} -> {:reply, :ok, watch_start(%{state | hold: false})}
+      {:ok, state} -> {:reply, :ok, watch_start(%{state | hold: false, turn_text: text})}
       {error, state} -> {:reply, error, state}
     end
   end
 
   def handle_call({:send_message, text}, _from, state) do
     {reply, state} = send_text(state, text)
-    {:reply, reply, state}
+    {:reply, reply, if(reply == :ok, do: %{state | turn_text: text}, else: state)}
   end
 
   # **No turn open, no interrupt**: a Stop that reaches the runner just after a `result` would be
@@ -615,6 +676,7 @@ defmodule ForgeWorker.Job.Runner do
   def handle_call(:close, _from, state), do: {:reply, {:error, :closed}, state}
 
   @impl true
+  def handle_cast(:cancel, %{swap: %{answered: nil}} = state), do: cancel_swap(state)
   def handle_cast(:cancel, state), do: {:noreply, kill(state, :operator)}
 
   # -- port output --------------------------------------------------------------------------
@@ -647,7 +709,7 @@ defmodule ForgeWorker.Job.Runner do
   # **No test reaches the tag**: it needs a first round whose output pipe outlives its exit and a
   # second that is still running when the five-second backstop fires, which is a suite made slow
   # for one clause. Dropping it is a real bug, not an equivalent mutant — keep it.
-  def handle_info({:conclude, round}, %{result: nil, corrections: round} = state) do
+  def handle_info({:conclude, gen}, %{result: nil, swap: nil, generation: gen} = state) do
     state =
       if state.buffer == "", do: state, else: handle_line(state.buffer, %{state | buffer: ""})
 
@@ -667,36 +729,71 @@ defmodule ForgeWorker.Job.Runner do
 
     case correct(state, result) do
       {:ok, state} -> {:noreply, state}
-      :none -> finish(state, result)
+      :none -> swap_or_finish(state, result)
+    end
+  end
+
+  # **A process that ends while a swap is pending** (a conversation's harness exiting at its limit,
+  # or being ended for the swap): its secrets are removed and its ending read, once, and nothing is
+  # finished — the answer decides whether it respawns or the chat goes on without it
+  # (`swap_answered/2`). One already concluded, or a stale tag, is dropped.
+  def handle_info({:conclude, gen}, %{swap: %{exited: false} = swap, generation: gen} = state) do
+    state =
+      if state.buffer == "", do: state, else: handle_line(state.buffer, %{state | buffer: ""})
+
+    Exec.remove_secrets(state.job_dir)
+    state = ended(state)
+    state = %{state | swap: %{swap | exited: true}}
+
+    case swap do
+      %{respawn_with: credential} when credential != nil -> {:noreply, respawn_swapped(state)}
+      %{answered: :gave_up} -> finish_after_swap(state)
+      _waiting -> {:noreply, state}
     end
   end
 
   # The end is reached by more than one road — the exit status and the end of output each ask for
   # it — and a runner holding its result for a late `await/1` (`stop_or_hold/2`) is still here to
   # receive the second. The first conclusion is the one; one for an earlier round is stale.
-  def handle_info({:conclude, _round}, state), do: {:noreply, state}
+  def handle_info({:conclude, _gen}, state), do: {:noreply, state}
+
+  # The answer to this run's request. **Only to the ref in flight**: an answer after the wait, or to
+  # a request this run no longer has, is dropped, and leaves no live run on a credential the
+  # platform may have moved the job to (the platform closes that run when the result names the ref).
+  def handle_info({:credential, ref, answer}, %{swap: %{ref: ref, answered: nil}} = state),
+    do: swap_answered(state, answer)
+
+  def handle_info({:credential, _ref, _answer}, state), do: {:noreply, state}
+
+  def handle_info({:swap_wait_over, ref}, %{swap: %{ref: ref, answered: nil}} = state),
+    do: give_up_swap(state)
+
+  def handle_info({:swap_wait_over, _ref}, state), do: {:noreply, state}
 
   # Sent only once a result is held, so there is nothing left to wait for.
   def handle_info(:release, state), do: {:stop, :normal, state}
 
+  # **During a swap's wait the run is limited, not timed out**: the clock ending the wait is the run's
+  # own, and what the worker reports is the limited run it was when it asked (criterion 10a).
+  def handle_info(:wall_clock, %{swap: %{answered: nil}} = state), do: give_up_swap(state)
   def handle_info(:wall_clock, %{result: nil} = state), do: {:noreply, kill(state, :wall_clock)}
   def handle_info(:wall_clock, state), do: {:noreply, state}
 
   # Tagged with the round, like `:conclude`: one set for a round that then ended must not reach
   # the next round's process.
-  def handle_info({:force_kill, round}, %{port: port, result: nil, corrections: round} = state) do
+  def handle_info({:force_kill, gen}, %{port: port, result: nil, generation: gen} = state) do
     Proc.impl().signal(port, "KILL")
     {:noreply, state}
   end
 
-  def handle_info({:force_kill, _round}, state), do: {:noreply, state}
+  def handle_info({:force_kill, _gen}, state), do: {:noreply, state}
 
   # A harness that was given its prompt and has not said it started: say so, with what it wrote
   # to stderr, and stop it once it has had long enough (§ A harness that never starts). Tagged with
   # the round, like `:conclude`, so a correction's process is timed from its own start.
   def handle_info(
-        {:start_check, round},
-        %{corrections: round, started_event: nil, result: nil, stalled: false} = state
+        {:start_check, gen},
+        %{generation: gen, started_event: nil, result: nil, stalled: false} = state
       )
       when is_handle(state.port) do
     waited = System.monotonic_time(:millisecond) - state.waiting_since
@@ -720,25 +817,25 @@ defmodule ForgeWorker.Job.Runner do
 
     if gave_up do
       Proc.impl().signal(state.port, "TERM")
-      Process.send_after(self(), {:force_kill, round}, state.grace_ms)
+      Process.send_after(self(), {:force_kill, gen}, state.grace_ms)
       {:noreply, %{state | stalled: true}}
     else
-      Process.send_after(self(), {:start_check, round}, state.start_notice_ms)
+      Process.send_after(self(), {:start_check, gen}, state.start_notice_ms)
       {:noreply, state}
     end
   end
 
-  def handle_info({:start_check, _round}, state), do: {:noreply, state}
+  def handle_info({:start_check, _gen}, state), do: {:noreply, state}
 
   # Tagged with the round, like the others, and only while its process lives: an exit already
   # reported is a cgroup about to go, and the unit's own last reading says the rest.
   def handle_info(
-        {:sample, round},
-        %{corrections: round, result: nil, exit_status: nil, slice: slice} = state
+        {:sample, gen},
+        %{generation: gen, result: nil, exit_status: nil, slice: slice} = state
       )
       when slice != nil do
     state = observe(state, slice.memory(state.slice_context))
-    Process.send_after(self(), {:sample, round}, state.memory_sample_ms)
+    Process.send_after(self(), {:sample, gen}, state.memory_sample_ms)
     {:noreply, state}
   end
 
@@ -746,7 +843,7 @@ defmodule ForgeWorker.Job.Runner do
   # between the exit and the conclusion reads a cgroup about to go, and what it could add the
   # unit's last reading adds anyway. Kept because a run that has ended is not one to watch.
 
-  def handle_info({:sample, _round}, state), do: {:noreply, state}
+  def handle_info({:sample, _gen}, state), do: {:noreply, state}
 
   # What an earlier round's process said after its round was concluded — the end of its output
   # arriving after the backstop had already stood in for it. That process is gone. Like the
@@ -780,7 +877,7 @@ defmodule ForgeWorker.Job.Runner do
   # -- a harness that never starts ------------------------------------------------------------
 
   defp watch_start(state) do
-    Process.send_after(self(), {:start_check, state.corrections}, state.start_notice_ms)
+    Process.send_after(self(), {:start_check, state.generation}, state.start_notice_ms)
     %{state | waiting_since: System.monotonic_time(:millisecond)}
   end
 
@@ -923,13 +1020,25 @@ defmodule ForgeWorker.Job.Runner do
       |> Keyword.put(:resume_session, session)
       |> carry_login(state)
 
-    spec = %{state.spec | budget: budget}
+    state = %{
+      state
+      | corrections: round,
+        budget_tokens: budget.tokens,
+        prior: add_up(state.prior, harness),
+        prompt_path: path
+    }
 
+    start_again(state, opts, harness_opts, %{state.spec | budget: budget})
+  end
+
+  # **One start for every process after the first**, a correction's and a swap's: the same slice, job
+  # directory and session, a new process with its own meter and generation, and the environment
+  # composed afresh — every secret, the credential, the git token, the project's — in the file the
+  # process loads before it `exec`s the harness, innermost, so not even `nix develop` holds them
+  # (`ForgeWorker.Job.Exec`). The file is removed when the process has ended.
+  defp start_again(state, opts, harness_opts, spec) do
     {executable, args, env} = state.harness.command(spec, state.job_dir, harness_opts)
     {plain, secrets} = split_env(env ++ Keyword.get(opts, :extra_env, []) ++ secret_env(opts))
-    # Every secret — the credential, the git token, the project's — is written to the file the
-    # process loads before it `exec`s the harness, innermost, so not even `nix develop` holds them
-    # (`ForgeWorker.Job.Exec`). The file is removed when the process has ended.
     secrets_file = Exec.write_secrets(state.job_dir, secrets)
 
     plain =
@@ -939,12 +1048,9 @@ defmodule ForgeWorker.Job.Runner do
 
     state = %{
       state
-      | corrections: round,
+      | generation: state.generation + 1,
         memory: Memory.new_round(state.memory),
         meter: Meter.new(),
-        budget_tokens: budget.tokens,
-        prior: add_up(state.prior, harness),
-        prompt_path: path,
         port: nil,
         buffer: "",
         exit_status: nil,
@@ -956,12 +1062,359 @@ defmodule ForgeWorker.Job.Runner do
     spawn_harness(state, opts, harness_opts, {executable, args, secrets_file}, plain)
   end
 
-  # Turns and weighted tokens so far: every earlier round's, and this one's. Each round's usage is
-  # rounded on its own (`Usage.weigh/1` over that process's tokens), so the sum can differ from
-  # weighing the summed tokens by up to one per round.
+  # -- swapping a credential in place ---------------------------------------------------------------
+  #
+  # `docs/design/credentials.md` § Swapping a credential in place. A run whose own credential blocked
+  # and whose harness stopped on it asks the platform for another from the pool, and with one starts
+  # the harness again in the same job directory and session. Everything the runner keeps for the run
+  # as a whole — the clock, the correction rounds, what the budget has gone on — carries across; what
+  # is *reported* starts again, because the platform counted each part at its swap.
+
+  # What a part reports to the platform when it asks, of what a result's harness summary holds.
+  @reported ~w(usage tokens cost_usd turns session_id session_cost_usd resumed credential_return)
+
+  defp swap_or_finish(state, result) do
+    case swap_wanted(state, result) do
+      :no -> finish(state, result)
+      :exhausted -> finish(state, out_of_budget(state, result))
+      :ask -> {:noreply, ask(state, result)}
+    end
+  end
+
+  # A prompt-mode run: it finished in error, nobody stopped it, **its own credential blocks** (by
+  # `ForgeCore.RateLimit`, the rule the platform reads the same report by), it has a session to resume
+  # and time and budget left. Never one that was asked to stop, and never one without a credential.
+  defp swap_wanted(
+         %{
+           mode: :prompt,
+           slice: slice,
+           ask_credential: ask,
+           credential?: true,
+           kill_requested: nil
+         } =
+           state,
+         %Result{status: :finished, killed: nil, outcome: :error} = result
+       )
+       when slice != nil and is_function(ask, 1) do
+    with %DateTime{} <- RateLimit.blocks_until(result.harness["rate_limit"], DateTime.utc_now()),
+         session when is_binary(session) <- result.harness["session_id"],
+         # Replacing `time_left(state) > 0` with `true` is an equivalent mutant as far as a test can
+         # say: the run's clock is a timer that kills the run, and the result of a killed run has
+         # `killed` set (matched above). What is left is a process that ends in the millisecond
+         # before that timer's message is read, a race no test can hold, the timer being the
+         # runner's own and not a function the test owns.
+         true <- time_left(state) > 0 do
+      case Correction.remaining(state.spec, spent(state, result.harness)) do
+        {:ok, _left} -> :ask
+        :exhausted -> :exhausted
+      end
+    else
+      _not_a_limit_or_no_room -> :no
+    end
+  end
+
+  defp swap_wanted(_state, _result), do: :no
+
+  defp time_left(state),
+    do: state.wall_clock_ms - (System.monotonic_time(:millisecond) - state.started_at)
+
+  # Nothing left of the budget to continue on: the run ends as a run out of budget does, naming the
+  # ceiling it ran out of, rather than asking for a credential it could not use.
+  defp out_of_budget(state, result) do
+    spent = spent(state, result.harness)
+    which = if spent.turns >= state.spec.budget.turns, do: :turns, else: :tokens
+
+    %{
+      result
+      | outcome: :budget_exhausted,
+        declared_outcome: nil,
+        exhausted: which,
+        reason: if(which == :turns, do: "turn budget reached", else: "token budget reached")
+    }
+  end
+
+  defp ask(state, %Result{} = result) do
+    part = accumulate(result, state).harness
+
+    request = %{
+      "rate_limit" => part["rate_limit"],
+      "harness" => Map.take(part, @reported)
+    }
+
+    start_swap(state, request, result, true)
+  end
+
+  # Asks, and waits: **the machine is held for it**, up to `:swap_wait_ms` and never past the run's own
+  # clock. The request goes out last, after every event the stopped part sent, from this process,
+  # so the platform hears them in order (`worker-channel.md` § Protocol 19).
+  defp start_swap(state, request, result, exited?) do
+    ref = Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
+    request = Map.put(request, "ref", ref)
+    state = emit(%{type: "switching", payload: %{state: "asking"}}, state)
+
+    # `min(time_left)` is an equivalent mutant: the `:wall_clock` message ends a wait that is still
+    # open (`handle_info(:wall_clock, …)`, tested by sending it), so a wait longer than the clock is
+    # ended by the clock either way; this only avoids a timer that outlives the run's own.
+    wait = state.swap_wait_ms |> min(time_left(state)) |> max(0)
+    timer = Process.send_after(self(), {:swap_wait_over, ref}, wait)
+
+    try do
+      state.ask_credential.(request)
+    rescue
+      # An asker that cannot ask is an answer of none: the wait would only delay the same end.
+      _error -> send(self(), {:credential, ref, nil})
+    end
+
+    swap = %{
+      ref: ref,
+      result: result,
+      timer: timer,
+      exited: exited?,
+      answered: nil,
+      respawn_with: nil,
+      session: swap_session(state, result)
+    }
+
+    %{state | swap: swap}
+  end
+
+  defp swap_session(_state, %Result{harness: %{"session_id" => session}}), do: session
+
+  defp swap_session(%{finished_event: %{payload: payload}}, nil),
+    do: Map.get(payload, :session_id)
+
+  defp swap_session(_state, _result), do: nil
+
+  # The streaming trigger: a turn ended in error, nobody interrupted it, and the window report the
+  # harness last gave blocks, with a session to resume. The turn is reported as the turn it is first
+  # (`finished/2`), and the request goes after it. Nothing is held and nothing is written until it
+  # is answered.
+  defp swap_turn(
+         %{mode: :streaming, ask_credential: ask, credential?: true, swap: nil} = state,
+         event
+       )
+       when is_function(ask, 1) do
+    payload = event.payload
+
+    with true <- payload[:is_error] == true and state.interrupting == nil,
+         nil <- state.kill_requested,
+         report when is_map(report) <- state.rate_limit,
+         %DateTime{} <- RateLimit.blocks_until(window_report(report), DateTime.utc_now()),
+         session when is_binary(session) <- payload[:session_id] do
+      {:ok, session}
+    else
+      _no -> :no
+    end
+  end
+
+  defp swap_turn(_state, _event), do: :no
+
+  defp swap_answered(state, answer) do
+    state = cancel_swap_timer(state)
+
+    case answer do
+      %{"sealed" => _sealed} = credential -> take_credential(state, credential)
+      _none -> swap_none(state)
+    end
+  end
+
+  defp swap_none(%{swap: swap} = state) do
+    state = emit(%{type: "switching", payload: %{state: "none"}}, state)
+
+    if swap.exited do
+      finish_after_swap(%{state | swap: %{swap | answered: :none}})
+    else
+      # The harness lives on, on its own credential, as it always did: whatever was held behind the
+      # cut-off turn goes now.
+      notify(state, {:swap_over, state.spec.job_id})
+      {:noreply, %{state | swap: nil}}
+    end
+  end
+
+  defp take_credential(%{swap: swap} = state, credential) do
+    state = %{state | swap: %{swap | respawn_with: credential}}
+
+    if swap.exited do
+      {:noreply, respawn_swapped(state)}
+    else
+      # A conversation's harness may outlive its turn: it is ended before the next starts, and the
+      # exit is what starts it (`handle_info({:conclude, …})`).
+      Proc.impl().signal(state.port, "TERM")
+      Process.send_after(self(), {:force_kill, state.generation}, state.grace_ms)
+      {:noreply, state}
+    end
+  end
+
+  # The wait ran out, or the run's clock did. **The run ends as a limited run**, with the ref it did
+  # not take on its result: if the platform swapped for it all the same, that is how it closes the
+  # swap's run with nothing on it (`Forge.Jobs.complete/2`).
+  defp give_up_swap(%{swap: swap} = state) do
+    state = state |> cancel_swap_timer() |> no_answer()
+    state = %{state | swap: %{swap | answered: :gave_up, respawn_with: nil}}
+    end_when_exited(state)
+  end
+
+  # A cancel or a close while the answer is awaited gives the swap up in the same way, and a cancel
+  # leaves the run killed as `kill/2` would: the result is concluded again for it.
+  defp cancel_swap(%{swap: swap} = state) do
+    state = state |> cancel_swap_timer() |> no_answer()
+
+    state = %{
+      state
+      | kill_requested: state.kill_requested || :operator,
+        killed: state.killed || :operator,
+        swap: %{swap | answered: :gave_up, respawn_with: nil, result: nil}
+    }
+
+    end_when_exited(state)
+  end
+
+  # A close is the conversation ending, not the operator cancelling: the run is not marked killed.
+  defp cancel_close(%{swap: swap} = state) do
+    state = state |> cancel_swap_timer() |> no_answer()
+
+    end_when_exited(%{state | swap: %{swap | answered: :gave_up, respawn_with: nil}})
+  end
+
+  # The line that says the request was given up on, for whatever reason.
+  defp no_answer(state), do: emit(%{type: "switching", payload: %{state: "no_answer"}}, state)
+
+  defp end_when_exited(%{swap: %{exited: true}} = state), do: finish_after_swap(state)
+
+  defp end_when_exited(state) do
+    # Still alive: ended, and the exit finishes the run.
+    Proc.impl().signal(state.port, "TERM")
+    Process.send_after(self(), {:force_kill, state.generation}, state.grace_ms)
+    {:noreply, state}
+  end
+
+  # The run ends on the result it had when it asked — or, for a conversation, the one its ending
+  # makes — carrying the ref of an answer it did not take.
+  defp finish_after_swap(%{swap: swap} = state) do
+    result = swap.result || conclude(state)
+    result = if swap.answered == :gave_up, do: put_request(result, swap.ref), else: result
+    finish(%{state | swap: nil}, result)
+  end
+
+  defp put_request(%Result{} = result, ref),
+    do: %{result | harness: Map.put(result.harness || %{}, "credential_request", ref)}
+
+  defp cancel_swap_timer(%{swap: %{timer: timer}} = state) do
+    Process.cancel_timer(timer)
+    state
+  end
+
+  # The new process: the credential in its environment through the sealed path of spawn and no other
+  # (`ForgeWorker.Job.Credential.put/3`), **replacing the run's credential in its spawn options** so
+  # that a correction after the swap runs on it too, the same session by `--resume`, and for a
+  # workflow job the continuation and only what was left of the budget.
+  defp respawn_swapped(%{swap: swap} = state) do
+    opts = state.spawn_opts.()
+    job_id = state.spec.job_id
+    session = swap.session
+
+    harness_opts =
+      opts
+      |> Keyword.get(:harness_opts, [])
+      |> ForgeWorker.Job.Credential.put(
+        %{"job_id" => job_id, "credential" => swap.respawn_with},
+        state.harness.driver()
+      )
+      |> Keyword.put(:resume_session, session)
+      # The session being resumed is this run's own, not a predecessor's to fork from.
+      |> Keyword.put(:fork_session, false)
+
+    opts = Keyword.put(opts, :harness_opts, harness_opts)
+    n = state.swaps + 1
+
+    state = %{
+      state
+      | swap: nil,
+        swaps: n,
+        spawn_opts: fn -> opts end,
+        credential_hash: nil,
+        rate_limit: nil,
+        stalled: false,
+        secrets: ForgeWorker.Job.Secrets.add_credential(state.secrets, job_id, swap.respawn_with),
+        # What the credential's account has spent in the session so far is not this part's: the
+        # next total starts from it (`Session.own_cost/3`).
+        baseline: swapped_baseline(state, swap)
+    }
+
+    swapped_start(state, swap, opts, harness_opts, n)
+  end
+
+  defp swapped_baseline(_state, %{result: %Result{harness: %{"session_cost_usd" => total}}})
+       when is_number(total),
+       do: total
+
+  defp swapped_baseline(%{finished_event: %{payload: %{total_cost_usd: total}}}, _swap)
+       when is_number(total),
+       do: total
+
+  defp swapped_baseline(state, _swap), do: state.baseline
+
+  defp swapped_start(%{mode: :prompt} = state, swap, opts, harness_opts, n) do
+    # Of the result as the process made it: `total/2` adds the rounds before it and the parts before
+    # the swap itself, and a result already accumulated would count the rounds twice.
+    spent = total(state, swap.result.harness)
+
+    # Not `:exhausted`: it was asked before the request went out.
+    {:ok, budget} =
+      Correction.remaining(state.spec, %{turns: spent["turns"], tokens: spent["usage"]})
+
+    # A run an extension reopened was told of it by its first process, and this one is that process's
+    # session continuing (`ForgeCore.Prompt.continuation/4`).
+    spec = %{state.spec | budget: budget, extension: later_run(state.spec.extension)}
+    path = Path.join(state.job_dir, "swap-#{n}.md")
+
+    Dir.write_new!(
+      path,
+      Prompt.continuation(spec, state.job_dir, resolve_head(Keyword.get(opts, :head)), [])
+    )
+
+    state = %{
+      state
+      | spent_before: spent,
+        prior: nil,
+        budget_tokens: budget.tokens,
+        prompt_path: path
+    }
+
+    start_again(state, opts, harness_opts, spec)
+  end
+
+  defp swapped_start(%{mode: :streaming} = state, swap, opts, harness_opts, n) do
+    # What the stopped process used comes off what the chat may still use, so its cap counts both.
+    used = Meter.usage(state.meter)
+    left = if is_integer(state.budget_tokens), do: state.budget_tokens - used
+
+    # The person's words the cut-off turn was answering, after the one line saying why they are sent
+    # again; never the composed preamble, which the session already holds.
+    path = Path.join(state.job_dir, "swap-#{n}.md")
+    Dir.write_new!(path, Prompt.cut_off() <> "\n\n" <> (state.turn_text || ""))
+
+    state = %{state | budget_tokens: left, prompt_path: path}
+    state = start_again(state, opts, harness_opts, state.spec)
+    notify(state, {:credential_swapped, state.spec.job_id, swap.respawn_with})
+    state
+  end
+
+  defp later_run(%{} = extension), do: Map.put(extension, "later_run", true)
+  defp later_run(other), do: other
+
+  # Turns and weighted tokens so far: every earlier round's, and this one's, **and every earlier
+  # part's before a swap** (`spent_before`), which the budget counts though the result does not
+  # report it. Each round's usage is rounded on its own (`Usage.weigh/1` over that process's
+  # tokens), so the sum can differ from weighing the summed tokens by up to one per round.
   defp spent(state, harness) do
-    total = add_up(state.prior, harness)
+    total = total(state, harness)
     %{turns: total["turns"], tokens: total["usage"]}
+  end
+
+  defp total(state, harness) do
+    part = add_up(state.prior, harness)
+    if state.spent_before, do: add_up(state.spent_before, part), else: part
   end
 
   defp token_budget(:prompt, %Spec{budget: %{tokens: tokens}}, _opts), do: tokens
@@ -1059,9 +1512,9 @@ defmodule ForgeWorker.Job.Runner do
   # bounds that wait rather than hanging the job. It is not the path a healthy run takes.
   defp maybe_conclude(%{exit_status: status, eof: eof} = state) when status != nil do
     if eof do
-      handle_info({:conclude, state.corrections}, state)
+      handle_info({:conclude, state.generation}, state)
     else
-      Process.send_after(self(), {:conclude, state.corrections}, @eof_grace_ms)
+      Process.send_after(self(), {:conclude, state.generation}, @eof_grace_ms)
       {:noreply, state}
     end
   end
@@ -1099,7 +1552,12 @@ defmodule ForgeWorker.Job.Runner do
   defp emit(%{type: type, payload: payload} = event, state) do
     state =
       try do
-        state.sink.(%{type: "job.harness." <> type, payload: payload, job_id: state.spec.job_id})
+        state.sink.(%{
+          type: "job.harness." <> type,
+          payload: mask_swapped(state, payload),
+          job_id: state.spec.job_id
+        })
+
         state
       rescue
         error -> sink_failed(state, type, error)
@@ -1112,6 +1570,13 @@ defmodule ForgeWorker.Job.Runner do
       _ -> state
     end
   end
+
+  # **A run that has been swapped masks what it holds itself**, before its sink does: the sink was
+  # made with the credential the run began on, and the one it was swapped to joins the run's own set
+  # (`Secrets.add_credential/2`) without the sink being rebuilt. Only then, since the sink already
+  # masks every event the run began with and each masking opens the secrets.
+  defp mask_swapped(%{swaps: 0}, payload), do: payload
+  defp mask_swapped(state, payload), do: ForgeWorker.Job.Secrets.mask(state.secrets, payload)
 
   # The first failure is a line in the machine's log; the rest only the journal's, since a sink
   # that fails once fails for every event after it and would fill the log with one fact.
@@ -1153,8 +1618,18 @@ defmodule ForgeWorker.Job.Runner do
           |> Map.put(:credential_return, returned)
         end)
 
-      notify(state, {:turn, state.spec.job_id, state.turns, label(state, event)})
-      %{state | interrupting: nil, turn_open: false}
+      swapping = swap_turn(state, event)
+      notify(state, {:turn, state.spec.job_id, state.turns, label(state, event, swapping)})
+      state = %{state | interrupting: nil, turn_open: false}
+
+      case swapping do
+        {:ok, _session} ->
+          request = %{"rate_limit" => window_report(state.rate_limit), "harness" => %{}}
+          start_swap(state, request, nil, false)
+
+        :no ->
+          state
+      end
     else
       # A job on a driver with a conversation of its own is one turn, and that turn's end is the
       # job's: closing stdin is how the process is told, as it is for a conversation.
@@ -1167,8 +1642,14 @@ defmodule ForgeWorker.Job.Runner do
   # genuine execution error reports, which the spike measured. Only this process knows it asked
   # for the interrupt, so only this process can say so; left to the payload, an operator's own
   # Stop renders in their conversation as a failure. See `docs/design/conversations.md` § Turns.
-  defp label(%{interrupting: nil}, event), do: event
-  defp label(_state, event), do: put_in(event.payload[:interrupted], true)
+  #
+  # **A turn a swap follows is labelled `swapping`**: the conversation keeps its messages held and
+  # asks for nothing more of the harness until the swap is decided.
+  defp label(%{interrupting: nil}, event, {:ok, _session}),
+    do: put_in(event.payload[:swapping], true)
+
+  defp label(%{interrupting: nil}, event, :no), do: event
+  defp label(_state, event, _swapping), do: put_in(event.payload[:interrupted], true)
 
   defp notify(%{owner: nil}, _message), do: :ok
   defp notify(%{owner: owner}, message), do: send(owner, message)
@@ -1177,7 +1658,7 @@ defmodule ForgeWorker.Job.Runner do
 
   defp kill(%{killed: nil, port: port} = state, reason) do
     Proc.impl().signal(port, "TERM")
-    Process.send_after(self(), {:force_kill, state.corrections}, state.grace_ms)
+    Process.send_after(self(), {:force_kill, state.generation}, state.grace_ms)
     state = %{state | kill_requested: state.kill_requested || reason}
 
     # A harness that already produced its result finished on its own; the signal only

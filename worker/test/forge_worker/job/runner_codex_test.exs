@@ -347,4 +347,98 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
       close(pid)
     end
   end
+
+  # **Codex's account is limited too** (`docs/design/credentials.md` § Swapping a credential in
+  # place): the stand-in's first process fails its turn on the limit (`limited_until_swapped`),
+  # and the thread is resumed on the login the platform gives.
+  describe "swapping a credential in place" do
+    defp login_answer(login, job_id) do
+      %{
+        "harness" => "codex",
+        "kind" => "chatgpt_login",
+        "sealed" => ForgeCore.Job.Credential.seal(login, worker_token_hash(), job_id)
+      }
+    end
+
+    defp asking(extra) do
+      test_pid = self()
+      [ask_credential: fn request -> send(test_pid, {:asked, request}) end] ++ extra
+    end
+
+    test "the thread is resumed on the login it is given, and the first one comes back refreshed",
+         context do
+      hash = worker_token_hash()
+      job = spec()
+
+      pid =
+        run(
+          context,
+          "limited_until_swapped",
+          asking(
+            spec: job,
+            slice: ForgeWorker.Slice.Direct,
+            extra_env: [{"FAKE_CODEX_ROTATES", "1"}]
+          )
+        )
+
+      assert_receive {:asked, request}, 10_000
+      assert request["rate_limit"]["status"] == "rejected"
+
+      # What the login became in the stopped process goes back with the request, sealed as a return.
+      sealed = request["harness"]["credential_return"]
+      assert {:ok, text} = ForgeCore.Job.Credential.open(sealed, hash, job.job_id, :return)
+      assert text =~ "rotated-1"
+
+      second = ~s({"tokens":{"refresh_token":"rt-two"}})
+      send(pid, {:credential, request["ref"], login_answer(second, job.job_id)})
+      {:ok, result} = Runner.await(pid, 10_000)
+
+      assert result.outcome == :converged
+      dir = job_dir(result)
+      assert File.read!(Path.join(dir, "fake-run-1.auth.json")) =~ "rt-secret"
+      assert File.read!(Path.join(dir, "fake-run-2.auth.json")) =~ "rt-two"
+      refute File.read!(Path.join(dir, "fake-run-2.auth.json")) =~ "rt-secret"
+      assert File.read!(Path.join(dir, "fake-run-2.args")) =~ "app-server"
+    end
+
+    # The login the first process was given is in `$HOME/.codex/auth.json` and the second one is
+    # handed a token: nothing there may be read as a login, or the run goes on on an account the
+    # platform has handed to another run.
+    test "a swap from a login to an access token leaves no login on disk", context do
+      hash = worker_token_hash()
+      job = spec()
+
+      pid =
+        run(context, "limited_until_swapped", asking(spec: job, slice: ForgeWorker.Slice.Direct))
+
+      assert_receive {:asked, request}, 10_000
+
+      token = %{
+        "harness" => "codex",
+        "kind" => "access_token",
+        "sealed" => ForgeCore.Job.Credential.seal("tok-two", hash, job.job_id)
+      }
+
+      send(pid, {:credential, request["ref"], token})
+      {:ok, result} = Runner.await(pid, 10_000)
+
+      assert result.outcome == :converged
+      dir = job_dir(result)
+      assert File.read!(Path.join(dir, "fake-run-1.auth.json")) =~ "rt-secret"
+      assert File.read!(Path.join(dir, "fake-run-2.token")) == "tok-two"
+      refute File.exists?(Path.join(dir, "fake-run-2.auth.json"))
+    end
+
+    test "none to give ends it as a limited run", context do
+      worker_token_hash()
+      pid = run(context, "limited_until_swapped", asking(slice: ForgeWorker.Slice.Direct))
+      assert_receive {:asked, request}, 10_000
+      send(pid, {:credential, request["ref"], nil})
+      {:ok, result} = Runner.await(pid, 10_000)
+
+      assert result.outcome == :error
+      assert result.harness["rate_limit"]["status"] == "rejected"
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+  end
 end

@@ -493,6 +493,22 @@ defmodule Forge.Events do
     "#{name} #{input |> Jason.encode!() |> String.slice(0, 160)}"
   end
 
+  # *five-hour limit, resets 14:00 UTC*, *weekly limit, resets Mon 14:00 UTC* (`seven_day`), *usage
+  # limit* for a type nobody knows; no reset when none was given.
+  defp limit_sentence(payload) do
+    {name, format} =
+      case payload["rate_limit_type"] do
+        "five_hour" -> {"five-hour limit", "%H:%M UTC"}
+        "seven_day" -> {"weekly limit", "%a %H:%M UTC"}
+        _unknown -> {"usage limit", "%H:%M UTC"}
+      end
+
+    case ForgeCore.RateLimit.at(payload["resets_at"]) do
+      nil -> name
+      reset -> name <> ", resets " <> Calendar.strftime(reset, format)
+    end
+  end
+
   defp with_note(sentence, note, bound) when is_binary(note) and note != "",
     do: sentence <> " · " <> bounded(note, 200, bound)
 
@@ -548,6 +564,23 @@ defmodule Forge.Events do
     ]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" · ")
+  end
+
+  # A usage limit and a swap of credentials, in words and **naming nobody**: the credential's id,
+  # its name and its owner are not on any member's Activity (`docs/design/credentials.md` § Swapping
+  # a credential in place, `docs/design/ui.md` § Activity).
+  defp describe(%Event{type: "job.rate_limited", payload: payload}, _bound),
+    do: limit_sentence(payload)
+
+  defp describe(%Event{type: "job.credential_changed"}, _bound), do: "moved to another credential"
+
+  defp describe(%Event{type: "job.harness.switching", payload: %{"state" => state}}, _bound)
+       when state in ["asking", "none", "no_answer"] do
+    case state do
+      "asking" -> "limited · switching credential"
+      "none" -> "no other credential is free"
+      "no_answer" -> "no answer in time"
+    end
   end
 
   # A machine stopping for an update (`docs/design/worker-tier.md` § Updating a permanent

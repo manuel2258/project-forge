@@ -141,6 +141,7 @@ defmodule ForgeWeb.Actions do
   def now_words({:rate_limited, %DateTime{} = at}),
     do: "rate limited, resumes #{Calendar.strftime(at, "%H:%M")} UTC"
 
+  def now_words({:switching}), do: "△ limited · switching credential"
   def now_words({:memory, payload}), do: Forge.Jobs.Memory.sentence(payload)
   def now_words({:action, action}), do: doing(kind(action), action)
 

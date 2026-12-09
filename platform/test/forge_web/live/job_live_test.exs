@@ -659,4 +659,134 @@ defmodule ForgeWeb.JobLiveTest do
       assert shown =~ "Hide 1 harness notices"
     end
   end
+
+  # **A credential's name is its owner's** (`docs/design/ui.md` § The job page, ticket 105): the
+  # *credential* fact and the runs' *on {name}* say it to the person whose it is; anybody else is
+  # told only that a run was on another member's credential, and a run a usage limit ended says so
+  # to everyone.
+  describe "the credential a job ran on" do
+    setup %{user: user, project: project, ticket: ticket} do
+      mine =
+        Forge.ForgeFixtures.pool!(
+          project,
+          Forge.ForgeFixtures.credential_fixture(user, %{name: "<i>my-account</i>"})
+        )
+
+      stranger = Forge.AccountsFixtures.user_fixture()
+
+      theirs =
+        Forge.ForgeFixtures.pool!(
+          project,
+          Forge.ForgeFixtures.credential_fixture(stranger, %{name: "the-strangers-account"})
+        )
+
+      job = run_pending(ticket)
+      [%{worker_id: worker} | _] = Forge.Jobs.Runs.for_job(job.id)
+      Repo.delete_all(from r in Run, where: r.job_id == ^job.id)
+      now = DateTime.utc_now(:second)
+
+      insert = fn attrs ->
+        Repo.insert!(
+          struct(
+            Run,
+            Map.merge(
+              %{job_id: job.id, worker_id: worker, started_at: now, finished_at: now},
+              attrs
+            )
+          )
+        )
+      end
+
+      %{job: job, mine: mine, theirs: theirs, insert: insert}
+    end
+
+    test "the fact names it to its owner and is not a row for anybody else", ctx do
+      %{conn: conn, project: project, ticket: ticket, job: job, mine: mine, theirs: theirs} = ctx
+
+      # Set on the row, not through the struct made before the job's own pick: a change to what the
+      # struct already holds would be no change at all.
+      set = fn id ->
+        Repo.update_all(from(j in Job, where: j.id == ^job.id), set: [credential_id: id])
+      end
+
+      set.(mine.id)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      assert has_element?(view, "#job-credential", "<i>my-account</i>")
+      # As text, not as markup.
+      refute render(view) =~ "<i>my-account</i>"
+      assert render(view) =~ ~s(title="&lt;i&gt;my-account&lt;/i&gt;")
+
+      set.(theirs.id)
+      {:ok, view, html} = live(conn, page(project, ticket, job))
+      refute has_element?(view, "#job-credential")
+      refute html =~ "the-strangers-account"
+
+      set.(nil)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      refute has_element?(view, "#job-credential")
+    end
+
+    test "each run says what it ran on, and how a usage limit ended it", ctx do
+      %{conn: conn, project: project, ticket: ticket, job: job, mine: mine, theirs: theirs} = ctx
+
+      limited = ctx.insert.(%{credential_id: mine.id})
+      other = ctx.insert.(%{credential_id: theirs.id})
+      none = ctx.insert.(%{credential_id: nil})
+
+      {:ok, _event} =
+        Forge.Events.append("job.rate_limited", :system, %{
+          ticket_id: ticket.id,
+          job_id: job.id,
+          payload: %{"credential_id" => mine.id, "status" => "rejected", "run_id" => limited.id}
+        })
+
+      {:ok, view, html} = live(conn, page(project, ticket, job))
+
+      assert has_element?(view, "#run-#{limited.id}-credential", "on <i>my-account</i>")
+      assert has_element?(view, "#run-#{limited.id}-limited", "stopped by its usage limit")
+
+      assert has_element?(
+               view,
+               "#run-#{other.id}-credential",
+               "on another member's credential"
+             )
+
+      refute has_element?(view, "#run-#{other.id}-limited")
+      refute html =~ "the-strangers-account"
+      refute has_element?(view, "#run-#{none.id}-credential")
+      refute has_element?(view, "#run-#{none.id}-limited")
+    end
+
+    test "a run a usage limit ended says so to a person whose credential it was not", ctx do
+      %{conn: conn, project: project, ticket: ticket, job: job, theirs: theirs} = ctx
+      run = ctx.insert.(%{credential_id: theirs.id})
+
+      {:ok, _event} =
+        Forge.Events.append("job.rate_limited", :system, %{
+          ticket_id: ticket.id,
+          job_id: job.id,
+          payload: %{"credential_id" => theirs.id, "status" => "rejected", "run_id" => run.id}
+        })
+
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      assert has_element?(view, "#run-#{run.id}-limited", "stopped by its usage limit")
+      refute has_element?(view, "#run-#{run.id}-credential", "the-strangers-account")
+    end
+
+    # A report from before the field named no run: nothing is said of the runs it might have ended.
+    test "a report that names no run limits none", ctx do
+      %{conn: conn, project: project, ticket: ticket, job: job, mine: mine} = ctx
+      run = ctx.insert.(%{credential_id: mine.id})
+
+      {:ok, _event} =
+        Forge.Events.append("job.rate_limited", :system, %{
+          ticket_id: ticket.id,
+          job_id: job.id,
+          payload: %{"credential_id" => mine.id, "status" => "rejected"}
+        })
+
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      refute has_element?(view, "#run-#{run.id}-limited")
+    end
+  end
 end

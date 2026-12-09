@@ -265,6 +265,22 @@ defmodule ForgeWeb.WorkerChannel do
     {:noreply, socket}
   end
 
+  # A run whose credential is limited asks for another (`docs/design/worker-channel.md` § Protocol
+  # 19). **The reply is the answer**: the new credential, sealed for this worker and this job, or
+  # none — which is every refusal, and records nothing (`Forge.Jobs.Swap.answer/3`). Asked after
+  # `owns/2` like every message about a job, and a machine that is not the job's gets *none* and not
+  # an error, so a worker cannot tell which jobs exist.
+  def handle_in("credential_wanted", %{"job_id" => job_id, "ref" => ref} = payload, socket)
+      when is_binary(job_id) and is_binary(ref) do
+    credential =
+      case owns(socket, job_id) do
+        :ok -> Jobs.Swap.answer(job_id, socket.assigns.worker_id, payload)
+        {:error, :not_your_job} -> nil
+      end
+
+    {:reply, {:ok, %{"ref" => ref, "credential" => credential}}, socket}
+  end
+
   def handle_in("result", %{"job_id" => job_id, "result" => result}, socket) do
     ack(
       with(

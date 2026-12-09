@@ -59,6 +59,10 @@ defmodule ForgeWeb.Transcript do
     default: [],
     doc: "`ForgeWeb.WorkScreen.transcript_links/3`: what the swept line links"
 
+  attr :credentials, :map,
+    default: %{},
+    doc: "the viewer's own credentials' names by id: a swap's line names only one of these"
+
   def transcript(assigns) do
     assigns = assign(assigns, entries: entries(assigns.messages))
 
@@ -69,7 +73,7 @@ defmodule ForgeWeb.Transcript do
       id={"said-#{index}"}
     >
       <div
-        :if={labelled? and message.role not in [:notice, :swept]}
+        :if={labelled? and message.role not in [:notice, :swept, :continued]}
         class="flex items-baseline gap-2 font-mono text-[11px] tracking-[.14em] uppercase opacity-50"
       >
         <%= if message.role == :user do %>
@@ -128,6 +132,15 @@ defmodule ForgeWeb.Transcript do
         {message.text}
       </p>
 
+      <%!-- Where a usage limit cut the turn off and the work went on, on the credential the pool
+            gave next: named for the person whose it is, else "another credential" — a name is its
+            owner's (`docs/design/credentials.md` § Swapping a credential in place). --%>
+      <p :if={message.role == :continued} class="chat-continued text-sm/[1.55] text-warning">
+        <span class="[overflow-wrap:anywhere]" title={continued_title(message, @credentials)}>
+          {continued_words(message, @credentials)}
+        </span>
+      </p>
+
       <%!-- Where the sweep stands among what was kept, once it took the tool calls (`docs/design/storage.md`
             § Retention): neither side's words. --%>
       <ForgeWeb.WorkScreen.swept_line
@@ -137,6 +150,38 @@ defmodule ForgeWeb.Transcript do
       />
     </li>
     """
+  end
+
+  @doc """
+  The words of a swap's line: `usage limit · continued on {name}` or `… on another credential`.
+  The △ before them is drawn by the stylesheet for every warning-coloured word (`.text-warning`), so
+  it is not in the text.
+  """
+  @spec continued_words(map(), %{String.t() => String.t()}) :: String.t()
+  def continued_words(%{to: to}, credentials) do
+    case Map.fetch(credentials, to) do
+      {:ok, name} -> "usage limit · continued on #{truncate(name)}"
+      :error -> "usage limit · continued on another credential"
+    end
+  end
+
+  @doc """
+  The whole of the credential's name for the line's `title`, when `continued_words/2` cut it short:
+  the name is given in full where the line shortens it (criterion: a cut name is never lost). Nil
+  when the line says all there is.
+  """
+  @spec continued_title(map(), %{String.t() => String.t()}) :: String.t() | nil
+  def continued_title(%{to: to}, credentials) do
+    case Map.fetch(credentials, to) do
+      {:ok, name} -> if truncate(name) == name, do: nil, else: name
+      :error -> nil
+    end
+  end
+
+  # A name is the owner's own text: kept short so a line stays one line on a phone, the whole of
+  # it in the credential fact and on the settings row.
+  defp truncate(name) do
+    if String.length(name) > 40, do: String.slice(name, 0, 39) <> "…", else: name
   end
 
   @doc """

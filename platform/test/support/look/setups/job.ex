@@ -5,8 +5,15 @@ defmodule Forge.Look.Setups.Job do
   second is running now, with a plan, edits, a failing then a passing test and the agent's
   words — and a command the second attempt invoked.
 
+  Ticket 105 adds `swapped`, a third attempt whose first run a usage limit stopped on the member's
+  *Personal account* and whose second goes on on the *Work account*: the credential fact, each run's
+  *on {name}* and *stopped by its usage limit*.
+
+  `swapped_other` is the same on credentials of another member's: what the member sees of them is
+  *another credential*, and no name.
+
   Users: `member`. Paths: `failed` (the first attempt, `6e`), `running` (the second, `21a`,
-  `21b`), `command`. Made from fixtures — no repository, so the strip's Changes counts nothing.
+  `21b`), `command`, `swapped`, `swapped_other`. Made from fixtures — no repository, so the strip's Changes counts nothing.
   """
 
   @behaviour Forge.Look.Setups
@@ -42,6 +49,8 @@ defmodule Forge.Look.Setups.Job do
     failed = failed!(ticket, machine, now)
     running = running!(ticket, machine, now)
     command = command!(ticket, running, now)
+    swapped = swapped!(ticket, machine, member, now, 3)
+    swapped_other = swapped!(ticket, machine, user_fixture(), now, 4)
 
     path = &"/tickets/#{project.name}/#{ticket.number}/jobs/#{&1.id}"
 
@@ -50,7 +59,9 @@ defmodule Forge.Look.Setups.Job do
       paths: %{
         "failed" => path.(failed),
         "running" => path.(running),
-        "command" => path.(command)
+        "command" => path.(command),
+        "swapped" => path.(swapped),
+        "swapped_other" => path.(swapped_other)
       }
     }
   end
@@ -250,6 +261,65 @@ defmodule Forge.Look.Setups.Job do
         type: "job.harness.tool_result",
         payload: %{tool_use_id: id, is_error: error?, excerpt: excerpt, bytes: byte_size(excerpt)}
       })
+  end
+
+  # A usage limit stopped the first run, the pool had another credential, and the job went on.
+  defp swapped!(ticket, machine, owner, now, attempt) do
+    first = credential_fixture(owner, %{name: "Personal account"})
+    second = credential_fixture(owner, %{name: "Work account"})
+
+    job =
+      job_fixture(%{
+        ticket: ticket,
+        state: "implementing",
+        attempt: attempt,
+        status: :running,
+        spec: spec(ticket)
+      })
+
+    said!(job, "Writing the migration for the score table.")
+
+    stopped =
+      Repo.insert!(%Run{
+        job_id: job.id,
+        worker_id: machine.id,
+        credential_id: first.id,
+        started_at: DateTime.add(now, -900, :second),
+        finished_at: DateTime.add(now, -300, :second),
+        usage: 410_000
+      })
+
+    Repo.insert!(%Run{
+      job_id: job.id,
+      worker_id: machine.id,
+      credential_id: second.id,
+      started_at: DateTime.add(now, -300, :second),
+      usage: 90_000
+    })
+
+    {:ok, _event} =
+      Forge.Events.append("job.rate_limited", {:job, job.id}, %{
+        ticket_id: ticket.id,
+        job_id: job.id,
+        payload: %{
+          "credential_id" => first.id,
+          "rate_limit_type" => "five_hour",
+          "status" => "rejected",
+          "resets_at" => System.os_time(:second) + 3 * 3600,
+          "run_id" => stopped.id
+        }
+      })
+
+    {:ok, _event} =
+      Forge.Events.append("job.credential_changed", :system, %{
+        ticket_id: ticket.id,
+        job_id: job.id,
+        payload: %{"from" => first.id, "to" => second.id, "request" => "look-ref"}
+      })
+
+    job
+    |> Jobs.Job.progress_changeset(%{credential_id: second.id})
+    |> Repo.update!()
   end
 
   defp run!(job, machine, started, finished, usage) do

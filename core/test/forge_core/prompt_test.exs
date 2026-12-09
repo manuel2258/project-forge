@@ -1689,4 +1689,15 @@ defmodule ForgeCore.PromptTest do
       assert String.ends_with?(prompt, "`git log` says which.\n")
     end
   end
+
+  describe "cut_off/0" do
+    test "says the answer was cut off by a usage limit and goes on on another credential" do
+      line = Prompt.cut_off()
+
+      assert line =~ "cut off by a usage limit"
+      assert line =~ "another credential"
+      # One line: it is followed by the messages, separated by a blank line.
+      refute line =~ "\n"
+    end
+  end
 end

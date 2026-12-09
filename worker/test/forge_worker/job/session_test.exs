@@ -84,6 +84,31 @@ defmodule ForgeWorker.Job.SessionTest do
     refute_received {:uploaded, _path, _body}
   end
 
+  # A run swapped to another credential printed it: the session leaves with the credentials the run
+  # holds now, not only the one its assignment sealed.
+  test "a credential the run was swapped to is masked in the session it uploads",
+       %{job_dir: job_dir, assignment: assignment} do
+    {:ok, hash} = Credential.token_hash(ForgeWorker.Config.token())
+    swapped = %{"sealed" => Credential.seal("sk-SWAPPED-key", hash, "job-1")}
+
+    [rollout] =
+      Path.wildcard(Path.join([Dir.home_dir(job_dir), ".codex", "sessions", "**", "*.jsonl"]))
+
+    File.write!(rollout, ~s({"type":"event_msg","text":"printed sk-SWAPPED-key"}\n), [:append])
+
+    secrets =
+      assignment
+      |> ForgeWorker.Job.Secrets.from_assignment(job_dir)
+      |> ForgeWorker.Job.Secrets.add_credential("job-1", swapped)
+
+    assert "job/job-1/session/1.jsonl" =
+             Session.upload(job_dir, @thread, assignment, 1, Codex, secrets)
+
+    assert_received {:uploaded, "/store/job/job-1/session/1.jsonl", body}
+    assert body =~ "printed [secret credential]"
+    refute body =~ "sk-SWAPPED-key"
+  end
+
   test "Claude Code's layout does not find a Codex rollout", %{
     job_dir: job_dir,
     assignment: assignment

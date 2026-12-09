@@ -1602,12 +1602,15 @@ defmodule Forge.FlowTest do
     assert Artifacts.latest(ticket.id, "transcript-refining-1.jsonl")
     assert Forge.Git.Tokens.revoke_for_job(job.id) == 0
 
-    assert %{"credential_id" => limited, "rate_limit_type" => "five_hour"} =
+    assert %{"credential_id" => limited, "rate_limit_type" => "five_hour", "run_id" => run_id} =
              Events.for_ticket(ticket.id)
              |> Enum.find(&(&1.type == "job.rate_limited"))
              |> Map.fetch!(:payload)
 
     assert limited == on
+
+    # The run it ended is named, which is how the job page says so of that run.
+    assert Forge.Repo.get!(Forge.Jobs.Run, run_id).job_id == job.id
 
     resumed = FakeWorker.assign(Jobs.get!(job.id), worker)
     assert resumed["resume_session"] == "sess-42"

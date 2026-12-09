@@ -1030,6 +1030,24 @@ is all a person sees. It shows a failed Claude Code turn too — `Not logged in`
 Interrupting is a `control_request` written to the same stdin, not the channel's `cancel`: `cancel`
 ends the process, and for a conversation the process is the thing being kept.
 
+## A turn a usage limit cut off (ticket 105)
+
+A turn that ends in error with a window report that blocks, on the credential the chat is on, is
+reported as the turn it is (`chat.turn`, with its figure on the run that spent it) and then, if
+another credential in the project's pool is free, **the chat goes on in place**: the worker ends the
+harness if it still lives, starts it again with `--resume` of the same session on the new credential
+(`credentials.md` § Swapping a credential in place) and sends it **every message the cut-off turn was
+answering** — the text of the `send_message` that opened it, or the spec's prompt for a first turn that
+was not held, never the composed preamble the session already holds — after one line that the previous
+answer was cut off by a usage limit and continues on another credential
+(`ForgeCore.Prompt.cut_off/0`). A message that arrived while the turn ran, or during the swap, is held
+and goes after the continuation's turn, as any held message does; none is lost and none sent twice.
+The conversation's cap counts what both processes spent (`budget_tokens` is lowered by what the first
+used). A cut-off turn whose commit found the branch moved asks for nothing. **With nothing free, or no
+answer in five minutes, the chat stays as it was**: on its credential, showing rate limited, until it
+is reopened; a Stop during the wait does nothing and a close gives the swap up. The re-sent messages
+are not drawn a second time; the Talk draws one line at the point of the swap (`ui.md` § Talk).
+
 ## The wire
 
 Four additions to `docs/design/worker-channel.md` § Messages, and `delivered` from protocol 15 (below).

@@ -440,4 +440,89 @@ defmodule Forge.CodexRenewalTest do
     assert events("credential.renewed") == []
     assert events("credential.renewal_refused") == []
   end
+
+  # **The login comes back before the run that held it closes** (`docs/design/credentials.md` §
+  # Swapping a credential in place): it is live while the swap is asked, and a return that came after
+  # the run ended would be the stale one the rule refuses. The account the swap leaves keeps what the
+  # stopped part refreshed, so that the next run on it does not start from a spent login.
+  test "a swap keeps the login the limited part refreshed, while its run is still live", ctx do
+    second =
+      credential_fixture(Repo.get!(Forge.Accounts.User, ctx.credential.user_id), %{
+        harness: "codex",
+        kind: "chatgpt_login",
+        secret: login("acct-2", "rt-two")
+      })
+
+    Repo.update_all(from(c in Credential, where: c.id == ^second.id), set: [account_id: "acct-2"])
+    pool!(ctx.project, second)
+
+    renewed = login("acct-1", "rt-after-the-limit")
+
+    request = %{
+      "ref" => "swap-1",
+      "rate_limit" => %{
+        "status" => "rejected",
+        "resets_at" => System.os_time(:second) + 3600,
+        "rate_limit_type" => "five_hour"
+      },
+      "harness" => %{"credential_return" => seal(renewed, ctx.worker, ctx.chat)}
+    }
+
+    assert %{"kind" => "chatgpt_login"} =
+             Forge.Jobs.Swap.answer(ctx.chat.id, ctx.worker.id, request)
+
+    assert Jobs.get!(ctx.chat.id).credential_id == second.id
+    assert stored(ctx.credential) == renewed
+    assert [%{payload: %{"job_id" => job_id}}] = events("credential.renewed")
+    assert job_id == ctx.chat.id
+    assert events("credential.renewal_refused") == []
+    refute inspect(Enum.map(Repo.all(Events.Event), & &1.payload)) =~ @marker
+  end
+
+  # **A refusal where a login was taken meanwhile** (`Forge.Jobs.Swap`): the pick found the second
+  # login free and the index on live exclusive runs refused the new run, as it does an `assign`. The
+  # race itself needs two sessions; the state it leaves is made here by a live run of the job's own
+  # on the second login, which the pick does not count (a job's own runs are not another's hold) and
+  # the index does. The answer is *none*, nothing is kept, and the channel is not crashed.
+  test "a swap that finds its login taken by the index answers none and keeps nothing", ctx do
+    second =
+      credential_fixture(Repo.get!(Forge.Accounts.User, ctx.credential.user_id), %{
+        harness: "codex",
+        kind: "chatgpt_login",
+        secret: login("acct-2", "rt-two")
+      })
+
+    Repo.update_all(from(c in Credential, where: c.id == ^second.id), set: [account_id: "acct-2"])
+    pool!(ctx.project, second)
+
+    Repo.insert!(%Forge.Jobs.Run{
+      job_id: ctx.chat.id,
+      worker_id: ctx.worker.id,
+      credential_id: second.id,
+      exclusive: true,
+      started_at: DateTime.add(DateTime.utc_now(:second), -60, :second)
+    })
+
+    before = stored(ctx.credential)
+
+    request = %{
+      "ref" => "swap-1",
+      "rate_limit" => %{
+        "status" => "rejected",
+        "resets_at" => System.os_time(:second) + 3600,
+        "rate_limit_type" => "five_hour"
+      },
+      "harness" => %{
+        "credential_return" => seal(login("acct-1", "rt-later"), ctx.worker, ctx.chat)
+      }
+    }
+
+    assert Forge.Jobs.Swap.answer(ctx.chat.id, ctx.worker.id, request) == nil
+
+    assert Jobs.get!(ctx.chat.id).credential_id == ctx.credential.id
+    assert stored(ctx.credential) == before
+    assert events("job.credential_changed") == []
+    assert events("job.rate_limited") == []
+    assert events("credential.renewed") == []
+  end
 end

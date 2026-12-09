@@ -124,7 +124,7 @@ defmodule ForgeWorker.Job.Proc.Memory do
   end
 
   # Codex is started by a shell that delivers the login (`ForgeWorker.Harness.Codex.shell_prefix/0`):
-  # `$HOME/.codex` made under `umask 077`, the login written there as `auth.json` when it was given,
+  # `$HOME/.codex` made under `umask 077`, the login written there as `auth.json` when it was given (removed when it was not),
   # unset, and the program `exec`ed with `CODEX_HOME` set. Done here, in Elixir, as that prefix does it
   # and the same for no other shell: any other `sh -c` is a program with no stand-in.
   defp unwrap(
@@ -142,8 +142,9 @@ defmodule ForgeWorker.Job.Proc.Memory do
           File.write!(path, auth)
           File.chmod!(path, 0o600)
 
+        # The prefix's `else rm -f`: no login given, none left from an earlier process.
         _none ->
-          :ok
+          File.rm(Path.join(home, "auth.json"))
       end
 
       {%{launch | executable: exe, args: rest},

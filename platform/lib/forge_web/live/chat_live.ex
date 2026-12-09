@@ -174,6 +174,10 @@ defmodule ForgeWeb.ChatLive do
       step_mark: if(Jobs.Job.step?(chat) and ticket, do: mark(ticket)),
       # The machine it holds, for its details: every member sees its shape, its owner a link.
       machine: Conversations.machine(chat),
+      # The names of the credentials that are the viewer's, for the credential fact and for the
+      # lines that say where a swap went: a credential's name is its owner's and nobody else's
+      # (`docs/design/credentials.md` § Swapping a credential in place).
+      credentials: Forge.Credentials.names(socket.assigns.current_scope.user),
       # Its model and effort, for its details: read here, since each is a query when the
       # conversation names none and the details are drawn on every render.
       model: Jobs.model_for(chat),

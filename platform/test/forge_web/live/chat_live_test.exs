@@ -1721,4 +1721,161 @@ defmodule ForgeWeb.ChatLiveTest do
     assert {:error, {:redirect, %{to: "/users/log-in"}}} =
              live(build_conn(), ~p"/chats/#{chat.id}")
   end
+
+  # **A credential's name is its owner's** (`docs/design/credentials.md` § Swapping a credential in
+  # place, `docs/design/ui.md` § A chat): the details' *credential* fact and the Talk's line say it
+  # to the person whose it is, and say *another credential* to everybody else.
+  describe "the credential a chat is on" do
+    defp on_credential!(project, owner, chat, name) do
+      credential =
+        Forge.ForgeFixtures.pool!(
+          project,
+          Forge.ForgeFixtures.credential_fixture(owner, %{name: name})
+        )
+
+      chat |> Ecto.Changeset.change(credential_id: credential.id) |> Forge.Repo.update!()
+      credential
+    end
+
+    defp swapped!(chat, to) do
+      {:ok, _event} =
+        Forge.Events.append("job.credential_changed", :system, %{
+          job_id: chat.id,
+          payload: %{"from" => Ecto.UUID.generate(), "to" => to, "request" => "request-1"}
+        })
+    end
+
+    test "is named in the details to the person whose it is", %{
+      conn: conn,
+      user: user,
+      project: project,
+      chat: chat
+    } do
+      on_credential!(project, user, chat, "my-max-account")
+
+      {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
+      view |> element("#title-row h1 button") |> render_click()
+
+      assert view |> element("#chat-credential") |> render() =~ "my-max-account"
+      assert has_element?(view, ~s(#chat-credential[title="my-max-account"]))
+
+      # And in the right-hand column of a wide screen, which is drawn at every width.
+      assert has_element?(view, ~s(#aside-facts #aside-credential[title="my-max-account"]))
+    end
+
+    test "is not named to anybody else, and leaves no row", %{
+      conn: conn,
+      project: project,
+      chat: chat
+    } do
+      stranger = Forge.AccountsFixtures.user_fixture()
+      on_credential!(project, stranger, chat, "someone-elses-account")
+
+      {:ok, view, html} = live(conn, ~p"/chats/#{chat.id}")
+      view |> element("#title-row h1 button") |> render_click()
+
+      refute has_element?(view, "#chat-credential")
+      refute has_element?(view, "#aside-credential")
+      refute html =~ "someone-elses-account"
+      refute render(view) =~ "someone-elses-account"
+    end
+
+    test "is not a row for a chat that has none", %{conn: conn, chat: chat} do
+      {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
+      view |> element("#title-row h1 button") |> render_click()
+      refute has_element?(view, "#chat-credential")
+      refute has_element?(view, "#aside-credential")
+    end
+
+    test "is a line in the Talk where a limit cut the answer off, naming the new one to its owner",
+         %{conn: conn, user: user, project: project, chat: chat} do
+      new = on_credential!(project, user, chat, "the-second-account")
+      text(chat, "Part one.")
+      swapped!(chat, new.id)
+      text(chat, "Part two.")
+
+      {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
+
+      assert view |> element(".chat-continued") |> render() =~
+               "usage limit · continued on the-second-account"
+
+      assert render(view) =~ "Part one."
+      assert render(view) =~ "Part two."
+
+      # A name that is said whole is not said again as a title.
+      line = view |> element(".chat-continued") |> render()
+      [span] = line |> Floki.parse_fragment!() |> Floki.find("span")
+      assert Floki.attribute(span, "title") == []
+    end
+
+    test "says another credential to somebody whose it is not, and never the name", %{
+      conn: conn,
+      project: project,
+      chat: chat
+    } do
+      stranger = Forge.AccountsFixtures.user_fixture()
+      new = on_credential!(project, stranger, chat, "the-strangers-account")
+      text(chat, "Part one.")
+      swapped!(chat, new.id)
+
+      {:ok, view, html} = live(conn, ~p"/chats/#{chat.id}")
+
+      assert view |> element(".chat-continued") |> render() =~
+               "usage limit · continued on another credential"
+
+      refute html =~ "the-strangers-account"
+    end
+
+    test "is drawn as text, and a long name is cut where it is said in a line", %{
+      conn: conn,
+      user: user,
+      project: project,
+      chat: chat
+    } do
+      long = "<b>" <> String.duplicate("n", 80)
+      new = on_credential!(project, user, chat, long)
+      text(chat, "Part one.")
+      swapped!(chat, new.id)
+
+      {:ok, view, html} = live(conn, ~p"/chats/#{chat.id}")
+      line = view |> element(".chat-continued") |> render()
+
+      refute html =~ "<b>nnn"
+      assert line =~ "&lt;b&gt;"
+
+      # Cut in the words, whole in the title: the one place a name that long is given in full on
+      # that line, as text.
+      [span] = line |> Floki.parse_fragment!() |> Floki.find("span")
+      refute Floki.text(span) =~ String.duplicate("n", 60)
+      assert Floki.text(span) =~ "…"
+      assert Floki.attribute(span, "title") == [long]
+
+      # And, as text, where it is a fact: in the details and in the wide screen's right column.
+      assert view |> element("#aside-facts #aside-credential") |> render() =~ "&lt;b&gt;"
+      assert has_element?(view, "#aside-credential", "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn")
+      view |> element("#title-row h1 button") |> render_click()
+      assert has_element?(view, "#chat-credential", "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn")
+    end
+
+    test "says switching on the now line while another is asked for", %{conn: conn, chat: chat} do
+      running!(chat)
+
+      :ok =
+        Jobs.record_harness_event(chat.id, %{
+          type: "job.harness.rate_limit",
+          payload: %{status: "rejected", rate_limit_type: "five_hour", resets_at: 4_102_444_800}
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
+      assert view |> element("#now-line") |> render() =~ "rate limited"
+
+      :ok =
+        Jobs.record_harness_event(chat.id, %{
+          type: "job.harness.switching",
+          payload: %{state: "asking"}
+        })
+
+      assert view |> element("#now-line") |> render() =~ "△ limited · switching credential"
+    end
+  end
 end

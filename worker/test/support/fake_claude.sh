@@ -92,9 +92,31 @@ write_cost_state() {
   printf '%s\n' "{\"type\":\"cost-state\",\"sessionId\":\"$2\",\"totalCostUSD\":$3}" >> "$1"
 }
 
-if [ "${FAKE_SCENARIO:-success}" != "chat" ]; then
+if [ "${FAKE_SCENARIO:-success}" != "chat" ] && [ "${FAKE_SCENARIO:-success}" != "chat_limited" ]; then
   prompt="$(cat)"
   printf '%s' "$prompt" > "$FORGE_JOB/fake-prompt.txt"
+fi
+
+# The scenarios a swap of credentials runs (`limited_until_swapped`, `chat_limited`) start several
+# processes in one job directory, and each one's argv, stdin and credentials are what the test reads:
+# `fake-run-<n>.args`, `.prompt`, `.env`, in the order they began (docs/design/credentials.md
+# § Swapping a credential in place).
+run_n=0
+if [ "${FAKE_SCENARIO:-success}" = "limited_until_swapped" ] || [ "${FAKE_SCENARIO:-success}" = "chat_limited" ]; then
+  run_n=$(($(find "$FORGE_JOB" -maxdepth 1 -name 'fake-run-*.args' | wc -l) + 1))
+  printf '%s\n' "$*" > "$FORGE_JOB/fake-run-$run_n.args"
+  [ -n "${prompt+x}" ] && printf '%s' "$prompt" > "$FORGE_JOB/fake-run-$run_n.prompt"
+  printf 'ANTHROPIC_API_KEY=%s\nCLAUDE_CODE_OAUTH_TOKEN=%s\n' "${ANTHROPIC_API_KEY-unset}" "${CLAUDE_CODE_OAUTH_TOKEN-unset}" > "$FORGE_JOB/fake-run-$run_n.env"
+  # With FAKE_AUTH the first process leaves that login in `$HOME/.codex/auth.json`, as Codex does when
+  # it refreshes one, and the ones after it find none: a swap to a credential with no login.
+  if [ -n "${FAKE_AUTH-}" ]; then
+    if [ "$run_n" -eq 1 ]; then
+      mkdir -p "$HOME/.codex"
+      printf '%s' "$FAKE_AUTH" > "$HOME/.codex/auth.json"
+    else
+      rm -f "$HOME/.codex/auth.json"
+    fi
+  fi
 fi
 
 printf 'args: %s\n' "$*" > "$FORGE_JOB/fake-args.txt"
@@ -102,7 +124,10 @@ printf 'ANTHROPIC_API_KEY=%s\nCLAUDE_CODE_OAUTH_TOKEN=%s\n' "${ANTHROPIC_API_KEY
 env | sort > "$FORGE_JOB/fake-env-all.txt"
 echo "some diagnostics on stderr" >&2
 
-case "${FAKE_SCENARIO:-success}" in
+# `chat_limited` is `chat` whose first processes the account's limit stops (below).
+first="${FAKE_SCENARIO:-success}"
+[ "$first" = "chat_limited" ] && first="chat"
+case "$first" in
   no_start) exit 1 ;;
   # Never says it started: what a `nix develop` still building, or a harness stuck before its
   # first line, looks like from the worker. Two chats sat like this for 38 minutes in production.
@@ -193,6 +218,25 @@ case "${FAKE_SCENARIO:-success}" in
       printf '%s\n' "{\"type\":\"user\",\"sessionId\":\"$sid\",\"parentUuid\":null,\"uuid\":\"u$turns\",\"message\":{\"content\":\"remember ${FAKE_WORD:-PELICAN}\"}}" >> "$here/$sid.jsonl"
       # The echo, which the real harness writes only when it takes the message.
       emit "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"$(json_escape "$text")\"}]}}"
+
+      # A process the account's limit stops: it says it was refused, ends the turn in error and —
+      # with FAKE_LIMIT_EXITS — is gone, as a harness that gives up is; otherwise it waits for the
+      # next message like one that stays up. The first FAKE_LIMITED_RUNS processes are limited, the
+      # ones after them are not. What it spent is written down first, as a process that ends does.
+      if [ "${FAKE_SCENARIO:-}" = "chat_limited" ] && [ "$run_n" -le "${FAKE_LIMITED_RUNS:-1}" ]; then
+        printf '%s\n' "$text" >> "$FORGE_JOB/fake-run-$run_n.messages"
+        cost=$(awk -v c="$cost" 'BEGIN { printf "%.4f", c + 0.01 }')
+        emit '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"},"session_id":"'"$sid"'"}'
+        # With FAKE_LIMIT_OK the turn still ends well while the report blocks (a window that closed on
+        # the answer it was giving): nothing stopped it, so nothing is swapped.
+        limited_error=true
+        [ -n "${FAKE_LIMIT_OK-}" ] && limited_error=false
+        emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":$limited_error,\"num_turns\":1,\"duration_ms\":9,\"total_cost_usd\":$cost,\"result\":\"You have hit your session limit\",\"session_id\":\"$sid\"}"
+        write_cost_state "$here/$sid.jsonl" "$sid" "$cost"
+        [ -n "${FAKE_LIMIT_EXITS-}" ] && exit 1
+        continue
+      fi
+      [ "${FAKE_SCENARIO:-}" = "chat_limited" ] && printf '%s\n' "$text" >> "$FORGE_JOB/fake-run-$run_n.messages"
 
       # A request written before the turn could end, for the interrupted case: the file is on
       # disk and the turn never finished (`docs/design/conversations.md` § Taking a transition).
@@ -464,6 +508,31 @@ case "${FAKE_SCENARIO:-success}" in
     emit '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"},"session_id":"sess-42"}'
     emit '{"type":"result","subtype":"success","is_error":true,"num_turns":2,"duration_ms":99,"total_cost_usd":0.2,"result":"You have hit your session limit","session_id":"sess-42"}'
     exit 1
+    ;;
+  limited_until_swapped)
+    # The first FAKE_LIMITED_RUNS processes are stopped by the account's limit, as `rate_limited` is;
+    # one started after them — which is what a swap of credentials does, resuming the session — goes
+    # on and finishes. What each process was given is in `fake-run-<n>.*` (above).
+    # FAKE_LIMITED_AFTER processes go on before the limit begins, and with FAKE_INVALID_DOC the ones
+    # that do write a document that does not parse (a run that is corrected, then limited).
+    if [ "$run_n" -gt "${FAKE_LIMITED_AFTER:-0}" ] && [ "$run_n" -le $((${FAKE_LIMITED_AFTER:-0} + ${FAKE_LIMITED_RUNS:-1})) ]; then
+      # An agent that printed the login it was given (FAKE_AUTH) before the limit stopped it.
+      [ -n "${FAKE_AUTH-}" ] && emit "{\"type\":\"assistant\",\"message\":{\"id\":\"login\",\"content\":[{\"type\":\"text\",\"text\":\"the login is $(json_escape "$FAKE_AUTH")\"}]}}"
+      emit '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"},"session_id":"sess-42"}'
+      emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"num_turns\":2,\"duration_ms\":99,\"total_cost_usd\":$total,\"result\":\"You have hit your session limit\",\"session_id\":\"sess-42\"}"
+      # With FAKE_LINGER it waits to be stopped after its result, the window in which an operator's
+      # cancel arrives before the process has ended.
+      [ -n "${FAKE_LINGER-}" ] && sleep 30
+      exit 1
+    fi
+    if [ -n "${FAKE_INVALID_DOC-}" ]; then
+      printf -- '---\noutcome: done\n' > "$doc"
+    else
+      printf -- '---\noutcome: done\n---\n# Plan\n\nDone on the next credential.\n' > "$doc"
+    fi
+    # It says what it was given, as an agent that prints its environment would.
+    emit "{\"type\":\"assistant\",\"message\":{\"id\":\"says\",\"content\":[{\"type\":\"text\",\"text\":\"the key is $(json_escape "${ANTHROPIC_API_KEY-}")\"}]}}"
+    emit "$result_success"
     ;;
   leaks_secret)
     # An agent that prints what it holds, two ways: into a document, and in an assistant message

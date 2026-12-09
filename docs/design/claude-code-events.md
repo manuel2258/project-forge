@@ -379,6 +379,17 @@ degrades, never drops). And whether the failure reached the operator at all: whe
 fails, `job.finished` carries each invalid document's errors as text (`invalid`), and the reason
 names them in one line — the name alone was what the two production failures left.
 
+### A swap's respawn (ticket 105)
+
+A swap of credentials (`credentials.md` § Swapping a credential in place) starts the harness again
+in the same job directory and session the way a correction does, and shares its code in the runner
+(`respawn/…`). Two differences. **A process's messages are tagged by its generation** — a counter that
+goes up on every spawn — **and not by the correction round**, which now counts only the rounds that
+correct outputs, and is **counted across a swap**: at most `max_corrections` for the whole run. And a
+swap hands the process the continuation prompt (`ForgeCore.Prompt.continuation/4`) and only what was
+left of the run's budget (`Correction.remaining/2` over everything spent so far); the wall clock is the
+run's own and keeps counting, the wait included.
+
 ## A harness that never starts
 
 `system/init` is the harness saying it started. A process given its prompt that has not said so

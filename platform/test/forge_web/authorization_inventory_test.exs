@@ -561,6 +561,9 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     "result" => :owns_job,
     "turn" => :owns_job,
     "delivered" => :owns_job,
+    # A request for another credential: answered *none*, like any message about a job, to a machine
+    # that is not the job's (`docs/design/worker-channel.md` § Protocol 19).
+    "credential_wanted" => :owns_job,
     "hibernated" => :owns_job,
     "failed" => :owns_job
   }

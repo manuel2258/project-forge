@@ -304,6 +304,10 @@ because its job needs a protocol no machine spoke waits for the next arrival of 
 A conversation has no ticket to stick. One whose project has an empty pool stays pending, which
 is `provisioning.md` § The gate's standing gap for chats, not a new one.
 
+**A swap in place is not a move mid-run** (§ Swapping a credential in place): it happens after the
+harness has already stopped on its own credential's limit, and it picks by steps 1–4 at the moment the
+platform answers, rules and priorities included.
+
 ## Rate limits are per credential
 
 `capacity.md` reads *the* window from the most recent `rate_limit` event, which is right with one
@@ -371,6 +375,10 @@ third-party report names the blocking status `rejected`; this repository has not
 (`capacity.md` § Open), so the rule is the naming convention's, and the first real exhaustion is
 what checks it.
 
+**This is the fallback.** A swap in place (§ Swapping a credential in place) is tried first, from
+protocol 19; what follows is what happens with nothing free, no answer or an older worker, unchanged,
+its budget included.
+
 **What happens to the job.** The run is recorded like any other — cost, turns, session,
 transcript, and the work, which the worker pushed to the branch before it reported
 (`decisions.md`). Its documents are not: the job is not done, and its next run writes them. Then
@@ -413,6 +421,100 @@ cost, bound the total. A conversation is not re-queued by itself: a person is in
 its machine as it does on any ending that was not the person's, and the pick applies when it is
 opened again.
 
+## Swapping a credential in place (ticket 105)
+
+**What it is.** When the credential a running workflow job or chat is on blocks, and another
+credential in the project's pool is free, the worker keeps the machine, the job directory, the
+checkout and the harness session, asks the platform for the next credential, and starts the harness
+again with `--resume` on it. Before this a limited job went back to `pending` and lost its machine
+(§ A limit reached mid-run), and a chat stayed on the limited credential until it was reopened. It
+is one run continuing: what is left of its budget, its clock and its correction rounds.
+
+**When.** Only when the run's **own credential blocks** — its latest window report has a status not
+beginning `allowed` and a reset still ahead (`ForgeCore.RateLimit`, the one rule `blocks_until/2`,
+the worker's trigger and the platform's check all read) — **and the harness stopped because of it**:
+in prompt mode the process ended in `error`, not killed (the worker's `swap_wanted/2`), in a
+conversation a turn ended in error with such a report. Nothing else starts one: a credential
+switched off, revoked or out-ranked mid-run, a report that does not block, a run whose branch moved
+under it (`outside-work.md` § A job's push), a job of a ticket on hold, a credential the provider
+refuses (a dead key is not a limit). **A swap is not a mid-run move**
+(§ How a job picks, *never mid-run*): it happens after the harness has already stopped on its own
+credential's limit.
+
+**What it swaps to.** The platform picks by § How a job picks, steps 1–4, **at the moment it
+answers**: the same harness, not revoked, not rate-limited, not held by another run, not off now;
+the best priority now; least used today. The credential that just blocked is dropped by step 2,
+because the platform records the report the worker sends (stamped with the job's own credential,
+never one the worker names) before it picks. Never a limited, an off, a held or another harness's
+credential. When nothing is free the answer is *no credential* and the run ends exactly as § A limit
+reached mid-run says: a workflow job back to `pending` with `job.rate_limited`, a chat staying on
+its credential, showing rate limited, until it is reopened. A run may be swapped again when its new
+credential blocks in turn; each swap drops the one that blocked, so it cannot loop. There is no cap
+on swaps: the swap hands the agent one more of the pool's credentials sooner than the re-queue
+would, which already moves a job through the pool.
+
+**On the machine.** The worker asks with what the stopped part reported — its window report and, for
+a workflow job, its usage and the refreshed Codex login (a chat's turn report already carried both, and
+its request carries an empty `harness`) — and **waits up to five minutes** for the answer
+(`:swap_wait_ms`). The harness is ended if it still lives (a conversation's may outlive its
+turn), the old secrets file is gone, and the new process starts with `--resume` of the same session
+and the new credential in its environment through the sealed path of § Delivery to the machine —
+nothing else of the old credential reaches it, and a Codex `auth.json` is the new login — or **no
+file at all** when the new credential is an access token, the shell prefix removing the one the first
+login left (`ForgeWorker.Harness.Codex`), so that a login the platform has taken back and may have
+handed to another run is never read again. Masking covers every credential the run held: the
+runner's events, the link's reports, and — as the link tells the job's task of each credential as it
+comes — the transcript and the session that are uploaded when it ends, and a conversation's session
+after every turn. **A Codex login's refreshed tokens are known only from the `auth.json` as it is when
+something is masked**, which the swap replaces or removes: so when the link relays the answer it reads
+the file as it stands, **before** the runner is answered (`Secrets.retire/2`), seals it as a credential
+is sealed, and adds it to what the link, the job's task and a conversation mask with. Nothing is pushed or fetched in between.
+
+- **Prompt mode** hands the resumed process the same continuation a run resumed after a limit gets
+  (`ForgeCore.Prompt.continuation/4`) and **only what was left of the run's budget**, tokens and turns.
+  A run with nothing left ends `budget_exhausted` without asking. **One run, one clock**: the time
+  limit keeps counting from the run's start across a swap, the wait included; when it runs out during
+  the wait the worker stops waiting and ends the run as a limited run, never as a timed-out one. The
+  correction rounds are counted across the swap: `max_corrections` for the whole run.
+- **A conversation** is sent every message the cut-off turn was answering, after one line saying the
+  previous answer was cut off by a usage limit and continues on another credential
+  (`ForgeCore.Prompt.cut_off/0`). A message held behind that turn goes after it, as always; none is
+  lost and none sent twice. The conversation's own cap counts what both credentials spent.
+- **A resume the swapped process cannot make** ends as a resume that never got going does today
+  (`Forge.Jobs.complete/2` re-queues it as a fresh run), the new run closed on the new credential.
+
+**On the platform** (`Forge.Jobs.Swap.answer/3`, one transaction with the job row locked): the
+blocking report is recorded as `job.rate_limited` is today, now with the `run_id` it ended; a Codex
+login is returned through `put_renew/3` **before its hold ends**; the old run is closed with its
+usage **on the old credential**; a new `job_runs` row opens on the new one on the same worker,
+carrying the old run's extension; `jobs.credential_id` moves; `job.credential_changed` names both
+and the request's `ref`. Spend for each credential is exactly what was spent on it (§ Spend). The
+run's usage still counts against the ticket allowance and the node's daily cap. The platform answers
+only a worker at protocol 19, only for a job running on that worker with a live run, only a job that
+is not a command, not cancelled and whose ticket is not held, and only when the report it was sent
+blocks. Anything else is *no credential*, and records nothing. A request is answered by its `ref`:
+sent again after a reconnect, it gets the same credential and swaps nothing twice — a platform
+restart never strands a swap. No migration: `job_runs` already holds a run per credential.
+
+**An answer the worker did not take.** A wait that ran out, a cancel, a chat closed during the wait:
+the run ends as today and its result (a chat's `hibernated`) carries `harness["credential_request"]`,
+the ref it did not take. If the platform swapped for that ref, it closes the swap's run with nothing
+on it, adds nothing to the job, the ticket or a credential (all counted at the swap), and records
+the end as a limited run. **For a chat this differs from "as today" in one case**: a harness that
+survived its limit is ended when the wait runs out, so that it cannot go on spending on a credential
+the platform may have already left. An answer that arrives after the wait is ignored by the worker.
+
+**What a person sees.** `job.rate_limited` reads as its window and reset, `job.credential_changed`
+as *moved to another credential*, for every member and naming nobody. A credential's name reaches
+only its owner (`ui.md` § A chat, § The job page): the `credential` fact, *on {name}* on a run, and
+*usage limit · continued on {name}* in a chat's Talk.
+
+**Not verified here.** No rejecting status has been observed (`capacity.md` § Open), so the trigger is
+the naming convention's, like the path it sits in front of. Nor whether Claude Code in a
+conversation's streaming mode ends its process or only the turn on a limit; the worker ends it
+either way. None of the Codex side has run against OpenAI. The suite drives the path with the fake
+harness.
+
 ## Spend
 
 **A credential's spend is a query over the runs that used it.** A job starts once or many times —
@@ -432,6 +534,11 @@ A run is inserted in the transaction that marks its job running, and costed when
 workflow job's result, a conversation's turn. **A credential's figure for today is the sum over
 its runs that started today in UTC**, and `Forge.Spend.day_total/1` sums the same rows for the
 node, so the two add up rather than disagree about the edge of a day.
+
+**A swap in place is a new run** (§ Swapping a credential in place): the stopped run closes with what
+it used on its own credential, and the next opens on the new one at the swap, so each credential's
+figure is exactly what was spent on it, and the *started* readouts (`Runs.started/1`, the job page)
+show the swap's start where they used to show the run's. A run is counted by the day it started.
 
 `jobs.credential_id` stays, as the credential the job is on *now*, which is what the pick reads.
 It stopped being what spend is read from when a job became able to move: summed over jobs, a job
@@ -565,8 +672,10 @@ and one still on the old layout needs `bin/worker-update` or a reinstall.
 - **Holding a machine through a wait.** A job waiting for a reset lets its machine go, and its
   session goes with the job rather than the machine (`claude-code-events.md` § Resume). Holding
   the machine would save a download at the price of an idle machine billing for up to a week.
-- **A conversation resuming by itself after a limit.** A person is in it, and they decide when it
-  goes on; the pick moves it to a free credential when they do.
+- **A conversation resuming by itself after a limit with nothing free.** A person is in it, and they
+  decide when it goes on; the pick moves it to a free credential when they do. With another credential
+  free it is swapped in place (§ Swapping a credential in place); with none it stays on its own, and
+  does not try again at its next message or hold its machine until the reset.
 - **A pick weighted by anything but spend and priority.** Inside a priority tier, least spent today
   is a spread and not a share. **Weights** — spreading in proportion to account size, so that a big
   account takes more of the work than a small one at the same priority — are a possible later step;
@@ -668,6 +777,13 @@ and one still on the old layout needs `bin/worker-update` or a reinstall.
     **Not verified here:** no rule has run against a real window's reset — a *resets within* or
     *window used* rule is tested against reports the suite writes, and what a real provider's window
     does around its reset, and what Claude Code reports of it, is the first real account's to show.
+
+12. **Built** (ticket 105). Swapping a credential in place: `ForgeCore.RateLimit` as the one trigger
+    rule, the worker's respawn for a workflow job and a conversation, `credential_wanted` and its reply
+    on the channel (protocol 19, not a new minimum), `Forge.Jobs.Swap` and `job.credential_changed`
+    with the request's `ref`, `run_id` on `job.rate_limited`, and the credential's name drawn to its
+    owner on the chat and the job page (`ui.md`). **Not verified here:** § Swapping a credential in
+    place, *Not verified here*.
 
 ## Codex kinds, holds and returns (ticket 43)
 

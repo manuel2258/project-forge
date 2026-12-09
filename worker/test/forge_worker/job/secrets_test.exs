@@ -75,6 +75,59 @@ defmodule ForgeWorker.Job.SecretsTest do
       assert Secrets.check(secrets) == :ok
     end
 
+    # **A run swapped to another credential masks every credential it held** (`docs/design/
+    # credentials.md` § Swapping a credential in place): it may still print the one it left, and the
+    # one it was given, whether or not it held anything before.
+    test "a credential the run was swapped to is masked beside the first", %{hash: hash} do
+      first = with_credential("key-one-abcdef", hash)
+      answer = %{"harness" => "claude_code", "kind" => "api_key"}
+      second = Map.put(answer, "sealed", Credential.seal("key-two-ghijkl", hash, "job-1"))
+      third = Map.put(answer, "sealed", Credential.seal("key-three-mnopqr", hash, "job-1"))
+
+      held =
+        first |> Secrets.add_credential("job-1", second) |> Secrets.add_credential("job-1", third)
+
+      assert Secrets.mask(held, "a key-one-abcdef b key-two-ghijkl c key-three-mnopqr") ==
+               "a [secret credential] b [secret credential] c [secret credential]"
+
+      # A job that held nothing before holds the one it was given.
+      assert nil |> Secrets.add_credential("job-1", second) |> Secrets.mask("x key-two-ghijkl") ==
+               "x [secret credential]"
+
+      # No credential in the answer: nothing is added.
+      assert Secrets.add_credential(first, "job-1", nil) == first
+      assert Secrets.add_credential(nil, "job-1", nil) == nil
+    end
+
+    # **The login as it stands when the run is swapped stays masked** after the swap has replaced or
+    # removed the file, which is the only place its refreshed tokens are known from.
+    test "retire keeps the login on disk masked after the file is gone", %{hash: hash} do
+      job_dir = ForgeTest.Case.tmp_dir()
+      codex = Path.join([job_dir, "home", ".codex"])
+      path = Path.join(codex, "auth.json")
+
+      # No file, no login to keep.
+      assert Secrets.retire(job_dir, "job-1") == nil
+
+      File.mkdir_p!(codex)
+
+      File.write!(
+        path,
+        Jason.encode!(%{"tokens" => %{"refresh_token" => "refreshed-token-value"}})
+      )
+
+      assert %{"sealed" => sealed} = retired = Secrets.retire(job_dir, "job-1")
+      refute sealed =~ "refreshed-token-value"
+
+      first = with_credential("key-one-abcdef", hash) |> Map.put(:job_dir, job_dir)
+      held = Secrets.add_credential(first, "job-1", retired)
+
+      File.rm!(path)
+      text = "a refreshed-token-value b key-one-abcdef"
+      assert Secrets.mask(first, text) == "a refreshed-token-value b [secret credential]"
+      assert Secrets.mask(held, text) == "a [secret credential] b [secret credential]"
+    end
+
     # Codex refreshes the login by itself, so the tokens in `auth.json` are not the sealed ones:
     # they are read as the file is when something is masked.
     test "a login Codex rewrote is masked by its new tokens too", %{hash: hash} do

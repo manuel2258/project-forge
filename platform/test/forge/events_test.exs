@@ -112,6 +112,63 @@ defmodule Forge.EventsTest do
     refute Events.summary(%{hibernated | payload: %{"reason" => "cancelled"}}) =~ "update"
   end
 
+  # A usage limit and a swap of credentials (`docs/design/ui.md` § Activity): in words, and naming
+  # nobody. The credential's id, name and owner are in the payload and on no member's Activity.
+  describe "summary/1 of a usage limit and a swap of credentials" do
+    @reset 4_102_444_800
+
+    defp limited(extra),
+      do: %Event{
+        type: "job.rate_limited",
+        payload:
+          Map.merge(
+            %{"credential_id" => "cred-secret-id", "status" => "rejected", "resets_at" => @reset},
+            extra
+          )
+      }
+
+    test "a limit says which window and when it resets" do
+      assert Events.summary(limited(%{"rate_limit_type" => "five_hour"})) ==
+               "five-hour limit, resets 00:00 UTC"
+
+      assert Events.summary(limited(%{"rate_limit_type" => "seven_day"})) ==
+               "weekly limit, resets Fri 00:00 UTC"
+
+      assert Events.summary(limited(%{"rate_limit_type" => "something_new"})) ==
+               "usage limit, resets 00:00 UTC"
+
+      assert Events.summary(limited(%{"rate_limit_type" => "five_hour", "resets_at" => nil})) ==
+               "five-hour limit"
+    end
+
+    test "nothing of it names the credential, its owner or the swap's request" do
+      limit = limited(%{"rate_limit_type" => "five_hour", "owner" => "someone-else"})
+
+      changed = %Event{
+        type: "job.credential_changed",
+        payload: %{"from" => "cred-secret-id", "to" => "cred-other-id", "request" => "ref-1"}
+      }
+
+      assert Events.summary(changed) == "moved to another credential"
+
+      for event <- [limit, changed], text <- [Events.summary(event), Events.detail(event)] do
+        refute text =~ "cred-"
+        refute text =~ "someone-else"
+        refute text =~ "ref-1"
+      end
+    end
+
+    test "the three things a worker's ask can come to are each a sentence" do
+      words = fn state ->
+        Events.summary(%Event{type: "job.harness.switching", payload: %{"state" => state}})
+      end
+
+      assert words.("asking") == "limited · switching credential"
+      assert words.("none") == "no other credential is free"
+      assert words.("no_answer") == "no answer in time"
+    end
+  end
+
   # The event carries the harness's own `total_cost_usd`, which for a run that resumed a session is
   # the session's running total and not what the run spent (`docs/measurements.md` § Session
   # resume), so the line says which it is rather than reading as the run's cost.

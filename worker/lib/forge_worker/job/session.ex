@@ -202,14 +202,31 @@ defmodule ForgeWorker.Job.Session do
   Uploads session `session_id` from the job's `HOME` as the `n`th upload of this assignment, and
   returns its key, or nil when there is none to upload or nowhere to put it. Never fails the run:
   a session that did not leave the machine costs a later resume its warmth and nothing else.
-  `harness` is the driver module, which says where its session is kept.
+  `harness` is the driver module, which says where its session is kept. `secrets` is what the
+  staged copy is masked with: the credentials the run holds *now*, the ones it was swapped to
+  included (`docs/design/credentials.md` § Swapping a credential in place), and nil for the ones
+  the assignment sealed.
   """
-  @spec upload(String.t(), String.t() | nil, map(), pos_integer(), module()) :: String.t() | nil
-  def upload(job_dir, session_id, assignment, n, harness \\ ForgeWorker.Harness.ClaudeCode)
+  @spec upload(
+          String.t(),
+          String.t() | nil,
+          map(),
+          pos_integer(),
+          module(),
+          ForgeWorker.Job.Secrets.t() | nil
+        ) :: String.t() | nil
+  def upload(
+        job_dir,
+        session_id,
+        assignment,
+        n,
+        harness \\ ForgeWorker.Harness.ClaudeCode,
+        secrets \\ nil
+      )
 
-  def upload(_job_dir, nil, _assignment, _n, _harness), do: nil
+  def upload(_job_dir, nil, _assignment, _n, _harness, _secrets), do: nil
 
-  def upload(job_dir, session_id, assignment, n, harness) do
+  def upload(job_dir, session_id, assignment, n, harness, secrets) do
     store = assignment["store"] || %{}
     Dir.worker_dir!(job_dir)
     staged = Path.join(Dir.session_dir(job_dir), "upload-#{n}.jsonl")
@@ -221,7 +238,7 @@ defmodule ForgeWorker.Job.Session do
          # leaves is masked (`docs/design/secrets.md` § Masking), what stays is the agent's own.
          :ok <-
            ForgeWorker.Job.Secrets.mask_file(
-             ForgeWorker.Job.Secrets.from_assignment(assignment, job_dir),
+             secrets || ForgeWorker.Job.Secrets.from_assignment(assignment, job_dir),
              staged
            ),
          key = prefix <> "#{n}.jsonl",

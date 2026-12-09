@@ -110,6 +110,14 @@ defmodule ForgeWorker.Job.Conversation do
        idle_ms: Keyword.get(opts, :idle_ms) || assignment["idle_ms"] || @default_idle_ms,
        idle_timer: nil,
        closing: nil,
+       # A swap of credentials (`docs/design/credentials.md` § Swapping a credential in place): the
+       # credentials this conversation was swapped to, sealed as the platform sent them, masked with
+       # the one it began on; whether the turn just reported was committed onto a branch that had
+       # moved, which is why it asks for nothing; and the session's total as the last turn left it,
+       # which the next process's own cost is measured from.
+       swapped: [],
+       last_uncommitted: nil,
+       last_total: nil,
        result: nil
      }, {:continue, :start}}
   end
@@ -134,7 +142,13 @@ defmodule ForgeWorker.Job.Conversation do
   end
 
   # Sealed, from the assignment, every time: the state keeps nothing it does not already keep.
-  defp secrets(state), do: Secrets.from_assignment(state.assignment, job_dir(state))
+  defp secrets(state) do
+    state.swapped
+    |> Enum.reduce(Secrets.from_assignment(state.assignment, job_dir(state)), fn credential,
+                                                                                 held ->
+      Secrets.add_credential(held, state.job_id, credential)
+    end)
+  end
 
   # Its own rescue, so that what raises here stops a conversation that has a user to remove —
   # `terminate/2` removes it — rather than one the clause above only knows without.
@@ -302,6 +316,9 @@ defmodule ForgeWorker.Job.Conversation do
       # Masked here, before the delivery is matched: the match is by the order messages were
       # written, not by their text, so a masked echo is still the message it echoes.
       sink: fn event -> send(me, {:harness_event, Secrets.mask_event(secrets, event)}) end,
+      # Asked in the runner's own process, which is the pid the answer goes back to. It comes here
+      # first, so that the request goes to the platform after the turn's report (`handle_info/2`).
+      ask_credential: fn request -> send(me, {:credential_wanted, self(), request}) end,
       slice_opts: %{memory_max: slice["memory_max"], cpu_weight: slice["cpu_weight"]},
       harness_opts: harness_opts,
       secrets: secrets,
@@ -462,6 +479,7 @@ defmodule ForgeWorker.Job.Conversation do
   # it hears from us, and work that is not on the branch is work that was lost.
   def handle_info({:turn, _job_id, index, event}, state) do
     {head, uncommitted} = commit_turn(state, index)
+    state = %{state | last_uncommitted: uncommitted, last_total: event.payload[:total_cost_usd]}
 
     # Every turn, not at the end. `out/` is never committed, so a proposal or a document
     # reported only when the conversation closes is one a lost machine takes with it — and a
@@ -482,7 +500,8 @@ defmodule ForgeWorker.Job.Conversation do
         event.payload[:session_id],
         state.assignment,
         index,
-        ForgeWorker.Link.harness(state.assignment)
+        ForgeWorker.Link.harness(state.assignment),
+        secrets(state)
       )
 
     send(
@@ -522,9 +541,44 @@ defmodule ForgeWorker.Job.Conversation do
     # Everything held while that turn ran goes now, as one message — after the turn's report, so the
     # log reads `chat.turn` before the `delivered` that follows it. Across a reconnect the Link
     # keeps that order when it sends what is unacked again (`Link.resend_unacked/1`).
-    {:noreply,
-     flush_held(%{state | turns: index, pages_sent: pages_sent, busy: false, files_lost: []})}
+    state = %{state | turns: index, pages_sent: pages_sent, files_lost: []}
+
+    # **A turn a swap follows keeps the conversation busy**: what arrives is held, and nothing is
+    # written to a harness that is about to be ended, until the swap is decided (`:swap_over`, or the
+    # continuation's own turn).
+    if event.payload[:swapping] == true,
+      do: {:noreply, state},
+      else: {:noreply, flush_held(%{state | busy: false})}
   end
+
+  # The runner's request for another credential, which follows the turn's report in this mailbox.
+  # **Answered none here**, without the platform, when the turn's work did not reach the branch
+  # because it moved (nothing is moved on top of that), and when the conversation is closing.
+  def handle_info({:credential_wanted, runner, request}, state) do
+    if state.closing != nil or branch_moved?(state.last_uncommitted) do
+      send(runner, {:credential, request["ref"], nil})
+    else
+      send(state.link, {:credential_wanted, state.job_id, runner, request})
+    end
+
+    {:noreply, state}
+  end
+
+  # The harness is on its own credential still, and what was held goes now.
+  def handle_info({:swap_over, _job_id}, state),
+    do: {:noreply, flush_held(%{state | busy: false})}
+
+  # The harness started again on another credential, sent the turn again: its credential is masked
+  # now, and its cost is measured from where the session's total stood.
+  def handle_info({:credential_swapped, _job_id, credential}, state) do
+    baseline = if is_number(state.last_total), do: state.last_total, else: state.baseline
+    {:noreply, %{state | swapped: state.swapped ++ [credential], baseline: baseline}}
+  end
+
+  # The login the harness had refreshed before the swap, sealed by the link as it was then: still
+  # masked in the session each turn uploads (`Secrets.retire/2`).
+  def handle_info({:credential_retired, _job_id, retired}, state),
+    do: {:noreply, %{state | swapped: state.swapped ++ [retired]}}
 
   def handle_info({:ended, _job_id, result}, state), do: {:noreply, %{state | result: result}}
 
@@ -732,6 +786,9 @@ defmodule ForgeWorker.Job.Conversation do
         {nil, uncommitted(reason)}
     end
   end
+
+  defp branch_moved?(%{"reason" => "branch_moved"}), do: true
+  defp branch_moved?(_uncommitted), do: false
 
   # What the turn carries about the commit it did not make: the kind of failure, and for the one
   # kind a person can act on — a merge the turn left conflicted — the paths it is open in. The

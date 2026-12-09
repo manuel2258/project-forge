@@ -142,6 +142,20 @@ ignored `priv/static/assets`), enters a network namespace, starts a postgres of 
 refuses the socket), and calls `Forge.Look.run/2` — the same function the gate's browser test
 calls, so the test runs the code an agent runs.
 
+**The suite's browsers share two chromedrivers.** Wallaby starts a pool of chromedrivers with its
+application, one per online scheduler, and each gives itself a fixed ten seconds to answer (raised in
+the library, not configurable from here). The gate's three e2e partitions each start one at the same
+moment as the compile, twenty-one on a machine of seven schedulers; when that overran ten seconds the
+servers gave up together, the pool's supervisor went with them and the browser tests after the first in
+a partition failed (`timeout waiting for chromedriver to be ready`, `the chromedriver pool was not
+there`: four of this ticket's gate runs, a different test each). `Forge.Look.start_wallaby/0` lowers
+the scheduler count to two for the moment Wallaby reads it and puts it back; a chromedriver takes any
+number of sessions, and `browser_test.exs` holds the size. **Not verified here:** that two chromedrivers
+carry the suite's concurrent browsers as well as seven did (the suite has 41 browser tests, some async),
+and that this is the whole of the gate's browser failures: a login whose LiveView crashed on a sandbox
+ownership error, a badge test and a `git` call timing out in a test without a browser failed in the same
+runs, and nothing here addresses those.
+
 ## Security: two ways in, locked from both sides
 
 A look serves made-up data on a loopback port, and a machine runs several jobs.

@@ -601,6 +601,9 @@ defmodule Forge.Conversations do
     case messages |> Enum.reject(&queued_message?/1) |> List.last() do
       %{role: :user} -> true
       %{role: :assistant, turn: nil} -> true
+      # A swap of credentials has gone on and the continuation has said nothing yet: the agent has
+      # the ball (`credentials.md` § Swapping a credential in place).
+      %{role: :continued} -> true
       _other -> false
     end
   end
@@ -1700,6 +1703,9 @@ defmodule Forge.Conversations do
   @spec ended(Job.t(), String.t() | nil, String.t() | nil, keyword()) ::
           {:ok, Job.t()} | {:error, term()}
   def ended(%Job{kind: :chat} = chat, commit, reason, opts \\ []) do
+    # What a swap of this conversation's credential already counted, and the login it returned, are
+    # not counted again (`Forge.Jobs.Swap.netted/2`).
+    opts = Keyword.update(opts, :result, nil, &Forge.Jobs.Swap.netted_result(chat.id, &1))
     status = if reason in [@closed, @accepted, "idle"], do: :finished, else: :hibernated
     forget? = status == :hibernated and refused?(chat, opts[:result])
 
@@ -1898,6 +1904,7 @@ defmodule Forge.Conversations do
             }
           | %{role: :notice, text: String.t(), at: DateTime.t(), turn: pos_integer() | nil}
           | %{role: :swept, text: String.t(), at: DateTime.t(), days: pos_integer() | nil}
+          | %{role: :continued, text: String.t(), at: DateTime.t(), to: String.t() | nil}
 
   @typedoc """
   One thing in a turn: a block of what the agent said, or something it did.
@@ -1923,14 +1930,15 @@ defmodule Forge.Conversations do
   # page that draws a conversation folds only its turns (`docs/design/conversations.md` § Messages
   # are a projection). `job.swept` is the line a swept conversation draws where its calls were.
   @fold_types ~w(chat.message job.harness.delivered job.harness.text job.harness.tool_use
-                 job.harness.tool_result chat.turn job.started job.swept)
+                 job.harness.tool_result chat.turn job.started job.swept job.credential_changed)
 
   # What `messages/1` reads: the words, and where the turns end. A reply that opened with a call is
   # dated by its first words, and nothing else changes (`said/1` drops a turn that only acted).
   @said_types ~w(chat.message job.harness.delivered job.harness.text chat.turn job.started)
 
   # The turn in progress, as the now line reads it: the fold's events and the harness's reports.
-  @open_types @fold_types ++ ~w(job.harness.retry job.harness.rate_limit job.harness.memory)
+  @open_types @fold_types ++
+                ~w(job.harness.retry job.harness.rate_limit job.harness.memory job.harness.switching)
 
   @doc """
   The conversation as a person reads it: what each side *said*.
@@ -1959,6 +1967,7 @@ defmodule Forge.Conversations do
   defp silent?(%{role: :assistant, text: ""}), do: true
   defp silent?(%{role: :notice}), do: true
   defp silent?(%{role: :swept}), do: true
+  defp silent?(%{role: :continued}), do: true
   defp silent?(_message), do: false
 
   @doc """
@@ -2232,6 +2241,20 @@ defmodule Forge.Conversations do
     %{state | done: [swept | flush(state.done, state.open)], open: nil}
   end
 
+  # **A swap of credentials is a line, not a message**: where a usage limit cut an answer off and the
+  # work went on on another credential (`job.credential_changed` carries the `request` only for a
+  # swap; a move at a start has none). After what the cut-off part did and before what the
+  # continuation does; neither side's words, and not in `said/1`. Drawn from the record, so it is
+  # there after a reload and on another device (`docs/design/ui.md` § Talk).
+  defp fold(
+         %Event{type: "job.credential_changed", payload: %{"request" => ref} = payload} = event,
+         state
+       )
+       when is_binary(ref) do
+    line = %{role: :continued, text: "", at: event.inserted_at, to: payload["to"]}
+    %{state | done: [line | flush(state.done, state.open)], open: nil}
+  end
+
   defp fold(%Event{}, state), do: state
 
   # **The platform's own line, once per turn that could not commit.** Prepended — `done` is
@@ -2489,6 +2512,7 @@ defmodule Forge.Conversations do
   """
   @type now ::
           {:action, action()}
+          | {:switching}
           | {:retrying, integer() | nil, integer() | nil}
           | {:rate_limited, DateTime.t() | nil}
           | {:memory, map()}
@@ -2504,13 +2528,29 @@ defmodule Forge.Conversations do
   else is reported.
   """
   @now_types ~w(job.harness.retry job.harness.rate_limit job.harness.memory job.harness.text
-                job.harness.tool_use job.harness.tool_result)
+                job.harness.tool_use job.harness.tool_result job.harness.switching)
 
   @spec now([Event.t()]) :: now()
   def now(events) do
     open =
-      events |> Enum.reverse() |> Enum.take_while(&(&1.type not in ["chat.turn", "job.started"]))
+      events
+      |> Enum.reverse()
+      |> Enum.take_while(&(&1.type not in ["chat.turn", "job.started"] and not swapped?(&1)))
 
+    # A credential being asked for is what is happening while it is the newest thing reported. Once
+    # the ask came to nothing (`none`, `no_answer`) it is not: the limit is, as it was.
+    switching? =
+      match?(
+        %Event{type: "job.harness.switching", payload: %{"state" => "asking"}},
+        Enum.find(open, &(&1.type in @now_types))
+      )
+
+    if switching?,
+      do: {:switching},
+      else: now_of(Enum.reject(open, &(&1.type == "job.harness.switching")))
+  end
+
+  defp now_of(open) do
     case Enum.find(open, &(&1.type in @now_types)) do
       %Event{type: "job.harness.retry", payload: payload} ->
         {:retrying, payload["attempt"], payload["max_retries"]}
@@ -2536,6 +2576,14 @@ defmodule Forge.Conversations do
         |> pending()
     end
   end
+
+  # The event a swap of credentials records: what is happening ended with it, and the rate-limit
+  # report before it described the credential the chat has left.
+  defp swapped?(%Event{type: "job.credential_changed", payload: %{"request" => ref}})
+       when is_binary(ref),
+       do: true
+
+  defp swapped?(%Event{}), do: false
 
   # The worker's integer, and `DateTime.from_unix!/1` raises on one outside the calendar — a
   # milliseconds value, say. A reset that cannot be read is said as a limit without a time, the
@@ -2613,8 +2661,11 @@ defmodule Forge.Conversations do
             where: e.job_id == ^id and e.seq > ^(newest || 0),
             # A `delivered` is the agent having taken a message it was sent while a turn ran: the
             # reply to it has not begun, and Accept must not be pressed meanwhile.
-            where: e.type in ~w(chat.opened chat.message job.harness.delivered job.harness.text
-                           job.harness.tool_use job.harness.tool_result)
+            where:
+              e.type in ~w(chat.opened chat.message job.harness.delivered job.harness.text
+                           job.harness.tool_use job.harness.tool_result) or
+                (e.type == "job.credential_changed" and
+                   not is_nil(fragment("?->>'request'", e.payload)))
         )
 
       _dormant ->

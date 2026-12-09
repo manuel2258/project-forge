@@ -130,6 +130,10 @@ defmodule ForgeWorker.Link do
       |> assign(:pausing_ids, MapSet.new())
       |> assign(:unacked, %{})
       |> assign(:acks, %{})
+      # Requests for another credential a run is waiting on, by job (`credential_wanted/4`), and the
+      # channel ref each was pushed under, which is how its reply finds its job.
+      |> assign(:wanted, %{})
+      |> assign(:wanted_refs, %{})
       |> assign(:root, Keyword.get(opts, :root, Config.root()))
       |> assign(:topic, "worker:" <> worker_id)
       |> assign(:ticking, false)
@@ -167,7 +171,13 @@ defmodule ForgeWorker.Link do
     Disk.joined()
 
     {:ok,
-     socket |> tick() |> send_held() |> resend_unacked() |> report_unhealthy() |> resend_lines()}
+     socket
+     |> tick()
+     |> send_held()
+     |> resend_unacked()
+     |> push_wanted(true)
+     |> report_unhealthy()
+     |> resend_lines()}
   end
 
   # **Started once, at the first join, and never again.** These used to be started on every join,
@@ -405,16 +415,21 @@ defmodule ForgeWorker.Link do
   # message was recorded.
   @impl Slipstream
   def handle_reply(ref, reply, socket) do
-    case socket.assigns.acks[ref] do
-      nil ->
+    case {socket.assigns.wanted_refs[ref], socket.assigns.acks[ref]} do
+      {job_id, _key} when is_binary(job_id) ->
+        {:ok, answered_credential(socket, ref, job_id, reply)}
+
+      {nil, nil} ->
         {:ok, socket}
 
-      {:machine, "unhealthy"} = key ->
+      {nil, {:machine, "unhealthy"} = key} ->
         Health.answered(reply)
         {:ok, socket |> forget(ref, key) |> assign(:unhealthy_answered, true)}
 
-      key ->
-        {:ok, socket |> forget(ref, key) |> check_drained()}
+      # An ack may be what a request for a credential was held behind: this job's turn, said to be
+      # recorded, and the request that follows it goes now (`push_wanted/2`).
+      {nil, key} ->
+        {:ok, socket |> forget(ref, key) |> check_drained() |> push_wanted(false)}
     end
   end
 
@@ -502,6 +517,17 @@ defmodule ForgeWorker.Link do
   def handle_info({:explored, reply}, socket) do
     push(socket, socket.assigns.topic, "explored", reply)
     {:noreply, socket}
+  end
+
+  # A run asks for another credential (`docs/design/worker-channel.md` § Protocol 19). **Held until
+  # the job has nothing unacked**, so that what the stopped part reported — a conversation's turn,
+  # above all — is recorded on the run that spent it before the platform moves the job
+  # (`push_wanted/2`). Pushed, and answered by the reply, which goes to the runner that asked.
+  def handle_info({:credential_wanted, job_id, runner, request}, socket) do
+    wanted =
+      Map.put(socket.assigns.wanted, job_id, %{runner: runner, request: request, pushed: nil})
+
+    {:noreply, socket |> assign(:wanted, wanted) |> push_wanted(false)}
   end
 
   def handle_info({:event, job_id, event}, socket) do
@@ -657,7 +683,7 @@ defmodule ForgeWorker.Link do
   def handle_disconnect(reason, socket) do
     Logger.warning("disconnected from the platform: #{inspect(reason)}")
     Update.link_down()
-    socket = assign(socket, :acks, %{})
+    socket = socket |> assign(:acks, %{}) |> assign(:wanted_refs, %{})
 
     socket =
       case reason do
@@ -735,6 +761,7 @@ defmodule ForgeWorker.Link do
 
     socket
     |> update_in([Access.key!(:assigns), Access.key!(:jobs)], &Map.delete(&1, job_id))
+    |> drop_wanted(job_id)
     |> send_terminal(job_id, message, payload)
   end
 
@@ -1081,6 +1108,7 @@ defmodule ForgeWorker.Link do
       File.rm_rf(Dir.fetched_dir(job_dir(root, job_id)))
       send(link, {:runner, job_id, runner})
       {:ok, result} = Runner.await(runner)
+      secrets = held_secrets(assignment, job_dir(root, job_id), drain_swapped([]))
 
       # The work goes to the branch before anything is reported: the platform records the
       # branch head as the changeset artifact the moment it hears from us, and a job that is
@@ -1089,11 +1117,37 @@ defmodule ForgeWorker.Link do
       changeset? = ForgeCore.Job.Spec.changeset?(ForgeCore.Job.Spec.from_map(assignment["spec"]))
 
       case keep(changeset?, assignment, worktree, user) do
-        {:ok, head} -> finish(assignment, root, worktree, result, head, changeset?, user)
-        {:moved, _moved} = moved -> finish(assignment, root, worktree, result, moved, true, user)
-        {:error, reason} -> unpushed(result, reason, changeset?)
+        {:ok, head} ->
+          finish(assignment, root, worktree, result, head, changeset?, {user, secrets})
+
+        {:moved, _moved} = moved ->
+          finish(assignment, root, worktree, result, moved, true, {user, secrets})
+
+        {:error, reason} ->
+          unpushed(result, reason, changeset?)
       end
     end
+  end
+
+  # The credentials the link sent this task as the run was swapped to them, in the order they came.
+  # The link sends each before it answers the runner, so every one the run used is in the mailbox
+  # by the time `Runner.await/1` returns.
+  defp drain_swapped(acc) do
+    receive do
+      {:swapped_credential, credential} -> drain_swapped([credential | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  # What the run's uploads are masked with: the credentials its assignment sealed and each one it
+  # was swapped to (`docs/design/credentials.md` § Swapping a credential in place).
+  defp held_secrets(assignment, job_dir, credentials) do
+    Enum.reduce(
+      credentials,
+      Secrets.from_assignment(assignment, job_dir),
+      &Secrets.add_credential(&2, assignment["job_id"], &1)
+    )
   end
 
   defp run_command(link, assignment, root, user, steps, {spec, worktree, source, head, tailer}) do
@@ -1309,7 +1363,7 @@ defmodule ForgeWorker.Link do
   defp attempted(true), do: "push"
   defp attempted(false), do: "read of the branch head"
 
-  defp finish(assignment, root, worktree, result, head, changeset?, user) do
+  defp finish(assignment, root, worktree, result, head, changeset?, {user, secrets}) do
     job_id = assignment["job_id"]
 
     # That was the last git command in the tree, so the files come back to root and the user
@@ -1317,16 +1371,13 @@ defmodule ForgeWorker.Link do
     # template, which must not belong to a uid the next `useradd` may hand to another job.
     Slice.leave(user, job_paths(assignment, root))
 
-    Secrets.mask_file(
-      Secrets.from_assignment(assignment, job_dir(root, job_id)),
-      result.transcript_path
-    )
+    Secrets.mask_file(secrets, result.transcript_path)
 
     terminal =
       {:ok,
        result
        |> upload_transcript(assignment)
-       |> upload_session(assignment, job_dir(root, job_id))
+       |> upload_session(assignment, job_dir(root, job_id), secrets)
        |> Blobs.upload(assignment, Dir.blobs_dir(job_dir(root, job_id)))
        |> terminal(head)}
 
@@ -1613,7 +1664,11 @@ defmodule ForgeWorker.Link do
       # Named in the continuation a resumed run is handed, read from the tree it is about to run
       # in rather than taken from the platform: what the agent will find is what it is told
       # (`docs/design/job-prompt.md` § The continuation prompt).
-      head: head(worktree, user),
+      head: fn -> head(worktree, user) end,
+      # Asked in the runner's own process, which is the pid the answer goes back to.
+      ask_credential: fn request ->
+        send(link, {:credential_wanted, job_id, self(), request})
+      end,
       wall_clock_ms: assignment["wall_clock_ms"] || :timer.hours(1),
       nix_env: ForgeWorker.Config.get_env(:nix_env, true),
       archive: ForgeWorker.Archive.grant(assignment),
@@ -1691,8 +1746,15 @@ defmodule ForgeWorker.Link do
   # nothing left to swap a path (`ForgeWorker.Job.Dir.stage_session/4`). Reported inside the
   # harness summary, beside the session id and the version that wrote it, which is what the
   # platform records it with.
-  defp upload_session(%Result{harness: harness} = result, assignment, job_dir) do
-    case Session.upload(job_dir, harness["session_id"], assignment, 1, harness(assignment)) do
+  defp upload_session(%Result{harness: harness} = result, assignment, job_dir, secrets) do
+    case Session.upload(
+           job_dir,
+           harness["session_id"],
+           assignment,
+           1,
+           harness(assignment),
+           secrets
+         ) do
       nil -> result
       key -> %{result | harness: Map.put(harness, "session_blob", key)}
     end
@@ -1955,6 +2017,121 @@ defmodule ForgeWorker.Link do
         do: Lines.resend(tailer)
 
     socket
+  end
+
+  # -- asking for another credential ----------------------------------------------------------------
+
+  # Every request that is not on the wire, sent when its job has nothing unacked; `again` sends the
+  # ones already pushed once more, which a rejoin needs (the refs it was waiting on went with the
+  # connection, and the platform answers a `ref` it has already answered with the same credential).
+  # **A request whose runner is gone is dropped**: nobody is waiting for it.
+  defp push_wanted(socket, again) do
+    Enum.reduce(socket.assigns.wanted, socket, fn {job_id, entry}, socket ->
+      cond do
+        # An equivalent mutant while the terminal message drops it too (`drop_wanted/2` where a job
+        # ends), which is what the tests see; kept for a runner that died without sending one.
+        not Process.alive?(entry.runner) -> drop_wanted(socket, job_id)
+        entry.pushed != nil and not again -> socket
+        unacked?(socket, job_id) -> socket
+        true -> push_request(socket, job_id, entry)
+      end
+    end)
+  end
+
+  defp unacked?(socket, job_id) do
+    Enum.any?(socket.assigns.unacked, fn {key, _entry} -> elem(key, 0) == job_id end)
+  end
+
+  defp push_request(socket, job_id, entry) do
+    payload = Map.put(entry.request, "job_id", job_id)
+
+    case push(socket, socket.assigns.topic, "credential_wanted", payload) do
+      {:ok, ref} ->
+        socket
+        |> put_in([Access.key!(:assigns), Access.key!(:wanted), job_id], %{entry | pushed: ref})
+        |> put_in([Access.key!(:assigns), Access.key!(:wanted_refs), ref], job_id)
+
+      # Not joined: it goes at the next join, which sends every request again.
+      {:error, _reason} ->
+        socket
+    end
+  end
+
+  # The platform's answer, to the runner that asked. **An error is none**: a platform that does not
+  # know the message (below protocol 19) answers one, and the run ends as it always did. A credential
+  # that came joins what the job's reports are masked with, whether or not the runner is still
+  # waiting for it.
+  defp answered_credential(socket, ref, job_id, reply) do
+    socket = update_in(socket.assigns.wanted_refs, &Map.delete(&1, ref))
+
+    case socket.assigns.wanted[job_id] do
+      %{pushed: ^ref, runner: runner, request: %{"ref" => request_ref}} ->
+        credential = reply_credential(reply, request_ref)
+
+        # Read before the runner is answered: it starts the harness again on the new credential, which
+        # replaces or removes the login Codex refreshed (`Secrets.retire/2`). **No test can see this
+        # order**: the runner's process answers in its own time and a test would have to race the
+        # stand-in's second process for the file; moving the read after the `send` fails nothing (a
+        # review round tried it). It is held by this comment and by `credentials.md` § Swapping a
+        # credential in place, and is not an equivalent mutant: on a real machine it is the whole point.
+        retired = retire(socket, job_id, credential)
+        tell_task(socket.assigns.jobs[job_id], job_id, credential, retired)
+        send(runner, {:credential, request_ref, credential})
+
+        socket
+        |> drop_wanted(job_id)
+        |> update_job(job_id, fn job ->
+          Map.update(job, :secrets, nil, &mask_also(&1, job_id, [credential, retired]))
+        end)
+
+      _superseded ->
+        socket
+    end
+  end
+
+  # What the job's reports are masked with, and the credentials a swap brought into play.
+  defp mask_also(secrets, job_id, credentials),
+    do: Enum.reduce(credentials, secrets, &Secrets.add_credential(&2, job_id, &1))
+
+  # The login the stopped part had refreshed, sealed as it stands, when the run is swapped to another
+  # credential: nil for a run with no login on disk and for no credential.
+  defp retire(socket, job_id, %{"sealed" => _}),
+    do: Secrets.retire(job_dir(socket.assigns.root, job_id), job_id)
+
+  defp retire(_socket, _job_id, _no_credential), do: nil
+
+  # A workflow job's task masks its transcript and session with what the run held at its end, so it
+  # is told each credential it used and the login it left; a conversation holds its own
+  # (`Conversation.secrets/1`), is told the new credential by its runner, and the login it left here.
+  defp tell_task(%{kind: :workflow, task: task}, _job_id, credential, retired) do
+    for %{"sealed" => _} = each <- [credential, retired],
+        do: send(task, {:swapped_credential, each})
+
+    :ok
+  end
+
+  defp tell_task(%{kind: :chat, task: pid}, job_id, _credential, %{"sealed" => _} = retired),
+    do: send(pid, {:credential_retired, job_id, retired})
+
+  defp tell_task(_job, _job_id, _credential, _retired), do: :ok
+
+  defp reply_credential(
+         {:ok, %{"ref" => ref, "credential" => %{"sealed" => _} = credential}},
+         ref
+       ),
+       do: credential
+
+  defp reply_credential(_reply, _ref), do: nil
+
+  defp drop_wanted(socket, job_id) do
+    {entry, wanted} = Map.pop(socket.assigns.wanted, job_id)
+
+    refs =
+      if entry,
+        do: Map.delete(socket.assigns.wanted_refs, entry.pushed),
+        else: socket.assigns.wanted_refs
+
+    socket |> assign(:wanted, wanted) |> assign(:wanted_refs, refs)
   end
 
   defp send_terminal(socket, job_id, message, payload),

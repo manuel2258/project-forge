@@ -169,4 +169,29 @@
     .queue-band { display: none; }
     .queue-aside { display: flex; flex-direction: column; gap: 18px; }
   }
+
+  /* Snoozing (docs/design/ui.md § Snoozing): the menu Later opens above itself, and the Snoozed group. */
+  .snooze-anchor { position: relative; display: inline-flex; }
+  /* In the ticket's details: the width of the row, like the buttons beside it. */
+  .snooze-anchor--fill { display: flex; width: 100%; }
+  .snooze-anchor--fill > .ui-btn { flex: 1 1 auto; }
+  .snooze-menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30; display: flex; width: max-content; min-width: 17rem; max-width: min(22rem, calc(100vw - 24px)); max-height: min(70dvh, 30rem); flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); box-shadow: 0 8px 28px rgb(0 0 0 / .35); }
+  .snooze-row { display: flex; width: 100%; min-height: var(--target-min); align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; font-size: 14px; text-align: left; }
+  .snooze-row:hover, .snooze-row:focus-visible { background: var(--surface-2, var(--border-soft)); }
+  .snooze-row[hidden] { display: none; }
+  .snooze-row-main { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+  .snooze-row-sub { color: var(--ink-3); font-size: 12px; }
+  .snooze-at { flex-shrink: 0; font-family: var(--font-mono); font-size: 12px; opacity: .7; }
+  .snooze-last { color: var(--ink-3); font-family: var(--font-mono); font-size: 11px; letter-spacing: var(--tracking-eyebrow); text-transform: uppercase; }
+  .snooze-head { margin: 6px 12px 2px; padding-top: 6px; border-top: 1px solid var(--border-soft); color: var(--ink-3); font-family: var(--font-mono); font-size: 11px; letter-spacing: var(--tracking-eyebrow); text-transform: uppercase; }
+  .snooze-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px 8px; }
+  .snooze-field { min-height: var(--target-min); min-width: 0; flex: 1 1 11rem; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-0, transparent); color: inherit; font: inherit; }
+  .ui-error-note.snooze-refusal { margin: 4px 12px 8px; }
+  .ticket-snooze .ui-error-note.snooze-refusal { margin: 0; flex-basis: 100%; }
+
+  .queue-snoozed-rows { display: flex; flex-direction: column; border-top: 1px solid var(--border-soft); }
+  .queue-snoozed-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border-soft); }
+  .queue-snoozed-row > .ui-row { min-width: 0; flex: 1 1 auto; border-bottom: 0; }
+  .queue-snoozed-row > .ui-btn { flex-shrink: 0; }
+  .queue-snoozed .ui-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

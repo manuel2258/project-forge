@@ -567,6 +567,12 @@ defmodule ForgeWeb.WorkScreen do
     default: [],
     doc: "`transcript_links/3` of the job: what the swept line links"
 
+  attr :me, :string, default: nil, doc: "the viewer, who a snooze line of their own calls *you*"
+
+  attr :addresses, :map,
+    default: %{},
+    doc: "by person, for the line that says whose snooze it was"
+
   def activity(assigns) do
     assigns =
       assign(assigns,
@@ -619,6 +625,14 @@ defmodule ForgeWeb.WorkScreen do
             <div class="work-act-main work-act-said" data-activity="message">
               <span class="work-act-who">{ForgeWeb.Format.author(event.actor) || "you"}:</span>
               <span class="work-act-words"><.clip text={Forge.Events.detail(event)} /></span>
+            </div>
+          <% {:event, %{type: type} = event} when type in ["queue.snoozed", "queue.brought_back"] -> %>
+            <%!-- A person's snooze of this conversation in their own queue, with who first
+                  (`docs/design/ui.md` § Snoozing): *you* for the viewer's own. --%>
+            <div class="work-act-main work-act-said" data-activity="snooze">
+              <span class="work-act-words">
+                {Forge.Queue.Words.line(event, @me, @addresses)}
+              </span>
             </div>
           <% {:event, %{type: "job.swept"} = event} -> %>
             <div class="work-act-main" data-activity="swept">

@@ -24,11 +24,11 @@ defmodule ForgeWeb.TicketLive do
   use ForgeWeb, :live_view
 
   alias Forge.{Artifacts, Conversations, Engine, Events, Git, Jobs, Projects, Proposals}
-  alias Forge.{ReleaseTickets, Spend, Tickets}
+  alias Forge.{Queue, ReleaseTickets, Spend, Tickets}
   alias Forge.Tickets.Views
   alias ForgeCore.Workflow
-  alias ForgeWeb.{Changes, Diff, Format, JobStream, TicketViews, WorkScreen}
-  alias ForgeWeb.Components.TakeoverBand
+  alias ForgeWeb.{Changes, Diff, Format, JobStream, Snoozing, TicketViews, WorkScreen}
+  alias ForgeWeb.Components.{Snooze, TakeoverBand}
   alias ForgeWeb.Operator.{Actions, Decision, Drafts, QuestionForm}
 
   @views ~w(steps changes docs activity)
@@ -75,11 +75,16 @@ defmodule ForgeWeb.TicketLive do
        forms: QuestionForm.init(),
        drafts: Drafts.init(),
        refusal: nil,
-       reach: reach(socket)
+       reach: reach(socket),
+       # Snoozing in the viewer's own queue (`docs/design/ui.md` § The details): the open menu and
+       # the words a Bring back was refused in.
+       snooze_menu: Snoozing.init(),
+       bring_refusal: nil
      )
      |> Decision.init()
      |> Changes.init()
      |> ForgeWeb.Capacity.project(project)
+     |> ForgeWeb.Frame.hear_snoozes()
      |> load()}
   end
 
@@ -172,6 +177,7 @@ defmodule ForgeWeb.TicketLive do
       transcripts: [],
       drift: Tickets.drift(ticket, project),
       paused: false,
+      snooze: nil,
       now: DateTime.utc_now()
     )
   end
@@ -302,9 +308,30 @@ defmodule ForgeWeb.TicketLive do
     )
     |> assign_decision()
     |> assign_docs(artifacts, jobs)
+    |> load_snooze()
     |> load_chats()
     |> load_changes()
     |> load_activity()
+  end
+
+  # What the viewer has snoozed of this ticket and what is still awake for them, read through their
+  # own queue with the queue's own model (`Forge.Queue.read/2`'s `:ticket`), so the details' *Snooze
+  # in my queue* and the band are drawn for exactly what the queue would draw. A held ticket has
+  # none of either: a hold outranks a snooze, and its decisions are not items (`docs/design/ui.md`
+  # § Snoozing).
+  defp load_snooze(%{assigns: %{ticket: ticket, current_scope: %{user: user}}} = socket) do
+    now = DateTime.utc_now()
+    read = Queue.read(user, ticket: ticket, now: now)
+    snoozed = for item <- read.snoozed, Queue.waiting?(item), do: item.snooze
+
+    assign(socket,
+      now: now,
+      snooze: %{
+        awake: Enum.any?(read.items, &Queue.waiting?/1),
+        snoozed: snoozed,
+        last: Forge.Queue.Snoozes.last_of(user, Enum.map(read.items ++ read.snoozed, & &1.ref))
+      }
+    )
   end
 
   # The current job's stream, counted on every load and read only while Activity is on screen, as
@@ -897,6 +924,14 @@ defmodule ForgeWeb.TicketLive do
 
   def handle_info({:job_event, _id, _event}, socket), do: {:noreply, socket}
 
+  # A snooze made or brought back on any device of this person's: the frame has counted, and the
+  # band and the details' button are read again. Never anybody else's, which this socket is not
+  # subscribed to (`ForgeWeb.Frame`).
+  def handle_info({:snoozes_changed, _user_id}, %{assigns: %{workflow: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_info({:snoozes_changed, _user_id}, socket), do: {:noreply, load_snooze(socket)}
+
   def handle_info({:ticket_changed, id}, %{assigns: %{ticket_id: id}} = socket),
     do: {:noreply, load(socket)}
 
@@ -920,7 +955,11 @@ defmodule ForgeWeb.TicketLive do
         {:noreply, assign(socket, now: DateTime.utc_now())}
 
       %{ticket: ticket, jobs: jobs} ->
-        {:noreply, assign(socket, now: DateTime.utc_now(), paused: paused?(ticket, jobs))}
+        # A snooze ends at its time with nobody acting: the band and the button follow the minute.
+        {:noreply,
+         socket
+         |> assign(paused: paused?(ticket, jobs))
+         |> load_snooze()}
     end
   end
 
@@ -947,6 +986,38 @@ defmodule ForgeWeb.TicketLive do
        "unavailable",
        "That is not available while this ticket's workflow cannot be read."
      )}
+  end
+
+  # Snoozing every item of this ticket that waits on the viewer, from the details
+  # (`docs/design/ui.md` § The details). The menu is the page's own state; a press asks
+  # `Forge.Operator.snooze_ticket/4`, which reads the viewer's own queue for the ticket, and a
+  # Bring back asks `bring_back_ticket/2` — a refusal is said in the band.
+  def handle_event("snooze:open", _params, socket),
+    do: {:noreply, Snoozing.toggle(socket, :ticket)}
+
+  def handle_event("snooze:close", _params, socket), do: {:noreply, Snoozing.close(socket)}
+  def handle_event("snooze:pick", _params, socket), do: {:noreply, Snoozing.pick(socket)}
+
+  # A rejoined form comes back with what it held, and the details it was in open again.
+  def handle_event("snooze:change", params, socket) do
+    reopened = is_nil(socket.assigns.snooze_menu)
+    socket = Snoozing.change(socket, params)
+    {:noreply, if(reopened, do: ForgeWeb.Frame.show(socket, :details), else: socket)}
+  end
+
+  def handle_event("snooze:choose", params, socket) do
+    case Snoozing.choose(socket, params, socket.assigns.ticket) do
+      {:snoozed, _n, socket} -> {:noreply, socket |> assign(bring_refusal: nil) |> load_snooze()}
+      {:skip, socket} -> {:noreply, socket}
+      {:refused, socket} -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("snooze:bring-back", _params, socket) do
+    case Snoozing.bring_back(socket, nil, socket.assigns.ticket) do
+      {:ok, socket} -> {:noreply, socket |> assign(bring_refusal: nil) |> load_snooze()}
+      {:refused, socket, words} -> {:noreply, assign(socket, bring_refusal: words)}
+    end
   end
 
   # *Ask about this* on a ticket has no composer to put the reference in, so it goes to one: the
@@ -1210,7 +1281,9 @@ defmodule ForgeWeb.TicketLive do
       fill
       resizable
     >
-      <:decision :if={@decision || @release || @decision_error || @ticket.held_at}>
+      <:decision :if={
+        @decision || @release || @decision_error || @ticket.held_at || snoozed_band?(assigns)
+      }>
         <TicketViews.release_band :if={@release} ticket={@ticket} release={@release} />
         <TakeoverBand.band
           :if={@takeover}
@@ -1230,6 +1303,15 @@ defmodule ForgeWeb.TicketLive do
           on_release={@on_release}
           stoppable={@stoppable}
           refusal={@refusal}
+        />
+        <%!-- Neutral, never amber, and where the hold's band goes; a hold outranks it
+              (`docs/design/ui.md` § The ticket). The decision row under it still works. --%>
+        <Snooze.band
+          :if={snoozed_band?(assigns)}
+          id="snooze-band"
+          until={band_until(@snooze)}
+          now={@now}
+          refusal={@bring_refusal}
         />
         <Decision.gone :if={is_nil(@decision) && @decision_error} error={@decision_error} />
         <Decision.row
@@ -1292,6 +1374,14 @@ defmodule ForgeWeb.TicketLive do
       <.look_carried :if={@looked} ticket_id={@ticket_id} since={@since} />
     </Layouts.app>
     """
+  end
+
+  defp snoozed_band?(%{snooze: %{snoozed: [_ | _]}, ticket: %{held_at: nil}}), do: true
+  defp snoozed_band?(_assigns), do: false
+
+  # When the earliest snooze ends, or nil when every one waits to be brought back.
+  defp band_until(%{snoozed: snoozed}) do
+    snoozed |> Enum.map(& &1.until) |> Enum.reject(&is_nil/1) |> Enum.min(DateTime, fn -> nil end)
   end
 
   attr :ticket_id, :string, required: true

@@ -542,6 +542,31 @@ defmodule Forge.SchedulesTest do
       assert [_item] = Queue.items(ctx.admin)
     end
 
+    # `docs/design/ui.md` § Snoozing: a snooze is of a wait, and an alert's wait is the one it was
+    # raised at, so what dismissing it and failing again raises is not snoozed.
+    test "a snoozed alert is not the one a further failure raises" do
+      ctx = single()
+      row = on!(ctx)
+      break_file!(ctx)
+      Schedules.tick(later(row, 8))
+
+      # Backdated, so that the second alert is stamped at another second than the first.
+      Repo.update_all(from(s in Schedule, where: s.project_id == ^ctx.project.id),
+        set: [alerted_at: DateTime.add(row(ctx.project).alerted_at, -3600)]
+      )
+
+      [alert] = Queue.items(ctx.admin)
+      assert {:ok, 1} = Forge.Operator.snooze(ctx.admin, alert.ref, "forever", nil)
+      assert Queue.items(ctx.admin) == []
+
+      assert {:ok, _} =
+               Schedules.dismiss(ctx.project, {:user, ctx.member.id}, nil, "weekly-cleanup")
+
+      Schedules.tick(later(row, 16))
+      assert [%{ref: again}] = Queue.items(ctx.admin)
+      refute again == alert.ref
+    end
+
     test "a type whose file cannot be admitted from fails when due" do
       ctx = typed()
       row = on!(ctx, "weekly-cleanup", "chore")

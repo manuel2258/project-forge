@@ -430,6 +430,9 @@ defmodule Forge.Projects do
       from(m in Member, where: m.project_id == ^project.id and m.user_id == ^user.id)
     )
     |> put_withdrawn(project, user)
+    # What they snoozed of this project's items ends with their access to it: reaching it again
+    # must not revive one (`docs/design/ui.md` § Snoozing).
+    |> Forge.Queue.Snoozes.put_forget(project, user)
     |> Forge.Schedules.put_withdrawn(project, user, :removed)
     |> Events.log(:event, "project.member_removed", {:user, by.id}, %{
       project_id: project.id,

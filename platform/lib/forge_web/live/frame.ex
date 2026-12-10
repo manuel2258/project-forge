@@ -17,6 +17,12 @@ defmodule ForgeWeb.Frame do
   of the viewer's projects, and a node admin's waiting accounts — which no ticket event announces
   — are read again on the minute tick that redraws the usage lines.
 
+  **A person's snooze, or bringing one back, on another device** is announced on their own topic
+  (`Forge.Queue.Snoozes.subscribe/1`), which only they hear, so there is nothing to filter: it is
+  counted at once, and a page that draws what is snoozed and asked to (`hear_snoozes/1`) is handed
+  the message too. Every other page is not: it has no clause for it, and a message it does not
+  match would stop it.
+
   **The title menu's figures are read when it opens**, not on mount: they cost a read only for the
   person who asked to see them (`docs/design/ui.md` § The title menu).
 
@@ -28,6 +34,7 @@ defmodule ForgeWeb.Frame do
   import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1]
 
   alias Forge.{Conversations, Events, Projects, Queue, Workers}
+  alias Forge.Queue.Snoozes
   alias ForgeWeb.Capacity
 
   @refresh :timer.minutes(1)
@@ -36,6 +43,7 @@ defmodule ForgeWeb.Frame do
   def on_mount(:signed_in, _params, _session, socket) do
     if connected?(socket) do
       Events.subscribe_queue()
+      Snoozes.subscribe(socket.assigns.current_scope.user)
       Process.send_after(self(), :capacity_tick, @refresh)
     end
 
@@ -54,7 +62,8 @@ defmodule ForgeWeb.Frame do
        # The second the throttle keeps; `{:frame_interval, ms}` changes it, for a test that sends
        # `:frame_recount` itself and must not have the page's own timer send it too.
        interval: @recount,
-       follow: nil
+       follow: nil,
+       hears: false
      })
      |> attach_hook(:frame, :handle_info, &info/2)
      |> attach_hook(:frame, :handle_event, &event/3)}
@@ -68,6 +77,14 @@ defmodule ForgeWeb.Frame do
     if MapSet.member?(socket.assigns.frame.projects, project_id),
       do: {:halt, changed(socket)},
       else: {:halt, socket}
+  end
+
+  # Their own, so no project to check. Counted at once and not throttled: it is one person acting.
+  # A page that drew something of what is snoozed is handed it after (`{:cont, …}`) and reads what
+  # it draws itself; every other page has no clause for it, so it stops here.
+  defp info({:snoozes_changed, _user_id}, socket) do
+    socket = recount(socket)
+    if socket.assigns.frame.hears, do: {:cont, socket}, else: {:halt, socket}
   end
 
   defp info(:frame_recount, socket) do
@@ -123,6 +140,22 @@ defmodule ForgeWeb.Frame do
         ) :: Phoenix.LiveView.Socket.t()
   def follow(socket, reload, count) when is_function(reload, 1) and is_function(count, 1),
     do: put(socket, follow: {reload, count})
+
+  @doc """
+  Opens the frame's `panel` (`:details`, `:usage`) from the page, for a page that has just rejoined
+  and must show what a form it holds was typed into (`docs/design/ui.md` § A reconnect is not a
+  reload). The panel's own button is how a person folds it.
+  """
+  @spec show(Phoenix.LiveView.Socket.t(), :details | :usage) :: Phoenix.LiveView.Socket.t()
+  def show(socket, panel) when panel in [:details, :usage],
+    do: put(socket, open: panel, menu: nil)
+
+  @doc """
+  Asks to be handed `{:snoozes_changed, user_id}` after the frame has counted it, by a page that
+  draws what the viewer snoozed and has a `handle_info/2` clause for it.
+  """
+  @spec hear_snoozes(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def hear_snoozes(socket), do: put(socket, hears: true)
 
   defp recount(%{assigns: %{frame: %{follow: nil}}} = socket),
     do: put(socket, count: count(socket))

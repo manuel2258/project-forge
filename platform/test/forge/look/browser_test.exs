@@ -326,6 +326,13 @@ defmodule Forge.Look.BrowserTest do
     end
   end
 
+  # The moved-button guard ignores a press on a button that moved in the last half second
+  # (`assets/js/moved_guard.js`), and a page that has just loaded or patched in has moved some.
+  defp settle(_session) do
+    # outside: Chromium (the guard's half second, which the page runs on its own clock)
+    Process.sleep(700)
+  end
+
   @sender "#top-bar button.ui-top-title"
   @look "const l = document.querySelector('#ticket-look'); return l && (l.dataset.since || '')"
 
@@ -995,6 +1002,120 @@ defmodule Forge.Look.BrowserTest do
                      refute seen["long"] or seen["shown"]
                      assert seen["scroll"] <= seen["client"]
                    end
+                 ],
+                 opts
+               )
+    end)
+  end
+
+  # The times of Later's menu are the device's (`docs/design/ui.md` § Snoozing, ticket 106): the
+  # clock on each row, the moment the pressed row sends, and *This evening* hidden from 18:00 are
+  # worked out by the `.SnoozeMenu` hook from the browser's own clock, which no ExUnit test can
+  # run. Compared with the same clock read in the page within a minute, so no time zone is assumed.
+  # (Driving the browser's time zone or clock was not tried: what is checked holds in whichever
+  # zone the browser is in, which the 18:00 rule is compared with in the page itself.)
+  @menu_times """
+  const pad = (n) => String(n).padStart(2, '0')
+  const clock = (d) => pad(d.getHours()) + ':' + pad(d.getMinutes())
+  const text = (c) => document.querySelector('#queue-later-menu [data-at=' + c + ']').textContent
+  const now = new Date()
+  const soon = new Date(now.getTime() + 60e3)
+  const evening = document.querySelector('#queue-later-menu [data-choice=evening]')
+  return {
+    hour: text('hour'), four: text('four_hours'),
+    hours: [clock(new Date(now.getTime() + 3600e3)), clock(new Date(soon.getTime() + 3600e3))],
+    fours: [clock(new Date(now.getTime() + 4 * 3600e3)), clock(new Date(soon.getTime() + 4 * 3600e3))],
+    evening_hidden: evening.hidden, late: now.getHours() >= 18 || soon.getHours() >= 18,
+    early: now.getHours() < 18 && soon.getHours() < 18
+  }
+  """
+
+  test "Later's menu: each row's clock time, the moment sent, a past time refused, evening hidden after 18:00",
+       %{opts: opts} do
+    built = Setups.Snooze.build()
+    {login, _} = Forge.AccountsFixtures.generate_user_magic_link_token(built.users["member"])
+    opts = Keyword.merge(opts, login_token: login, paths: built.paths)
+
+    capture_io(fn ->
+      assert :ok ==
+               run_in_order(
+                 [
+                   "width desktop\nvisit :queue\nwait \"#queue-later\"",
+                   &settle/1,
+                   ~s|click "#queue-later"|,
+                   ~s|wait "#queue-later-menu"|,
+                   fn session ->
+                     seen = Look.script(session, @menu_times)
+                     assert seen["hour"] in seen["hours"]
+                     assert seen["four"] in seen["fours"]
+                     # Hidden exactly when the browser's own hour is 18 or later.
+                     if seen["early"], do: refute(seen["evening_hidden"])
+                     if seen["late"], do: assert(seen["evening_hidden"])
+
+                     # Reads what the hook writes into the form as it is sent.
+                     Look.script(
+                       session,
+                       "document.getElementById('queue-later-form').addEventListener('submit', " <>
+                         "(e) => { window.__until = e.target.querySelector('[name=until]').value; " <>
+                         "window.__sent = Date.now() }); return true"
+                     )
+                   end,
+                   &settle/1,
+                   ~s|click "#queue-later-menu button[data-choice=hour]"|,
+                   fn session ->
+                     until(session, "return !!window.__until", "the moment to be written")
+                     seen = Look.script(session, "return [window.__until, window.__sent]")
+                     [moment, sent] = seen
+                     {:ok, at, 0} = DateTime.from_iso8601(moment)
+                     ms = DateTime.to_unix(at, :millisecond) - sent
+                     # An hour on, to within the minute the page took to send it.
+                     assert abs(ms - 3_600_000) < 60_000
+                   end,
+                   # The next item: a time in the past is said in the menu and nothing moves.
+                   ~s|wait "#queue-later"|,
+                   &settle/1,
+                   ~s|click "#queue-later"|,
+                   ~s|wait "#queue-later-menu"|,
+                   &settle/1,
+                   ~s|click "#queue-later-menu button[aria-expanded]"|,
+                   ~s|wait "#queue-later-at"|,
+                   fn session ->
+                     Look.script(
+                       session,
+                       "document.getElementById('queue-later-at').value = '2020-01-01T10:00'; return true"
+                     )
+                   end,
+                   &settle/1,
+                   ~s|click "#queue-later-menu .snooze-pick button[type=submit]"|,
+                   ~s|wait text "Pick a date and time in the future."|
+                 ],
+                 opts
+               )
+    end)
+  end
+
+  # The ticket page's entry, *Snooze in my queue*, is in the details panel that drops from the title:
+  # a press on it opens the menu there, which the LiveView tests cannot say (the panel is hidden
+  # until opened, and a browser's click goes through the moved-button guard). On a window tall
+  # enough for the whole panel: at 1280×800 the panel runs past the window's foot, where no click
+  # reaches (the panel's own scroll does not bring its foot into the window), which every button
+  # at the foot of the details has always met.
+  test "Snooze in my queue opens its menu from the details panel", %{opts: opts} do
+    built = Setups.Snooze.build()
+    {login, _} = Forge.AccountsFixtures.generate_user_magic_link_token(built.users["member"])
+    opts = Keyword.merge(opts, login_token: login, paths: built.paths)
+
+    capture_io(fn ->
+      assert :ok ==
+               run_in_order(
+                 [
+                   "width portrait\nvisit :ticket\nwait \".frame-h1 button\"",
+                   ~s|click ".frame-h1 button"|,
+                   ~s|wait "#ticket-snooze"|,
+                   &settle/1,
+                   ~s|click "#ticket-snooze"|,
+                   ~s|wait "#ticket-snooze-menu"|,
+                   ~s|wait "#ticket-snooze-menu button[data-choice=forever]"|
                  ],
                  opts
                )

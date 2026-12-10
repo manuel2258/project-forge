@@ -62,7 +62,8 @@ defmodule ForgeWeb.ChatLive do
        refusal: nil,
        tab: "talk",
        page_title: title(project, ticket),
-       forms: ForgeWeb.Operator.QuestionForm.init()
+       forms: ForgeWeb.Operator.QuestionForm.init(),
+       addresses: %{}
      )
      |> Decision.init()
      |> assign(activity: JobStream.new(chat.id), reach: reach(socket))
@@ -125,13 +126,34 @@ defmodule ForgeWeb.ChatLive do
       socket
     else
       case JobStream.reach(socket.assigns.reach["activity"], stream.job_id) do
-        nil -> assign(socket, activity: JobStream.open(stream))
-        position -> assign(socket, activity: JobStream.rejoin(stream, position))
+        nil ->
+          socket |> assign(activity: JobStream.open(stream)) |> put_addresses()
+
+        position ->
+          socket |> assign(activity: JobStream.rejoin(stream, position)) |> put_addresses()
       end
     end
   end
 
   defp load_activity(socket), do: socket
+
+  # Whose snooze a line of Activity says, by address (`Forge.Queue.Words.line/3`): the people named
+  # by the snooze lines held, read once each. The viewer is *you* and needs no address.
+  defp put_addresses(%{assigns: %{activity: stream, addresses: known} = assigns} = socket) do
+    me = assigns.current_scope.user.id
+
+    ids =
+      for %{type: type, actor: %{"kind" => "user", "id" => id}} <- JobStream.held(stream),
+          type in Forge.Queue.Words.types(),
+          id != me,
+          not is_map_key(known, id),
+          uniq: true,
+          do: id
+
+    if ids == [],
+      do: socket,
+      else: assign(socket, addresses: Map.merge(known, Forge.Accounts.addresses(ids)))
+  end
 
   defp load(%{assigns: %{chat_id: id, project: project, ticket: ticket}} = socket) do
     chat = Conversations.get!(id)
@@ -487,7 +509,7 @@ defmodule ForgeWeb.ChatLive do
   defp add_to_activity(socket, event) do
     case JobStream.add(socket.assigns.activity, event) do
       :seen -> socket
-      {:ok, stream} -> assign(socket, activity: stream)
+      {:ok, stream} -> socket |> assign(activity: stream) |> put_addresses()
     end
   end
 
@@ -601,7 +623,9 @@ defmodule ForgeWeb.ChatLive do
 
   # Activity's next older page, and the notices behind their count.
   def handle_event("more", _params, socket),
-    do: {:noreply, assign(socket, activity: JobStream.older(socket.assigns.activity))}
+    do:
+      {:noreply,
+       socket |> assign(activity: JobStream.older(socket.assigns.activity)) |> put_addresses()}
 
   def handle_event("notices", _params, %{assigns: %{activity: stream}} = socket) do
     drawn = stream |> JobStream.held() |> WorkScreen.entries(stream.notices) |> length()
@@ -792,6 +816,8 @@ defmodule ForgeWeb.ChatLive do
           heading={WorkScreen.stream_heading(@chat, @activity.count)}
           hrefs={WorkScreen.version_hrefs(@docs)}
           transcripts={@transcripts}
+          me={@current_scope.user.id}
+          addresses={@addresses}
         />
       </WorkScreen.body>
     </Layouts.app>

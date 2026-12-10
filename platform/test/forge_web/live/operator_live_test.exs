@@ -18,6 +18,13 @@ defmodule ForgeWeb.OperatorLiveTest do
 
   setup :register_and_log_in_user
 
+  # Later is a menu now (`docs/design/ui.md` § Snoozing): opened, then *Skip for this pass* pressed,
+  # which is what Later alone used to be.
+  defp skip_pass(view) do
+    view |> element("#queue-later") |> render_click()
+    view |> element("#queue-later-form") |> render_submit(%{"choice" => "skip"})
+  end
+
   setup %{user: user} do
     {:ok, project} =
       Projects.register(
@@ -252,7 +259,7 @@ defmodule ForgeWeb.OperatorLiveTest do
     # Decided on its ticket while on screen here: it stays, saying so, until the person moves on
     # — and the question that arrived meanwhile is next.
     assert has_element?(view, "#queue-gone")
-    view |> element("#queue-later") |> render_click()
+    skip_pass(view)
     html = heard_text(view, "blocking question")
     assert html =~ "Which backend?"
 
@@ -266,7 +273,7 @@ defmodule ForgeWeb.OperatorLiveTest do
 
     # The version on screen stopped waiting; the new one is next in the pass.
     heard(view, "#queue-gone")
-    view |> element("#queue-later") |> render_click()
+    skip_pass(view)
 
     # Choosing only locks it in; Send is what answers, and the page's form is for the new version.
     view

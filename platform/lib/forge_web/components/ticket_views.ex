@@ -42,7 +42,7 @@ defmodule ForgeWeb.TicketViews do
            ticket.milestone_set ticket.moved ticket.branch_updated ticket.base_moved
            ticket.retried job.extended ticket.cap_raised ticket.admitted attachment.added
            attachment.withdrawn ticket.warm_cleared page.published page.data_changed
-           page.outside_access)
+           page.outside_access queue.snoozed queue.brought_back)
 
   @doc """
   Who an event of the ticket's Activity was made by, in the words the product uses: a person by
@@ -586,6 +586,12 @@ defmodule ForgeWeb.TicketViews do
     </div>
     """
   end
+
+  # Something waits on the viewer and they have not snoozed it, on a ticket that is not on hold.
+  defp snooze_offered?(%{awake: true}, %{held_at: nil, status: status}),
+    do: status in Forge.Tickets.Ticket.open_statuses()
+
+  defp snooze_offered?(_snooze, _ticket), do: false
 
   defp on_release_words({:transition, _from, to, _outcome}), do: "moves to #{to} when released"
   defp on_release_words({:entry, state}), do: "starts #{state} when released"
@@ -1317,10 +1323,14 @@ defmodule ForgeWeb.TicketViews do
           <div class="work-act-main">
             <span class="work-act-type">{event.type}</span>
             <div class="work-act-detail">
-              {said(event)}
-              <span :if={made_by(event, @current_scope.user.id, @addresses)} class="text-ink-2">
-                · {made_by(event, @current_scope.user.id, @addresses)}
-              </span>
+              <%= if event.type in Forge.Queue.Words.types() do %>
+                {Forge.Queue.Words.line(event, @current_scope.user.id, @addresses)}
+              <% else %>
+                {said(event)}
+                <span :if={made_by(event, @current_scope.user.id, @addresses)} class="text-ink-2">
+                  · {made_by(event, @current_scope.user.id, @addresses)}
+                </span>
+              <% end %>
               <ForgeWeb.UI.Attach.names
                 id={"event-#{event.seq}-attached"}
                 files={Map.get(@attached_events, event.seq, [])}
@@ -1582,7 +1592,7 @@ defmodule ForgeWeb.TicketViews do
         >
           {ways_label(@ways)}
         </.link>
-        <.lifecycle ticket={@ticket} />
+        <.lifecycle ticket={@ticket} snooze={@snooze} menu={@snooze_menu} />
         <ForgeWeb.Components.TakeoverBand.take_over
           ticket={@ticket}
           running={@running}
@@ -1717,10 +1727,48 @@ defmodule ForgeWeb.TicketViews do
 
   attr :ticket, :map, required: true
 
+  attr :snooze, :map,
+    default: nil,
+    doc: "`TicketLive`'s read of the viewer's snoozes of this ticket"
+
+  attr :menu, :any, default: nil, doc: "the open snooze menu (`ForgeWeb.Snoozing`), or nil"
+
   # Cancelling is rare and undoable, so it sits at the foot of the details rather than among the
   # ways forward: `workflow-grammar-v1.md` § Cancelling a ticket.
   defp lifecycle(assigns) do
+    assigns =
+      assign(assigns,
+        offer: snooze_offered?(assigns.snooze, assigns.ticket),
+        open: match?(%{scope: :ticket}, assigns.menu)
+      )
+
     ~H"""
+    <%!-- Above *Put on hold* (`docs/design/ui.md` § The details): shown only while something on the
+          ticket waits on the viewer and is not snoozed by them, and not on a held ticket, whose
+          hold outranks it. The same times as Later, without *Skip for this pass*. --%>
+    <ForgeWeb.Components.Snooze.anchor
+      :if={@offer}
+      id="ticket-snooze"
+      open={@open}
+      skip={false}
+      ticket={@ticket.id}
+      picking={@open and @menu.picking}
+      at={(@open && @menu.at) || ""}
+      refusal={(@open && @menu.refusal) || nil}
+      last={@snooze.last}
+      label="Snooze in my queue"
+      mark=" ▴"
+      variant="outline"
+      size="lg"
+      fill
+    />
+    <ForgeWeb.Components.Snooze.form
+      :if={@offer}
+      id="ticket-snooze"
+      open={@open}
+      ticket={@ticket.id}
+      picking={@open and @menu.picking}
+    />
     <.button
       :if={@ticket.status in Forge.Tickets.Ticket.open_statuses() and @ticket.held_at == nil}
       id="hold-ticket"

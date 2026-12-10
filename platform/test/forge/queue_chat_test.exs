@@ -49,6 +49,21 @@ defmodule Forge.QueueChatTest do
     assert chat.status == :pending
   end
 
+  # `docs/design/ui.md` § Snoozing: a snooze is of a wait, and a chat's wait is one reply.
+  test "a snoozed conversation is back, unsnoozed, when it replies again",
+       %{chat: chat, user: user} do
+    chat = reply(chat, "It is a game.")
+    chat_items = fn -> Enum.filter(Queue.items(user), &(&1.kind == :chat)) end
+
+    [item] = chat_items.()
+    assert {:ok, 1} = Forge.Operator.snooze(user, item.ref, "forever", nil)
+    assert chat_items.() == []
+
+    reply(chat, "And something more.")
+    assert [%{ref: again}] = chat_items.()
+    refute again == item.ref
+  end
+
   test "a conversation that replied is waiting on you", %{chat: chat} do
     reply(chat, "It is a game.")
 

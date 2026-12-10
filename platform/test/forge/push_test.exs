@@ -1025,4 +1025,42 @@ defmodule Forge.PushTest do
     assert body =~ "1 stuck"
     assert body =~ "1 proposed"
   end
+
+  # A snooze is the person's alone (`docs/design/ui.md` § Snoozing): the badge, the tags the device
+  # keeps notifications by and the digest leave the item out for them and for nobody else.
+  describe "what a person snoozed" do
+    setup %{user: user} do
+      ticket = ticket_fixture() |> join_ticket!(user)
+      stuck!(ticket)
+      other = user_fixture()
+      join!(Forge.Projects.get!(ticket.project_id), other)
+      [item] = Queue.items(user)
+      {:ok, 1} = Forge.Operator.snooze(user, item.ref, "forever", nil)
+      %{ticket: ticket, other: other}
+    end
+
+    test "is in neither the count nor the tags for them, and is for another member", %{
+      user: user,
+      other: other,
+      ticket: ticket
+    } do
+      assert Push.state(user) == %{count: 0, tags: []}
+      assert %{count: 1, tags: ["stuck-" <> id]} = Push.state(other)
+      assert id == ticket.id
+    end
+
+    test "is not in the digest of the one who snoozed it, and is in the other's", %{
+      user: user,
+      other: other
+    } do
+      {:ok, _} = Push.subscribe(user, browser_subscription("https://push.example/mine"))
+      {:ok, _} = Push.subscribe(other, browser_subscription("https://push.example/theirs"))
+
+      assert :ok = Push.digest()
+      Push.flush()
+
+      assert_received {:push, "https://push.example/theirs", %{"tag" => "digest"}, _opts}
+      refute_received {:push, "https://push.example/mine", _, _}
+    end
+  end
 end

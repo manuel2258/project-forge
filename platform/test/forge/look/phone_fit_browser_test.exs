@@ -419,6 +419,68 @@ defmodule Forge.Look.PhoneFitBrowserTest do
     ])
   end
 
+  # Later's menu (`docs/design/ui.md` § Snoozing, ticket 106) opens above its button and may be taller
+  # than what is left of a short phone: every row, with *Pick a time…* open and its field and
+  # Snooze under it, has to be where a finger lands after the menu is scrolled to it. Once on the
+  # queue's dock and once in the card of questions, whose own form the menu's rows are outside of.
+  @menu_reach """
+  const menu = document.querySelector('#queue-later-menu')
+  if (!menu) return 'no menu'
+  const box = menu.getBoundingClientRect()
+  const rows = []
+  const controls = menu.querySelectorAll('.snooze-row, .snooze-field, .snooze-pick button')
+  for (const row of controls) {
+    if (row.hidden || row.offsetParent === null) continue
+    row.scrollIntoView({block: 'nearest'})
+    const b = row.getBoundingClientRect()
+    const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
+    rows.push([row.textContent.trim().slice(0, 24) || row.className, row === hit || row.contains(hit)])
+  }
+  return {inside: box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth,
+          rows: rows}
+  """
+
+  test "every row of Later's menu is reachable on a short phone, with Pick a time open", %{
+    token: token
+  } do
+    reach = fn session ->
+      seen = Look.script(session, @menu_reach)
+      assert seen["inside"], "the menu is off the screen: #{inspect(seen)}"
+      # Skip, five times, Pick a time, the field and Snooze.
+      assert length(seen["rows"]) >= 8
+      assert Enum.all?(seen["rows"], fn [_name, hit] -> hit end), inspect(seen["rows"])
+    end
+
+    look(Setups.Snooze.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :approval",
+      ~s|wait "#queue-later"|,
+      &settle/1,
+      ~s|click "#queue-later"|,
+      ~s|wait "#queue-later-menu"|,
+      &settle/1,
+      ~s|click "#queue-later-menu button[aria-expanded]"|,
+      ~s|wait "#queue-later-at"|,
+      reach,
+      "visit :questions",
+      ~s|wait "#queue-later"|,
+      &settle/1,
+      ~s|click "#queue-later"|,
+      ~s|wait "#queue-later-menu"|,
+      &settle/1,
+      ~s|click "#queue-later-menu button[aria-expanded]"|,
+      ~s|wait "#queue-later-at"|,
+      reach
+    ])
+  end
+
+  # The moved-button guard ignores a press on a button that moved in the last half second
+  # (`assets/js/moved_guard.js`), and a page that has just loaded has moved some.
+  defp settle(_session) do
+    # outside: Chromium (the guard's half second, which the page runs on its own clock)
+    Process.sleep(700)
+  end
+
   defp swap_words(session, fits, css, text),
     do: Look.script(session, "return (function () { #{fits} })('#{css}', '#{text}')")
 

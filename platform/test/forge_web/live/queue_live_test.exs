@@ -38,6 +38,13 @@ defmodule ForgeWeb.QueueLiveTest do
     %{project: project}
   end
 
+  # Later is a menu now (`docs/design/ui.md` § Snoozing): opened, then *Skip for this pass* pressed,
+  # which is what Later alone used to be.
+  defp skip_pass(view) do
+    view |> element("#queue-later") |> render_click()
+    view |> element("#queue-later-form") |> render_submit(%{"choice" => "skip"})
+  end
+
   defp admit(project, title) do
     {:ok, ticket} = Tickets.admit(project, %{title: title}, :system)
     ticket
@@ -1102,7 +1109,7 @@ defmodule ForgeWeb.QueueLiveTest do
       assert on_screen(view) == "questions-#{first.id}"
       assert subline(view) == "1 of 2 · 2 decisions"
 
-      view |> element("#queue-later") |> render_click()
+      skip_pass(view)
 
       assert on_screen(view) == "questions-#{second.id}"
       html = render(view)
@@ -1110,7 +1117,7 @@ defmodule ForgeWeb.QueueLiveTest do
       assert index(html, "item-questions-#{second.id}") <
                index(html, "item-questions-#{first.id}")
 
-      view |> element("#queue-later") |> render_click()
+      skip_pass(view)
 
       assert on_screen(view) == nil
       ending = view |> element("#queue-end") |> render()
@@ -1208,7 +1215,7 @@ defmodule ForgeWeb.QueueLiveTest do
       html = render(view)
       assert index(html, "item-questions-#{first.id}") < index(html, "item-questions-#{late.id}")
 
-      view |> element("#queue-later") |> render_click()
+      skip_pass(view)
       assert on_screen(view) == "questions-#{late.id}"
       refute has_element?(view, "#item-questions-#{first.id}")
     end
@@ -1695,7 +1702,7 @@ defmodule ForgeWeb.QueueLiveTest do
       refute has_element?(view, "#queue-end-open")
       refute has_element?(view, "#queue-end-digest")
 
-      view |> element("#queue-later") |> render_click()
+      skip_pass(view)
 
       assert on_screen(view) == nil
       assert has_element?(view, "#queue-end-open #queue-end-open-rows-#{ticket.id}")
@@ -1868,7 +1875,7 @@ defmodule ForgeWeb.QueueLiveTest do
       assert has_element?(view, "#queue-held #queue-held-rows-#{held.id}")
       refute has_element?(view, "#queue-end-held")
 
-      view |> element("#queue-later") |> render_click()
+      skip_pass(view)
 
       assert on_screen(view) == nil
       assert has_element?(view, "#queue-end-held #queue-end-held-rows-#{held.id}")
@@ -2018,7 +2025,7 @@ defmodule ForgeWeb.QueueLiveTest do
     refute has_element?(view, ~s(#queue-item [phx-click="approve"]))
 
     # Later leaves them for later, like any item, and the end does not say done.
-    view |> element("#queue-later") |> render_click()
+    skip_pass(view)
     refute view |> element("#queue-end") |> render() =~ "Nothing needs you"
     assert has_element?(view, "#back-accounts", "2 accounts wait to be approved.")
 

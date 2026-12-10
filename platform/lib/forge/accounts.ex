@@ -451,6 +451,7 @@ defmodule Forge.Accounts do
              also:
                &(&1
                  |> drop_sessions(user)
+                 |> Forge.Queue.Snoozes.put_forget(:all, user)
                  |> Forge.Schedules.put_withdrawn(:all, user, :suspended))
            ) do
       # After the commit, so a page that reconnects at once finds its session already gone.
@@ -490,7 +491,12 @@ defmodule Forge.Accounts do
 
   def set_node_admin(%User{} = user, %User{} = by, false) do
     user
-    |> govern(by, "user.node_admin_revoked", [node_admin: false], leaves_an_admin: true)
+    |> govern(by, "user.node_admin_revoked", [node_admin: false],
+      leaves_an_admin: true,
+      # The accounts item is a node admin's alone: what they snoozed of it goes with the role, and
+      # being one again revives nothing (`docs/design/ui.md` § Snoozing).
+      also: &Forge.Queue.Snoozes.put_forget(&1, :accounts, user)
+    )
     |> governed()
   end
 
@@ -525,6 +531,7 @@ defmodule Forge.Accounts do
     Multi.new()
     |> Multi.run(:actor, fn repo, _changes -> acting_admins(repo, by) end)
     |> Multi.delete(:user, user)
+    |> Forge.Queue.Snoozes.put_accounts_ended()
     |> Events.log(:event, "user.deleted", {:user, by.id}, fn _changes ->
       %{payload: %{"user_id" => user.id, "email" => user.email}}
     end)
@@ -595,6 +602,9 @@ defmodule Forge.Accounts do
     Multi.new()
     |> guard.()
     |> Multi.update(:user, Ecto.Changeset.change(user, changes))
+    # An account that was the last one waiting ends the accounts item, and with it every snooze of
+    # it: the next account to arrive is a new item (`docs/design/ui.md` § Snoozing).
+    |> Forge.Queue.Snoozes.put_accounts_ended()
     |> Events.log(:event, type, actor, fn %{user: user} ->
       %{payload: %{"user_id" => user.id, "email" => user.email}}
     end)

@@ -324,6 +324,24 @@ run rebuilds from the branch and the manifest.
   extension's, and whose base for the lowering is its tokens. The ticket allowance is the workflow's
   plus the ticket's `cap_raise`.
 
+## Queue snoozes (ticket 106)
+
+**`queue_snoozes`**, one row per person and item (`docs/design/ui.md` § Snoozing):
+
+| Column | |
+|---|---|
+| `id` | |
+| `user_id` | cascades; unique with `ref` |
+| `ref` | the item's reference, built by `Forge.Queue` (`approval:<ticket>:<mark>`, `questions:<version>`, `chat:<chat>:<reply>`, `schedule:<id>:<alerted_at>`, `accounts`…) |
+| `project_id`, `ticket_id` | nullable, cascade; what the item is about, so losing access can forget it |
+| `until` | null is *until I bring it back* |
+| `choice` | `hour`, `four_hours`, `evening`, `tomorrow`, `forever` or `picked`, by a CHECK |
+| `inserted_at`, `updated_at` | |
+
+A snooze is active while `until` is null or later than now; bringing one back sets `until` to now and
+keeps the row so its `choice` can be offered first again. Losing the project, being suspended or ceasing
+to be a node admin deletes the rows; a daily sweep deletes those of items that stopped waiting.
+
 ## Files people attach (ticket 60)
 
 Two tables (`design/attachments.md`). **`attachment_uploads`** is staging, uncounted and swept:

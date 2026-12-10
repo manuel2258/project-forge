@@ -94,6 +94,9 @@ defmodule ForgeWeb.UI.Data do
   slot :meta
   slot :trailing
 
+  slot :aged,
+    doc: "the kicker's age as markup, where a time needs the device's clock (`age` wins when set)"
+
   def list_row(assigns) do
     assigns =
       assign(assigns, :class, [
@@ -114,6 +117,7 @@ defmodule ForgeWeb.UI.Data do
           chevron={@chevron}
           meta={@meta}
           trailing={@trailing}
+          aged={@aged}
         />
       </.link>
     <% else %>
@@ -127,6 +131,7 @@ defmodule ForgeWeb.UI.Data do
           chevron={@chevron}
           meta={@meta}
           trailing={@trailing}
+          aged={@aged}
         />
       </div>
     <% end %>
@@ -141,14 +146,15 @@ defmodule ForgeWeb.UI.Data do
   attr :chevron, :boolean, required: true
   attr :meta, :list, required: true
   attr :trailing, :list, required: true
+  attr :aged, :list, required: true
 
   defp row_body(assigns) do
     ~H"""
     <div class="ui-row-body">
-      <div :if={@kicker && !@age} class="ui-row-kicker">{@kicker}</div>
-      <div :if={@kicker && @age} class="ui-row-kicker ui-row-kicker--aged">
+      <div :if={@kicker && !@age && @aged == []} class="ui-row-kicker">{@kicker}</div>
+      <div :if={@kicker && (@age || @aged != [])} class="ui-row-kicker ui-row-kicker--aged">
         <span class="ui-row-kicker-text">{@kicker}</span>
-        <span class="ui-row-age">{@age}</span>
+        <span class="ui-row-age">{if @age, do: @age, else: render_slot(@aged)}</span>
       </div>
       <span class="ui-row-title">{@title}</span>
       <div :if={@meta != []} class="ui-row-meta">{render_slot(@meta)}</div>

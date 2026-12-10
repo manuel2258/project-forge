@@ -1124,10 +1124,12 @@ screen's side column. **On a phone the context card is one line** — the
 ticket's number, its title and `›` — because the track and the facts are one tap away and every
 line above the question card is a line of the content it covers.
 
-**Later sends the item to the end of the pass.** Nothing is lost by it and nothing is recorded:
-the pass is the page's, and reloading starts a new one in the queue's order. What was left for
-later is not met again on the way — it waits at the end, under *Back to it* — so the pass ends
-however often Later is pressed.
+**Later opens a menu above itself** (ticket 106, `workbench` 1A): its first choice, **Skip for this
+pass**, sends the item to the end of the pass. Nothing is lost by it and nothing is recorded: the pass
+is the page's, and reloading starts a new one in the queue's order. What was left for later is not
+met again on the way — it waits at the end, under *Back to it* — so the pass ends however often it
+is pressed. The rest of the menu is the snooze (§ Snoozing), which is kept by forge and is the
+person's alone.
 
 **Deciding an item moves the pass on, in place.** A question card's Send, a way forward's dock
 button: each sends, and the next item is drawn without a navigation. A decided item stays in the
@@ -1292,11 +1294,13 @@ at every width and an option is a 34px row (`2d`).
 ### The end of the pass, and *All*
 
 **The pass ends somewhere definite** (`13d`): what was decided in it, what was left for later with
-a way back to it — each a row as the *All* sheet draws it, which leads back to the item — and then
-the three quiet groups, **Open tickets**, **Not waiting on you** and **On hold**, which count towards nothing. When
+a way back to it — each a row as the *All* sheet draws it, which leads back to the item — then
+**Snoozed** (below) and the three quiet groups, **Open tickets**, **Not waiting on you** and **On hold**, which count towards nothing. When
 nothing is left, an eyebrow in `--success`, *End of queue*, and a sentence phrased as completion —
 *Nothing needs you. Work continues without you.* — head it; the same block, alone, is the empty
-queue. **When items were left for later it does not say done**: the eyebrow is neutral, *End of
+queue. **When only snoozed items are left** it is the empty queue's: *End of queue* in `--success` and
+*Nothing needs you now. 2 snoozed, the first back at 18:00.* (*…2 snoozed until you bring them back.*
+when none has a time), then the Snoozed group. **When items were left for later it does not say done**: the eyebrow is neutral, *End of
 the pass*, and the sentence counts them, *4 left for later.* Every other empty state names what
 would fill it rather than announcing absence. **Open tickets** is one list, with no halves and no
 sentence per half: every open ticket of the viewer's projects that is not on hold and has nothing
@@ -1309,11 +1313,19 @@ ticket, newest change first, with no cap, each the Tickets list's row as *Open t
 except that its latest line names everything that waits, in the words of the *All* sheet's kicker
 (*approval*, *2 blocking questions*, *review ready*, *stuck*, *conversation*) joined by ` · `. Never
 amber, with no count and no mark; the row leads to the ticket's page, where the decision is made.
-It is `Forge.Queue.held/1`, absent rather than empty. **Where the three groups are drawn depends on the width**:
+It is `Forge.Queue.held/1`, absent rather than empty. **Snoozed** is the first of the quiet groups, after the
+*left for later* rows and before *Not waiting on you* (`workbench` 2A): an eyebrow *Snoozed*, a sentence (*2 snoozed. Each comes back on its own; nothing
+counts them until then.*), then one row per item, oldest first — the kind in the kicker with
+*back 18:00* (*back Wed 08:00* when not today, *until you bring it back*) where the age goes, the
+title cut with an ellipsis, the ticket and step. The row opens the item in the pass, drawn with a neutral band saying
+it is snoozed and without joining the pass's order; **Bring back** is a button beside the row, never inside it
+(§ The affordance rule), ends the snooze at once and the item joins the end of the pass. Not amber,
+no count bubble, counted nowhere, absent rather than empty. **Where the three groups are drawn depends on the width**:
 below 1440px, on a phone and a portrait desktop (by width alone: a landscape window narrower than 1440px draws these too), they are drawn once, after the end of the pass,
 under its sentence in the item's column, and only when no item is on screen; from 1440px
 (landscape) they stay in the left column under the decisions. The *All* sheet links to each —
-*Open tickets · N*, *Not waiting on you · N* and *On hold · N*, in that order, leaving out one whose N is 0.
+*Snoozed · N*, *Open tickets · N*, *Not waiting on you · N* and *On hold · N*, in that order, leaving out one whose N is 0.
+On a wide screen Snoozed is in the left column with the others, by the rule they follow.
 
 **All N**, the top bar's right end on a phone (where another page links to its parent, which the
 queue has none of), opens the whole queue as a sheet (`13e`), so the end is in reach at a glance: every item
@@ -1361,7 +1373,10 @@ ticket's decision and is an item, and a non-blocking question stays in *Not wait
 ticket admitted on hold and never started has no decision to list (`Forge.Queue.for_ticket/1`);
 `Forge.Queue.held/1` is what lists the others.
 
-**The queue button's count is the number of items the queue page draws** for the viewer: questions
+**A snoozed item is counted in none of the places the queue is counted for the person who snoozed it** (§ Snoozing):
+the count is the number of items the pass draws, and a snoozed item is drawn in *Snoozed*, not in the pass. The title
+menu's *Accounts N* is not one of them: it is the number of people awaiting approval on the node, which a snooze of the
+accounts item does not change. **The queue button's count is the number of items the queue page draws** for the viewer: questions
 grouped per document version, approvals, stuck tickets, conversations waiting on their reader,
 schedules that failed or switched themselves off — and
 not assumptions, not an open ticket drawn in **Open tickets**, not a ticket drawn in **On hold**. **For a node admin it also counts accounts waiting
@@ -1374,6 +1389,76 @@ a document's questions one, plus the accounts — so its *N decisions* and the t
 disagree. On the queue page they are one count, not two that agree: the page hears changes only
 through the frame, which reloads it and takes the button's figure from the page's own read
 (`ForgeWeb.Frame.follow/3`), so a ticket change reads the queue once.
+
+### Snoozing
+
+**Snoozing is "not now" about an item, for me alone** (ticket 106). Later's menu (and the ticket's
+details, § The details) offers: **1 hour**, **4 hours**, **this evening** (18:00, offered only while
+it is before 18:00), **tomorrow** (08:00 the next day), **until I bring it back**, and **Pick a
+time…** (a date and time). The device reads the named times — forge keeps no time zone for anyone —
+and sends one fixed moment, which the server checks is a real moment in the future and stores in UTC;
+a picked time that is not is refused in words in the menu and nothing is saved. There is no upper
+limit. The menu lists, in order, *Skip for this pass* (*back at the end of this pass*), a divider
+*Snooze until*, the times each with the clock time it ends at in mono on the right, and *Pick a
+time…*. **The choice last made for that item is first among the times, tagged *last time*** (for a
+picked time the tag is on *Pick a time…*, not on a moment); a last choice of *this evening* after
+18:00 tags nothing. The menu folds on a tap outside or Escape and changes nothing; on a short phone
+it scrolls inside itself. A reconnect keeps a date and time picked and not sent; a reload folds it
+(§ A reconnect is not a reload). **Later is as tall as the dock's other buttons** (the same 48px `lg` outline as *Review the changeset* and the dock's other buttons; a shorter one beside them read as a lesser, different control). **The menu is not a form**: Later sits in the card of questions, which
+is one, and a browser keeps no form inside a form. Its rows are the submit buttons, by `form=`, of a
+form drawn beside the dock (`Snooze.form/1`), which carries the item, the moment the device writes
+and the events.
+
+**What is snoozed is one wait, named by a reference the server builds** (`Forge.Queue`, the `ref` of
+every item): a document version's questions, an approval or a stuck or review rest *at the moment it
+began* (the ticket's latest state-moving event, so a hold, a release, a usage tick or a retitle never
+changes it), a conversation's waiting reply, a schedule's alert, the node admin's accounts item. The
+person's own queue resolves the reference, so another project's item, one that stopped waiting and a
+held one are all refused with the same words, *It is no longer waiting on you.* Nobody snoozes or
+brings back for someone else, a node admin included, and no job, token, MCP call or CLI does either:
+the operations are `Forge.Operator`'s for a signed-in user alone and there is no API for them. **The person is read again
+at the act**, not taken from the page's mount, so a suspension or a demotion since the page drew is a refusal, and a
+demoted node admin's page cannot write the accounts snooze. A Bring back that ends nothing — another device
+ended the snooze a moment before — is refused with *It is not snoozed any more.* and logs no Activity line.
+
+**What a snooze hides, for the snoozer only:** the pass and the *All* sheet's rows, the queue
+button's count and the subline, the waiting counts on the Projects page and the project page's
+subline, the app icon's badge (`/push/waiting` `count` and `tags`, so a notification about it is
+tidied the next time forge is opened or a push arrives) and the daily digest. **What it leaves
+alone:** the ticket page's decision row, ways forward and question card (the item can still be
+decided there), the project's Tickets list and its counts, a conversation's own page, and every
+read that is not the person's pass (`Queue.items/0`, the CLI, and the JSON API's queue, which reads `Queue.waiting_on/1`). **Another member's queue, count,
+badge and pushes are as they were.**
+
+**A hold outranks a snooze.** A held ticket's items are listed under *On hold* as ever and are not
+items to snooze, and the ticket page draws the hold's band and never the snooze's, even when a conversation
+about it stays snoozed. Being put on hold is not an item stopping waiting: the snooze's time keeps running
+and one released while still snoozed stays snoozed until its time.
+
+**A snooze ends** at its time, when the person brings it back, or when the item stops waiting
+(decided by anyone, anywhere, or the person losing access to the project). What starts waiting later
+on the same ticket is a new item with a new reference and is not snoozed; the accounts item, which
+grows, stays snoozed when another account starts waiting and ends at none waiting. *Until I bring it
+back* ends only the last two ways. Reaching a project again revives nothing. **Nothing is pushed
+when one starts or ends.** An ended snooze's item is back in the queue, the count and the badge at
+once, with its own age and in its own place; a person in the middle of a pass meets it at the end
+of the pass, within a minute, as anything that arrives mid-pass is met. A daily sweep deletes the
+rows of items that stopped waiting, **keeping a held ticket's while the ticket is open** (a cancelled one waits on
+nobody, and keeps its hold); correctness never depends on it, because a stale reference
+never matches again.
+
+**It is recorded in Activity** (§ Activity): *Manu snoozed the approval in their queue until Wed 17:00 UTC*
+(the time is drawn in UTC and not as the clock time the menu showed, because forge keeps no time zone for
+anyone; *within six days* it is a weekday and the time, beyond that a date) and *Manu brought back the approval*, one line per item, on the ticket's Activity or a conversation's;
+nothing when it ends by itself or because the item stopped waiting, and nothing for a schedule's
+alert or the accounts item, which have no Activity. It is never a push, never in the digest and
+never in *Since you last looked*.
+
+**What is kept:** whose snooze, which item, until when (or until brought back), and the last choice
+for that item. Nothing else about it is shown, logged or uploaded.
+
+**Not verified here:** the device's clock and its native date and time field on a real phone, and *this
+evening* across a daylight-saving change.
 
 ### Not waiting on you
 
@@ -1413,7 +1498,8 @@ the same reason.
 
 Each push carries the recipient's own `badge` — their `Queue.count/1` when it is sent, not a figure
 for the project — and item pushes carry `item: true` and their tag, so the device can set the badge
-and tidy the notifications that no longer apply (§ The installed app). **Nothing is pushed when an
+and tidy the notifications that no longer apply (§ The installed app). **Nothing is pushed when a snooze
+starts or ends** (§ Snoozing), and an item that starts waiting on a ticket where another is snoozed pushes as it does today. **Nothing is pushed when an
 item stops waiting**: an iPhone revokes a subscription after three pushes that show no
 notification, Chrome shows one of its own when a push shows none, and a replacing push would leave an
 entry per answer. Stale notifications are closed on the next push and the next opening instead.
@@ -1459,8 +1545,9 @@ and absent rather than empty when there is nothing to show. A stuck ticket, a qu
 a ticket resting in a human state and a conversation waiting on its reader are items above, not
 here, and a ticket on hold is never in either: one with a decision waiting is in **On hold** (§ The end
 of the pass, and *All*). It is
-`Forge.Queue.open_tickets/2`, read by the page alone; `Forge.Queue.items/1` is what the JSON API,
-the CLI and the push digest are built on, and none of them has a kind for it.
+`Forge.Queue.open_tickets/2`, read by the page alone; `Forge.Queue.items/1` is what the CLI and the push
+digest are built on (the JSON API reads `Forge.Queue.waiting_on/1`, which includes what the person has snoozed), and
+none of them has a kind for it.
 
 Two rules the Tickets list and this group share (`Forge.Tickets.Doing.live/1`), each of which the
 old group had and the list lacked:
@@ -1483,7 +1570,15 @@ Tickets list draws it; that surface is not built (`capacity.md` § Engine suppor
 `/tickets/:project/:number`. **A ticket on hold says so where a status goes** — *on hold* in the
 subline, and a neutral band under the top bar with what releasing does (*moves to planning when
 released*, *starts refining when released*), **Release**, and **Stop now** while a run of its job or
-command is still going. None of it is amber, because nothing waits on you. **Put on hold** is in the
+command is still going. None of it is amber, because nothing waits on you. **Snooze in my queue ▴** is in the details above *Put on hold*, as tall and as wide as it and the other buttons of the details (a full-width `lg` outline button, not a button the width of its label), drawn only while something on the ticket
+waits on the viewer and is not snoozed by them: its menu unfolds upward (the details clip what runs past
+their foot, and the foot is where the button is), and it holds Later's times without *Skip for this pass* and
+snoozes every item of this ticket that waits on the viewer, setting one already snoozed to the new time.
+**While the viewer has anything on the ticket snoozed, a neutral band** under the top bar (where the hold
+band goes, never amber) says *Snoozed in your queue · back at 18:00* (the earliest; *· until you bring it
+back*), *Only you: the others still see it waiting.*, and **Bring back**, which ends every snooze of the
+viewer's on this ticket; the decision row under it is unchanged. A hold's band replaces it while the ticket is
+held (a hold outranks a snooze, § Snoozing). A refusal is said in the band. **Put on hold** is in the
 details beside Cancel, the **title is editable there** by any member in any state — a release's
 never, because it is its version and the next release computes what shipped from it — and so is
 the ticket's **milestone**. A refusal is said where it was pressed.
@@ -1964,7 +2059,9 @@ now, § Not built yet) — on Changes and Docs only: Steps and Activity lead wit
 and the chip there said it again a line away. A conversation's job is not opened on the job page;
 its Activity is where it is read.
 
-Under the stream, **On the ticket** lists what happened to the ticket itself rather than in a job
+**A snooze is two lines** (§ Snoozing): *you snoozed the approval in your queue until Wed 17:00 UTC*, *ana@example.com
+snoozed the approval in their queue until they bring it back*, *you brought back the approval*, drawn on the ticket's
+Activity and on a conversation's, one per item. Under the stream, **On the ticket** lists what happened to the ticket itself rather than in a job
 — a decision and its note, a transition, a stick, a merge-queue event, a rename, **an admission by a
 schedule** (*admitted by the schedule `weekly-cleanup`, due 2026-11-23, in ana@example.com's name*; a person's
 own is the ticket's first line and not repeated), **a job extended, a
@@ -2430,7 +2527,8 @@ ticket's decisions are not queue items (§ What the queue counts), so one with a
 a pending approval or a stuck flag is no more under *Waiting* than one with nothing, and a held
 stuck ticket reads *on hold* and not *stuck*. Its latest line says what waits, in the queue's
 kicker words (*approval · 2 blocking questions*). It is in *Waiting* only for an ordinary
-conversation about it, which is an item. A row names the ticket's milestone where
+conversation about it, which is an item. **The list is unchanged by a snooze**: a ticket the viewer has snoozed an item of keeps its *Waiting*
+row and the filter's counts (§ Snoozing), and only the project page's subline count drops. A row names the ticket's milestone where
 it has one. The table's usage is a right-aligned figure.
 
 ### Milestones
@@ -2820,7 +2918,8 @@ with the token in it. A git URL anywhere else is an invitation to a surface that
 row each, and nobody else's (`identity.md` § Read scoping).
 
 **A row leads with what needs you and what runs**: how many items wait on the viewer in that
-project — the amber count and edge, matching the queue, counted as the queue button counts them —
+project — the amber count and edge, matching the queue, counted as the queue button counts them (an item
+the viewer has snoozed is not among them, § Snoozing) —
 and how many of its jobs are on a machine now, then the latest thing that happened: its most
 recently changed open ticket and the state it is in (*#41 is implementing · 4m*, *#118 is stuck in
 review · 1h*), or with none open, when it last merged (*nothing running · last merge 3d*). **A

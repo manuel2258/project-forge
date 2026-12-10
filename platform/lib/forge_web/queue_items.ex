@@ -22,8 +22,13 @@ defmodule ForgeWeb.QueueItems do
     |> Enum.map(fn {_version_id, group} ->
       first = hd(group)
 
+      # The reference and the snooze are the blocking questions': an assumption joined into the card
+      # is awake and has neither (`Forge.Queue.read/2`).
+      blocking = Enum.find(group, &(&1.kind == :question)) || first
+
       %{
         kind: :questions,
+        ref: blocking[:ref],
         ticket: first.ticket,
         project: first.project,
         # When it started waiting, which the blocking questions say. Taking the assumptions too is
@@ -37,10 +42,15 @@ defmodule ForgeWeb.QueueItems do
         version: first.question.artifact_version,
         detail: %{}
       }
+      |> with_snooze(blocking)
     end)
     |> Enum.concat(rest)
     |> Enum.sort_by(& &1.since, DateTime)
   end
+
+  # Only a snoozed item has the key: its presence is what says so (`ForgeWeb.QueuePass`).
+  defp with_snooze(item, %{snooze: snooze}), do: Map.put(item, :snooze, snooze)
+  defp with_snooze(item, _awake), do: item
 
   @doc """
   The item's kind alone, which a row's kicker carries: where it is — the document and its

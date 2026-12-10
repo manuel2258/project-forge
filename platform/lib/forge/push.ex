@@ -148,14 +148,18 @@ defmodule Forge.Push do
   button's figure (`Queue.count/2`, accounts waiting for a node admin included), and the `tags` of
   every item that waits on them by `Queue.waiting?/1`, none dropped however many there are.
 
-  Read over the person's own queue and nobody else's: `Queue.items/1` is scoped by membership.
+  Read over the person's own queue and nobody else's: `Queue.read/2` is scoped by membership and
+  leaves out what that person snoozed — and only that person's snoozes.
   """
   @spec state(User.t()) :: %{count: non_neg_integer(), tags: [String.t()]}
   def state(%User{} = user) do
-    items = Queue.items(user)
+    read = Queue.read(user)
+    items = read.items
 
+    # What the person snoozed is in neither (`docs/design/ui.md` § Snoozing): its notification is
+    # tidied from the device because its tag is no longer among these, and the badge drops.
     %{
-      count: Queue.count(items, Queue.waiting_accounts(user)),
+      count: Queue.counted(read),
       # `uniq` is an equivalent mutant: no two waiting items share a tag today and a device holds the
       # list as a set, so a repeat would change nothing it does. It keeps the list honest to read.
       tags: items |> Enum.filter(&Queue.waiting?/1) |> Enum.map(&tag/1) |> Enum.uniq()

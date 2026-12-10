@@ -14,6 +14,7 @@ defmodule ForgeWeb.QueuePassTest do
 
   defp pass(keys), do: QueuePass.new(Enum.map(keys, &item/1), & &1.key)
   defp merge(pass, items), do: QueuePass.merge(pass, items, & &1.key)
+  defp asleep(key), do: item(key) |> Map.put(:snooze, %{until: nil})
 
   test "a new pass opens on the first item, and an empty one at the end" do
     assert pass(~w(a b)).current == "a"
@@ -145,6 +146,104 @@ defmodule ForgeWeb.QueuePassTest do
 
       assert pass.current == "z"
       assert pass.order == ~w(a z)
+    end
+  end
+
+  describe "snoozing (docs/design/ui.md § Snoozing)" do
+    test "dropping the item on screen moves on and leaves it out of the pass altogether" do
+      pass = pass(~w(a b c)) |> QueuePass.decide() |> QueuePass.drop()
+
+      assert pass.current == "c"
+      assert pass.order == ~w(a c)
+      refute QueuePass.decided?(pass, "b")
+      assert pass.items |> Map.keys() |> Enum.sort() == ~w(a c)
+    end
+
+    test "dropping the last item ends the pass, and with nothing on screen changes nothing" do
+      assert QueuePass.drop(pass(~w(a))).current == nil
+      assert QueuePass.drop(pass([])) == pass([])
+    end
+
+    test "an item left for later and then snoozed is in no set" do
+      pass = pass(~w(a b)) |> QueuePass.later() |> QueuePass.jump("a") |> QueuePass.drop()
+
+      assert pass.order == ~w(b)
+      refute MapSet.member?(pass.later, "a")
+    end
+
+    test "an item snoozed elsewhere leaves the pass, and one on screen stays drawn, marked" do
+      pass = pass(~w(a b c))
+
+      # Off screen: it simply leaves.
+      assert QueuePass.merge(pass, [item("a"), item("b")], [asleep("c")], & &1.key).order ==
+               ~w(a b)
+
+      # On screen: kept and redrawn from the snoozed copy, not marked gone.
+      merged = QueuePass.merge(pass, [item("b"), item("c")], [asleep("a")], & &1.key)
+      assert merged.order == ~w(a b c)
+      assert %{snooze: _} = QueuePass.current(merged)
+      refute Map.has_key?(QueuePass.current(merged), :gone)
+
+      # Moving on from it takes it out of the pass, and it is not counted as left.
+      moved = QueuePass.jump(merged, "b")
+      assert moved.order == ~w(b c)
+      assert Enum.map(QueuePass.left(merged), & &1.key) == ~w(b c)
+    end
+
+    test "a snooze that ended arrives at the end like anything new" do
+      pass = pass(~w(a b)) |> QueuePass.drop()
+      merged = QueuePass.merge(pass, [item("a"), item("b")], [], & &1.key)
+
+      assert merged.order == ~w(b a)
+      assert merged.current == "b"
+    end
+
+    test "a snoozed item opened aside has no place in the pass" do
+      pass = pass(~w(a b)) |> QueuePass.aside(asleep("z"), "z")
+
+      assert pass.current == "z"
+      assert pass.order == ~w(a b)
+      assert QueuePass.position(pass) == nil
+      assert QueuePass.current(pass).key == "z"
+
+      # Read again, it is kept for as long as it is on screen, and it stays out of the order.
+      merged = QueuePass.merge(pass, [item("a"), item("b")], [asleep("z")], & &1.key)
+      assert merged.current == "z"
+      assert merged.order == ~w(a b)
+      assert QueuePass.current(merged).key == "z"
+
+      # Skip goes on with the first item still to meet, never into the order; jumping away forgets it.
+      assert QueuePass.later(pass).current == "a"
+      assert QueuePass.later(pass).order == ~w(a b)
+      refute Map.has_key?(QueuePass.later(pass).items, "z")
+      moved = QueuePass.jump(pass, "a")
+      assert moved.current == "a"
+      refute Map.has_key?(moved.items, "z")
+    end
+
+    test "moving on from an item opened aside shows what the pass still has to show, or the end" do
+      # Mid-pass: a is decided, b is left for later, c is still to meet.
+      mid =
+        pass(~w(a b c))
+        |> QueuePass.decide()
+        |> QueuePass.later()
+        |> QueuePass.aside(asleep("z"), "z")
+
+      assert QueuePass.later(mid).current == "c"
+      assert QueuePass.decide(mid).current == "c"
+      assert QueuePass.drop(mid).current == "c"
+
+      # Nothing left to meet: the end.
+      done = pass(~w(a)) |> QueuePass.decide() |> QueuePass.aside(asleep("z"), "z")
+      assert QueuePass.later(done).current == nil
+    end
+
+    test "bringing an item opened aside back puts it at the end of the pass" do
+      pass = pass(~w(a)) |> QueuePass.aside(asleep("z"), "z")
+      merged = QueuePass.merge(pass, [item("a"), item("z")], [], & &1.key)
+
+      assert merged.order == ~w(a z)
+      assert merged.current == "z"
     end
   end
 end

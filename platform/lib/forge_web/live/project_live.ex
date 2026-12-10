@@ -92,6 +92,7 @@ defmodule ForgeWeb.ProjectLive do
        manage: Forge.Access.can?(scope, :manage)
      )
      |> ForgeWeb.Capacity.project(project)
+     |> ForgeWeb.Frame.hear_snoozes()
      |> load()}
   end
 
@@ -136,13 +137,26 @@ defmodule ForgeWeb.ProjectLive do
     current = if tip, do: Tickets.types(project, at: tip), else: Tickets.types(project)
     places = Map.new(queue, fn {entry, place} -> {entry.ticket_id, place} end)
     now = DateTime.utc_now()
+    read = Queue.read(socket.assigns.current_scope.user)
+    here = &(&1.project.id == id)
+
+    # **A snooze changes the subline's count and nothing else here** (`docs/design/ui.md` § Snoozing):
+    # the list keeps its row, its *Waiting* group and its filter's count for what the viewer snoozed,
+    # so the rows are built from the awake items and the snoozed ones together.
+    items = Enum.filter(read.items ++ Enum.map(read.snoozed, &Map.delete(&1, :snooze)), here)
+
+    awake =
+      for %{ticket: %Ticket{id: ticket_id}} = item <- read.items,
+          here.(item),
+          Queue.waiting?(item),
+          uniq: true,
+          do: ticket_id
 
     rows =
       ProjectTickets.rows(
         open,
         Map.merge(Doing.facts(open, places: places), %{
-          items:
-            Enum.filter(Queue.items(socket.assigns.current_scope.user), &(&1.project.id == id)),
+          items: items,
           # What waits on the tickets on hold: no item, but named in their latest line.
           held: Queue.held_items(open),
           now: now
@@ -152,6 +166,7 @@ defmodule ForgeWeb.ProjectLive do
     assign(socket,
       project: project,
       rows: rows,
+      awake: MapSet.new(awake),
       milestones: Milestones.overview(project.id),
       history: Enum.sort_by(closed, & &1.updated_at, {:desc, DateTime}),
       # The merge queue in order. Replaced only by a read that succeeded: `load/1` raises on a
@@ -819,6 +834,9 @@ defmodule ForgeWeb.ProjectLive do
   @impl true
   def handle_info({:ticket_changed, nil}, socket), do: {:noreply, socket}
 
+  # The viewer's own snooze on any device: the subline's count is the one thing it changes here.
+  def handle_info({:snoozes_changed, _user_id}, socket), do: {:noreply, load(socket)}
+
   # Only this project's chats redraw the list, matched in the head before anything is read.
   def handle_info(
         {:chat_changed, _id, project_id, _ticket_id},
@@ -996,8 +1014,9 @@ defmodule ForgeWeb.ProjectLive do
   defp running_count(rows), do: Enum.count(rows, & &1.running)
   defp held_count(rows), do: Enum.count(rows, & &1.held)
 
-  defp subline(rows) do
-    case waiting_count(rows) do
+  # What waits on the viewer *and is not snoozed by them*: the one count a snooze changes on this page.
+  defp subline(rows, awake) do
+    case Enum.count(rows, &(&1.waiting and MapSet.member?(awake, &1.ticket.id))) do
       0 -> "#{length(rows)} open"
       n -> "#{length(rows)} open · #{n} waiting on you"
     end
@@ -1476,7 +1495,7 @@ defmodule ForgeWeb.ProjectLive do
       frame={@frame}
       capacity={@capacity}
       title={@project.name}
-      subline={if @view == "proposals", do: proposals_subline(assigns), else: subline(@rows)}
+      subline={if @view == "proposals", do: proposals_subline(assigns), else: subline(@rows, @awake)}
       context={{"+ New", ~p"/projects/#{@project.name}?#{[view: @view, new: ""]}"}}
       back={
         if @view == "proposals",

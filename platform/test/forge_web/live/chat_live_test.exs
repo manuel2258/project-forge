@@ -1878,4 +1878,62 @@ defmodule ForgeWeb.ChatLiveTest do
       assert view |> element("#now-line") |> render() =~ "△ limited · switching credential"
     end
   end
+
+  # A person's snooze of the conversation in their own queue is a line of its Activity, said with
+  # who first (`docs/design/ui.md` § Snoozing, § Activity): *you* for the viewer's own, an address
+  # for another member's.
+  describe "a snooze of the conversation" do
+    setup %{chat: chat, project: project} do
+      :ok =
+        Jobs.record_harness_event(chat.id, %{
+          type: "job.harness.text",
+          payload: %{text: "```question\nkey: store\ntext: Which backend?\n```\n"}
+        })
+
+      {:ok, _chat} =
+        Conversations.record_turn(chat, %{
+          "turn" => 1,
+          "harness" => %{
+            "turns" => 1,
+            "usage" => 2_000,
+            "cost_usd" => 0.01,
+            "subtype" => "success"
+          }
+        })
+
+      other = Forge.ForgeFixtures.member_fixture(project, :member)
+      %{other: other}
+    end
+
+    defp snooze_chat!(user, chat) do
+      item =
+        Enum.find(Forge.Queue.items(user), &(&1.kind == :chat and &1.detail.chat_id == chat.id))
+
+      {:ok, 1} = Forge.Operator.snooze(user, item.ref, "forever", nil)
+      {:ok, 1} = Forge.Operator.bring_back(user, item.ref)
+    end
+
+    test "says you for the viewer's own, and the address for another member's", %{
+      conn: conn,
+      user: user,
+      other: other,
+      chat: chat
+    } do
+      snooze_chat!(user, chat)
+      snooze_chat!(other, chat)
+
+      {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?tab=activity")
+
+      lines =
+        view |> element("#activity") |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+
+      lines = lines |> String.split() |> Enum.join(" ")
+
+      assert lines =~ "you snoozed the conversation in your queue until you bring it back"
+      assert lines =~ "you brought back the conversation"
+
+      assert lines =~
+               "#{other.email} snoozed the conversation in their queue until they bring it back"
+    end
+  end
 end

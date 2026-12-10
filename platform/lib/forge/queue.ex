@@ -35,6 +35,8 @@ defmodule Forge.Queue do
   # only these, and one ticket's items are read only for these, from this one list.
   @open Forge.Tickets.Ticket.open_statuses()
 
+  @accounts_ref "accounts"
+
   @typedoc """
   One thing waiting on a person.
 
@@ -48,15 +50,39 @@ defmodule Forge.Queue do
           project: Projects.Project.t(),
           since: DateTime.t(),
           question: Question.t() | nil,
-          detail: map()
+          detail: map(),
+          ref: String.t()
         }
+
+  @typedoc """
+  The queue as one person reads it (`read/2`): what is awake, what they have snoozed, each carrying
+  its `:snooze`, and the accounts item's figure with its snooze, if one is on.
+  """
+  @type read :: %{
+          items: [item()],
+          snoozed: [item()],
+          accounts: %{count: non_neg_integer(), snooze: Forge.Queue.Snooze.t() | nil}
+        }
+
+  # The events that begin one wait of a ticket's: the ticket arriving in a state, being stuck or
+  # unstuck, an approval being asked, the ticket coming back from cancellation, a retry, a hand-back
+  # and a kept job's work. A snooze of an approval, a stuck flag or a review is the ticket's latest
+  # of them, so a new wait on the same ticket has a new reference (`ref/2`), and a hold, a release,
+  # a usage tick, a retitle or a re-pin — none of which writes one — leaves it alone.
+  #
+  # Audited against every `Tickets.put_progress/4` call: the transition (`put_move/8`), an approval
+  # asked, a stick, an unstick, a restore and a kept job's work each log one of these; the usage
+  # writes (`Jobs`) change neither state nor status, a cancel leaves no item, and the two merge
+  # queue entries clear the pending approval, which is an item stopping waiting.
+  @marks ~w(ticket.admitted transition.taken ticket.stuck ticket.unstuck approval.requested
+            ticket.restored ticket.retried ticket.handed_back ticket.work_kept)
 
   @doc """
   Everything on the node waiting on a person. Node-wide, so no operator surface calls it:
   the queue a person is shown is `items/1`.
   """
   @spec items() :: [item()]
-  def items, do: build(nil)
+  def items, do: build(nil, nil)
 
   @doc """
   The queue as one user sees it: the union over the projects they are a member of.
@@ -64,9 +90,60 @@ defmodule Forge.Queue do
   This is the read that leaks most easily — refusing a mutation is easy to get right, and a
   list that quietly includes one extra project looks exactly like a working queue. See
   `docs/design/identity.md` § Read scoping is the half that leaks.
+
+  **Awake items only**: what the person has snoozed is not here (`read/2` has it in `snoozed`, and
+  `waiting_on/1` has everything that waits), so every count, the badge and the digest built on this
+  list leave it out.
   """
   @spec items(User.t()) :: [item()]
-  def items(%User{} = user), do: build(Enum.map(Projects.list(user), & &1.id))
+  def items(%User{} = user), do: read(user).items
+
+  @doc """
+  The queue as one user reads it, **with what they have snoozed set apart** (`docs/design/ui.md`
+  § Snoozing): `items` is what is awake — what every count, the badge, the pushes, the digest and
+  the page's pass are made of — `snoozed` the items they snoozed, each with its `:snooze`, and
+  `accounts` the node admin's accounts item, `%{count, snooze}`.
+
+  **A snooze is the person's alone**, so the others' reads are as they were. It is looked up by
+  `ref`, which names one wait: an item that starts waiting again is not snoozed, and an assumption
+  is never an item to snooze. `:now` is a test's clock; `:ticket` narrows the read to one ticket and
+  the conversations about it, which is the ticket page's own model of what waits on its viewer.
+  """
+  @spec read(User.t(), keyword()) :: read()
+  def read(%User{} = user, opts \\ []) do
+    now = Keyword.get(opts, :now) || DateTime.utc_now()
+    ticket = Keyword.get(opts, :ticket)
+    active = Forge.Queue.Snoozes.active(user, now)
+    all = build(Enum.map(Projects.list(user), & &1.id), ticket)
+
+    {asleep, awake} = Enum.split_with(all, &(waiting?(&1) and Map.has_key?(active, &1.ref)))
+
+    count = if ticket, do: 0, else: waiting_accounts(user)
+
+    %{
+      items: awake,
+      snoozed: Enum.map(asleep, &Map.put(&1, :snooze, Map.fetch!(active, &1.ref))),
+      accounts: %{count: count, snooze: if(count > 0, do: Map.get(active, @accounts_ref))}
+    }
+  end
+
+  @doc """
+  Everything that waits on `user`, **awake or snoozed**: the reads that a snooze must not change —
+  the JSON API's queue — and the sweep of dead snoozes (`Forge.Queue.Snoozes.sweep/0`).
+  """
+  @spec waiting_on(User.t()) :: [item()]
+  def waiting_on(%User{} = user) do
+    %{items: items, snoozed: snoozed} = read(user)
+    {waiting, assumed} = Enum.split_with(items, &waiting?/1)
+    oldest_first(waiting ++ Enum.map(snoozed, &Map.delete(&1, :snooze))) ++ assumed
+  end
+
+  @doc """
+  The accounts item's reference, which is the same for every account that waits: the item grows
+  rather than being replaced (`docs/design/ui.md` § Snoozing).
+  """
+  @spec accounts_ref() :: String.t()
+  def accounts_ref, do: @accounts_ref
 
   @doc """
   The queue button's count (`docs/design/ui.md` § What the queue counts): the number of items the
@@ -77,7 +154,19 @@ defmodule Forge.Queue do
   Scoped by membership like `items/1`, which it reads.
   """
   @spec count(User.t()) :: non_neg_integer()
-  def count(%User{} = user), do: count(items(user), waiting_accounts(user))
+  def count(%User{} = user), do: user |> read() |> counted()
+
+  @doc """
+  `count/1` over a read already made (`read/2`): the awake items, and the accounts unless the person
+  snoozed that item.
+  """
+  @spec counted(read()) :: non_neg_integer()
+  def counted(%{items: items, accounts: accounts}), do: count(items, awake_accounts(accounts))
+
+  @doc "The accounts a read counts: none while the person has the accounts item snoozed."
+  @spec awake_accounts(%{count: non_neg_integer(), snooze: term()}) :: non_neg_integer()
+  def awake_accounts(%{snooze: nil, count: count}), do: count
+  def awake_accounts(%{snooze: _snoozed}), do: 0
 
   @doc """
   `count/1` over a queue already read: `items/1`'s items and `waiting_accounts/1`'s figure. The
@@ -202,8 +291,8 @@ defmodule Forge.Queue do
   and the ticket is not drawn twice. **A paused ticket is in**, drawn `paused · spend` — never an item, never counted, never
   pushed (`docs/design/capacity.md` § Four exhaustions).
 
-  Deliberately not part of `items/1`. That list is what the JSON API, the CLI and the push digest
-  are built on, and each of them matches its kinds exhaustively — `Forge.CLI.queue_line/1` has no
+  Deliberately not part of `items/1`. That list is what the CLI and the push digest are built on
+  (the JSON API reads `waiting_on/1`, which has the snoozed ones too), and each of them matches its kinds exhaustively — `Forge.CLI.queue_line/1` has no
   catch-all clause at all. An open ticket is not a decision, so it is not in a list whose readers
   are entitled to assume one.
   """
@@ -271,7 +360,10 @@ defmodule Forge.Queue do
         do: {ticket.id, items}
   end
 
-  defp build(project_ids) do
+  # `ticket` narrows the read to one ticket and the conversations about it (`read/2`'s `:ticket`): the
+  # same queries with one more condition, so the ticket page's model of what waits on its viewer is
+  # the queue's and not a second reading of it.
+  defp build(project_ids, ticket) do
     tickets =
       Repo.all(
         from t in Ticket,
@@ -290,6 +382,7 @@ defmodule Forge.Queue do
           # `scoping_test.exs`.
           where: t.status in @open,
           where: ^visible(project_ids),
+          where: ^only(ticket),
           order_by: t.inserted_at
       )
 
@@ -305,12 +398,75 @@ defmodule Forge.Queue do
       (questions(unheld) ++
          held_assumptions ++
          decisions(unheld) ++
-         chats(project_ids) ++
-         Forge.Schedules.items(project_ids))
+         chats(project_ids, ticket) ++
+         schedules(project_ids, ticket))
+      |> put_refs()
       |> Enum.split_with(&waiting?/1)
 
     oldest_first(waiting) ++ oldest_first(assumed)
   end
+
+  # A schedule belongs to no ticket.
+  defp schedules(_project_ids, %Ticket{}), do: []
+  defp schedules(project_ids, nil), do: Forge.Schedules.items(project_ids)
+
+  # **The reference of an item names one wait** (`docs/design/ui.md` § Snoozing), so a snooze is
+  # of that wait and not of whatever the ticket does next. Built here and nowhere else, for every
+  # item `build/2` returns; the conversation items carry theirs from `chat_ref/2`, which reads
+  # what only the conversation's messages say. The ticket's own are its latest `@marks` event's
+  # `seq`, all tickets read in one query on the `(ticket_id, seq)` index.
+  defp put_refs(items) do
+    ids =
+      for %{kind: kind, ticket: %Ticket{id: id}} <- items,
+          kind in [:approval, :stuck, :review],
+          uniq: true,
+          do: id
+
+    marks = marks(ids)
+    Enum.map(items, &Map.put_new_lazy(&1, :ref, fn -> ref(&1, marks) end))
+  end
+
+  defp marks([]), do: %{}
+
+  defp marks(ids) do
+    Map.new(
+      Repo.all(
+        from e in Forge.Events.Event,
+          where: e.ticket_id in ^ids and e.type in ^@marks,
+          group_by: e.ticket_id,
+          select: {e.ticket_id, max(e.seq)}
+      )
+    )
+  end
+
+  defp ref(%{kind: kind, question: %Question{} = q}, _marks)
+       when kind in [:question, :assumption],
+       do: "questions:#{q.artifact_version_id}"
+
+  defp ref(%{kind: kind, ticket: %Ticket{id: id}}, marks)
+       when kind in [:approval, :stuck, :review],
+       do: "#{kind}:#{id}:#{Map.get(marks, id, 0)}"
+
+  defp ref(%{kind: :schedule, detail: %{id: id}, since: alerted_at}, _marks),
+    do: "schedule:#{id}:#{DateTime.to_unix(alerted_at)}"
+
+  # Which reply it is: the first words' `seq`, so a later reply is a new item.
+  defp chat_ref(%Job{id: id}, messages, lost?) do
+    last = List.last(messages)
+
+    if lost?,
+      do: "chat-lost:#{id}:#{lost_key(last)}",
+      else: "chat:#{id}:#{Conversations.reply_ref(messages) || at_key(last)}"
+  end
+
+  # A step's conversation that never said a word, lost with its machine: one wait, whatever came.
+  defp lost_key(nil), do: 0
+  defp lost_key(%{role: :user, id: id}), do: id
+  defp lost_key(%{role: :assistant, ref: ref}) when is_integer(ref), do: ref
+  defp lost_key(message), do: at_key(message)
+
+  defp at_key(%{recorded: %{at: at}}), do: DateTime.to_unix(at)
+  defp at_key(%{at: at}), do: DateTime.to_unix(at)
 
   # **A ticket on hold that has never started asks nothing**: the hold itself is never a queue item
   # (`docs/design/ui.md` § What the queue counts), and a ticket nothing has run for has no question
@@ -346,11 +502,14 @@ defmodule Forge.Queue do
   defp visible(nil), do: dynamic(true)
   defp visible(project_ids), do: dynamic([t], t.project_id in ^project_ids)
 
+  defp only(nil), do: dynamic(true)
+  defp only(%Ticket{id: id}), do: dynamic([t], t.id == ^id)
+
   # A conversation waiting on a person is literally what the queue is for: something that will
   # not move until someone acts. It is in the queue only while it is waiting — a chat mid-reply
   # is not waiting on you, it is working (`docs/design/conversations.md` § In the queue).
   # A step's conversation is read whether or not it holds a machine.
-  defp chats(project_ids) do
+  defp chats(project_ids, ticket) do
     live =
       Repo.all(
         from j in Job,
@@ -358,19 +517,20 @@ defmodule Forge.Queue do
           on: t.id == j.ticket_id,
           where: j.kind == :chat and j.status in ^Conversations.live_statuses(),
           where: ^visible_chat(project_ids),
+          where: ^only_chat(ticket),
           # A step's conversation of a ticket on hold is the ticket's decision, not an item
           # (`for_chat/1`); an ordinary conversation about one is.
           where: is_nil(j.state) or is_nil(t.held_at)
       )
 
-    (live ++ released_steps(project_ids))
+    (live ++ released_steps(project_ids, ticket))
     |> Enum.flat_map(&chat_item/1)
   end
 
   # The step conversations that hold no machine, for the tickets that are in that step at that
   # visit — the only ones a message can still carry on (`Conversations.sendable/2`, asked of each
   # candidate, which is a handful: one per ticket resting in a chat step).
-  defp released_steps(project_ids) do
+  defp released_steps(project_ids, ticket) do
     candidates =
       Repo.all(
         from j in Job,
@@ -380,6 +540,7 @@ defmodule Forge.Queue do
           where: j.status not in ^Conversations.live_statuses(),
           where: t.status in @open and is_nil(t.held_at),
           where: ^visible_chat(project_ids),
+          where: ^only_chat(ticket),
           order_by: [desc: j.attempt]
       )
 
@@ -393,6 +554,9 @@ defmodule Forge.Queue do
 
   defp visible_chat(nil), do: dynamic(true)
   defp visible_chat(project_ids), do: dynamic([j], j.project_id in ^project_ids)
+
+  defp only_chat(nil), do: dynamic(true)
+  defp only_chat(%Ticket{id: id}), do: dynamic([j], j.ticket_id == ^id)
 
   defp chat_item(%Job{} = chat) do
     # Only its last word is asked of it (`waiting?/1`, `lost?/2`, `reply_ref/1` all read the last).
@@ -412,6 +576,7 @@ defmodule Forge.Queue do
   defp lost_chat(%Job{} = chat, messages) do
     %{
       kind: :chat,
+      ref: chat_ref(chat, messages, true),
       ticket: chat.ticket_id && Tickets.get!(chat.ticket_id),
       project: Projects.get!(chat.project_id),
       since: chat.updated_at,
@@ -431,6 +596,7 @@ defmodule Forge.Queue do
 
     %{
       kind: :chat,
+      ref: chat_ref(chat, messages, false),
       ticket: chat.ticket_id && Tickets.get!(chat.ticket_id),
       project: Projects.get!(chat.project_id),
       # When it started waiting: the turn's end, not the first words of the reply.

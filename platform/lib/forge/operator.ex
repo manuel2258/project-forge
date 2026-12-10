@@ -20,6 +20,7 @@ defmodule Forge.Operator do
 
   require Logger
 
+  alias Ecto.Multi
   alias Forge.Access
   alias Forge.Accounts.Scope
   alias Forge.Accounts.User
@@ -612,6 +613,224 @@ defmodule Forge.Operator do
       Forge.Schedules.dismiss(project, Actor.of(actor), type, name)
     end
   end
+
+  ## Snoozing an item of one's own queue
+
+  # `docs/design/ui.md` § Snoozing. **A person's own, for a `%User{}` only**: no token, job or
+  # conversation agent can reach these by construction, and there is no API, MCP or CLI for them. The
+  # item is never taken from the wire: `ref` is resolved against `Forge.Queue.read/2` of that
+  # person, scoped by membership, so another project's item, one that stopped waiting and a held
+  # ticket's are all `:not_waiting`.
+
+  @doc """
+  Snoozes the item `ref` names in `user`'s queue: `choice` is one of the six names and `until` the
+  moment the device worked out, which `Forge.Queue.Snoozes.parse/3` checks is a real one in the
+  future (and ignores for *until I bring it back*). `{:ok, 1}`, or `{:error, :bad_choice |
+  :bad_time | :not_waiting}`; nothing is saved on an error.
+
+  One `queue.snoozed` event is logged for an item of a ticket or a conversation, in the same
+  transaction, and none for a schedule's alert or the accounts item, which have no Activity.
+  """
+  @spec snooze(User.t(), term(), term(), term()) :: {:ok, pos_integer()} | {:error, atom()}
+  def snooze(%User{} = user, ref, choice, until) do
+    now = DateTime.utc_now(:second)
+
+    with {:ok, user} <- fresh(user),
+         {:ok, choice, until} <- Forge.Queue.Snoozes.parse(choice, until, now),
+         [_ | _] = items <- snoozable(user, ref) do
+      snoozed(user, items, choice, until)
+    else
+      [] -> {:error, :not_waiting}
+      {:error, _reason} = refusal -> refusal
+    end
+  end
+
+  @doc """
+  Snoozes every item of `ticket` that waits on `user`, as `snooze/4` snoozes one — one already
+  snoozed is set to the new time. The ticket is read through the person's own queue
+  (`Forge.Queue.read/2`'s `:ticket`), so a ticket of a project they do not reach, or a held one, has
+  nothing and is `{:error, :not_waiting}`. `{:ok, n}`, one event per item.
+  """
+  @spec snooze_ticket(User.t(), Ticket.t(), term(), term()) ::
+          {:ok, pos_integer()} | {:error, atom()}
+  def snooze_ticket(%User{} = user, %Ticket{} = ticket, choice, until) do
+    now = DateTime.utc_now(:second)
+
+    with {:ok, user} <- fresh(user),
+         {:ok, choice, until} <- Forge.Queue.Snoozes.parse(choice, until, now),
+         [_ | _] = items <- ticket_items(user, ticket, :both) do
+      snoozed(user, items, choice, until)
+    else
+      [] -> {:error, :not_waiting}
+      {:error, _reason} = refusal -> refusal
+    end
+  end
+
+  @doc """
+  Ends `user`'s snooze of the item `ref` names, at once. `{:ok, 1}`, or `{:error, :not_snoozed}`
+  when it is not snoozed — ended by its time, brought back on another device, or the item stopped
+  waiting — and nothing moves. Logs `queue.brought_back` as `snooze/4` logs.
+  """
+  @spec bring_back(User.t(), term()) :: {:ok, pos_integer()} | {:error, atom()}
+  def bring_back(%User{} = user, ref) do
+    with {:ok, user} <- fresh(user),
+         [_ | _] = items <- snoozed_items(user, ref) do
+      brought_back(user, items)
+    else
+      [] -> {:error, :not_snoozed}
+      {:error, _reason} = refusal -> refusal
+    end
+  end
+
+  @doc "Ends every snooze `user` has of `ticket`'s items, as `bring_back/2` ends one."
+  @spec bring_back_ticket(User.t(), Ticket.t()) :: {:ok, pos_integer()} | {:error, atom()}
+  def bring_back_ticket(%User{} = user, %Ticket{} = ticket) do
+    with {:ok, user} <- fresh(user),
+         [_ | _] = items <- ticket_items(user, ticket, :snoozed) do
+      brought_back(user, items)
+    else
+      [] -> {:error, :not_snoozed}
+      {:error, _reason} = refusal -> refusal
+    end
+  end
+
+  # The person as the database has them now, not as the page's socket mounted with: a suspension or
+  # a demotion since the page drew is read here, so a node admin demoted since cannot write the
+  # accounts item's snooze from a page left open (what `Queue.read/2` reads of the user is the
+  # struct's `node_admin`).
+  defp fresh(%User{id: id}) do
+    case Forge.Accounts.get_user(id) do
+      %User{} = user -> if User.active?(user), do: {:ok, user}, else: {:error, :forbidden}
+      nil -> {:error, :forbidden}
+    end
+  end
+
+  # Awake and, for setting a time again, snoozed items alike; one entry per reference, because a
+  # document's questions are many items and one wait.
+  defp snoozable(user, ref) when is_binary(ref) do
+    read = Forge.Queue.read(user)
+
+    (read.items ++ read.snoozed)
+    |> Enum.filter(&(Forge.Queue.waiting?(&1) and &1.ref == ref))
+    |> Enum.uniq_by(& &1.ref)
+    |> Kernel.++(accounts_item(read, ref, :both))
+  end
+
+  defp snoozable(_user, _not_a_reference), do: []
+
+  defp snoozed_items(user, ref) when is_binary(ref) do
+    read = Forge.Queue.read(user)
+
+    Enum.filter(read.snoozed, &(&1.ref == ref)) ++ accounts_item(read, ref, :snoozed)
+  end
+
+  defp snoozed_items(_user, _not_a_reference), do: []
+
+  defp accounts_item(%{accounts: accounts}, "accounts", which) do
+    case {accounts, which} do
+      {%{count: 0}, _which} -> []
+      {%{snooze: nil}, :snoozed} -> []
+      {_accounts, _which} -> [%{kind: :accounts, ref: "accounts", ticket: nil, project: nil}]
+    end
+  end
+
+  defp accounts_item(_read, _ref, _which), do: []
+
+  defp ticket_items(user, ticket, which) do
+    read = Forge.Queue.read(user, ticket: ticket)
+    items = if which == :both, do: read.items ++ read.snoozed, else: read.snoozed
+
+    items |> Enum.filter(&Forge.Queue.waiting?/1) |> Enum.uniq_by(& &1.ref)
+  end
+
+  defp snoozed(user, items, choice, until) do
+    Multi.new()
+    |> put_each(items, fn multi, item, i ->
+      multi
+      |> Forge.Queue.Snoozes.put_snooze({:snooze, i}, user, item, choice, until)
+      |> log_snooze({:event, i}, "queue.snoozed", user, item, %{
+        "until" => until && DateTime.to_iso8601(until)
+      })
+    end)
+    |> finish_snoozes(user, items)
+  end
+
+  defp brought_back(user, items) do
+    now = DateTime.utc_now(:second)
+
+    Multi.new()
+    |> put_each(items, fn multi, item, i ->
+      multi
+      |> Forge.Queue.Snoozes.put_bring_back({:snooze, i}, user, item.ref, now)
+      |> log_snooze({:event, i}, "queue.brought_back", user, item, %{})
+    end)
+    |> finish_snoozes(user, items)
+  end
+
+  defp put_each(multi, items, fun) do
+    items
+    |> Enum.with_index()
+    |> Enum.reduce(multi, fn {item, i}, multi -> fun.(multi, item, i) end)
+  end
+
+  # The line in Activity, on the ticket and on the conversation: a schedule's alert and the accounts
+  # item have neither, and record nothing (`docs/design/ui.md` § Snoozing). The payload names the kind of item and,
+  # for questions, the document: never a title or a question, which another person reads.
+  defp log_snooze(multi, name, type, user, item, extra) do
+    case snooze_subject(item) do
+      nil ->
+        multi
+
+      {attrs, payload} ->
+        Events.log(multi, name, type, {:user, user.id}, %{
+          ticket_id: attrs.ticket_id,
+          job_id: attrs.job_id,
+          payload: Map.merge(payload, extra)
+        })
+    end
+  end
+
+  defp snooze_subject(%{kind: :chat, detail: %{chat_id: chat_id}, ticket: ticket}),
+    do: {%{ticket_id: ticket && ticket.id, job_id: chat_id}, %{"item" => "conversation"}}
+
+  defp snooze_subject(%{kind: kind, ticket: %Ticket{} = ticket})
+       when kind in [:approval, :review, :stuck],
+       do: {%{ticket_id: ticket.id, job_id: nil}, %{"item" => Atom.to_string(kind)}}
+
+  defp snooze_subject(%{kind: :question, ticket: %Ticket{} = ticket, question: question}) do
+    version = question.artifact_version
+
+    {%{ticket_id: ticket.id, job_id: nil},
+     %{
+       "item" => "questions",
+       "document" => version.artifact.name,
+       "version" => version.version
+     }}
+  end
+
+  defp snooze_subject(_schedule_or_accounts), do: nil
+
+  # After the commit: the ticket's pages and the conversation's redraw their Activity, and every
+  # page this person has open — on any device — recounts, and the three that draw what is snoozed
+  # (the queue, the ticket, the project; `ForgeWeb.Frame.hear_snoozes/1`) read it again. Nothing is
+  # pushed.
+  defp finish_snoozes(multi, user, items) do
+    case Repo.transaction(multi) do
+      {:ok, _changes} ->
+        for item <- items, do: announce_snooze(item)
+        Forge.Queue.Snoozes.broadcast(user)
+        {:ok, length(items)}
+
+      {:error, _step, reason, _changes} ->
+        {:error, reason}
+    end
+  end
+
+  defp announce_snooze(%{kind: :chat, detail: %{chat_id: chat_id}}),
+    do: Events.notify_chat(Jobs.get!(chat_id), queue: false)
+
+  defp announce_snooze(%{ticket: %Ticket{id: id}}), do: Events.notify(id)
+  defp announce_snooze(_no_activity), do: :ok
 
   ## Hold, titles and milestones
 

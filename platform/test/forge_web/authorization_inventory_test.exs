@@ -348,8 +348,22 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"queue_live.ex", "push:subscribe"} => :self,
     {"queue_live.ex", "push:unsubscribe"} => :self,
     {"queue_live.ex", "push:error"} => :local,
-    # The pass is the page's own: Later reorders it and a picked way forward is a draft.
-    {"queue_live.ex", "queue:later"} => :local,
+    # The pass is the page's own: a picked way forward is a draft.
+    # Later's menu (`docs/design/ui.md` § Snoozing): opening, folding, the typed time and *Pick a
+    # time…* are the page's own state; choosing a time and Bring back go through `Forge.Operator`,
+    # which resolves the item by reference against the viewer's own queue.
+    {"queue_live.ex", "snooze:open"} => :local,
+    {"queue_live.ex", "snooze:close"} => :local,
+    {"queue_live.ex", "snooze:pick"} => :local,
+    {"queue_live.ex", "snooze:change"} => :local,
+    {"queue_live.ex", "snooze:choose"} => :member,
+    {"queue_live.ex", "snooze:bring-back"} => :member,
+    {"ticket_live.ex", "snooze:open"} => :local,
+    {"ticket_live.ex", "snooze:close"} => :local,
+    {"ticket_live.ex", "snooze:pick"} => :local,
+    {"ticket_live.ex", "snooze:change"} => :local,
+    {"ticket_live.ex", "snooze:choose"} => :member,
+    {"ticket_live.ex", "snooze:bring-back"} => :member,
     {"queue_live.ex", "queue:pick"} => :local,
     # Which step's line is open on the item on screen: the page's own state, dropped whenever it
     # names an item other than the one the pass is on. It reads what that item's ticket already

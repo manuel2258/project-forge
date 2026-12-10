@@ -415,6 +415,52 @@ defmodule ForgeWeb.FrameTest do
       assert count(view) == 1
     end
 
+    # A snooze is the viewer's own and changes the count by itself, on whatever page is open
+    # (`docs/design/ui.md` § Snoozing): announced on the viewer's own topic, so a page recounts on
+    # theirs and costs nothing on anyone else's.
+    test "the viewer's own snooze topic recounts; another member's costs no read", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      stuck!(ticket_fixture(%{project: project}))
+      quiet = ticket_fixture(%{project: project})
+      other = member_fixture(project, :member)
+      {:ok, view, _html} = live(conn, ~p"/projects/new")
+      assert count(view) == 1
+      watch_queries(view)
+      _ = render(view)
+      flush_queries()
+
+      # Another person's snooze is announced on their topic, which this page does not hear.
+      Forge.Queue.Snoozes.broadcast(other)
+      _ = render(view)
+      refute_received {:queried, _}
+
+      # A second ticket starts waiting with no announcement of its own: only the viewer's own topic
+      # can have made the page count it.
+      stuck!(quiet)
+      Forge.Queue.Snoozes.broadcast(user)
+      _ = render(view)
+      assert_received {:queried, _}
+      assert count(view) == 2
+    end
+
+    # A page that has a `handle_info/2` and no clause for the snooze message would stop on it, so
+    # the frame hands the message only to a page that asked (`ForgeWeb.Frame.hear_snoozes/1`): the
+    # projects list has clauses of its own for other messages and none for this one.
+    test "a page that did not ask for the snooze message is not handed it", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, view, _html} = live(conn, ~p"/projects")
+
+      Forge.Queue.Snoozes.broadcast(user)
+      _ = render(view)
+
+      assert Process.alive?(view.pid)
+    end
+
     # At most once a second: the first change is counted at once, the rest of that second are one
     # recount at its end.
     test "recounts at most once a second", %{conn: conn, project: project} do

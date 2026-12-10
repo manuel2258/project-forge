@@ -531,6 +531,12 @@ defmodule Forge.Events do
   defp describe(%Event{type: "job.harness.text", payload: %{"text" => text}}, bound),
     do: bounded(text, 200, bound)
 
+  # A person's snooze of an item of their queue, or bringing it back (`docs/design/ui.md` § Snoozing):
+  # said with no viewer in it, `Forge.Queue.Words.line/3` being what a page says it with.
+  defp describe(%Event{type: type, payload: payload, inserted_at: at}, _bound)
+       when type in ["queue.snoozed", "queue.brought_back"],
+       do: Forge.Queue.Words.sentence(type, payload, at, :they)
+
   defp describe(
          %Event{type: "job.harness.tool_use", payload: %{"name" => name, "input" => input}},
          _bound

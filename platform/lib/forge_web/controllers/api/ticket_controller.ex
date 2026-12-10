@@ -91,7 +91,8 @@ defmodule ForgeWeb.Api.TicketController do
   def queue(conn, _params) do
     items =
       conn.assigns.current_scope.user
-      |> Queue.items()
+      # What the person snoozed is still listed: a snooze changes their screens, not the API.
+      |> Queue.waiting_on()
       |> Enum.filter(&queue_reached?(conn, &1))
       |> Enum.map(&Render.queue_item(&1, &1.project.name))
 

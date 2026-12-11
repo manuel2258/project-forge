@@ -10,6 +10,10 @@ until it changes) or **may adopt** (new and optional). A project records the rel
 brought up to in `.forge/forge-release`; `platform.md` § Upgrading to a newer forge says how an
 upgrade goes.
 
+## 0.34.0
+
+- **may adopt** — a job or command can name the operating system it needs. `os` is `linux` or `windows`, valid on a job state, a command and under `defaults`, and resolves nearest first (the command's, then the invoking state's, then `defaults`). Nothing names it today, so every existing workflow stays `linux`. Before and after: `build-vb: { run: .forge/commands/build-vb.sh }` becomes `build-vb: { run: .forge/commands/build-vb.ps1, os: windows }`, or `os: windows` on an agent state. A Windows job runs only on a permanent Windows worker the project has been given; with none, the job is not placed on a Linux machine and the platform states the reason. Three refusals are made when the workflow is read: a value other than `linux` or `windows`, an `env` on anything that resolves to Windows (there is no Nix there), and `harness: codex` on a state that resolves to Windows (Claude Code only). A script is started by its extension, a Windows job has no memory ceiling and no `archive/`, and its preamble says so. (`workflow-grammar.md` § Operating system)
+
 ## 0.33.0
 
 Nothing for projects in this release.

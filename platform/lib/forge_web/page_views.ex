@@ -109,7 +109,7 @@ defmodule ForgeWeb.PageViews do
 
   @doc """
   A ticket's pages as links — `%{name, version, href}` — for a panel that names them without a
-  row: a decision's, a queue item's (`ui.md` § The decision row, § The queue).
+  row: a decision's, a queue item's (`ui.md` § The way forward, § The queue).
   """
   @spec links(where()) :: [%{name: String.t(), version: pos_integer(), href: String.t()}]
   def links(where) do

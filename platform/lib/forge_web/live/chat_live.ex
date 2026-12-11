@@ -34,7 +34,7 @@ defmodule ForgeWeb.ChatLive do
   }
 
   alias Forge.Git.Url
-  alias ForgeWeb.{ChatViews, Diff, JobStream, TicketViews, Transcript, WorkScreen}
+  alias ForgeWeb.{ChatViews, Diff, JobStream, TicketViews, Transcript, WayForward, WorkScreen}
   alias ForgeWeb.Components.StepAccept
   alias ForgeWeb.Operator.Decision
 
@@ -60,6 +60,7 @@ defmodule ForgeWeb.ChatLive do
        draft: "",
        chat_error: nil,
        refusal: nil,
+       drafts: ForgeWeb.Operator.Drafts.init(),
        tab: "talk",
        page_title: title(project, ticket),
        forms: ForgeWeb.Operator.QuestionForm.init(),
@@ -256,7 +257,7 @@ defmodule ForgeWeb.ChatLive do
     end
   end
 
-  # The one decision row a conversation has (`docs/design/ui.md` § The decision row): a step's
+  # The one decision row a conversation has (`docs/design/ui.md` § The way forward): a step's
   # Accept, or else merging its branch, which nobody is waiting on.
   defp assign_decision(%{assigns: assigns} = socket) do
     decision =
@@ -368,8 +369,8 @@ defmodule ForgeWeb.ChatLive do
 
   defp mark(ticket) do
     case Tickets.parsed_workflow(ticket) do
-      {:ok, workflow} -> ForgeWeb.Topology.mark(ForgeWeb.Topology.of(workflow, ticket.state))
-      {:error, _errors} -> ForgeWeb.Topology.mark(:unknown)
+      {:ok, workflow} -> ForgeWeb.Topology.of(workflow, ticket.state)
+      {:error, _errors} -> :unknown
     end
   end
 
@@ -536,6 +537,20 @@ defmodule ForgeWeb.ChatLive do
 
   def handle_event("decision:" <> _ = event, params, socket),
     do: Decision.handle_event(event, params, socket, &load/1)
+
+  # The step's way forward: Accept, taken as it is on the ticket's own page.
+  # A project chat has no ticket, and so no way to take: a crafted press does nothing.
+  def handle_event("way:take", params, %{assigns: %{ticket: %{} = ticket}} = socket) do
+    case WayForward.action(params["way"], params, ticket) do
+      {:decision, event, params} -> Decision.handle_event(event, params, socket, &load/1)
+      _not_a_decision -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("way:take", _params, socket), do: {:noreply, socket}
+
+  def handle_event("way:" <> _ = event, params, socket),
+    do: {:noreply, WayForward.state(event, params, socket)}
 
   # Three intentions, because guessing between them from one gesture is how a chat client loses
   # a message (`docs/design/conversations.md` § Turns). Send holds the message until the turn
@@ -745,6 +760,11 @@ defmodule ForgeWeb.ChatLive do
         merge: merge(assigns.decision)
       )
 
+    # A chat step's way forward is the foot bar and its sheet, as the ticket's own page draws it;
+    # a conversation's merge is still its row (`Decision.row/1`).
+    inputs = way_inputs(assigns)
+    assigns = assign(assigns, way_inputs: inputs, way: inputs && WayForward.model(inputs, :talk))
+
     assigns =
       assign(assigns,
         subline: subline(assigns),
@@ -760,6 +780,9 @@ defmodule ForgeWeb.ChatLive do
       capacity={@capacity}
       title={@title}
       subline={@subline}
+      details_path={details_path(assigns)}
+      mark={@step_mark || if(@responding, do: :job)}
+      running={@responding}
       context={context(@project, @ticket, @step)}
       views={views(assigns)}
       view={@tab}
@@ -767,7 +790,7 @@ defmodule ForgeWeb.ChatLive do
       fill
       resizable
     >
-      <:decision :if={@decision || @decision_error}>
+      <:decision :if={match?(%{kind: :merge}, @decision) || (is_nil(@way) && @decision_error)}>
         <Decision.gone :if={is_nil(@decision)} error={@decision_error} />
         <Decision.row
           :if={@decision}
@@ -779,13 +802,37 @@ defmodule ForgeWeb.ChatLive do
           tab={@tab}
         />
       </:decision>
-      <:details>
+      <:details :if={!details_path(assigns)}>
         <ChatViews.details {assigns} now={@at} />
       </:details>
 
       <:composer :if={@tab in ["talk", "changes"]}>
         <ChatViews.dock {assigns} />
+        <%!-- Under the reply box, on the keyboard: the way forward is the lowest thing docked
+              (ui.md § The way forward, criterion 13). --%>
+        <WayForward.bar
+          :if={@way}
+          way={@way}
+          open={@decision_open}
+          error={@decision_error}
+          refusal={@refusal}
+        />
       </:composer>
+      <:sheet :if={@way}>
+        <WayForward.sheet
+          way={@way}
+          inputs={@way_inputs}
+          open={@decision_open}
+          note={@decision_note}
+          pick={@decision_pick}
+          other={@decision_other}
+          error={@decision_error}
+          refusal={@refusal}
+          drafts={@drafts}
+          project={@project.name}
+          answer={@decision[:answer]}
+        />
+      </:sheet>
 
       <:aside :if={is_nil(@step)}>
         <ChatViews.aside {assigns} error={@decision_error} />
@@ -832,12 +879,12 @@ defmodule ForgeWeb.ChatLive do
   # Under the title: a step's ticket, its state and visit, as the ticket's own page says it; a
   # conversation's own state otherwise — responding and on which turn, waiting on you, idle,
   # waiting for a machine, or ended.
-  # The ticket's own subline — its number, the state's mark and name, and its status when it is
-  # not active — and the step's visit after it: built from less, it dropped the mark the ticket's
-  # page draws for the same ticket (UX pass, B28).
-  defp subline(%{step: %{} = step, ticket: ticket} = assigns) do
+  # The ticket's own subline — its number and the state's name, and its status when it is not
+  # active — and the step's visit after it; the state's mark is the top bar's, drawn before it
+  # from `step_mark` as the ticket's page draws it for the same ticket (UX pass, B28).
+  defp subline(%{step: %{} = step, ticket: ticket}) do
     [
-      "##{ticket.number} · #{assigns.step_mark} #{ticket.state}",
+      "##{ticket.number} · #{ticket.state}",
       ticket.status != :active && to_string(ticket.status),
       "visit #{step.visit}"
     ]
@@ -853,7 +900,7 @@ defmodule ForgeWeb.ChatLive do
 
     "chat · " <>
       cond do
-        responding -> "▸ responding · turn #{chat.turns + 1}"
+        responding -> "responding · turn #{chat.turns + 1}"
         assigns.ending -> "ended"
         waiting?(last_said) -> "waiting on you" <> released
         chat.status == :pending -> "waiting for a machine"
@@ -922,11 +969,31 @@ defmodule ForgeWeb.ChatLive do
 
   # The parent, at the top bar's right end: a step's and a project chat's project, a ticket
   # chat's ticket.
+  # A step's conversation is the ticket's own work, so its title opens the ticket's details and not
+  # the conversation's facts (`docs/design/ui.md` § The details).
+  defp details_path(%{step: %{}, project: project, ticket: %{} = ticket}),
+    do: ~p"/tickets/#{project.name}/#{ticket.number}?details=1"
+
+  defp details_path(_assigns), do: nil
+
   defp context(project, _ticket, %{}), do: {project.name, ~p"/projects/#{project.name}"}
   defp context(project, ticket, nil), do: {context_label(project, ticket), back(project, ticket)}
 
   defp conflict(%{kind: :merge, conflict: [_ | _] = paths}), do: paths
   defp conflict(_decision), do: nil
+
+  # What the step's bar is drawn from: its ticket, and the step the conversation is.
+  defp way_inputs(%{decision: %{kind: :step} = decision, ticket: %{} = ticket} = assigns) do
+    %{
+      ticket: ticket,
+      project: assigns.project,
+      decision: decision,
+      step: assigns.step,
+      ticket_path: ~p"/tickets/#{assigns.project.name}/#{ticket.number}"
+    }
+  end
+
+  defp way_inputs(_assigns), do: nil
 
   defp merge(%{kind: :merge} = decision), do: decision
   defp merge(_decision), do: nil

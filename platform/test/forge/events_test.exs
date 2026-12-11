@@ -514,6 +514,87 @@ defmodule Forge.EventsTest do
     end
   end
 
+  describe "entered_state_at/1" do
+    # An event with the time it is said to have happened at: events are append-only, so a time is
+    # chosen by inserting the event with it, in the order the log should hold them.
+    defp enter(ticket, type, payload, minutes_ago) do
+      Repo.insert!(%Event{
+        actor: %{"kind" => "system", "id" => nil},
+        type: type,
+        payload: payload,
+        ticket_id: ticket.id,
+        project_id: ticket.project_id,
+        inserted_at: DateTime.add(DateTime.utc_now(:second), -minutes_ago * 60, :second)
+      })
+    end
+
+    test "is the time of the latest event that put the ticket in its state, a jump's included" do
+      ticket = ticket_fixture()
+      assert Events.entered_state_at(ticket.id) == nil
+
+      admitted = enter(ticket, "ticket.admitted", %{"state" => "refining"}, 60)
+      assert Events.entered_state_at(ticket.id) == admitted.inserted_at
+
+      declared =
+        enter(ticket, "transition.taken", %{"from" => "refining", "to" => "planning"}, 40)
+
+      assert Events.entered_state_at(ticket.id) == declared.inserted_at
+
+      jump =
+        enter(
+          ticket,
+          "transition.taken",
+          %{"from" => "planning", "to" => "refining", "jump" => true},
+          20
+        )
+
+      assert Events.entered_state_at(ticket.id) == jump.inserted_at
+
+      back = enter(ticket, "ticket.handed_back", %{"from" => "refining", "to" => "refining"}, 10)
+      assert Events.entered_state_at(ticket.id) == back.inserted_at
+    end
+
+    test "is not moved by what begins a wait and leaves the state where it was" do
+      ticket = ticket_fixture()
+      moved = enter(ticket, "transition.taken", %{"from" => "a", "to" => "refining"}, 30)
+
+      for type <- ~w(ticket.stuck ticket.unstuck ticket.retried approval.requested ticket.held),
+          do: enter(ticket, type, %{"state" => "refining"}, 1)
+
+      assert Events.entered_state_at(ticket.id) == moved.inserted_at
+    end
+
+    test "is one ticket's and never another's" do
+      ticket = ticket_fixture()
+      other = ticket_fixture()
+      mine = enter(ticket, "ticket.admitted", %{}, 50)
+      enter(other, "transition.taken", %{"to" => "refining"}, 5)
+
+      assert Events.entered_state_at(ticket.id) == mine.inserted_at
+    end
+  end
+
+  describe "latest_text_for_job/1" do
+    test "is the agent's newest words, a subagent's report to it left out" do
+      job = job_fixture()
+
+      say = fn payload ->
+        {:ok, event} =
+          Events.append("job.harness.text", :system, %{job_id: job.id, payload: payload})
+
+        event
+      end
+
+      assert Events.latest_text_for_job(job.id) == nil
+      first = say.(%{"text" => "Reading the lexer."})
+      say.(%{"text" => "A subagent's report.", "parent_tool_use_id" => "toolu_1"})
+
+      assert Events.latest_text_for_job(job.id).seq == first.seq
+      newest = say.(%{"text" => "Now writing the test."})
+      assert Events.latest_text_for_job(job.id).seq == newest.seq
+    end
+  end
+
   test "events can never be updated or deleted" do
     {:ok, event} = Events.append("ticket.noted", :system)
 

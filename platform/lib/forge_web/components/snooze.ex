@@ -51,10 +51,15 @@ defmodule ForgeWeb.Components.Snooze do
   attr :variant, :string, default: "outline"
   attr :size, :string, default: "lg", doc: "the dock's height: Later is as tall as its neighbours"
   attr :fill, :boolean, default: false, doc: "takes the whole row, as the buttons around it"
+
+  attr :down, :boolean,
+    default: false,
+    doc: "the menu drops below its button, for one at the head of a panel (the details' row)"
+
   attr :rest, :global
 
   @doc """
-  The button that opens the menu, and the menu above it. The button reads *Later ▴* while the menu
+  The button that opens the menu, and the menu above it (below it with `down`). The button reads *Later ▴* while the menu
   is open; a tap outside it, or Escape, folds the menu and changes nothing. In order: *Skip for this
   pass* with its line, a divider headed *Snooze until*, the times — the last choice first and tagged
   *last time*, each with the clock time it ends at in mono — and *Pick a time…*, which opens a date
@@ -66,7 +71,7 @@ defmodule ForgeWeb.Components.Snooze do
     ~H"""
     <div
       id={"#{@id}-anchor"}
-      class={["snooze-anchor", @fill && "snooze-anchor--fill"]}
+      class={["snooze-anchor", @fill && "snooze-anchor--fill", @down && "snooze-anchor--down"]}
       phx-click-away={@open && "snooze:close"}
       phx-window-keydown={@open && "snooze:close"}
       phx-key="Escape"
@@ -321,15 +326,18 @@ defmodule ForgeWeb.Components.Snooze do
   """
   def band(assigns) do
     ~H"""
-    <div id={@id} class="ticket-hold ticket-snooze">
-      <div class="ticket-hold-line">
-        <span class="ticket-hold-word">Snoozed in your queue</span>
-        <span class="ticket-hold-waits">
+    <ForgeWeb.UI.Feedback.band
+      id={@id}
+      class="ticket-hold ticket-snooze"
+      title="Snoozed in your queue"
+    >
+      <:facts>
+        <span class="ui-band-fact">
           ·&nbsp;<.back_at id={@id <> "-back"} until={@until} now={@now} prefix="back at " />
         </span>
-        <span class="ticket-hold-waits">Only you: the others still see it waiting.</span>
-      </div>
-      <div class="ticket-hold-actions">
+        <span class="ui-band-fact">Only you: the others still see it waiting.</span>
+      </:facts>
+      <:actions>
         <.button
           id={@id <> "-bring-back"}
           type="button"
@@ -340,11 +348,11 @@ defmodule ForgeWeb.Components.Snooze do
         >
           Bring back
         </.button>
-      </div>
+      </:actions>
       <.error_note :if={@refusal} id={@id <> "-refusal"} class="snooze-refusal">
         {@refusal}
       </.error_note>
-    </div>
+    </ForgeWeb.UI.Feedback.band>
     """
   end
 end

@@ -260,8 +260,10 @@ defmodule ForgeWeb.ProjectsLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/projects")
 
-      assert has_element?(view, "#project-#{mine.id} .project-running", "▸ 2 running")
-      assert has_element?(view, "#project-cells-#{mine.id} .project-running", "▸ 2")
+      assert has_element?(view, "#project-#{mine.id} .project-running", "2 running")
+      assert has_element?(view, "#project-#{mine.id} .project-running .ui-run-dot[data-running]")
+      assert has_element?(view, "#project-cells-#{mine.id} .project-running", "2")
+      assert has_element?(view, "#project-cells-#{mine.id} .project-running .ui-run-dot")
     end
 
     # Another person's project is not on the page at all, so what waits and runs in it cannot be

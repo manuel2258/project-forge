@@ -6,9 +6,10 @@ defmodule ForgeWeb.Components.StepAccept do
     * `status/1`, in place — what the step says while there is nothing to accept yet, or no
       longer anything: nothing written, a reply in flight before the first version, the step
       over;
-    * `panel/1`, the body of Accept's drop panel under the decision row
-      (`ForgeWeb.Operator.Decision`) — the documents with their versions, the outcome when there
-      is a choice, what blocks it, and the hidden fields that say what the person was shown.
+    * `documents/1`, `summary/2` and the outcome words, which the way forward's sheet
+      (`ForgeWeb.WayForward`) draws Accept from — the documents with their versions, what blocks
+      them, and the hidden fields that say what the person was shown. The outcomes are the sheet's
+      rows, not this module's.
 
   Every name that reaches it — a document, an outcome, a state — is text a workflow author or an
   agent chose, so it is drawn escaped (never as markup) and, where it sits in a line, cut with
@@ -16,8 +17,6 @@ defmodule ForgeWeb.Components.StepAccept do
   """
 
   use Phoenix.Component
-
-  import ForgeWeb.UI.Forms, only: [choice_row: 1]
 
   @doc """
   Whether the step has a decision to show as a row: it is current and something it must produce
@@ -92,21 +91,14 @@ defmodule ForgeWeb.Components.StepAccept do
   end
 
   attr :step, :map, required: true
-  attr :pick, :string, default: nil
 
   @doc """
-  The Accept panel's body: inside the decision panel's form, so the outcome picked rides in the
-  form's `phx-change` and comes back on a rejoin, and the version of each document as it was drawn
-  rides in hidden fields — what Accept is told it was shown, so it never approves a version nobody
-  saw (`ForgeWeb.Operator.Decision`).
+  What the step holds, for any sheet that accepts it: the documents with their versions, what is
+  not written or in flight, what blocks every way out, and the hidden `seen[...]` fields that say
+  what the person was shown.
   """
-  def panel(assigns) do
-    assigns =
-      assign(assigns,
-        picked: effective_pick(assigns.step, assigns.pick),
-        choice: choice?(assigns.step),
-        wrap: "min-w-0 [overflow-wrap:anywhere]"
-      )
+  def documents(assigns) do
+    assigns = assign(assigns, wrap: "min-w-0 [overflow-wrap:anywhere]")
 
     ~H"""
     <ul id="step-documents" class="flex flex-col gap-1">
@@ -149,29 +141,6 @@ defmodule ForgeWeb.Components.StepAccept do
       name={"seen[#{doc.name}]"}
       value={doc.version}
     />
-
-    <%!-- None preselected (`ui.md` § The Accept area): the outcome decides where the ticket goes,
-          and a default would be that decision taken for the person. --%>
-    <fieldset
-      :if={@step.ready and @choice}
-      id="step-outcomes"
-      class="flex min-w-0 flex-col gap-2"
-    >
-      <legend class="mb-1 font-mono text-[11px] tracking-[.14em] uppercase text-ink-3">
-        outcome
-      </legend>
-      <.choice_row
-        :for={outcome <- @step.outcomes}
-        id={"step-outcome-#{outcome.outcome}"}
-        name="outcome"
-        value={outcome.outcome}
-        label={outcome.outcome}
-        detail={outcome_words(outcome)}
-        selected={@picked == outcome.outcome}
-        disabled={outcome.blocked != nil}
-      />
-    </fieldset>
-    <input :if={@step.ready and not @choice} type="hidden" name="outcome" value={@picked} />
     """
   end
 
@@ -224,8 +193,6 @@ defmodule ForgeWeb.Components.StepAccept do
 
   defp blocked_all?(_step), do: false
 
-  defp choice?(%{outcomes: outcomes}), do: length(outcomes) > 1
-
   defp own(%{documents: docs}), do: Enum.filter(docs, & &1.own)
 
   defp nothing_yet?(step) do
@@ -243,16 +210,18 @@ defmodule ForgeWeb.Components.StepAccept do
   defp document_words(%{version: v, own: false}), do: "version #{v}, from an earlier step"
   defp document_words(%{version: v}), do: "version #{v}, from an earlier visit"
 
-  defp outcome_words(%{blocked: :no_edge}), do: "no way on from here"
+  @doc "What an outcome does, or why it cannot be taken, in a sentence."
+  @spec outcome_words(map()) :: String.t()
+  def outcome_words(%{blocked: :no_edge}), do: "no way on from here"
 
-  defp outcome_words(%{blocked: :no_version, unwritten: names}),
+  def outcome_words(%{blocked: :no_version, unwritten: names}),
     do:
       "approves #{Enum.join(names, ", ")}, which nobody has written yet. Ask the agent to write it"
 
-  defp outcome_words(%{blocked: :max_spent}), do: "already taken as often as allowed"
-  defp outcome_words(%{to: to, approve: []}), do: "goes to #{to}"
+  def outcome_words(%{blocked: :max_spent}), do: "already taken as often as allowed"
+  def outcome_words(%{to: to, approve: []}), do: "goes to #{to}"
 
-  defp outcome_words(%{to: to, approve: names}),
+  def outcome_words(%{to: to, approve: names}),
     do: "goes to #{to}, approving #{Enum.join(names, ", ")}"
 
   defp over_words(:accepted), do: "This step was accepted."

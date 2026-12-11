@@ -1,7 +1,8 @@
 defmodule ForgeWeb.IndicatorsTest do
   @moduledoc """
   A workflow state is drawn in the design's StateLabel classes (`docs/design/ui.md` § Marks) with
-  `ForgeWeb.Topology.mark/1`'s mark: a job state as running, a person's state as a workflow step,
+  `ForgeWeb.Indicators.mark/1`'s mark: a job state as running (a small blue dot, which pulses only while
+  something runs), a person's state as a workflow step,
   and a terminal one muted with `○`, never `✓`, which would say *done* of a state that need not be.
   """
 
@@ -21,7 +22,17 @@ defmodule ForgeWeb.IndicatorsTest do
   test "a job state is StateLabel's running, a person's its step" do
     job = draw(:job)
     assert Floki.find(job, ".ui-state.ui-state--running") != []
-    assert mark(job) == "▸"
+    assert mark(job) == ""
+    # A state that runs work is not always running: the dot is there, and still, until told.
+    assert [dot] = Floki.find(job, ".ui-state-mark .ui-run-dot")
+    assert Floki.attribute(dot, "data-running") == []
+
+    running =
+      render_component(&Indicators.state/1, name: "refining", topology: :job, running: true)
+      |> Floki.parse_fragment!()
+
+    assert [dot] = Floki.find(running, ".ui-state-mark .ui-run-dot")
+    assert Floki.attribute(dot, "data-running") == ["data-running"]
     assert Floki.text(job) =~ "refining"
 
     human = draw(:human)
@@ -45,7 +56,9 @@ defmodule ForgeWeb.IndicatorsTest do
       |> Floki.parse_fragment!()
 
     assert Floki.find(waiting, ".ui-state.ui-state--waiting") != []
-    assert mark(waiting) == "▸"
+    # The kind's own mark, and it does not pulse: a person is waited on, nothing runs.
+    assert [dot] = Floki.find(waiting, ".ui-state-mark .ui-run-dot")
+    assert Floki.attribute(dot, "data-running") == []
   end
 
   test "a status is a word beside the state: nothing while active, stuck in warning" do

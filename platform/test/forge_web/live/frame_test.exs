@@ -244,7 +244,8 @@ defmodule ForgeWeb.FrameTest do
     end
 
     # The bar's colour in each theme, once, as the meta's attributes; and none of the iPhone's
-    # status-bar settings, which would draw behind the top bar (`ui.md` § The installed app).
+    # status-bar settings, which would draw behind the top bar (`ui.md` § The installed app), and
+    # the viewport that lets the frame keep the insets itself.
     test "the page names the bar's colour in both themes and no status bar style" do
       html = build_conn() |> get(~p"/users/log-in") |> html_response(200)
       colors = ForgeWeb.Layouts.bar_colors()
@@ -254,7 +255,9 @@ defmodule ForgeWeb.FrameTest do
       assert html =~ ~s(data-light="#{colors.light}")
       assert html =~ ~s(<meta name="apple-mobile-web-app-title" content="forge")
       refute html =~ "apple-mobile-web-app-status-bar-style"
-      refute html =~ "viewport-fit"
+      # `cover` is what makes `env(safe-area-inset-*)` mean something: the top bar and the foot
+      # keep the status bar's and the gesture bar's room themselves (`ui.md` § The phone).
+      assert html =~ "viewport-fit=cover"
     end
   end
 
@@ -662,7 +665,8 @@ defmodule ForgeWeb.FrameTest do
       assert text(view, ~s(#title-menu a[href="/projects"] .frame-menu-state)) ==
                "2 projects · 1 waits on you"
 
-      assert text(view, ~s(#title-menu a[href="/chats"] .frame-menu-state)) == "▸ 1 live of 2"
+      assert text(view, ~s(#title-menu a[href="/chats"] .frame-menu-state)) == "1 live of 2"
+      assert has_element?(view, ~s(#title-menu a[href="/chats"] .ui-run-dot[data-running]))
       assert text(view, ~s(#title-menu a[href="/workers"] .frame-menu-state)) == "none yet"
       assert text(view, "#menu-usage .frame-menu-state") == "no figures yet"
       # The queue's figure is amber while something waits.

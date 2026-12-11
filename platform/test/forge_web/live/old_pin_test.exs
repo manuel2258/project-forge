@@ -14,6 +14,7 @@ defmodule ForgeWeb.OldPinTest do
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
+  import ForgeTest.Way
   import Forge.AccountsFixtures, only: [user_fixture: 0]
   import Forge.ForgeFixtures, only: [join!: 2, old_pin!: 1, old_pin!: 2]
   import Forge.MergeFixtures, only: [changeset!: 2, commit_message!: 2, pend_merge: 1]
@@ -45,13 +46,6 @@ defmodule ForgeWeb.OldPinTest do
 
   defp status!(ticket, status),
     do: ticket |> Ecto.Changeset.change(status: status) |> Repo.update!()
-
-  # The row's button drops the panel, which holds the decision's form.
-  defp open!(view) do
-    view |> element("#decision-row button[phx-click='decision:open']") |> render_click()
-    assert has_element?(view, "#decision-panel")
-    view
-  end
 
   describe "the ticket page" do
     test "draws the work screen: title, state, steps and facts", %{
@@ -184,17 +178,15 @@ defmodule ForgeWeb.OldPinTest do
 
       {:ok, view, _html} = live(conn, page(project, ticket))
       open!(view)
-      assert has_element?(view, ~s(form#decision-form[phx-change="decision:change"]))
+      assert has_element?(view, ~s(form#way-sheet-form[phx-change="way:change"]))
 
-      view
-      |> form("#decision-form", %{"note" => "typed before it dropped"})
-      |> render_change()
+      pick(view, "approve", %{"note" => "typed before it dropped"})
 
       # A rejoin is a fresh mount given the form's change event with what it held.
       {:ok, view, _html} = live(conn, page(project, ticket))
-      render_hook(view, "decision:change", %{"note" => "typed before it dropped"})
+      render_hook(view, "way:change", %{"way" => "approve", "note" => "typed before it dropped"})
 
-      assert view |> element("#decision-form textarea[name=note]") |> render() =~
+      assert view |> element("#way-sheet-form textarea[name=note]") |> render() =~
                "typed before it dropped"
     end
 
@@ -281,9 +273,7 @@ defmodule ForgeWeb.OldPinTest do
       {:ok, view, _html} = live(conn, page(project, ticket))
       open!(view)
 
-      view
-      |> form("#decision-form", %{"note" => "fine"})
-      |> render_submit(%{"decision" => "approved"})
+      take(view, "approve", %{"note" => "fine"})
 
       assert has_element?(view, "#toast", "merged into main")
       assert Tickets.get!(ticket.id).status == :done
@@ -313,7 +303,8 @@ defmodule ForgeWeb.OldPinTest do
       {:ok, view, _html} = live(conn, page(project, ticket))
       open!(view)
 
-      assert has_element?(view, ~s(#decision-form button[value="approved"]))
+      assert has_element?(view, "#way-take", "Approve, go to planning")
+      refute take_disabled?(view)
       refute has_element?(view, ~s([id="#{commit_message_id(ticket)}"]))
       refute render(view) =~ "pinned before merges"
     end
@@ -415,7 +406,8 @@ defmodule ForgeWeb.OldPinTest do
         open!(view)
 
         assert has_element?(view, ~s([id="#{commit_message_id(ticket)}"]), "pinned before merges")
-        assert has_element?(view, ~s(#decision-form button[value="approved"]))
+        assert has_element?(view, "#way-take", "Approve and merge")
+        refute take_disabled?(view)
       end
 
       # The queue links to it and decides nothing, and says what the panel says the merge will
@@ -438,7 +430,8 @@ defmodule ForgeWeb.OldPinTest do
       {:ok, view, _html} = live(conn, page(project, current))
       open!(view)
 
-      refute has_element?(view, ~s(#decision-form button[value="approved"]))
+      assert take_disabled?(view)
+      assert has_element?(view, "#way-bar #way-forward[disabled]")
       refute has_element?(view, ~s([id="#{commit_message_id(current)}"]), "pinned before merges")
     end
 

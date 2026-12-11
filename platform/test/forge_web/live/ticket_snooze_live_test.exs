@@ -37,15 +37,20 @@ defmodule ForgeWeb.TicketSnoozeLiveTest do
       |> element("#ticket-snooze-form")
       |> render_submit(%{"choice" => choice, "until" => until, "ticket" => ""})
 
-  test "is offered above Put on hold while something waits on the viewer",
+  test "is offered in the details' row of actions while something waits on the viewer",
        %{conn: conn, project: project, ticket: ticket} do
     {:ok, view, _html} = page(conn, project, ticket)
 
-    assert has_element?(view, "#ticket-snooze", "Snooze in my queue")
-    # The width of its row and the height of the button below it, not the size of its label.
-    assert has_element?(view, "#ticket-snooze-anchor.snooze-anchor--fill")
-    assert has_element?(view, "#ticket-snooze.ui-btn--lg")
-    assert has_element?(view, "#hold-ticket.ui-btn--lg")
+    # The row at the head of the details: Put on hold, Take over, Snooze ▴, in that order, one size.
+    assert has_element?(view, "#details-actions #ticket-snooze", "Snooze")
+    refute has_element?(view, "#ticket-snooze", "Snooze in my queue")
+    assert has_element?(view, "#details-actions #hold-ticket.ui-btn--md")
+    assert has_element?(view, "#details-actions #ticket-snooze.ui-btn--md")
+    refute has_element?(view, "#ticket-snooze-anchor.snooze-anchor--fill")
+
+    html = render(view)
+    assert :binary.match(html, ~s(id="hold-ticket")) < :binary.match(html, ~s(id="take-over"))
+    assert :binary.match(html, ~s(id="take-over")) < :binary.match(html, ~s(id="ticket-snooze"))
     refute has_element?(view, "#snooze-band")
     refute has_element?(view, "#ticket-snooze-menu")
 
@@ -64,6 +69,15 @@ defmodule ForgeWeb.TicketSnoozeLiveTest do
     choose(view, "hour", in_an_hour())
 
     assert has_element?(view, "#snooze-band", "Snoozed in your queue")
+    # The same one-line band as a hold's, with Bring back as its one button at the right.
+    assert has_element?(view, "#snooze-band.ui-band .ui-band-text .ui-band-title")
+
+    assert has_element?(
+             view,
+             "#snooze-band .ui-band-actions #snooze-band-bring-back",
+             "Bring back"
+           )
+
     refute has_element?(view, "#ticket-snooze")
     refute has_element?(view, "#ticket-snooze-menu")
     assert Queue.count(user) == 0

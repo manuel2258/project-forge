@@ -278,7 +278,7 @@
   .wf-step::before { position: absolute; top: 14px; bottom: 0; left: 6px; width: 1px; background: var(--border); content: ""; }
   .wf-step:last-child::before { display: none; }
   .wf-step-dot { position: relative; z-index: 1; width: 9px; height: 9px; flex-shrink: 0; margin-top: 5px; border-radius: 50%; background: var(--ink-4); }
-  /* A workflow's states are not live: the flow draws its marks in ink-2, so `▸ triage` does not
+  /* A workflow's states are not live: the flow draws its marks in ink-2, so a blue dot beside `triage` does not
      read as a ticket running now. Blue is the map's ticket dots' (UX pass, C16). */
   .wf-step--job .wf-step-dot,
   .wf-step--update .wf-step-dot,
@@ -302,7 +302,7 @@
   .wf-map-rect--selected { stroke: var(--ink); stroke-width: 1.5; }
   a.wf-map-box:hover .wf-map-rect { stroke: var(--border-strong); }
   .wf-map-name { fill: var(--ink); font-size: 12.5px; font-weight: 600; }
-  .wf-map-box--job .wf-map-mark { fill: var(--info); }
+  .wf-map-box--job .wf-map-dot { fill: var(--info); }
   .wf-map-box--human .wf-map-mark { fill: var(--link); }
   .wf-map-box--update .wf-map-rect { fill: var(--surface-2); stroke-dasharray: 4 3; }
   .wf-map-box--update .wf-map-mark { fill: var(--ink-2); }

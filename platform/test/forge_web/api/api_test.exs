@@ -540,7 +540,7 @@ defmodule ForgeWeb.ApiTest do
              conn |> get(~p"/api/v1/queue") |> json_response(200)
 
     # A reject needs a note, and the API meets the rule where every caller does: in the
-    # operation, with nothing written (`docs/design/ui.md` § The decision row).
+    # operation, with nothing written (`docs/design/ui.md` § The way forward).
     for comment <- [nil, "", "  \n"] do
       assert %{"error" => %{"reason" => "note_required"}} =
                conn

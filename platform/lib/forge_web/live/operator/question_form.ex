@@ -307,7 +307,9 @@ defmodule ForgeWeb.Operator.QuestionForm do
           this.fit = () => {
             const body = this.el.querySelector(".qcard-body")
             if (!scroller || !body) return
-            const rest = dock.getBoundingClientRect().height - body.getBoundingClientRect().height
+            // The dock's whole height, not what shows of it: a dock held to the room the page has is
+            // shorter than what it holds, and the card would be given room that is not there.
+            const rest = dock.scrollHeight - body.getBoundingClientRect().height
             const room = Math.max(Math.floor(scroller.clientHeight - rest - CONTEXT), LEAST)
             this.el.style.setProperty("--split-fit", `${room}px`)
           }

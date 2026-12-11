@@ -1,0 +1,64 @@
+/* The way forward (docs/design/ui.md § The way forward, ticket 107): the bar at the foot of a page
+   and the sheet it opens. Drawn by `ForgeWeb.WayForward`, and by nothing else. */
+@layer components {
+  /* The bar sits in the dock (`.frame-composer`), which stays at the foot of what is visible. One
+     row: Later, Talk and Other ways take what their words need, and the forward button the rest.
+     A row too narrow for all of them (360px with Talk) wraps the forward button onto a line of its
+     own, so no label is ever cut, and it stays the lowest thing, under the thumb. */
+  .way-bar { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; }
+  .way-bar-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+  .way-bar .ui-btn { height: auto; min-height: 48px; max-height: none; padding-block: 8px; white-space: normal; text-align: center; line-height: 1.25; }
+  .way-bar .way-talk,
+  .way-bar .way-other { flex: 0 0 auto; white-space: nowrap; }
+  .way-bar .way-pick { flex: 1 1 11rem; }
+  .way-forward-form { display: flex; flex: 1 1 11rem; min-width: 0; }
+  .way-forward-form > .ui-btn { flex: 1 1 0%; min-width: 0; }
+  .way-bar .ui-btn[disabled] { cursor: not-allowed; }
+  .way-refusal { margin: 0; }
+  /* The bar is the lowest thing docked, under a chat's reply box, and it **stays in sight** with
+     the keyboard up (ui.md § The way forward, criterion 13): the dock is capped at the room the
+     page has and scrolls in itself (`frame.css`), so a window the keyboard has left 277px tall
+     scrolls the card and the reply box above the bar and never the bar out of the dock. It keeps
+     the dock's own foot: the gesture bar's room where no strip does, none where the keyboard is. */
+  .way-bar { position: sticky; bottom: 0; z-index: 1; background: var(--bg); }
+  /* A field the browser scrolls into view in the dock is kept clear of the bar over its foot. */
+  .frame-composer:has(> .way-bar) { scroll-padding-bottom: 5.5rem; }
+  .frame:not(:has(.frame-strip)) .way-bar { bottom: var(--safe-bottom); }
+  .frame[data-keyboard] .way-bar { bottom: 0; }
+
+  /* The sheet: drawn from the foot of the frame over a scrim, so nothing under it moves. */
+  .frame-sheet { position: static; }
+  .way-wrap { position: absolute; inset: 0; z-index: var(--z-panel); display: flex; flex-direction: column; justify-content: flex-end; }
+  .way-scrim { position: absolute; inset: 0; width: 100%; border: 0; padding: 0; background: var(--overlay-soft); cursor: default; }
+  .way-sheet {
+    position: relative;
+    display: flex;
+    width: 100%;
+    max-height: 88%;
+    margin: 0 auto;
+    flex-direction: column;
+    box-sizing: border-box;
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    background: var(--surface-card);
+    box-shadow: var(--shadow-panel);
+    animation: frame-drop var(--dur-panel) var(--ease-out);
+  }
+  .way-form { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
+  .way-form > .frame-handle { flex-shrink: 0; margin: 0; padding-top: 8px; height: 30px; align-items: center; }
+  .way-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: 12px; overflow-y: auto; overscroll-behavior: contain; padding: 4px var(--gutter-phone) 12px; }
+  .way-head { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  .way-rows { display: flex; flex-direction: column; gap: 8px; }
+  .way-others { display: flex; flex-direction: column; gap: 8px; }
+  .way-others-toggle { display: flex; min-height: 44px; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; cursor: pointer; }
+  .way-links { display: flex; margin: 0; padding: 0; flex-direction: column; gap: 4px; list-style: none; }
+  .way-link { display: flex; min-height: 44px; align-items: center; color: var(--accent-text); font-size: 13px; }
+  .way-foot { flex-shrink: 0; padding: 10px var(--gutter-phone) calc(10px + var(--safe-bottom)); border-top: 1px solid var(--border); background: var(--surface-card); }
+  .frame[data-keyboard] .way-foot { padding-bottom: 10px; }
+
+  @media (min-width: 768px) {
+    .way-sheet { max-width: 40rem; }
+    .way-body, .way-foot { padding-inline: var(--gutter-desk); }
+  }
+}

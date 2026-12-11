@@ -1,7 +1,7 @@
 defmodule ForgeWeb.UI.Decisions do
   @moduledoc """
   The decision primitives (`docs/design/ui/design_system/components/decisions/`,
-  `docs/design/ui.md` § The decision row, § Drop panels): the row a decision lives in, pinned
+  `docs/design/ui.md` § The way forward, § Drop panels): the row a decision lives in, pinned
   under the top bar, and the panel that drops from a bar.
 
   Styles are in `assets/css/components.css` under the same names.

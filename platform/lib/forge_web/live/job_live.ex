@@ -9,8 +9,15 @@ defmodule ForgeWeb.JobLive do
   column on the right of a wide screen, a band under the title on a portrait one, and follows the
   stream on a phone: one markup, placed by `areas/job.css`.
 
-  **There is no Stop.** No operation stops a workflow job, and a stop with nothing behind it is a
-  hidden refusal; cancelling the ticket is the way to end its work.
+  **A running job has Stop** (`#job-stop`, behind a confirm, by the headline): a workflow job or
+  command of the ticket's current state, running, on an open ticket. It is two operations that
+  already exist and nothing new — `Forge.Operator.hold/2` unless the ticket is already on hold, then
+  `Forge.Operator.stop_now/2` — so it is a member's, recorded in Activity as the hold it is with the
+  person's name (`ticket.held`, then `ticket.stopped`), and the state runs again when the ticket is
+  released. A press names the run it was drawn on: if that run is no longer running (it ended, or a
+  retry has started another attempt) the press holds nothing and stops nothing, and the refusal is
+  said by the headline (`#job-stop-refusal`), in words. It stops
+  what *Stop now* stops; ticket 89 (a stop never stops the job's systemd unit) is not fixed by it.
 
   **The stream reads in order, newest at the bottom**, a page at a time from the end, pinned there
   while the reader is (`ForgeWeb.Operator.Components.scroll_pane/1`). A running job's is tailed,
@@ -40,8 +47,11 @@ defmodule ForgeWeb.JobLive do
     JobStream,
     Markdown,
     TicketViews,
+    WayForward,
     WorkScreen
   }
+
+  alias ForgeWeb.Operator.{Decision, Drafts, Ways}
 
   @panes ~w(stream manifest wrote)
   @shows ~w(transcript raw)
@@ -75,8 +85,14 @@ defmodule ForgeWeb.JobLive do
        job_id: job.id,
        pane: "stream",
        show: "transcript",
-       log_earlier: 0
+       log_earlier: 0,
+       stop_refusal: nil,
+       # The way forward's bar and sheet (`docs/design/ui.md` § The way forward): what an operation
+       # of the ticket's refused, and what was typed in the sheet.
+       refusal: nil,
+       drafts: Drafts.init()
      )
+     |> Decision.init()
      |> ForgeWeb.Capacity.project(project)
      |> load()
      |> open_streams()
@@ -255,13 +271,30 @@ defmodule ForgeWeb.JobLive do
     jobs = Jobs.for_ticket(ticket.id)
     current = List.last(jobs)
 
-    assign(socket,
+    socket
+    |> assign(
       ticket: ticket,
       strip:
         TicketViews.strip_of(project, ticket, current, {job.id, socket.assigns.stream.count}),
       live: live(current, job),
       attempts: attempts(jobs, job)
     )
+    |> assign_way(Ways.read(project, ticket))
+  end
+
+  # What the bar and its sheet are drawn on, read again with the ticket. When it is not what the
+  # sheet was opened on, the sheet folds and drops its note and pick (`WayForward.key/1`).
+  defp assign_way(socket, inputs) do
+    socket = Decision.put(socket, inputs[:decision])
+    socket = Decision.fold(socket, WayForward.key(inputs))
+
+    assign(socket, way_inputs: inputs, way: WayForward.model(inputs, :job))
+  end
+
+  # Whether the dock holds the bar: something to press, or a refusal to say where it was pressed.
+  defp way_bar?(%{way: way, decision_error: error, refusal: refusal}) do
+    way.ways != [] or way.others != [] or way.links != [] or error != nil or
+      WayForward.refused_here?(refusal)
   end
 
   # The job running now while the person reads another (`6e`): the chip still points at it.
@@ -328,7 +361,7 @@ defmodule ForgeWeb.JobLive do
     if JobStream.streamed?(event) do
       {:noreply, socket |> add(:stream, event) |> add(:raw, event) |> touch(event)}
     else
-      {:noreply, socket |> load() |> reload_streams() |> load_ticket()}
+      {:noreply, reload(socket)}
     end
   end
 
@@ -423,6 +456,75 @@ defmodule ForgeWeb.JobLive do
   end
 
   def handle_event("show", _params, socket), do: {:noreply, socket}
+
+  # Stop (`docs/design/ui.md` § The job page): the hold, unless the ticket is on hold already, and
+  # then the stop of what runs — each the operation of that name, with its guard, as *Put on hold*
+  # and *Stop now* call them in the ticket's details. Read again before either, so what is
+  # decided is the ticket as it is now; a run that ended in between is not stopped and nothing is
+  # held (the drawn job is checked first), and the refusal is said here.
+  #
+  # **A press names the run it was drawn on**: the job drawn is read again, and when it is no
+  # longer running — attempt 1 ended and a retry started attempt 2 before the press arrived — the
+  # press stops nothing, holds nothing and says so, and is never taken for a stop of the new run.
+  def handle_event("job:stop", _params, socket) do
+    user = socket.assigns.current_scope.user
+    ticket = Tickets.get!(socket.assigns.ticket.id)
+
+    with true <- stoppable?(Jobs.get!(socket.assigns.job.id), ticket) || {:error, :not_running},
+         {:ok, held} <- hold_for_stop(ticket, user),
+         {:ok, _stopped} <- Forge.Operator.stop_now(held, user) do
+      {:noreply,
+       socket
+       |> assign(stop_refusal: nil)
+       |> put_flash(:info, "Stopped; the ticket is on hold and runs again when released")
+       |> reload()}
+    else
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> assign(stop_refusal: "Failed: " <> ForgeWeb.Operator.Actions.describe(reason))
+         |> reload()}
+    end
+  end
+
+  # The way forward's press, translated into the operation it is (`ForgeWeb.WayForward.action/3`):
+  # the approval's decision, or one of the ticket's own operations, each with the guard it has
+  # wherever it is pressed. The sheet folds when it was done, and stays, with what was typed in it,
+  # when it was refused, so that the refusal is drawn where it was acted.
+  def handle_event("way:take", params, socket) do
+    case WayForward.action(params["way"], params, socket.assigns.ticket) do
+      {:decision, "decision:decide" = event, params} ->
+        Decision.handle_event(event, params, socket, &reload/1)
+
+      {:action, event, params} ->
+        # Something the operations do not know (a crafted press with no job to extend) is a press
+        # that does nothing, not a crash of the page.
+        case ForgeWeb.Operator.Actions.handle(event, params, socket) do
+          {:handled, socket} -> {:noreply, socket |> reload() |> Decision.settle()}
+          _unknown -> {:noreply, socket}
+        end
+
+      # A job's page has no step to accept (a job is not a conversation).
+      _nothing_here ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("way:" <> _ = event, params, socket),
+    do: {:noreply, WayForward.state(event, params, socket)}
+
+  defp hold_for_stop(%{held_at: nil} = ticket, user), do: Forge.Operator.hold(ticket, user)
+  defp hold_for_stop(ticket, _user), do: {:ok, ticket}
+
+  defp reload(socket), do: socket |> load() |> reload_streams() |> load_ticket()
+
+  # Whether this page's job is one Stop would stop: a workflow job or command of the ticket's
+  # state as it is now, running, on a ticket that is still open.
+  defp stoppable?(%{kind: kind, state: state, status: :running}, %{state: state, status: status})
+       when kind in [:workflow, :command],
+       do: status in Tickets.Ticket.open_statuses()
+
+  defp stoppable?(_job, _ticket), do: false
 
   # Each `produces` entry as the declaration says it, beside the name the artifact is recorded
   # under — `{"deck.md!", "deck.md"}`, `{"shots/*", "shots"}`, `{"plan.md", "plan.md"}` — and
@@ -524,10 +626,10 @@ defmodule ForgeWeb.JobLive do
   defp model(job),
     do: [job.model || "the project's", job.effort] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
 
-  defp subline(ticket, job, spec) do
-    mark = if job.status in @live, do: "▸ ", else: ""
-    "##{ticket.number} · #{mark}#{job_name(job, spec)}"
-  end
+  # A job that is not over is drawn with the job state's dot before its subline.
+  defp job_mark(job), do: if(job.status in @live, do: :job)
+
+  defp subline(ticket, job, spec), do: "##{ticket.number} · #{job_name(job, spec)}"
 
   defp job_name(%{kind: :command, state: state}, spec), do: "$ #{spec.command["name"]} · #{state}"
   defp job_name(job, _spec), do: "#{job.state} ##{job.attempt}"
@@ -545,22 +647,71 @@ defmodule ForgeWeb.JobLive do
       capacity={@capacity}
       title={@ticket.title}
       subline={subline(@ticket, @job, @spec)}
+      mark={job_mark(@job)}
+      running={@job.status == :running}
       context={{@project.name, ~p"/projects/#{@project.name}"}}
       back={{"#{@project.name}##{@ticket.number}", ~p"/tickets/#{@project.name}/#{@ticket.number}"}}
       views={@strip}
       measure={nil}
     >
-      <:composer :if={@live}>
-        <div class="ticket-dock ticket-dock--chip">
+      <:composer :if={@live || way_bar?(assigns)}>
+        <WayForward.bar
+          :if={way_bar?(assigns)}
+          way={@way}
+          open={@decision_open}
+          error={@decision_error}
+          refusal={@refusal}
+        />
+        <div :if={@live} class="ticket-dock ticket-dock--chip">
           <.link id="job-chip" navigate={job_path(@project, @ticket, @live)} class="ticket-job-chip">
-            ▸ {@live.state} #{@live.attempt} · {@live.status}
+            <ForgeWeb.Indicators.mark topology={:job} running={@live.status == :running} />
+            {@live.state} #{@live.attempt} · {@live.status}
           </.link>
         </div>
       </:composer>
+      <:sheet :if={way_bar?(assigns)}>
+        <WayForward.sheet
+          way={@way}
+          inputs={@way_inputs}
+          open={@decision_open}
+          note={@decision_note}
+          pick={@decision_pick}
+          other={@decision_other}
+          error={@decision_error}
+          refusal={@refusal}
+          drafts={@drafts}
+          project={@project.name}
+        />
+      </:sheet>
 
       <.command_page :if={@job.kind == :command} {assigns} />
       <.job_page :if={@job.kind != :command} {assigns} />
     </Layouts.app>
+    """
+  end
+
+  # Stop, neutral and asked in place: it puts the ticket on hold, which is what the sentence says,
+  # and the refusal of a press that arrived too late is drawn here, where the person acted, even
+  # when the run has ended and the button is gone (`docs/design/ui.md` § Errors stay where you
+  # acted).
+  attr :stoppable, :boolean, required: true
+  attr :refusal, :string, default: nil
+
+  defp stop_control(assigns) do
+    ~H"""
+    <div :if={@stoppable or @refusal} id="job-stop-row" class="job-stop">
+      <.confirm
+        :if={@stoppable}
+        id="job-stop"
+        label="Stop"
+        act="Stop it"
+        sentence="Stop this run? The ticket is put on hold and the run stops. The state runs again when you release the ticket."
+        tone="neutral"
+        size="md"
+        phx-click="job:stop"
+      />
+      <.error_note :if={@refusal} id="job-stop-refusal">{@refusal}</.error_note>
+    </div>
     """
   end
 
@@ -594,6 +745,7 @@ defmodule ForgeWeb.JobLive do
           <.ceiling job={@job} />
           <.job_status :if={is_nil(@job.outcome)} status={@job.status} />
         </div>
+        <.stop_control stoppable={stoppable?(@job, @ticket)} refusal={@stop_refusal} />
 
         <%!-- **The turns a job used, not a ratio.** `job.turns` is the harness's `num_turns`
               summed over every invocation this job has had — a run the engine resumed after a
@@ -1167,6 +1319,7 @@ defmodule ForgeWeb.JobLive do
         <div id="job-headline" class="job-headline">
           <.exit_status job={@job} class="job-outcome" />
         </div>
+        <.stop_control stoppable={stoppable?(@job, @ticket)} refusal={@stop_refusal} />
         <%!-- Beside the duration and timeout, what the worker said of the warm build: stored per
               command so it survives a log that is unreadable or never came — where its tree came
               from, and whether its build was kept. A worker that does not report them leaves both

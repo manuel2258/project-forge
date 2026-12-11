@@ -15,13 +15,17 @@ defmodule ForgeWeb.QueueLive do
   **Every item about a ticket shows the ticket's past** after the context — a line per step, one of
   which opens in place, and the loops that have fired (`ForgeWeb.QueuePast`, `Forge.Tickets.Past`).
 
-  **The queue never approves and never merges**: an approval leads to the ticket's decision row,
-  beside what it approves, and so does a way forward that approves or merges
-  (`Forge.Engine.decision_edge?/2`), which a stuck ticket or one resting in a human state shows as a
-  link instead of a choice row and which the queue refuses in words if it is sent anyway. What it
-  does in place: a document's questions are answered in the question card, and a stuck ticket's
-  other ways forward are choice rows with a dock button that takes the one picked. Deciding moves
-  the pass on in place, without a navigation (`ForgeWeb.QueuePass` holds the pass's rules).
+  **An approval is taken here, by the page's one decision** (ticket 107): the item's foot bar is
+  Later, **Other ways ▴** and the forward button (*Approve and merge*, *Approve, go to planning*),
+  and its sheet is the ticket's own — approve, or send back with the note it needs
+  (`ForgeWeb.Operator.Decision`, through `Forge.Operator`, which asks for the person's standing as it
+  is when pressed). **A transition that approves or merges is still not a way here**: a stuck
+  ticket or one resting in a human state shows it as a link to the ticket, beside what it approves
+  (`Forge.Engine.decision_edge?/2`), and the queue refuses it in words if it is sent anyway. A
+  document's questions are answered in the question card, and a stuck ticket's ways forward are
+  the bar's and its sheet's (`ForgeWeb.WayForward`, `docs/design/ui.md` § The way forward).
+  Deciding moves the pass on in place, without a navigation (`ForgeWeb.QueuePass` holds the
+  pass's rules).
 
   The whole queue is the **All** sheet on a phone and the list column from 768px — every item in
   the pass's order, decided ones dimmed with `✓` — and beneath the items, **Snoozed** (what the
@@ -50,7 +54,7 @@ defmodule ForgeWeb.QueueLive do
   alias Forge.Tickets.{Doing, Past, Views}
   alias ForgeCore.Workflow
 
-  alias ForgeWeb.Components.{MoreRoom, Snooze}
+  alias ForgeWeb.Components.Snooze
 
   alias ForgeWeb.{
     Diff,
@@ -61,8 +65,8 @@ defmodule ForgeWeb.QueueLive do
     QueuePass,
     QueuePast,
     Snoozing,
-    TicketViews,
     Topology,
+    WayForward,
     WorkflowMap
   }
 
@@ -88,7 +92,6 @@ defmodule ForgeWeb.QueueLive do
        forms: QuestionForm.init(),
        refusal: nil,
        drafts: Drafts.init(),
-       ways: %{},
        opened: nil,
        pass: nil,
        snooze_menu: Snoozing.init(),
@@ -97,6 +100,7 @@ defmodule ForgeWeb.QueueLive do
        snoozed: [],
        bring_refusal: nil
      )
+     |> ForgeWeb.Operator.Decision.init()
      # The queue button's signals reload this page too, so its count moves with the button's —
      # and is the button's, read once (`ForgeWeb.Frame.follow/3`).
      |> ForgeWeb.Frame.follow(&load/1, & &1.assigns.decisions)
@@ -316,12 +320,81 @@ defmodule ForgeWeb.QueueLive do
         _moved -> assign(socket, opened: nil)
       end
 
-    assign(socket,
+    socket
+    |> assign(
       item: item,
       detail: item && read_detail(item, socket),
       last_choice: item && last_choice(socket.assigns.current_scope.user, item)
     )
+    |> way_state()
   end
+
+  # The way forward's sheet belongs to the item it was opened on: another item, or the same ticket
+  # in another state, folds it and drops its note and pick (`ForgeWeb.WayForward.key/1`).
+  defp way_state(socket) do
+    inputs = way_inputs(socket.assigns)
+    key = inputs && WayForward.key(inputs)
+
+    # The approval the item waits on, which `ForgeWeb.Operator.Decision` checks a press against and
+    # says its refusal in.
+    socket =
+      assign(socket,
+        way_inputs: inputs,
+        ticket: inputs && inputs.ticket,
+        decision: inputs && inputs[:decision],
+        step: inputs && inputs[:step]
+      )
+
+    ForgeWeb.Operator.Decision.fold(socket, key)
+  end
+
+  # What the bar and sheet are drawn from: an approval, which the queue takes as the ticket's page
+  # does (`ForgeWeb.Operator.Ways`), or a stuck ticket or one resting in a human state. The queue
+  # offers no jump, and a way that approves or merges is a link to the ticket
+  # (`ForgeWeb.WayForward.build/2`, `:queue`).
+  defp way_inputs(%{item: %{kind: :approval, ticket: %{}}, detail: %{project: project} = detail}) do
+    project
+    |> ForgeWeb.Operator.Ways.read(detail.ticket)
+    |> Map.merge(%{past: detail[:past]})
+  end
+
+  # A step's conversation with nothing left to answer: its Accept is the forward way, taken as it
+  # is on the conversation's own page (`ForgeWeb.Operator.Decision`, which reads `step`). With
+  # questions open the item is the question card, whose Send is the one primary button.
+  defp way_inputs(%{
+         item: %{kind: :chat, ticket: %{} = ticket, detail: %{chat_id: chat_id, questions: []}},
+         detail: %{project: project} = detail
+       }) do
+    chat = Jobs.get!(chat_id)
+
+    if Jobs.Job.step?(chat) do
+      step = Forge.Steps.view(ticket, chat)
+
+      project
+      |> ForgeWeb.Operator.Ways.read(ticket)
+      |> Map.merge(%{decision: ForgeWeb.Operator.Decision.step(step, []), step: step})
+      |> Map.put(:past, detail[:past])
+    end
+  end
+
+  defp way_inputs(%{item: %{kind: kind, ticket: %{} = ticket} = item, detail: detail})
+       when kind in [:stuck, :review] and is_map(detail) do
+    %{
+      ticket: ticket,
+      workflow: detail[:workflow],
+      transitions: item.detail[:transitions] || [],
+      retry: item.detail[:retry] == true,
+      extend: item.detail[:extend],
+      room: item.detail[:room],
+      human_state: kind == :review,
+      # A branch that moved under a job: its ways out are rows of the sheet, as on the ticket's page.
+      moved: detail[:moved],
+      past: detail[:past],
+      ticket_path: ~p"/tickets/#{item.project}/#{ticket.number}"
+    }
+  end
+
+  defp way_inputs(_assigns), do: nil
 
   # The choice last made for this item, offered first the next time (`docs/design/ui.md` § Snoozing).
   defp last_choice(user, %{ref: ref}),
@@ -347,6 +420,7 @@ defmodule ForgeWeb.QueueLive do
 
     %{
       ticket: ticket,
+      project: project,
       workflow: workflow,
       facts: facts(ticket, jobs),
       looked: looked,
@@ -633,52 +707,35 @@ defmodule ForgeWeb.QueueLive do
     end
   end
 
-  # The way forward picked, kept by the page so a re-render or a rejoin does not lose it.
-  # What is typed under it (the Extend and Run again fields) is held with the pick, in the page's
-  # drafts under the form's own id, so that a rejoin gives it back and the raise box follows it
-  # (`ForgeWeb.Components.MoreRoom`). The raise is the shortfall until typed in: picking another
-  # way or changing the tokens drops what an earlier shortfall filled in.
-  defp dispatch("queue:pick", %{"ticket" => id, "way" => way} = params, socket)
-       when is_binary(id) and is_binary(way) do
-    typed =
-      if params["_target"] in [["tokens"], ["way"]], do: Map.delete(params, "raise"), else: params
-
-    socket =
-      case Drafts.handle("draft:change", Map.put(typed, "draft", "ways-#{id}"), socket) do
-        {:state, socket} -> socket
-        :unknown -> socket
-      end
-
-    {:noreply, update(socket, :ways, &Map.put(&1, id, way))}
+  # The way forward's sheet: opened, folded and changed, which commits nothing (`way:take` does,
+  # through the operation each way is). What is typed under Extend and Run again is held with the
+  # pick in the page's drafts, so that a rejoin gives it back.
+  #
+  # **A press names its ticket**: the item on screen is whatever the last tap on the list left, and a
+  # press drawn on another one can arrive after it (an approval's `shown` is the same string for
+  # two tickets waiting on the same edge at the same versions). One that is not for the item shown
+  # is dropped, and the person sees the item they are on.
+  defp dispatch("way:take", params, socket) do
+    with %{ticket: %{id: id} = ticket} <- socket.assigns.item,
+         # An item that draws no bar has nothing to press, whatever is sent.
+         %{} <- Map.get(socket.assigns, :way_inputs),
+         ^id <- params["ticket"],
+         taken when taken != nil <- WayForward.action(params["way"], params, ticket) do
+      take(taken, socket)
+    else
+      _nothing -> {:noreply, socket}
+    end
   end
 
-  # A way forward taken: the same operation the ticket's page takes, through `Actions`, which
-  # resolves the ticket off the wire and refuses a non-member (`Forge.Operator`).
-  defp dispatch("queue:way", %{"ticket" => id, "way" => "retry"} = params, socket),
-    do:
-      deciding(
-        "retry",
-        params |> Map.take(~w(note raise draft)) |> Map.put("ticket", id),
-        socket
-      )
+  defp dispatch("way:" <> _ = event, params, socket),
+    do: {:noreply, WayForward.state(event, params, socket)}
 
-  defp dispatch("queue:way", %{"ticket" => id, "way" => "extend"} = params, socket),
-    do:
-      deciding(
-        "extend",
-        params
-        |> Map.take(~w(tokens turns timeout note raise job draft))
-        |> Map.put("ticket", id),
-        socket
-      )
-
-  defp dispatch("queue:way", %{"ticket" => id, "way" => "to:" <> to}, socket),
-    do: deciding("transition", %{"ticket" => id, "to" => to}, socket)
-
-  # **The queue never approves or merges**, whichever way the event arrives — a row of this page,
-  # one drawn before this rule, a crafted one: a transition that records an approval or enters a
-  # merging state is refused at the operation (`Forge.Engine.choose/4`, `approving: false`), in
-  # words, and nothing is written. A page that is not the queue takes it with no such option.
+  # **The queue approves only through the bar** (`way:take`: an approval's Approve and Reject, a
+  # step's Accept, each re-read and checked as on the ticket's page). A *transition* that records an
+  # approval or enters a merging state is never taken here, whichever way the event arrives — a row
+  # of this page, one drawn before this rule, a crafted one: it is refused at the operation
+  # (`Forge.Engine.choose/4`, `approving: false`), in words, and nothing is written. A page that is
+  # not the queue takes it with no such option.
   defp dispatch("transition", params, socket), do: deciding("transition", params, socket)
 
   # A step's line opened or closed (`ForgeWeb.QueuePast`). The form carries every box that is
@@ -703,6 +760,26 @@ defmodule ForgeWeb.QueueLive do
       {:state, socket} -> {:noreply, socket}
       :unknown -> {:noreply, socket}
     end
+  end
+
+  # An approval or a reject, through the page's one decision (`ForgeWeb.Operator.Decision`): it
+  # reads the ticket again, checks the press against what it drew and goes through
+  # `Forge.Operator.decide/6`, which asks for the person's standing as it is now. The pass moves on
+  # when it was made, and the item stays, with the refusal in its sheet, when it was not.
+  defp take({:decision, event, params}, socket) do
+    {:noreply, socket} =
+      ForgeWeb.Operator.Decision.handle_event(event, params, socket, &load/1)
+
+    if socket.assigns.decision_error,
+      do: {:noreply, socket},
+      else: {:noreply, socket |> update(:pass, &QueuePass.decide/1) |> detail()}
+  end
+
+  # The same operation the ticket's page takes, through `Actions`, which resolves the ticket off the
+  # wire and refuses a non-member (`Forge.Operator`); a way that approves is not one of these.
+  defp take({:action, event, params}, socket) do
+    {:noreply, socket} = deciding(event, params, socket)
+    {:noreply, ForgeWeb.Operator.Decision.settle(socket)}
   end
 
   # An event that decides the item on screen. Taken, the item is decided and the pass moves on in
@@ -770,7 +847,8 @@ defmodule ForgeWeb.QueueLive do
     assigns =
       assign(assigns,
         rows: Enum.map(pass.order, &Map.fetch!(pass.items, &1)),
-        left: left
+        left: left,
+        way: assigns.way_inputs && WayForward.model(assigns.way_inputs, :queue)
       )
 
     ~H"""
@@ -830,7 +908,9 @@ defmodule ForgeWeb.QueueLive do
           item={@item}
           detail={@detail}
           forms={@forms}
-          ways={@ways}
+          way={@way}
+          way_open={@decision_open}
+          way_error={@decision_error}
           refusal={@refusal}
           menu={@snooze_menu}
           last={@last_choice}
@@ -846,17 +926,41 @@ defmodule ForgeWeb.QueueLive do
         />
       </:composer>
 
+      <:sheet :if={@way && way_offered?(@way)}>
+        <WayForward.sheet
+          way={@way}
+          inputs={@way_inputs}
+          open={@decision_open}
+          note={@decision_note}
+          pick={@decision_pick}
+          other={@decision_other}
+          error={@decision_error}
+          refusal={@refusal}
+          drafts={@drafts}
+          project={@item.project}
+          refused_at={~w(retry extend transition)}
+        />
+      </:sheet>
+
       <div class="queue-page">
         <.item
           :if={@item}
           item={@item}
           detail={@detail}
-          ways={@ways}
-          drafts={@drafts}
           now={@now}
           me={@current_scope.user.id}
           bring_refusal={@bring_refusal}
         />
+        <%!-- A press refused with nothing on screen to say it (the approval was decided elsewhere
+              and the item went with it, or the item draws no bar): said where the item stood
+              (criterion 18, in words). With the bar drawn, it says it itself. --%>
+        <.error_note
+          :if={@decision_error && !(@item && @way && way_offered?(@way))}
+          id="way-refusal"
+          class="way-refusal"
+        >
+          {@decision_error}
+        </.error_note>
         <%!-- A way taken from an item that has gone since: said where the item stood. --%>
         <Actions.refused
           :if={!@item}
@@ -998,8 +1102,6 @@ defmodule ForgeWeb.QueueLive do
 
   attr :item, :map, required: true
   attr :detail, :map, required: true
-  attr :ways, :map, required: true
-  attr :drafts, :map, required: true
   attr :now, :any, required: true
   attr :me, :string, required: true
   attr :bring_refusal, :string, default: nil
@@ -1046,13 +1148,6 @@ defmodule ForgeWeb.QueueLive do
 
       <.approval :if={@item.kind in [:approval, :review]} item={@item} detail={@detail} />
       <.stuck :if={@item.kind == :stuck} item={@item} detail={@detail} me={@me} />
-      <.ways
-        :if={@item.kind in [:stuck, :review]}
-        item={@item}
-        detail={@detail}
-        ways={@ways}
-        drafts={@drafts}
-      />
       <.chat_reply :if={@item.kind == :chat} item={@item} detail={@detail} />
       <.schedule_alert :if={@item.kind == :schedule} item={@item} />
     </article>
@@ -1292,7 +1387,6 @@ defmodule ForgeWeb.QueueLive do
     <ForgeWeb.Components.TakeoverBand.moved_branch
       :if={@detail[:moved]}
       moved={@detail.moved}
-      ticket={@item.ticket}
       me={@me}
       addresses={%{}}
     />
@@ -1350,131 +1444,19 @@ defmodule ForgeWeb.QueueLive do
     """
   end
 
-  attr :item, :map, required: true
-  attr :detail, :map, required: true
-  attr :ways, :map, required: true
-  attr :drafts, :map, required: true
-
-  # The ways forward as choice rows: run the state again where it can be, and each transition the
-  # person may take from here that decides nothing, each saying what it starts. A way that approves
-  # or merges is not a row but the dock's link to the ticket, said here in one line when it is all
-  # there is (`Forge.Engine.decision_edge?/2`).
-  defp ways(assigns) do
-    {rows, links} = ways_of(assigns.item, assigns.detail)
-
-    assigns =
-      assign(assigns,
-        rows: rows,
-        links: links,
-        picked: picked(assigns.item, assigns.detail, assigns.ways)
-      )
-
-    ~H"""
-    <section class="queue-block">
-      <.eyebrow>Ways forward</.eyebrow>
-      <p :if={@rows == [] and @links == []} class="queue-quiet">
-        No way forward is offered from {@item.ticket.state}. Open the ticket to decide.
-      </p>
-      <p :if={@rows == [] and @links != []} id="queue-ways-on-ticket" class="queue-quiet">
-        Moving on from {@item.ticket.state} approves or merges, so it is taken on the ticket, where
-        what it approves is on screen.
-      </p>
-      <form
-        :if={@rows != []}
-        id={"ways-#{@item.ticket.id}"}
-        class="queue-ways"
-        phx-change="queue:pick"
-        phx-submit="queue:way"
-      >
-        <input type="hidden" name="ticket" value={@item.ticket.id} />
-        <%= for way <- @rows do %>
-          <.choice_row
-            id={"way-#{@item.ticket.id}-#{way.value}"}
-            name="way"
-            value={way.value}
-            label={way.label}
-            detail={way.detail}
-            selected={@picked == way.value}
-          />
-          <%!-- The same fields the ticket page draws under the same two rows, so the queue never
-                offers Retry without Extend where the page offers both. --%>
-          <MoreRoom.fields
-            :if={@picked == way.value and @item.detail[:room] != nil and way_fields(way.value)}
-            way={way_fields(way.value)}
-            offer={@item.detail[:extend]}
-            room={@item.detail.room}
-            drafts={@drafts}
-            draft={"ways-#{@item.ticket.id}"}
-            prefix={"queue-#{@item.ticket.id}"}
-            project={@item.project}
-          />
-        <% end %>
-      </form>
-    </section>
-    """
+  # Where the ways that decide are taken: a way whose edge approves or merges is not one the queue
+  # takes (`Forge.Engine.decision_edge?/2`, asked of the edge `ForgeCore.Engine.choose/4` resolves
+  # for it — the one `Forge.Engine.choose/4` takes and refuses), so it is a link to its ticket. A
+  # target that resolves to nothing, or ambiguously (an open proposal's), is a way as it was, and
+  # so is every way when the pin cannot be read (`ForgeWeb.WayForward`).
+  defp links_of(%{kind: kind, ticket: ticket} = item, detail) when kind in [:stuck, :review] do
+    for to <- item.detail[:transitions] || [],
+        edge = decision_edge(detail[:workflow], ticket, to),
+        do: edge_link(item, detail, edge),
+        uniq: true
   end
 
-  # `{rows, links}`: the ways taken here, and where the ones that are not are taken. Whether a way
-  # decides is asked of the edge `ForgeCore.Engine.choose/4` resolves for it — the one
-  # `Forge.Engine.choose/4` takes and refuses — so the row not drawn is the one the operation
-  # would not take. A target that resolves to nothing, or ambiguously (an open proposal's), stays a
-  # row as it was, and so does every way when the pin cannot be read.
-  defp ways_of(%{kind: kind, ticket: ticket} = item, detail) when kind in [:stuck, :review] do
-    workflow = detail[:workflow]
-    past = detail[:past] || []
-
-    extend =
-      if item.detail[:retry] && item.detail[:extend],
-        do: [
-          %{
-            value: "extend",
-            label: "Extend #{ticket.state}",
-            detail: "the same job carries on with its session, on the room you give it"
-          }
-        ],
-        else: []
-
-    retry =
-      if item.detail[:retry],
-        do: [
-          %{value: "retry", label: "Retry #{ticket.state}", detail: retry_detail(ticket, past)}
-        ],
-        else: []
-
-    {moves, edges} =
-      for to <- item.detail[:transitions] || [], reduce: {[], []} do
-        {moves, edges} ->
-          case decision_edge(workflow, ticket, to) do
-            nil ->
-              {[
-                 %{
-                   value: "to:#{to}",
-                   label: "Move to #{to}",
-                   detail: move_detail(workflow, past, to)
-                 }
-                 | moves
-               ], edges}
-
-            edge ->
-              {moves, [edge | edges]}
-          end
-      end
-
-    links =
-      edges
-      |> Enum.reverse()
-      |> Enum.map(&edge_link(item, detail, &1))
-      |> Enum.uniq_by(& &1.href)
-
-    {extend ++ retry ++ Enum.reverse(moves), links}
-  end
-
-  defp ways_of(_item, _detail), do: {[], []}
-
-  # The rows that open fields under them, and what `MoreRoom` calls each.
-  defp way_fields("extend"), do: "extend"
-  defp way_fields("retry"), do: "again"
-  defp way_fields(_other), do: nil
+  defp links_of(_item, _detail), do: []
 
   defp decision_edge(nil, _ticket, _to), do: nil
 
@@ -1485,29 +1467,6 @@ defmodule ForgeWeb.QueueLive do
     else
       _plain -> nil
     end
-  end
-
-  # What it starts, then how often that step has already run: *starts a job in implementing · has
-  # run 4 times*.
-  defp move_detail(nil, _past, to), do: "The ticket goes to #{to}."
-
-  defp move_detail(workflow, past, to) do
-    step = Enum.find(past, &(&1.name == to))
-    kind = (step && step.kind) || Past.declared_kind(workflow, to)
-    "#{TicketViews.leads(workflow, to)} · #{ran_phrase(kind, (step && step.runs) || 0)}"
-  end
-
-  defp ran_phrase(kind, 0) when kind in [:human, :update], do: "has not been visited yet"
-
-  defp ran_phrase(kind, n) when kind in [:human, :update],
-    do: "visited #{Format.counted(n, "time")}"
-
-  defp ran_phrase(_kind, 0), do: "has not run yet"
-  defp ran_phrase(_kind, n), do: "has run #{Format.counted(n, "time")}"
-
-  defp retry_detail(ticket, past) do
-    runs = Enum.find_value(past, 0, &(&1.name == ticket.state && &1.runs))
-    "starts run #{runs + 1} of #{ticket.state}, with the same budget"
   end
 
   # Where a way that decides is taken: the ticket's Changes for a merge or a changeset, its Docs
@@ -1526,7 +1485,7 @@ defmodule ForgeWeb.QueueLive do
   # **A merge decision leads to the change**, whatever it pins: what makes it one is the state it
   # enters, and a merge taken without the diff in front of the person is what the link exists to
   # prevent. Opened on the presentation when there is one, since that is what is read to decide.
-  # Anything else leads to what it pins — documents, on Docs. The decision row is on every view, so
+  # Anything else leads to what it pins — documents, on Docs. The way forward is on every view, so
   # the person decides from where they land.
   defp review_link(project, ticket, true, _pins, presented) do
     sub = if presented, do: "presentation", else: "files"
@@ -1550,14 +1509,6 @@ defmodule ForgeWeb.QueueLive do
   # The way forward picked, or nil: nothing is preselected (plan § 6, as Accept and the ticket's
   # Ways forward), so the dock's button names no way and is disabled until one is picked. An item
   # with no ticket — the accounts waiting — has no way to pick.
-  defp picked(%{ticket: nil}, _detail, _ways), do: nil
-
-  defp picked(item, detail, ways) do
-    way = Map.get(ways, item.ticket.id)
-    {rows, _links} = ways_of(item, detail)
-    if way in Enum.map(rows, & &1.value), do: way
-  end
-
   attr :item, :map, required: true
   attr :detail, :map, required: true
 
@@ -1624,12 +1575,21 @@ defmodule ForgeWeb.QueueLive do
   attr :item, :map, required: true
   attr :detail, :map, required: true
   attr :forms, :map, required: true
-  attr :ways, :map, required: true
+  attr :way, :map, default: nil, doc: "`ForgeWeb.WayForward.model/2`, or nil"
+  attr :way_open, :boolean, default: false, doc: "the way forward's sheet is open"
+
+  attr :way_error, :string,
+    default: nil,
+    doc: "what a press of the bar or the sheet was refused with"
+
   attr :refusal, :map, default: nil
   attr :menu, :any, default: nil, doc: "the open snooze menu (`ForgeWeb.Snoozing`), or nil"
   attr :last, :atom, default: nil, doc: "the choice last made for this item"
   attr :bring_refusal, :string, default: nil
   attr :now, :any, required: true
+
+  # Anything to press or to be told: a way, or a link to where the ticket decides.
+  defp way_offered?(way), do: way.ways != [] or way.links != []
 
   # The foot of the item: Later, and its way on. Questions are the card in its split pane, with
   # Later in the card's own foot beside Send.
@@ -1670,13 +1630,10 @@ defmodule ForgeWeb.QueueLive do
   end
 
   defp dock(assigns) do
-    {rows, links} = ways_of(assigns.item, assigns.detail)
-
     assigns =
       assign(assigns,
-        offered: rows,
-        links: links,
-        picked: picked(assigns.item, assigns.detail, assigns.ways)
+        links: links_of(assigns.item, assigns.detail),
+        bar: assigns.way != nil and way_offered?(assigns.way)
       )
 
     ~H"""
@@ -1707,10 +1664,10 @@ defmodule ForgeWeb.QueueLive do
       >
         Open {@detail.opens.name} · no version yet
       </.button>
-      <.later item={@item} menu={@menu} last={@last} />
-      <%!-- Never decided here: an approval is the decision row on its ticket, beside what it
-            approves (`docs/design/ui.md` § The decision row) — and so is a way forward that
-            approves or merges. --%>
+      <.later :if={!@bar} item={@item} menu={@menu} last={@last} />
+      <%!-- What an approval pins is read on its ticket: this opens it. The way forward is the bar
+            above (`docs/design/ui.md` § The way forward); a transition that approves or merges
+            is a link to the ticket in its sheet, never a button here. --%>
       <.button
         :if={@item.kind == :approval}
         id={"review-#{@item.ticket.id}"}
@@ -1741,18 +1698,14 @@ defmodule ForgeWeb.QueueLive do
       >
         Open {page.name}
       </.button>
-      <.button
-        :if={@offered != []}
-        id="queue-take"
-        type="submit"
-        form={"ways-#{@item.ticket.id}"}
-        variant="primary"
-        fill
-        disabled={is_nil(@picked)}
-        phx-disable-with="Sending…"
+      <WayForward.bar
+        :if={@bar}
+        way={@way}
+        open={@way_open}
+        error={@way_error}
       >
-        {way_label(@offered, @picked)}
-      </.button>
+        <:later><.later item={@item} menu={@menu} last={@last} /></:later>
+      </WayForward.bar>
       <.button
         :if={@item.kind == :chat}
         variant="outline"
@@ -1832,9 +1785,6 @@ defmodule ForgeWeb.QueueLive do
     />
     """
   end
-
-  defp way_label(_rows, nil), do: "Pick a way forward"
-  defp way_label(rows, picked), do: Enum.find_value(rows, &(&1.value == picked && &1.label))
 
   # The approval's way on, by the same rule as a way forward's (`review_link/5`): what it pins
   # decides where it leads.

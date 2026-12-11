@@ -19,7 +19,7 @@ defmodule ForgeWeb.Indicators do
   A workflow state: mono text led by its topology mark (`docs/design/ui.md` § The three axes), in
   StateLabel's classes (`ForgeWeb.UI.Data.state_label/1`).
 
-  The mark is `ForgeWeb.Topology.mark/1`'s and nothing else's: `▸` runs a job on entry (info), `↻`
+  The mark is `mark/1`'s and nothing else's: a small blue dot runs a job on entry (info), `↻`
   is the platform's own update step (ink, neither a job's nor a person's), `●`
   waits for a person (link), `○` is terminal and `·` unknown (both muted). A terminal state is
   never `✓` — names are the project's, and the platform cannot tell a `done` from an `abandoned` —
@@ -30,14 +30,40 @@ defmodule ForgeWeb.Indicators do
   attr :topology, :atom, required: true, values: [:job, :update, :human, :terminal, :unknown]
   attr :waiting, :boolean, default: false, doc: "a person is waited on in it: the mark is amber"
 
+  attr :running, :boolean,
+    default: false,
+    doc:
+      "a job runs in it now: a job state's dot pulses (a state that runs work is not always running)"
+
   def state(assigns) do
     assigns = assign(assigns, :tone, tone(assigns.topology, assigns.waiting))
 
     ~H"""
-    <span class={["ui-state", "ui-state--#{@tone}"]}><span
-      class="ui-state-mark"
-      aria-hidden="true"
-    >{ForgeWeb.Topology.mark(@topology)}</span> {@name}</span>
+    <span class={["ui-state", "ui-state--#{@tone}"]}><span class="ui-state-mark"><.mark
+      topology={@topology}
+      running={@running}
+    /></span> {@name}</span>
+    """
+  end
+
+  @doc """
+  The mark of a kind of state (`docs/design/ui.md` § Marks). A job state's is a small blue dot,
+  `0.5em`, that **pulses only while something runs** (`running`): the ▸ it replaced read as a folded
+  row's disclosure. The other kinds keep their glyph, `ForgeWeb.Topology.mark/1`'s. Always
+  `aria-hidden`: the state's name beside it is what a screen reader hears.
+  """
+  attr :topology, :atom, default: :job, values: [:job, :update, :human, :terminal, :unknown]
+  attr :running, :boolean, default: false, doc: "something runs: the dot pulses"
+
+  def mark(%{topology: :job} = assigns) do
+    ~H"""
+    <span class="ui-run-dot" data-running={@running || nil} aria-hidden="true"></span>
+    """
+  end
+
+  def mark(assigns) do
+    ~H"""
+    <span aria-hidden="true">{ForgeWeb.Topology.mark(@topology)}</span>
     """
   end
 

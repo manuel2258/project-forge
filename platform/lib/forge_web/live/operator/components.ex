@@ -487,12 +487,16 @@ defmodule ForgeWeb.Operator.Components do
     <script :type={Phoenix.LiveView.ColocatedHook} name=".CopyToClipboard">
       export default {
         mounted() {
+          this.was = this.el.querySelector("[data-label]")?.textContent
           this.el.addEventListener("click", async () => {
-            const source = document.getElementById(this.el.dataset.target)
-            if (!source) return
+            // What is copied is the element named by `data-target`, or the button's own `data-copy`
+            // (the take-over band's *Copy fetch*, which draws nothing but the button).
+            const source = this.el.dataset.target ? document.getElementById(this.el.dataset.target) : null
+            const own = this.el.dataset.copy
+            if (!source && own === undefined) return
 
             const label = this.el.querySelector("[data-label]")
-            const text = source.textContent.trim()
+            const text = own !== undefined ? own : source.textContent.trim()
 
             try {
               // The clipboard API needs a secure context — https, or localhost. Over plain http
@@ -501,16 +505,31 @@ defmodule ForgeWeb.Operator.Components do
               await navigator.clipboard.writeText(text)
               label.textContent = "Copied"
             } catch {
-              const range = document.createRange()
-              range.selectNodeContents(source)
-              const selection = window.getSelection()
-              selection.removeAllRanges()
-              selection.addRange(range)
-              label.textContent = "Selected"
+              if (source) {
+                const range = document.createRange()
+                range.selectNodeContents(source)
+                const selection = window.getSelection()
+                selection.removeAllRanges()
+                selection.addRange(range)
+                label.textContent = "Selected"
+              } else {
+                // No text on the page to select: a field off the page, copied the old way.
+                const field = document.createElement("textarea")
+                field.value = text
+                field.setAttribute("readonly", "")
+                field.style.position = "fixed"
+                field.style.opacity = "0"
+                document.body.appendChild(field)
+                field.select()
+                let done = false
+                try { done = document.execCommand("copy") } catch {}
+                field.remove()
+                label.textContent = done ? "Copied" : "Not copied"
+              }
             }
 
             clearTimeout(this.reset)
-            this.reset = setTimeout(() => { label.textContent = "Copy" }, 2000)
+            this.reset = setTimeout(() => { label.textContent = this.was }, 2000)
           })
         },
 

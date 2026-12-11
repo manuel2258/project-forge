@@ -1,6 +1,6 @@
 defmodule Forge.RejectNoteTest do
   @moduledoc """
-  A reject needs a note (`docs/design/ui.md` § The decision row): `Engine.decide/4` refuses a
+  A reject needs a note (`docs/design/ui.md` § The way forward): `Engine.decide/4` refuses a
   rejection without one before anything is written, and the note is handed to the next job made
   on the ticket in `entered.comment`, the way a person's comment on a transition is.
   """

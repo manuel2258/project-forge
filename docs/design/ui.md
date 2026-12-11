@@ -52,14 +52,20 @@ From `RULES.md` § 1:
 1. **The queue is home.** The app opens on it and every queue button leads to it; everything else
    is reached from it, from the title menu, or from a link. The bottom strip of top-level pages is
    gone, which gives the queue item its height back.
-2. **One decision per place.** A decision — approve, accept, merge — lives in a row pinned under
-   the top bar, on the page that shows the thing being decided (§ The decision row). **The queue
-   never decides; it links.** This replaces the approval card that used to be drawn in the queue,
-   on the Decide tab, on the Changes tab and on the review page alike.
-3. **The bottom navigates and replies.** The bottom strip switches views of the object on screen;
-   the composer sends a message. Neither holds a step decision.
-4. **Nothing transient takes a decision's place.** Connection state, toasts and errors never use
-   the decision row.
+2. **One way forward per place.** Where a thing waits on a person — approve, accept, hand back,
+   extend, move — the one control for where it goes next is **a bar at the foot of the page that
+   shows it, and the sheet that bar opens** (§ The way forward). It is the same on every view of the
+   object, on a job's page, at every width, **and in the queue**, which takes an approval or a
+   step's Accept from the item's own bar where it once only linked (ticket 107: *the queue never
+   decides* is gone, on the person's request; a way the queue may not take — a transition that
+   approves or merges — is still a link to the ticket). This replaces the approval card that used
+   to be drawn in the queue, on the Decide tab, on the Changes tab and on the review page, and then
+   the row pinned under the top bar.
+3. **The bottom navigates, replies and moves the ticket on.** The strip switches views of the
+   object on screen; the composer sends a message; the way forward's bar is the one decision at the
+   foot, above the strip. Nothing in the content scrolls it away.
+4. **Nothing transient takes a way forward's place.** Connection state, toasts and errors never use
+   its bar; its own refusal is drawn above it and does not replace it.
 5. **Layout never moves under a finger.** A disabled control keeps its size and place. Panels
    overlay instead of pushing. A toast floats and cannot be tapped. A button that moved ignores
    taps for 500 ms (§ The moved-button guard).
@@ -83,9 +89,11 @@ From `RULES.md` § 1:
   under it.
 - **A filled ink button is the next step** (`variant="primary"`: ink on the page, which is white on
   dark and blue-black on light). One per region, never two adjacent: the Send of a question card,
-  *Create it*, *Issue it*, the dock button that commits the ways forward a person picked.
-- **An amber button is a decision waiting on you** (`variant="decision"`) — Approve, Accept — and
-  it lives only in a decision row and the drop panel that row opens. It leads with `◆`.
+  *Create it*, *Issue it*, the sheet's button that commits the way a person picked.
+- **An amber button is a decision waiting on you** (`variant="decision"`) — Approve, Accept, and
+  the way forward's other forward buttons (*Extend*, *Hand back*, *Move to*) — and it lives only in
+  the foot bar and the sheet it opens, where it is the one wide button (§ The way forward). It
+  leads with `◆`.
 - **An outline button navigates or is secondary** — *Review the changeset ›*, *Later*,
   *Answer first*. A `›` on it says it goes somewhere.
 - **An entry point to a form is `+ <Verb> a <noun>`**, an outline, full width on a phone and its
@@ -101,7 +109,7 @@ From `RULES.md` § 1:
 - **A choice row selects, and never commits.** A `ChoiceRow` is a 52px row with a radio (or a
   checkbox, where several may be picked), a label and its detail beneath; a question's option, a
   way forward on a stuck ticket, a token's git scope, an outcome to accept with. It is never a
-  submit. **The dock button commits what was selected**, and says what it will do. This replaces
+  submit. **The button commits what was selected**, and says what it will do. This replaces
   the old *answer row*, the one shape that committed on a single tap: a stuck ticket's way
   forward is now two gestures, pick and confirm, which is the same shape every other decision in
   the product has.
@@ -148,8 +156,8 @@ draw one state two ways. The ticket's status beside it is `Indicators.status/1`.
 
 | Axis | Form | Rules |
 |---|---|---|
-| workflow state | the state's name, mono, led by its topology mark | `▸` (info) a job or command state, while something runs in it · `●` (link) a human state with outgoing transitions, and a chat step · `○` (muted) a terminal state, where nothing will happen. Never coloured by status, never abbreviated. A terminal state is not drawn `✓`: names are the project's, and the platform cannot tell a `done` from an `abandoned`. |
-| ticket status | a word beside the state, never instead of it | Drawn only when not `active`. `stuck` carries its age (`stuck 19h`) **in amber, with no `△`**: a stuck ticket waits on a person, so its word, its row's edge, its queue item, its step sentence and its dot on the workflow map (a ring, to tell it from a question) are all amber. It was once in warning on the ticket and the map and amber in the queue, and the two read as one colour anyway (UX re-check #4). `cancelled` is muted. `cancelled` is muted. Never a column, never a view. |
+| workflow state | the state's name, mono, led by its topology mark | a small blue dot (info) for a job or command state, pulsing only while something runs in it · `●` (link) a human state with outgoing transitions, and a chat step · `○` (muted) a terminal state, where nothing will happen. Never coloured by status, never abbreviated. A terminal state is not drawn `✓`: names are the project's, and the platform cannot tell a `done` from an `abandoned`. |
+| ticket status | a word beside the state, never instead of it | Drawn only when not `active`. `stuck` carries its age (`stuck 19h`) **in amber, with no warning icon**: a stuck ticket waits on a person, so its word, its row's edge, its queue item, its step sentence and its dot on the workflow map (a ring, to tell it from a question) are all amber. It was once in warning on the ticket and the map and amber in the queue, and the two read as one colour anyway (UX re-check #4). `cancelled` is muted. `cancelled` is muted. Never a column, never a view. |
 | job outcome | bare mono, coloured, at type scale | The **declared** outcome is the largest thing on the job page. The engine outcome is demoted to smaller mono beside it, with a caption naming which is which. |
 | worker reachability | a dot and a word, beside the status | Whether the platform is holding a channel to the machine *now*. Orthogonal to `status`, which is what the database last recorded — a `ready` row that is not connected is the interesting case, not a contradiction. |
 
@@ -193,10 +201,10 @@ field, a segmented switch or the context button can be pressed (UX pass, A4). Th
 
 | Token | Means | And nothing else |
 |---|---|---|
-| `--accent` (amber), `--accent-text` | **a human is being waited on**: the queue button while its count is above zero, a decision button and its row's edge, the current step of a workflow track **on a ticket that waits on a person** (a queue item's card, a waiting row's ticks, the step dot of a stuck ticket or one with a decision row), the queue's progress, a projects row's waiting count, a waiting state's mark, **stuck** wherever it is said, and a document's `◇ unapproved` | Its value is entirely its scarcity. The current step of a ticket that waits on nobody is ink — `--info` for the step dot while something runs in it — never amber. The usage lines are never amber (§ Usage), nor is the `recommended` tag on an option, nor a selected choice, nor a warning. |
-| `--info` (blue) | running: `▸`, an agent's actions in a transcript, the live job chip | |
+| `--accent` (amber), `--accent-text` | **a human is being waited on**: the queue button while its count is above zero, the way forward's forward button, the current step of a workflow track **on a ticket that waits on a person** (a queue item's card, a waiting row's ticks, the step dot of a stuck ticket or one with a way forward waiting), the queue's progress, a projects row's waiting count, a waiting state's mark, **stuck** wherever it is said, and a document's `◇ unapproved` | Its value is entirely its scarcity. The current step of a ticket that waits on nobody is ink — `--info` for the step dot while something runs in it — never amber. The usage lines are never amber (§ Usage), nor is the `recommended` tag on an option, nor a selected choice, nor a warning. |
+| `--info` (blue) | running: the dot, an agent's actions in a transcript, the live job chip | |
 | `--success` (green) | passed, added, connected, the end of the queue | |
-| `--warning` (yellow) | near a limit, outdated, expiring, non-completion outcomes, a stalled job, memory trouble (`capacity.md` § Memory), a template's slots when full | Waits on nobody, so **it is its own hue**: yellow at 100 (`89% .13 100` on dark, an olive `52% .11 100` on light), 38° from the accent and lighter than it. The handoff drew it as a paler tone of the accent's own hue — on light the very same value as `--accent-text` — and told the two apart only by where they were drawn; at a glance, on a phone, they were one colour, and every lapse and near-limit read as "waits on you" (UX pass, A21, D1). **Every warning-coloured word leads with `△`** in the same colour — a row's latest line, a warning notice's title, anything set in `text-warning`, a token's expiry, a secret nothing receives, a usage pace, a memory line, a non-completion outcome — so it survives greyscale and colour blindness as the three axes do; at 12px mono in the dark theme hue alone did not tell it from amber (UX re-check #5). The rule is one selector list in `components.css`. A figure on a gauge — a usage percentage, the header's digits — is a scale and carries none. A shown-once secret (*Copy it now*) is a warning notice, not amber: nothing waits on you there. Never a filled button, a decision row's edge, a waiting count or the queue button, which are amber's alone. |
+| `--warning` (yellow) | near a limit, outdated, expiring, non-completion outcomes, a stalled job, memory trouble (`capacity.md` § Memory), a template's slots when full | Waits on nobody, so **it is its own hue**: yellow at 100 (`89% .13 100` on dark, an olive `52% .11 100` on light), 38° from the accent and lighter than it. The handoff drew it as a paler tone of the accent's own hue — on light the very same value as `--accent-text` — and told the two apart only by where they were drawn; at a glance, on a phone, they were one colour, and every lapse and near-limit read as "waits on you" (UX pass, A21, D1). **Every warning-coloured word leads with the warning icon** — a rounded triangle with an exclamation mark, one SVG of our own (`--icon-warning` in `components.css`, a data URI the CSP's `img-src 'self' data:` allows), drawn as a `currentColor` mask on the word's `::before` at its size — in the same colour (it was the glyph `△` until ticket 107, which read as a stray shape) — a row's latest line, a warning notice's title, anything set in `text-warning`, a token's expiry, a secret nothing receives, a usage pace, a memory line, a non-completion outcome — so it survives greyscale and colour blindness as the three axes do; at 12px mono in the dark theme hue alone did not tell it from amber (UX re-check #5). The rule is one selector list in `components.css`. A figure on a gauge — a usage percentage, the header's digits — is a scale and carries none. A shown-once secret (*Copy it now*) is a warning notice, not amber: nothing waits on you there. Never a filled button, the foot bar's forward button, a waiting count or the queue button, which are amber's alone. |
 | `--danger` (red) | failed, removed, disconnected, destructive | |
 | `--link` (violet) | links, a selected choice, a human state's `●` | |
 | `--doc` (cyan) | a document's kind icon | |
@@ -234,7 +242,7 @@ on these two faces — the system stack is a supported fallback. **Mono ligature
 | Role | Size, weight | Used for |
 |---|---|---|
 | eyebrow | 10.5 mono, uppercase, +0.14 em, 55 % | the one label heading a group; never two adjacent |
-| meta | 11.5 mono | a top bar's subline, a row's identifiers, a decision row's meta |
+| meta | 11.5 mono | a top bar's subline, a row's identifiers, a merge row's meta |
 | small | 12.5 | secondary prose, hints |
 | UI | 13.5; tab 13 | controls, tabs |
 | body | 14.5 / 1.6 | prose, documents, captions; never below 14 on a phone |
@@ -266,10 +274,11 @@ model the platform did not record, no price in a currency the provider did not r
 
 ### Space, sizes and targets
 
-- **Bars** (phone): the 5-hour line 3, top bar 52, week line 2, decision row 60, composer 64,
-  bottom strip 56. Desktop: header 56, decision row 56.
-- **Controls**: 52 a primary action and a choice row, 48 a field and a secondary action, 42 the
-  decision row's button, 40 a strip tab, 36 a row action (Copy), 34 and 28 at desk size. **Every
+- **Bars** (phone): the 5-hour line 3, top bar 52, week line 2, composer 64, bottom strip 56, and
+  the way forward's foot bar, which is at least 64 (8 above and below its 48px buttons) and as
+  tall as its words need. Desktop: header 56.
+- **Controls**: 52 a primary action and a choice row, 48 a field and a secondary action, 48 the
+  foot bar's buttons, 40 a strip tab, 36 a row action (Copy), 34 and 28 at desk size. **Every
   phone target is at least 44px** — a link alone in a line of text too (*The whole job ›*,
   *Details ›*, *Repository ›*), which grows to the height with its text where it was; the old 46px floor and its *no `btn-sm`* rule are replaced by
   these sizes, which are the handoff's.
@@ -279,8 +288,8 @@ model the platform did not record, no price in a currency the provider did not r
 - **Radii**: 4 a badge, 5 a desktop control, 6 a button, field or row, 8 a card or notice, 14 the
   outer corners of a sheet or drop panel, a pill for the queue button, a count bubble, a toast and
   the composer's field.
-- **Elevation is almost none.** Shadows only on what floats or pins: the decision row (a short
-  downward shadow), drop panels and sheets, toasts. Scrims are a 60–70 % dark overlay, no blur.
+- **Elevation is almost none.** Shadows only on what floats or pins: the way forward's sheet, drop
+  panels and sheets, toasts. Scrims are a 60–70 % dark overlay, no blur.
   Structure is 1px rules, not cards.
 - **Selection and attention** are a 2px inset left edge: ink for selected, amber for waiting on
   you, red for broken. Never a coloured border on a rounded card.
@@ -292,7 +301,8 @@ State is carried by Unicode marks with fixed meanings, never by an icon set:
 | Mark | Means |
 |---|---|
 | `◆` | waits on you (amber); leads a decision button |
-| `▸` | running (info); also a folded row's disclosure, turned when open |
+| small blue dot | running (info): `0.5em`, drawn by `ForgeWeb.Indicators.mark/1`; it **pulses only while something runs** (`data-running`) and not at all under `prefers-reduced-motion`. Its text form where no markup can go (an SVG label) is `•`. It replaced `▸` in December 2026 (ticket 107), which read as a folded row's disclosure |
+| `▸` | a folded row's disclosure, turned when open; also the repository tree's and the history's own marks and the pointer *▸ next command starts here*. **Never a running mark** (the dot is) |
 | `●` | a workflow step or state |
 | `↻` | an update step: the platform's own work, which brings the ticket's branch up to date and moves on — in ink, neither a job's blue nor a person's link colour (`workflow-grammar-v1.md` § Bringing the branch up to date) |
 | `✓` | done, passed |
@@ -339,8 +349,8 @@ the wide context column it draws its segments alone — each carries its state's
 facts line beside it already names the state. **Hover** on a
 desktop is `--surface-2`; **pressed** does not shrink; **selected** is `--surface-2` with a violet
 border on a choice, or the inset ink edge on a row. **Motion** is 120–220 ms on
-`cubic-bezier(.2,.7,.2,1)`: panels drop or rise, toasts fade. Nothing pulses and nothing spins;
-running is `▸` and words.
+`cubic-bezier(.2,.7,.2,1)`: panels drop or rise, toasts fade. Nothing pulses and nothing spins,
+except the one small dot that says something is running (§ Marks), which stops under reduced motion.
 
 **A count bubble is grey.** It is amber only where what it counts waits on the reader — the queue
 button's count, a projects row's waiting count — and a view's count in the strip is never amber.
@@ -394,14 +404,14 @@ Width reference 412px. Top to bottom, every band a fixed height except the conte
 | 5-hour usage line | 3 | § Usage. Tappable: opens the usage panel. |
 | Top bar | 52 | Left, **the queue button**: a 34px pill in a 46px target, `‹`, the inbox icon and the mono count; amber while the count is above zero, quiet at zero; **always goes to the queue**, never back. Middle, **the title** (15/600, cut with an ellipsis) over **the subline** (mono 11.5: the object's number, state and status). Right, **the context button**: the object's parent by name, `game ›`, bordered — or on a project's own page, `+ New` (§ The project page). |
 | Week usage line | 2 | Replaces the top bar's bottom border. Tappable, as above. |
-| Decision row | 60, when there is one | § The decision row. Shares the top bar's surface and shadow. |
 | Content | the rest | The page's only scroller. An optional split pane for questions (§ The question card). |
 | Composer | 64, when there is one | § Talk. |
+| Foot bar | 64 and up, when something waits | § The way forward. In the dock, above the strip, beneath the composer. |
 | Bottom strip | 56, when the object has views | § The bottom strip. |
 
 **The frame fills the viewport exactly.** `100dvh`, less nothing: fixed bands and one scroller,
 so the composer is never below the fold and the strip never scrolls away. The composer and the
-strip sit above the safe-area inset. The viewport declares `interactive-widget=resizes-content`,
+strip sit above the safe-area inset (§ The phone). The viewport declares `interactive-widget=resizes-content`,
 and a hook sizes the frame from `visualViewport` where the browser ignores that, so the on-screen
 keyboard pushes the composer up rather than covering it. **The height it sets lasts through the
 page's patches**: until December 2026 every patch — a keystroke in a form that validates as it is
@@ -415,18 +425,55 @@ first message, with the keyboard up — is never under the Start beneath it (in 
 last three of eight lines were), and a control reached by Tab is not left behind the composer.
 
 **What is pinned is held to what fits, and the act in it stays in sight.** A band that can grow — the
-hold or take-over band with its hand-back picker open, a question card, a drop panel holding a note —
+hold or take-over band, a question card, a drop panel or the way-forward sheet holding a note —
 never pushes the composer, a Send or the strip off the bottom of a short phone. Each is capped and
 scrolls inside itself, and the button that acts is pinned to its foot, so it is in view while the
-person types: a drop panel's actions, the band's **Hand back**. A question card is capped at what the
+person types: a drop panel's and the way-forward sheet's actions. A question card is capped at what the
 scroller can hold beside the composer, as well as at the person's own limit (§ The question card).
 Found in December 2026 at 375×667, and at 412 wide with the keyboard up: the hand-back form's submit
 was 75px below a frame that did not scroll, and a step's reply box sat under the strip.
 
-**While the keyboard is up, the strip steps aside.** On a touch screen (`pointer: coarse`), a text
-field with the focus anywhere in the frame hides the bottom strip, so typing has its 56px back; it
-returns when the field loses the focus. It only navigates (§ The bottom strip), and nobody switches
-views mid-sentence. A pointer that is not coarse keeps it: a desktop's keyboard covers nothing.
+**While the keyboard is up, the strip steps aside.** On a touch screen (`pointer: coarse`) the
+bottom strip is hidden while `#frame` carries `data-keyboard`, so typing has its 56px back. That
+attribute is the `.ViewportFrame` hook's, and it is set when a text field has the focus **and** the
+visual viewport (`height × scale`) is more than 120px shorter than the tallest it has been at this
+width (reset when the width changes, which is a turn of the phone). **The focus alone is not a
+keyboard**: Android's back gesture closes the keyboard and leaves the focus on the field, and the
+rule that hid the strip on the focus left a page with no strip and no keyboard (ticket 107, a step's
+Docs in the installed app, with Talk, Steps, Changes and Activity out of reach). The hook measures
+again on the visual viewport's resize and scroll, the window's resize, focus in and out, a turn of
+the phone, `pageshow` and `visibilitychange` (the numbers the browser holds on coming back from the
+background are the old ones for a moment, so it forgets the tallest and measures again 300ms
+later), and every measure also clears a frame height that is no longer true. The strip only
+navigates (§ The bottom strip), and nobody switches views mid-sentence. A pointer that is not coarse
+keeps it: a desktop's keyboard covers nothing.
+
+**What is docked stays at the foot of what is visible.** On a page that fills the frame (a chat, a
+step's Talk) the scroller of the page's own is the only thing that scrolls: `#frame-content` is
+`overflow: clip` there, and a view whose root is not a bounded pane scrolls in `.frame-body`, above
+the dock. Before, anything that overflowed the middle column made `#frame-content` scroll, the sticky
+dock rode up with the column it sticks in, and the reply box stood where the bottom had been with
+empty screen under it (the person, 2026-12-10, with a screenshot of the keyboard up in Vanadium).
+`clip`, not `hidden`, because focus and `scrollIntoView` still scroll a `hidden` box. A dock still
+taller than the room scrolls in itself, capped at the column's height. A page that is not a fill page
+(the queue, a job, a project) grows with its content, and the sticky dock holds there.
+
+**The phone's insets are the frame's to keep.** The viewport says `viewport-fit=cover`, so
+`env(safe-area-inset-*)` is real (`--safe-top/right/bottom/left`, zero on a desktop): the top bar's
+own ground carries the status bar's room as its top padding, the frame carries the sides in
+landscape, and the bottom inset goes on whatever is lowest on the page — the strip; else the dock;
+else the content's foot — so the queue's bar is never under the gesture bar or the home indicator.
+With the keyboard up the bottom inset is dropped (the keyboard is what is under the dock, and a band
+there is the empty band the person saw). Without `cover` the inset was 0 and the queue's bar sat
+behind Android's gesture bar.
+
+**A text box that grows keeps its caret in sight, and keeps six lines.** The reply box and every
+box drawn by `forms/Composer` and `Conversations.message_box` grow to six lines and then scroll
+inside themselves. The measure sets the height to `auto`, which throws the scroll position away, so
+the hook keeps `scrollTop` across it, and a keystroke at the end of the text scrolls to the end.
+The cap is six lines or the room the frame leaves (the frame less the top bar, the strip where it
+is shown and the rest of the dock), and never less than a line; the box is measured again when the
+frame's height changes, with the keyboard, not only at a keystroke or a patch.
 
 **Both ends of the top bar always mean the same thing** (`5j`): left is the queue, right is the
 parent object — or, on a page with no parent, its one action: a project's `+ New`, and the queue's
@@ -469,8 +516,10 @@ shown — `#0d0b0f` dark, `#fafdff` light, once each in `ForgeWeb.Layouts` as th
 attributes, and a browser test checks both against the top bar's computed colour — and the theme
 script rewrites it whenever the theme changes. The page declares no
 `apple-mobile-web-app-status-bar-style` (iOS draws its default bar, so its text is always legible
-on either top bar) and no `viewport-fit=cover`, so the top bar starts below the status bar on both
-phones. The page also carries `apple-mobile-web-app-capable` and `apple-mobile-web-app-title`, which
+on either top bar). The viewport says `viewport-fit=cover` (ticket 107, § The phone: without it
+`env(safe-area-inset-*)` is 0 and the queue's bar sat behind Android's gesture bar), so the top bar
+**keeps the status bar's inset itself**, as its own top padding on its own ground, and starts no
+higher than the bar's edge on either phone. The page also carries `apple-mobile-web-app-capable` and `apple-mobile-web-app-title`, which
 older iOS reads in place of the manifest.
 
 **The badge.** The app icon's badge is the queue button's figure for that person, `Queue.count/1`
@@ -635,7 +684,7 @@ destination carries its state, so the menu doubles as an overview:
 
 - **Queue** — the decisions waiting, in amber while there are any.
 - **Projects** — how many, and how many wait on you: *2 projects · 1 waits on you*.
-- **Chats** — how many are live, and how many there are: *▸ 1 live of 2*.
+- **Chats** — how many are live, and how many there are: *1 live of 2*, led by the dot.
 - **Machines** — busy and idle; *none yet* rather than *0 busy · 0 idle*.
 - **Usage** — the two windows (§ Usage), or *no figures yet*. **This row opens the usage panel**
   in the menu's place rather than going to `/usage` (the panel's *Details ›* does): on a phone the
@@ -659,7 +708,7 @@ state, which a row of nav labels never did.
 ### Drop panels
 
 **The one overlay pattern.** The title menu (`19b`), an object's details from its title (`6d`,
-`15e`, `7f`), a decision's confirmation (`16g`, `18c`) and the usage panel (`22e`) are all one
+`15e`, `7f`), a drop panel's own confirmations and the usage panel (`22e`) are all one
 component: a panel that drops from the bar it belongs to, full width on a phone and anchored to its
 trigger on a desktop, over a 60 % scrim, with the 14px radius on its outer corners and a handle at
 its foot. **Nothing below it moves.** A tap outside, the trigger again, or the handle folds it;
@@ -674,7 +723,11 @@ A drop panel that holds a form — a decision's note, a release's note — holds
 ### Sheets
 
 **From the bottom, only for things opened from the bottom**: the project's `+ New` (`21c`), the
-queue's *All* (`13e`), a repository's branch picker (`10b`). A native `<dialog>` drawn as a bottom sheet, opened with `showModal()` from a
+queue's *All* (`13e`), a repository's branch picker (`10b`), and **the way forward's sheet** (ticket
+107, `way-sheet`), which is the exception to the next sentence: it is not a `<dialog>` but a layer
+over the frame — a scrim button and a sheet in `.frame-sheet`, `max-height` 88 %, 40rem wide from
+768, its form's actions pinned at its foot — because it has to be drawn by the page that holds the
+bar, patched with it, and keep its draft when the page does. A native `<dialog>` drawn as a bottom sheet, opened with `showModal()` from a
 dispatched event and closed by Escape, a tap on the backdrop, or navigating; focus and inertness
 come from the element rather than from code. **It opens with the focus on the sheet itself**
 (`autofocus` on it, out of the tab order), not its first row, which opened wearing the focus ring
@@ -704,76 +757,136 @@ ticket, sending one on from a merge conflict and switching a schedule on (in neu
 what the schedule admits, how often in words, and that each ticket is admitted in the person's
 name; switching one off asks nothing).
 
-### The decision row
+### The way forward
 
-`16f`, `18b`, `18d`, `18e`. **Every approve, accept and merge in the product is a decision row
-and the drop panel it opens**, and nowhere else: a ticket's changeset approval, a document
-approval, a chat step's Accept, a chat's merge.
+`16f`, `18b`, `18d`, `18e` as drawn first, as a row pinned under the top bar; replaced in December
+2026 (ticket 107, "UX on mobile very bad") by a foot bar and a sheet. The row, a stuck ticket's list
+of ways in Steps, *What next* at the end of a presentation and the details' list of ways were four
+places to look for one thing, and none of them was where a thumb is. **Wherever a ticket waits on a person there is one
+control for where it goes next**, drawn one way: a changeset or document approval, a chat step's
+Accept, a stuck ticket (out of budget, failed, rested in a human state), a taken-over ticket's hand
+back, and the queue's item for each. The pieces are `ForgeWeb.WayForward` — one pure model,
+`build/2`, and the bar and the sheet that draw it — and nothing else draws one; the pages hold only
+what they already held of the ticket and hand it over.
 
-- **It appears only once the decision exists** — a chat step's Accept after the step's document
-  has its first version (`16e` → `16f`), an approval once the ticket waits on one — and leaves when
-  the decision is made. One row at a time.
-- **It is pinned**: under the top bar on a phone and under the title row on a desktop, never
-  scrolling away, and **on every view of the object** — Steps, Changes, Docs, Activity — so a
-  person can read any of them and decide from where they are.
-- **It is four things in a line**: the kind's tile (`±`, `md`), the object in mono with its key
-  facts (`changeset v1 +48 −6`, `brief.md v2 · 3m`), a meta line in mono 11 (`✓ check 21s ·
-  review → merging`), and the button.
-- **Amber when it waits on you** — Approve, Accept — with a 2px amber inset edge. **Neutral when it
-  does not** — a chat's merge, which nobody is waiting on (`18e`) — with a 50 % ink edge and an
-  outline button. The edge is the button's colour.
-- **A transient state never takes its place** (Principle 4).
+- **The bar** is at the foot, in the dock (§ The phone): *Later* (the queue's item only), *Talk*
+  (a chat step's views other than Talk itself), **Other ways ▴** and **the forward way as the one
+  wide amber button**, named for what it does and where the ticket goes — *Approve and merge*,
+  *Approve, go to planning*, *Accept, go to planning*, *Extend implementing*, *Hand back, continue
+  refining*, *Move to merging* — never a bare *Approve* or *Accept*. The button has 48px at least
+  and wraps its words rather than cut them; where the row is too narrow for all of them (360px with
+  *Talk*) the forward button takes a line of its own, the lowest thing, under the thumb. With
+  nothing forward (a stuck ticket with no way recommended, a chat step with several outcomes open)
+  the bar is one button, *Pick a way forward ▴*, which opens the sheet with nothing picked.
+- **It is on every view of the object** — Steps, Changes, Docs, Activity, a chat step's Talk, a
+  job's page — **at every width**, in the content's column on a desktop (§ Three layouts: wide adds
+  columns and never reorders). The decision row under the top bar is gone, and the ticket's page
+  has nothing else that moves the ticket, no list of ways in Steps, no *What next*'s button.
+  **On a chat step's Talk the bar is under the reply box**, the lowest thing docked, and **it stays
+  with the keyboard up**: the dock is held to the room the page has and scrolls in itself, and the
+  bar is sticky at its foot, so a window 277px tall scrolls the question card and the reply box
+  above the bar and never the bar out of sight (criterion 13: the reply box above the foot bar, the
+  foot bar on the keyboard).
+- **The forward way is chosen in one function and in this order**: a pending approval (*Approve*);
+  a chat step with exactly one open outcome (*Accept*, and none preselected when there are
+  several — § The Accept area); a taken-over ticket (*Hand back*); a stuck ticket that can be
+  extended (*Extend*); a human state resting with exactly one transition offered (*Move*); else
+  none. Most ways take **one press**: the bar's button acts when the way needs nothing typed and
+  has no warning to read, and opens the sheet with the way picked when it has fields (*Extend*) or
+  a warning (*Accept* while questions are open). A press carries what it was drawn on and is
+  refused in words if that is no longer what waits (below).
+- **The sheet** (`way-sheet`, § Sheets) is drawn from the foot of the frame over a scrim, nothing
+  under it moving. It lists **every way as a choice row, the forward one first and picked**, each
+  with a line on what it does and where it goes; the other states of the workflow folded under
+  *Other states (N)* (a jump whose documents are missing is drawn disabled, saying what it needs); links to the ticket for what
+  the queue may not take (below); the picked way's own fields — a note, which is required for
+  *Send back*, *Hand back*'s and a jump's are optional, *Run again*'s and *Extend*'s room and raise, the attach
+  control — and **one button named for the pick** pinned to the sheet's foot, so it is in sight
+  while the person types. A pick commits nothing: a choice row selects (§ The affordance rule).
+- **No new operation.** A way is a name for an event a page already handled, with the guard it
+  has: `decision:decide`, `decision:accept`, and `transition`, `retry`, `extend`, `hand-back`,
+  `keep-work`, `take-over` of `ForgeWeb.Operator.Actions`. A refusal is said where the person
+  acted: in the sheet when it is open, else **above the bar**, which draws only that (a bar with no
+  way and a refusal still has the refusal).
+- **The sheet's words are a draft** that survives a reconnect (§ A reconnect is not a reload,
+  drafts key `ways-forward`), and **it belongs to what waits**: when what waits is replaced —
+  decided elsewhere, a newer version, another visit of the step, the ticket moved, held or taken
+  over — the sheet folds and drops its note and its pick, so a new decision never arrives open
+  under a finger with words written about the one before (`WayForward.key/1`). A pick the sheet
+  re-draws as a different way (*Run again* after its run count moved) clears the raise the person
+  had typed for the earlier one (the sheet sends the pick it was drawn on, `was`).
+- **In the queue** an item that waits on an approval, on a step's Accept, on a stuck ticket or on a
+  human state has the same bar — *Later*, **Other ways ▴** and the forward button — and sheet
+  (`place: :queue`), and **the pass moves on in place** when the way was taken. A step's item with
+  questions open keeps the question card, whose *Send* is the one primary button there. The queue
+  **offers no jumps, and a transition that approves or merges is a link to the ticket there, not a
+  way** (`Forge.Engine.decision_edge?/2`, refused in words if it is sent anyway): it is the
+  approval's own, and an approval is decided through its pending decision. The words say how often
+  what a way starts has run (*starts run 2*, *has run 3 times*). The item still leads with its way
+  to **read** what it decides (*Read the presentation ›*), above the bar.
+- **Amber** is the forward button and its row's edge and nothing else here (§ The affordance rule);
+  *Other ways* is an outline, *Send back* outlined red.
 
-**Its button drops the confirmation panel from the row** (`16g`, `18c`). The panel says, in this
-order: what happens and where the ticket goes; what it pins or commits — the commit message
-read-only (§ Changes), the documents and their versions; any warning; then **the secondary act and
-the primary**, the primary in the trigger's colour. Cancel, or a tap outside, folds it, and
-nothing underneath has moved.
+**The chat's merge is still a neutral decision row** (`18e`, § Talk): nobody waits on it, so it has
+no bar. It is the only decision row left.
 
-| Decision | The panel's secondary | The panel's primary |
+**Every approve, accept and merge in the product** is then either the bar and its sheet, or that
+row.
+
+| Way | The sheet's secondary | The sheet's primary |
 |---|---|---|
-| A changeset approval | Reject (outline red), with a **required** note | Approve v1 (amber) |
-| A document approval | Reject, with a required note | Approve (amber) |
-| A chat step's Accept | Answer first, when questions are open | Accept, or Accept anyway (amber) |
-| A chat's merge | Cancel | Merge (outline) |
+| A changeset approval | *Send back* (outline red), with a **required** note | *Approve and merge* or *Approve, go to X* (amber) |
+| A document approval | *Send back*, with a required note | *Approve, go to X* (amber) |
+| A chat step's Accept | Answer first, when questions are open | *Accept, go to X* (amber) |
+| A taken-over ticket | A row for each step it may go back to | Hand back, one press |
+| A stuck ticket | Run again with a note, Move, Other states | Extend (amber) when offered, else the one picked |
+| A chat's merge (the row) | Cancel | Merge (outline) |
 
-**A reject needs a note** (`18c`), and Reject is disabled until the note holds something other
+**A reject needs a note** (`18c`), and *Send back* is disabled until the note holds something other
 than whitespace. The rule is the operation's and not the page's: `Engine.decide/4` refuses a
 rejection whose comment is missing or blank with `{:error, :note_required}` before anything is
 written, so the API, `mix forge.approve`, a chat's request and the page all meet it, and a
-request that reaches the server past a disabled button is refused inside the panel. **The note is
+request that reaches the server past a disabled button is refused inside the sheet. **The note is
 kept and handed on**: it is the decision's comment, Activity draws it with the rejection, and the
 next job on the ticket reads it in `entered.comment` the way it reads a person's comment on a
 transition (`job-prompt.md` § How the job arrived).
 
-**What the panel holds is the decision's it was opened on.** When the decision on screen is
+**What the sheet holds is the decision's it was opened on.** When the decision on screen is
 replaced — decided by someone else, rejected and written again as a newer version, a later visit
-of the step, new commits on the chat's branch — the panel folds and drops its note and its pick, so
+of the step, new commits on the chat's branch — the sheet folds and drops its note and its pick, so
 a new decision never arrives open under a finger with words written about the one before. **A
-press names what it was pressed on**: Approve and Reject carry the edge and the versions the panel
+press names what it was pressed on**: Approve and Reject carry the edge and the versions the sheet
 drew, and a press on an approval that is no longer what waits does nothing and is refused in words
-where the person acted — in the panel of what waits now, or, when nothing does, in place of the
-row until it is dismissed (`ForgeWeb.Operator.Decision`).
+where the person acted — in the sheet of what waits now, or, when nothing does, above the bar
+(`#way-refusal`; on the queue, where the item went with what was decided, where the item stood).
+It stays until the next press of the bar or the sheet, or until what waits changes; a chat's page
+also draws *Dismiss* beside it (`ForgeWeb.Operator.Decision.gone/1`).
+
+**What the sheet says of an approval or an accept**, in this order: what happens and where the
+ticket goes; any warning; the ways, one row each; then, under the rows, the picked way's own panel —
+what it pins or commits (the commit message read-only (§ Changes), the documents and their
+versions), its fields — and the button. Cancelling is a tap on
+the scrim or the handle, and nothing underneath has moved.
 
 **A merge approval shows what it merges from.** `decisions.md` puts the documents the change was
 built from, the questions answered and the cost beside the merge approval; they are under Files in
-the Changes view (§ Changes) and in the approval's panel, above the commit message. In the panel
+the Changes view (§ Changes) and in the approval's sheet, above the commit message. In the sheet
 *built from* is one version a line, each opening the version it names where it is (§ Reading an artifact) — joined into one string it
 was the one fact a reviewer could not read, cut by an ellipsis — and *spent* is left out while the
 ticket has spent nothing.
 
-**A rebase that did not merge on its own waits at the rebase state with the decision row
+**A rebase that did not merge on its own waits at the rebase state with the way forward
 `review_ready` shows**: the changeset approval, Approve, and Reject with its note — and at the head
-of its panel one sentence saying why: that nobody has approved the changeset, that the last
+of its sheet one sentence saying why: that nobody has approved the changeset, that the last
 decision on it was a rejection, or that its approval was withdrawn when the ticket was taken out of
 the queue. It is read from the same record the engine read (`Forge.Engine.rebase_decision_reason/1`),
 so the sentence and the refusal cannot disagree. The queue lists it as it lists any pending
-approval (§ What each kind shows), leading to this row.
+approval (§ What each kind shows), now with its own bar.
 
-**Open questions are never answerable inside the panel.** Accepting a chat step with questions
+**Open questions are never answerable inside the sheet.** Accepting a chat step with questions
 open warns *N open questions will stay unanswered*, names them, and says what the next state
-starts from; its secondary is *Answer first*, which folds the panel and opens the question card
-(`16g`). Answers never count once the step is accepted, so the panel does not pretend they might.
+starts from; its secondary is *Answer first*, which folds the sheet and opens the question card
+(`16g`). Answers never count once the step is accepted, so the sheet does not pretend they might.
 
 ### The bottom strip
 
@@ -909,7 +1022,7 @@ is not a node admin's raises `ForgeWeb.NotAllowed`, a `403` drawn the same way.
 ## Motion and structure
 
 Motion is minimal and respects `prefers-reduced-motion`. **Nothing pulses and nothing is
-decorative.** No spinner that conveys nothing, no shimmer, no animation that exists to look busy.
+decorative — but for the running dot** (§ Marks): a 0.5em blue dot that pulses while a job runs, because *running* is the one fact a person looks for on every screen and a still mark did not say it. It pulses only under `data-running` and its animation is `none` under `prefers-reduced-motion` (a browser test checks both). No spinner that conveys nothing, no shimmer, no animation that exists to look busy.
 
 **Live output is allowed where a person is looking at the work.** This reverses a rule that said
 otherwise — see the note below — so: a conversation streams its reply and its tool calls as they
@@ -981,17 +1094,19 @@ Getting these wrong makes the UI lie. They are acceptance criteria, not preferen
   work. A workflow with no approvals at all therefore shows no approval marks anywhere. This is
   the same reasoning that gives presentations no approval slot, applied to the workflow rather
   than to the artifact's kind.
-- **Approve, accept and merge live only in a decision row** (§ The decision row). Not in the queue,
-  not in the strip, not in the composer's row, not at the foot of a diff.
-- **The queue links to a decision and never takes one.** Its approval item's way on is *Read the
-  presentation ›* (or *Review the changeset ›* when the ticket has none), an outline link to the
-  ticket's Changes view, where the row is. **A way forward that records an approval or enters a
-  merging state is not a choice row in the queue**, on a stuck ticket or one resting in a human
-  state: it is that same link, and the queue refuses it in words if it is sent anyway — which is
-  what holds when the row is drawn regardless, for a ticket whose pinned workflow cannot be read
-  and so cannot say which ways decide.
+- **Approve, accept and merge live only in the way forward's bar and sheet** (§ The way forward),
+  and a chat's merge in its row — and the queue's item, which draws the same bar. Not in the strip,
+  not in the composer's row, not at the foot of a diff.
+- **The queue takes an approval from its bar, with the page's own decision, and links to what it
+  must not take.** An approval item leads with *Read the presentation ›* (or *Review the changeset ›*
+  when the ticket has none), an outline link to the ticket's Changes view, and takes *Approve* or
+  *Send back* from its bar through `ForgeWeb.Operator.Decision` and `Forge.Operator.decide`. **A way
+  forward that records an approval or enters a merging state is not a choice row in the queue**, on a
+  stuck ticket or one resting in a human state: it is a link to the ticket, and the queue refuses it
+  in words if it is sent anyway — which is what holds when the row is drawn regardless, for a ticket
+  whose pinned workflow cannot be read and so cannot say which ways decide.
 - **A reject needs a note**, refused by the operation when blank, kept with the decision, drawn in
-  Activity, and handed to the next job (§ The decision row).
+  Activity, and handed to the next job (§ The way forward).
 - **Blocking and non-blocking questions are different.** One has halted a job. Only blocking ones
   are pushed to the phone; non-blocking ones sit under *Not waiting on you* at the end of the
   queue's pass, and are counted in the daily digest push apart from what is waiting
@@ -1179,7 +1294,8 @@ in words if sent. At the end of the pass, the first item to arrive is drawn.
   on is **Read the presentation ›** when the ticket has one (Changes, opened on the presentation) and
   **Review the changeset ›** when it has none — or, for a document approval, *Review `<document>`
   v`<n>` ›* to Docs (*Review `<n>` versions ›* when it pins several, or none has a version yet) — an
-  outline link to the view **where the decision row is**. It never approves here. There is no
+  outline link to the view where it is read, and **its bar approves or sends back from here** (§ The
+  way forward). There is no
   *Reviewer said* block: what a reviewer wrote is the presentation's, and the platform gives a
   presentation no slots (§ Semantics that must not be lost).
 - **A ticket with pages** links each one — *Open `<page>` ›* — from its item, after the ways on that
@@ -1187,7 +1303,7 @@ in words if sent. At the end of the pass, the first item to arrive is drawn.
   § Semantics) leads with *Open `<name>` ›* **first in the item's dock**: a link (`<a>`) and not a
   decision, so the state's decisions stay where they are and the count does not change. Until the
   page has a version the action is drawn and says *no version yet*. A decision panel that pins the
-  ticket's documents lists its pages the same way (`#decision-pages`), as links.
+  ticket's documents lists its pages the same way (`#way-pages`), as links.
 - **Questions** (`13b`) show what the agent said when it stopped with the passage that asked
   highlighted, **before** the context card — it is what the questions are about, and under the card
   it was beneath the split pane on a phone — with **Read `<document>` v`<n>` ›** beside *The whole
@@ -1196,7 +1312,7 @@ in words if sent. At the end of the pass, the first item to arrive is drawn.
   its end, and the split pane starts at no more than 45 % of the screen, its choice rows scrolling
   inside it.
 - **Accounts waiting on a node admin** are one item, the oldest's age its own: the sentence counts
-  them, and its way on is *Review the accounts ›*. Nothing is decided in the queue.
+  them, and its way on is *Review the accounts ›*. Nothing is decided in the queue for it.
 - **A stuck ticket** (`13c`) says **why, in words**, beside the engine's outcome: its sentence is
   `<title> is stuck: <reason>.`, the reason from the ticket's latest `ticket.stuck` — a failed job,
   a `max` that ran out (*the reviewing → implementing loop on issues_found ran out (5 of 5)*), an
@@ -1205,11 +1321,12 @@ in words if sent. At the end of the pass, the first item to arrive is drawn.
   step's last batch, each command with its exit status and, for a failed one, the end of its log as
   § Steps draws it; a conversation step's last reply; nothing for a human step. It never says
   *No job ran* for a step whose commands ran. The step's budget is drawn in turns **and** tokens.
-  Then **the ways forward as choice rows** — each transition the person may take and *Run `<state>`
-  again* where the state can be — **each saying what taking it starts** (a run of the target step,
+  Then **the way forward's bar** (§ The way forward): *Later*, **Other ways ▴** and the forward
+  button — *Extend `<state>`* when the job ran out of budget, else *Pick a way forward ▴* — and in
+  its sheet **the ways as choice rows**, each transition the person may take and *Run `<state>`
+  again* where the state can be, **each saying what taking it starts** (a run of the target step,
   a conversation, a wait for a person) and how often that step has already run, *Retry* saying
-  which run it would be; none preselected, and a dock button that takes the one picked and is
-  disabled until one is. **A way that records an approval or enters a merging state is not a row**:
+  which run it would be; one button named for the pick, disabled until one is. **A way that records an approval or enters a merging state is not a row**:
   it is the way-on link below, and the queue refuses it in words if it is sent anyway. The push
   carries the reason after the title. The first ticket stuck on an exhausted `max` read only *needs
   a way forward*, which is true of every stuck ticket and says nothing about this one.
@@ -1223,10 +1340,10 @@ in words if sent. At the end of the pass, the first item to arrive is drawn.
   job's work**, which merges it onto the new commits and carries on as the job's own outcome
   would have. A merge that clashes is refused in place naming the paths, and the other two stay.
   The ticket page's stuck item says the same, in the same words.
-  **A job that ran out of budget offers two more words** in the same rows, *Extend `<state>`* above
-  *Run `<state>` again* — the same two forms as on the ticket page (§ Steps, *Ways forward*), in
-  `ways-<id>`, with what was typed kept per ticket across a reconnect.
-- **A ticket resting in a human state** (`review`) has the same ways forward as a stuck one. When a
+  **A job that ran out of budget offers two more words** in the same sheet, *Extend `<state>`*
+  above *Run `<state>` again* — the same two forms as on the ticket page, with what was typed kept
+  per ticket across a reconnect (`ways-forward`).
+- **A ticket resting in a human state** (`review`) has the same bar and sheet as a stuck one. When a
   way merges, the item shows what an approval of a change shows — the changeset's size and files
   and the commit message the merge will write — and its way on is **Read the presentation ›**, or
   **Review the changeset ›** when there is none.
@@ -1259,7 +1376,8 @@ scroller is resized — the keyboard, a turn of the phone. **The limit is
 kept per device**, in the browser's storage: no part of this redesign asked for it to follow a
 person, and a limit that suits a phone does not suit a monitor. On a desktop the split is vertical
 at every width and an option is a 34px row (`2d`).
-
+  **A step's conversation with nothing open to answer** has the Accept's bar and sheet, as on the
+  conversation's own page; with questions open it keeps the card.
 - **One tab per question**, in document order, the order the agent wrote them in. Blocking ones are
   required; non-blocking ones are optional, carry their assumption and an `optional` tag, and are
   in the same card rather than only under *Not waiting on you*, because they were asked in the same
@@ -1403,7 +1521,7 @@ limit. The menu lists, in order, *Skip for this pass* (*back at the end of this 
 time…*. **The choice last made for that item is first among the times, tagged *last time*** (for a
 picked time the tag is on *Pick a time…*, not on a moment); a last choice of *this evening* after
 18:00 tags nothing. The menu folds on a tap outside or Escape and changes nothing; on a short phone
-it scrolls inside itself. A reconnect keeps a date and time picked and not sent; a reload folds it
+it scrolls inside itself, **at most 60 % of the screen tall** (it was 70 until the way forward's bar made an approval's dock taller, which put the menu's first row under the top bar on a 375×667 phone). A reconnect keeps a date and time picked and not sent; a reload folds it
 (§ A reconnect is not a reload). **Later is as tall as the dock's other buttons** (the same 48px `lg` outline as *Review the changeset* and the dock's other buttons; a shorter one beside them read as a lesser, different control). **The menu is not a form**: Later sits in the card of questions, which
 is one, and a browser keeps no form inside a form. Its rows are the submit buttons, by `form=`, of a
 form drawn beside the dock (`Snooze.form/1`), which carries the item, the moment the device writes
@@ -1425,7 +1543,7 @@ ended the snooze a moment before — is refused with *It is not snoozed any more
 button's count and the subline, the waiting counts on the Projects page and the project page's
 subline, the app icon's badge (`/push/waiting` `count` and `tags`, so a notification about it is
 tidied the next time forge is opened or a push arrives) and the daily digest. **What it leaves
-alone:** the ticket page's decision row, ways forward and question card (the item can still be
+alone:** the ticket page's foot bar and sheet and question card (the item can still be
 decided there), the project's Tickets list and its counts, a conversation's own page, and every
 read that is not the person's pass (`Queue.items/0`, the CLI, and the JSON API's queue, which reads `Queue.waiting_on/1`). **Another member's queue, count,
 badge and pushes are as they were.**
@@ -1521,7 +1639,8 @@ image** being built in the provider account of whoever owns its template says so
 owner's templates page (its Credentials view, where the build is drawn); a release whose image is not published or not
 public says that and names no page, because nothing on the node fixes it. Both are quiet, like every
 wait: nobody has a decision to make. It is drawn only while the job is
-pending, and only the latest reason since the job last started; every change stays in the job's own
+pending, and only the latest reason since the job last started — under its row in Steps and, in the same
+words, in place of the agent's words on the *Now* card (§ Steps); every change stays in the job's own
 event stream, where it is a line like any other.
 
 **A command waiting for its ticket's warm machine says so, on the Tickets and queue row too.** It is
@@ -1567,34 +1686,34 @@ Tickets list draws it; that surface is not built (`capacity.md` § Engine suppor
 
 ## The ticket
 
-`/tickets/:project/:number`. **A ticket on hold says so where a status goes** — *on hold* in the
+`/tickets/:project/:number`. **Every band under the top bar is one line** (`ForgeWeb.UI.Feedback.band/1`, ticket 107): what it is in **bold**, its facts in quiet text after it as one run, and its one button — *Release*, *Bring back*, *Copy fetch* — at the line's right end, centred on the band. A long text wraps *under the bold words*, and the button stays at the right and centred (a browser test holds both, at 412 and 375); a band is capped at half the frame and scrolls inside itself. Held, snoozed and taken over are the three bands; a refusal is drawn under the line, across the band. **A ticket on hold says so where a status goes** — *on hold* in the
 subline, and a neutral band under the top bar with what releasing does (*moves to planning when
 released*, *starts refining when released*), **Release**, and **Stop now** while a run of its job or
-command is still going. None of it is amber, because nothing waits on you. **Snooze in my queue ▴** is in the details above *Put on hold*, as tall and as wide as it and the other buttons of the details (a full-width `lg` outline button, not a button the width of its label), drawn only while something on the ticket
-waits on the viewer and is not snoozed by them: its menu unfolds upward (the details clip what runs past
-their foot, and the foot is where the button is), and it holds Later's times without *Skip for this pass* and
+command is still going. None of it is amber, because nothing waits on you. **Snooze ▴** is in the details' row of actions (§ The details), drawn only while something on the ticket
+waits on the viewer and is not snoozed by them: its menu unfolds downward from the row, and it holds Later's times without *Skip for this pass* and
 snoozes every item of this ticket that waits on the viewer, setting one already snoozed to the new time.
 **While the viewer has anything on the ticket snoozed, a neutral band** under the top bar (where the hold
 band goes, never amber) says *Snoozed in your queue · back at 18:00* (the earliest; *· until you bring it
 back*), *Only you: the others still see it waiting.*, and **Bring back**, which ends every snooze of the
-viewer's on this ticket; the decision row under it is unchanged. A hold's band replaces it while the ticket is
+viewer's on this ticket; the foot bar is unchanged. A hold's band replaces it while the ticket is
 held (a hold outranks a snooze, § Snoozing). A refusal is said in the band. **Put on hold** is in the
-details beside Cancel, the **title is editable there** by any member in any state — a release's
+details' first row, the **title is editable there** by any member in any state — a release's
 never, because it is its version and the next release computes what shipped from it — and so is
 the ticket's **milestone**. A refusal is said where it was pressed.
 
 **A taken-over ticket** (`outside-work.md`) draws the same band with other words: *taken over by Manu · 2 h
 ago* (the person named as Activity names one — *you* for the viewer — and a token as `API · <name>`),
-the commits on `ticket/<n>` since it was taken over, said as *3 commits pushed to the branch since; recorded when it is handed back*, a **line to copy** that fetches the branch (`git fetch <git address>
-ticket/<n>`, **no token in it**), **Hand back** in place of Release, and **Stop now** while a run of its
-state is going. **Hand back opens a picker in the band**: every state of the ticket's pinned workflow,
-preset to the one it rests in, each row marked *transition* when a declared edge from the current state
-reaches it and *jump* when it does not, and naming the document a step needs and does not have; an
-optional **note** (a draft that survives a reconnect, § A reconnect is not a reload; at most 2,000
-characters, a longer one refused *where it was pressed* with the limit stated and never cut; drawn as text,
-never as markup). **The band is capped at half the frame and scrolls inside itself, with Hand back pinned
-at its foot** (§ The phone): the open picker once ran past the bottom of a short phone with nothing
-to scroll. A refusal is said in the band and the ticket stays taken over. **Take over** is in the
+the commits on `ticket/<n>` since it was taken over, said as *3 commits pushed to the branch since; recorded when it is handed back*, **Copy fetch** — the line that fetches the branch (`git fetch <git address>
+ticket/<n>`, **no token in it**), carried on the button in `data-copy` and `title` and drawn nowhere
+else — and **Stop now** while a run of its state is going. **Hand back is not in the band**: it is
+the foot bar's way forward (*Hand back, continue refining*) and its sheet, which lists every state of
+the ticket's pinned workflow, preset to the one it rests in, each marked *transition* when a declared
+edge from the current state reaches it and *jump* when it does not, naming the document a step needs and
+does not have, with an optional **note** (a draft that survives a reconnect, § A reconnect is not a
+reload; at most 2,000 characters, a longer one refused *where it was pressed* with the limit stated and
+never cut; drawn as text, never as markup). The picker once lived in the band and ran past the bottom of
+a short phone with nothing to scroll (§ The phone); it was one of two controls for one act, which is
+why it moved. A refusal of a hand-back is said in the sheet and the ticket stays taken over. **Take over** is in the
 details beside *Put on hold*; with a run going it asks in place, *Stop it now* or *Let it finish*, neither
 preselected.
 
@@ -1605,9 +1724,11 @@ on the same screen.
 
 **The top bar**: the queue button; the ticket's title over its subline — `#39 · ● review`, its
 state per § The three axes, then a status that is not `active` — and no *waiting on you*: the
-decision row under it says that in amber, and at 412px the words were what the ellipsis cut,
+foot bar says that in amber, and at 412px the words were what the ellipsis cut,
 taking the state with them (UX pass, B13); the project, `game ›`. Tapping the title drops
-**the details** (`6d`). Under it, the decision row when an approval or a step's Accept waits.
+**the details** (`6d`) — and on a chat step's Talk it drops the *ticket's* details, as on every other view, by
+going to the ticket's page with `?details=1` (§ The Accept area). At the foot, in the dock above the strip, **the way
+forward's bar** when something waits (§ The way forward). Under the top bar there is nothing but bands.
 **The views** are Steps · Changes · Docs · Activity, and Talk while the ticket has a live
 conversation or a step's (Talk leads to `/chats/:id`, which draws the ticket's frame — § The Accept
 area).
@@ -1624,7 +1745,7 @@ dropped — the table in § Steps says where each went.
 
 **On a wide screen** the document an approval or a step's Accept waits on is drawn, rendered, in
 the context column beside whichever view is open (`16i`), so it is read while deciding, at the width the person has dragged it to (§ Three layouts); below 1440
-it is a tap away on Docs. A release ticket's band (`21e`) sits where a decision row would, above
+it is a tap away on Docs. A release ticket's band (`21e`) sits under the top bar, above
 it when both are there.
 
 ### Steps
@@ -1648,6 +1769,26 @@ predates `chat.merged`), at most ten and *and N more*, and under it the re-pin: 
 `abc1234` to `def5678`*, or *not re-pinned:* with the reason in words. A ticket on hold resting in a step that has
 not run says *brings the branch up to date when released*. Every path, subject and title in it is
 a contributor's and is drawn as text.
+
+**The *Now* card heads Steps while work runs** (ticket 107, `ForgeWeb.NowCard`), above the ticket's
+text: *what is going on, and since when*. It is drawn while the ticket's live workflow job or
+command — `Forge.Tickets.Doing.live/1`'s one running, else one pending — belongs to the state the
+ticket is in, and not otherwise: a ticket resting in a human state or a chat step, a done or
+cancelled one, has none, and nor has one whose only live job is another state's. It shows the running
+dot (pulsing only while the job runs, § Marks), the state, the job's number (`#2`, or `$ name` for a
+command), its turns, **how long the ticket has been in the state** (*in refining for 14m*, from
+`Forge.Events.entered_state_at/1`: the latest `ticket.admitted`, `transition.taken` — a jump's
+included — or `ticket.handed_back`, and not a retry, a stick or a
+restore, which begin a wait and leave the state where it was), the agent's latest words and *Open the
+job ›*, which goes to the job's page. **The words are the agent's own latest `job.harness.text`**, a
+subagent's report to it left out as the Tickets list leaves it out, **drawn as escaped text**, cut
+after three lines (`line-clamp: 3`) and never wider than a phone (`overflow-wrap: anywhere`); they
+follow the job live, from the events the page already hears (`NowCard.heard/2`). **While the job is
+pending the card says why it has no machine instead of words**, in the scheduler's sentence (§ A job
+waiting for a machine), or *Waiting for a machine.* before it has said anything; the dot is then
+still, and there are no turns to count. The card is quiet, never amber: nothing waits on a person.
+**Not verified here:** the card's height on a phone beside a long ticket text (the gate's browser
+tests look at the dock and the strip, not at this); a real run's words over days.
 
 **The ticket's text leads Steps** (ticket 80), drawn as Markdown, as a document is (§ Documents):
 the *latest* version of the `ticket` document, not the text the ticket was admitted with (a person
@@ -1679,9 +1820,9 @@ Chromium.
 | Was on Decide | Is now |
 |---|---|
 | A document's questions | The question card, in the split pane above the strip, on every view |
-| The approval card | The decision row (§ The decision row) |
-| The transition card and *Run again* | **Ways forward**, under the current step: a choice row per transition and per *Run `<state>` again*, and a dock button that takes the one picked |
-| A human state's document editors | Under the current step, above its ways forward |
+| The approval card | The way forward's bar and sheet (§ The way forward) |
+| The transition card and *Run again* | **The way forward's sheet**: a choice row per transition and per *Run `<state>` again*, and one button that takes the one picked. Steps draws no list of them |
+| A human state's document editors | Under the current step, above the foot bar |
 | The merge-queue card | On the current step |
 | What an agent assumed and carried on from | Under Steps, unaccented, under no count |
 | The not-buildable page | Steps' whole content |
@@ -1692,22 +1833,23 @@ errors behind a disclosure, the way on — Re-pin when `.forge/` has changed, Ca
 cancelled) — then its documents and its history. Every other action on it is refused in words.
 This is not a ticket admitted under an earlier release: those open as any other.
 
-**Ways forward.** Whenever the ticket rests where a person may move it — a human state, a stuck
-ticket, a job or command state with nothing live in it — the current step ends with the
-transitions the person may take, as choice rows that say where each leads and what it starts, and
-a button naming the one picked (*Move to planning*) — in the dock on a phone, under the thumb, and
-from 768 directly under the choice rows it commits, where a docked button sat a screen away from
-them. **Run again** is one of them —
+**Ways forward are the sheet's, and Steps lists none** (ticket 107; `ForgeWeb.WayForward`, § The
+way forward). Whenever the ticket rests where a person may move it — a human state, a stuck ticket,
+a job or command state with nothing live in it — the foot bar says where it goes next and its sheet
+lists the transitions the person may take, as choice rows that say where each leads and what it
+starts, and one button naming the one picked (*Move to planning*). **Run again** is one of them —
 `Run refining again` — whenever the ticket rests in a job or command state with nothing live in it
 (`workflow-grammar-v1.md` § Running a state again). It is offered after a success as well as a
 failure, because redoing a refinement before approving it is a choice a person makes while reading
-it. A transition whose approval has nothing to approve is never offered.
+it. A transition whose approval has nothing to approve is never offered. When the ticket rests in a
+human state with exactly one transition offered, that is the forward way (*Move to merging*), and
+the bar's button takes it in one press.
 
 **Extend and the Run again forms.** On a stuck ticket whose latest job of the state ended
 `budget_exhausted` and left a session (`Forge.Jobs.Extensions.offer/1`, which `retryable?` always
 accompanies), **Extend `<state>`** is a choice row directly above *Run `<state>` again*. Picking
-either row opens its fields inside `#ways-forward`, under the row, so the one button submits them on
-a phone and on a laptop alike. *Extend*: a facts line (which ceiling ran out, what the job has used
+either row opens its fields inside the sheet, under the row, so the one button submits them on
+a phone and on a laptop alike; *Extend* is preselected, and the bar's button opens the sheet on it rather than extend with the defaults, because it has fields to read. *Extend*: a facts line (which ceiling ran out, what the job has used
 across its runs, the state's declared tokens and turns, what the ticket has left of its cap), a
 **tokens** box and — only for a harness whose runs have a turn ceiling (Claude Code) — a **turns**
 box, each starting at half the state's declared figure, rounded up, a **time** box (*Time for this run*, offered on every extension and for both harnesses) and a **note** box. **The time box starts at the state's whole limit**, not half of it: the limit is per run, and an extended run is a new one. The facts line says the run's time (*…and each run may take 2h.*) and then what the ticket has left of its cap (*The ticket has {left} of {cap} left.*), and a job a time limit stopped says *It reached its timeout.* The box takes a workflow's grammar (`90s`, `20m`, `3h`, with a unit: a bare number of seconds is a number in a workflow file or in the API's JSON, and text typed in the box is refused with the format spelled out) with no maximum; empty, the extended run gets the state's limit, and what it was allowed is recorded either way. **The
@@ -1725,11 +1867,10 @@ drawn under the form with what was typed still in it, and the button is disabled
 arrives. Both forms have an id and a `phx-change`, so a reconnect keeps what was typed
 (`ReconnectTest`). A note is text: shown as typed, line breaks kept, wrapping on a phone
 (`whitespace-pre-wrap [overflow-wrap:anywhere]`, escaped by the template).
-A way forward is not a
-decision row: it moves the ticket and approves nothing, which is the difference between a dock
-button and an amber one.
+A way that moves the ticket and approves nothing is the same bar and the
+same amber button as an approval: what it does is in the button's name, not in a different shape.
 
-**Other states** is a fold below the arrows, in the same form, listing every state of the pinned
+**Other states** is a fold below the ways in the sheet, in the same form, listing every state of the pinned
 workflow that is not an arrow's target, each a jump (`workflow-grammar-v1.md` § Jumping): a row
 *Jump to implementing* with what it starts and *no transition leads here*, on a choice row like
 the others and taken by the same button. The arrows are the declared transitions the ticket
@@ -1746,16 +1887,16 @@ replays on a rejoin restores both (§ A reconnect is not a reload). The page dra
 the kind it drew (arrow or jump) and the operation refuses one the ticket has since changed to the
 other, so nothing is approved that the person did not see. **The queue offers no jumps** (§ The
 queue): a jump is a repair, made while reading the ticket. On a phone the fold and its rows are
-the same and the dock button takes the pick.
+the same and the sheet's button takes the pick.
 
 **A human state that names a page to open** (`opens: form`) puts *Open `form` ›* at the head of the
 ticket page while the ticket rests there, as the queue item does: a link to the page, drawn as *no
 version yet* until there is one. It is not a decision and is not counted.
 
-**A human state's documents are written here**, above its ways forward: one editor per name the
+**A human state's documents are written here**, above the foot bar: one editor per name the
 state declares in `produces` (`workflow-grammar-v1.md` § Semantics), holding the latest version
 when there is one, and a filled *Save* that records what was typed as a new version by the person.
-Writing one is not a decision and adds nothing to the count. It sits beside the ways forward
+Writing one is not a decision and adds nothing to the count. It sits beside the way forward
 because the person deciding where the ticket goes next — a tester sending a build back — is the
 person the next job needs to hear from, and a note that lived anywhere else would be skipped on the
 way to the button.
@@ -1779,7 +1920,7 @@ exit status where a job's outcome goes — `exit 0` in success, any other in dan
 engine outcome that says why — and its duration where a job's turns and usage go, since it has
 neither. One an agent invoked is indented beneath the job that invoked it, in the step that job is
 in; a command state's commands are that state's step. A command state's mark is a job state's,
-`▸`: entering it starts work that ends in an outcome.
+the running dot: entering it starts work that ends in an outcome.
 
 **A failed command of the batch that decided where the ticket is shows the end of its log** under
 its row: the last 4 KiB, from a whole line, with how much was cut. The failing line is what a
@@ -1792,7 +1933,7 @@ leads to, and Activity says what `ticket.merge_conflicted` means beside its type
 that conflicted, how many more did, and the state that would have merged.
 
 **A release ticket** (`21e`) uses this frame unchanged, with a slim band under the top bar marking
-it as the release: not a decision row, so no button and no amber. The release's note and what
+it as the release: not the way forward, so no button and no amber. The release's note and what
 has merged since the previous release lead its Steps: the note is the ticket's text drawn as above
 under *The note* — the same block and the same cut — and its first line is the heading the release
 was admitted with (*Release in progress*, the version being set later), which is drawn like any
@@ -1802,7 +1943,14 @@ with no earlier release draws nothing there. The platform keeps no git tags to r
 
 ### The details
 
-`6d`. Tapping the title drops the ticket's details: its facts (type, workflow and its pin, branch,
+`6d`. **The actions are first** (ticket 107, `TicketViews.details/1`): at the head of the panel one
+row of *Put on hold*, *Take over* and *Snooze ▴* — each drawn only where the ticket's state allows
+it, as before — then the title and its field, the facts, **a link under the facts that says how many
+documents the ticket holds and opens Docs** (*3 documents ›*, drawn when there is one; the panel
+lists none, and no chip: what a document is belongs to Docs), then the notices that are true of the
+ticket now, and **Cancel ticket last**, in red. A step's Talk opens this same panel (§ The Accept area).
+
+Tapping the title drops the ticket's details: its facts (type, workflow and its pin, branch,
 admitted — and, for a ticket a schedule admitted, *Admitted by the schedule `name`, due 2026-11-23, in
 ana@example.com's name*, from its `ticket.admitted` event — jobs and usage in windows, the capacity lines written out for the project's pool —
 § Usage), what it pinned, and its lifecycle actions. Three notices live here, each shown only while
@@ -1858,7 +2006,7 @@ true, and a fourth block, the warm build, only when the workflow declares one:
 - **Cancel ticket**, outlined red behind a confirm, on an active or stuck ticket; a cancelled one
   has **Restore** instead, with a line saying where it is hidden and what restoring leaves
   (`workflow-grammar-v1.md` § Cancelling a ticket). It is rare and undoable, so it sits in the
-  details rather than among the ways forward.
+  details rather than in the sheet of ways forward.
 
 What the ticket's own jobs proposed is named here with a link to the project's Proposals, which is
 where a proposal is decided (`ticket-proposals.md` § Where it surfaces).
@@ -1880,9 +2028,7 @@ against its base, bounded per § Semantics that must not be lost, under a segmen
 (`19d`) — in review meaning that what waits is an approval of the change, one that merges or pins
 the changeset; otherwise on Files. With no presentation the option is dimmed and says why (*No
 presentation yet*), and Files says it is the work in progress on the ticket's branch (`19f`). The
-approval row is pinned above all three, so a person approves after reading either. **The
-presentation ends in the decision too** (*What next*, below), so a person who read it to the end
-decides there rather than scrolling back up. The sub-view is
+approval's bar is at the foot of all three, so a person approves after reading either. The sub-view is
 in the address (`?tab=changes&sub=presentation|files|commits`, and `&file=…&lines=…&para=…` for a
 whole file), so a link and a reload land on it, and what a sub-view reads — a presentation's
 Markdown and git, a whole file, the documents' renders — is read only while it is on screen.
@@ -1928,16 +2074,11 @@ existed. **On a wide screen** the presentation reads at 680px on the left, its e
 links, and the right pane shows the whole file the paragraph in view points at, those lines
 marked, following as the reader scrolls; a file tab switches it by hand (`19g`).
 
-**What next** is where the presentation ends (`Decision.next/1`): while the approval the row
-holds waits, the same decision as two choice rows — *Approve vN*, which says where it merges and
-the subject the merge commit will carry, and *Send it back*, rejected with a note that is then
-asked for — and one button that takes the one picked and says *Pick what happens next* until one
-is. It is the panel's press (`decision:decide`, with the approval it was drawn on), so a rejection
-needs a note and a press on an approval that is no longer what waits does nothing; the note is the
-panel's, whichever form it was written in, and writing it here does not open the panel. An
-approval that cannot be approved yet (no commit message) offers only *Send it back*, and says why.
-A ticket that stopped, with nothing waiting, ends the presentation with *Pick a way forward*, which
-goes to Steps' ways forward. With neither, nothing is drawn.
+**The presentation ends where it ends.** It once ended in *What next*, the approval's two choice rows
+and a button of its own — a second control for the act the row beneath the top bar held, and a third
+once a stuck ticket's *Pick a way forward* was added (ticket 107). It is gone: the way forward's
+foot bar is on screen on every view, so a person who read to the end decides from where they are, and
+the sheet it opens asks for the note a rejection needs.
 
 **Files** is the file list with each file's `+ −` (`DiffStat`), never truncated; a row opens its
 patch in place, rows tinted for added and removed lines (16 % in dark, where 10 % was a few percent
@@ -1985,7 +2126,7 @@ step waits on), then *Built from* (what the ticket was built from), then *Produc
 wrote). A row is the type's tile (§ Artifact types), the name, who wrote it and where it is
 pinned, approval marks only where approval is possible, and the version at the row's end; earlier
 versions fold under it, each opening where it is (§ Reading an artifact). What the last turn wrote that was not
-recorded is listed beneath, with why. A document waiting for approval takes the decision row, and
+recorded is listed beneath, with why. A document waiting for approval takes the foot bar, and
 its `◇` goes once it is approved. (The handoff turns it into `◆` there, which is already the mark
 for *waits on you*; this note does not.)
 
@@ -2164,7 +2305,7 @@ the person reads one that failed.
   credentials) none. **Each run in the runs list says what it ran on**: *on {name}* for that
   credential's owner, *on another member's credential* for anyone else, nothing for a run recorded
   with no credential; a run a usage limit ended — whether a swap followed or the job went back to
-  pending — says *stopped by its usage limit* (the △ before it is the stylesheet's) to everyone (read from the job's `job.rate_limited`
+  pending — says *stopped by its usage limit* (the warning icon before it is the stylesheet's) to everyone (read from the job's `job.rate_limited`
   events by their `run_id`, so runs from before 0.33 carry no label); a run that continues one an
   extension reopened carries that extension's label as well. **A swap's run starts at the swap**, so
   the page's *started* readouts show the swap's start. A credential revoked since is still named to its
@@ -2179,9 +2320,28 @@ the page at its end** (as the command's log and the raw log do): the pane is mos
 with the plan and the attempts under it, and a pane that held the scroll left a thumb on it no way
 down to them (December 2026: three turns of the wheel at the stream's end moved the page by nothing).
 
-**There is no Stop on a workflow job's page.** The handoff draws one; no operation stops a
-workflow job, and a stop with nothing behind it is a hidden refusal. Cancelling the ticket is the
-way to end its work, from the ticket's details.
+**A running job's page has Stop** (ticket 107; it reverses the earlier rule that there was none,
+written when no operation stopped a run — *Stop now* has since been one). `#job-stop` sits under
+the headline of a workflow job's page and of a command's, behind the in-place confirm in the
+neutral tone, and is drawn only for a run of the ticket's current state that is running, on an open
+ticket: not for an earlier attempt, a finished job or a done or cancelled ticket. Its sentence says
+what it does: the ticket is put on hold, the run stops, and the state runs again when the ticket
+is released. **It is a hold and a stop, nothing new**: `Operator.hold/2` unless the ticket is on
+hold already, then `Operator.stop_now/2`, each a member's write read again for the person pressing,
+recorded in Activity as what they are (`ticket.held` and `ticket.stopped`, with who). **A press names the run it was drawn
+on**: the job is read again, and if it is no longer running — it ended, or a retry has since
+started another attempt of the state — the press holds nothing and stops nothing, and is refused
+in words by the headline (`#job-stop-refusal`, never a flash), so that a stale Stop on attempt 1
+never stops attempt 2.
+It stops what *Stop now* stops: ticket 89 (a stop never stops the job's systemd unit) is open and
+is not fixed by it.
+
+**The way forward's bar is on the job page** when the ticket waits on a person (ticket 107, `place:
+:job`): the same bar and sheet as the ticket's own pages, drawn from the same facts
+(`ForgeWeb.Operator.Ways.read/2`, which the ticket's page does not call because it holds them
+already) and pressed through the same operations, each with the guard it has. It sits in the dock,
+above the chip that points at a run going now. A job's page reads no diff, so an approval it draws
+has no size in its words, and it is not a conversation, so it never draws *Talk* or an Accept.
 
 **A command's page** is the job page with what a command has: its exit status as the largest thing
 on it, the script as it ran, the argument vector as JSON — it reached `exec` as a vector, and
@@ -2216,7 +2376,7 @@ on one, the set that gets *End* — are a section above, headed **Live · N**; t
 list is just the list; a section with nothing in it is absent, not empty, and with no conversations
 at all the page says so in its own words. A row is the title (§ A chat), the project and the ticket step it
 belongs to, its last line, and the time it is ordered by — a live row's in the colour of running,
-with `▸`. The subline counts them: *1 live · 14 in all*. The list follows what is said without a
+with the running dot. The subline counts them: *1 live · 14 in all*. The list follows what is said without a
 reload, woken by conversations it can show (`Events.subscribe_chats/0`: a message names its project
 and ticket, and a list matches that before it reads anything) and, on a project's Chats, by a
 change to a ticket of a project the viewer is in, which is what draws a workflow step's chat the
@@ -2323,12 +2483,12 @@ the composer, the now line, the plan band, and any open question's card.
   and the chat went on, on another credential, the Talk draws one line in warning ink at the point it
   happened — after what the cut-off part did, before what the continuation does — *usage limit ·
   continued on {name}* to the new credential's owner and *usage limit · continued on another
-  credential* to everyone else (the △ before either is the stylesheet's, as for every
+  credential* to everyone else (the warning icon before either is the stylesheet's, as for every
   warning-coloured word, not part of the text). It is a line and not a message: the messages re-sent to the agent
   are not drawn a second time. It is drawn from what is recorded (`job.credential_changed`), so it is
   there after a reload and on another device, and it is in the chat's Activity as *moved to another
-  credential*. **While the worker waits for an answer the now line reads *△ limited · switching
-  credential*** instead of *rate limited, resumes …*, and reads as before when the answer is *no
+  credential*. **While the worker waits for an answer the now line reads *limited · switching
+  credential* (led by the warning icon, which the stylesheet draws for every warning-coloured word)** instead of *rate limited, resumes …*, and reads as before when the answer is *no
   credential* or the wait ends; the words fit the now line beside the plan count and Stop at 375
   pixels.
 - **The transcript is the turn in the order it happened**, not one message per speaker. A turn
@@ -2358,7 +2518,7 @@ the composer, the now line, the plan band, and any open question's card.
   § Motion and structure.
 - **A line of the platform's own, where the turn it is about stands.** The transcript is what the
   two sides said, with one exception: a turn whose work did not reach the branch
-  (`conversations.md` § Commits). One warning line, `△` and a sentence, unboxed, after that turn's
+  (`conversations.md` § Commits). One warning line, the warning icon and a sentence, unboxed, after that turn's
   last bubble — and wearing **neither speaker's heading**, because the platform said it and a turn
   that only acted has no bubble of its own to put it under. It is not a harness `notice` event,
   which is still not drawn. It can only appear on a turn that has *ended* — it is what closing the
@@ -2443,7 +2603,7 @@ document that keeps it too, the ticket's text.
 
 A chat step's Accept, `16e`–`16i`. A ticket resting in a **chat step** (`workflow-grammar-v1.md` § Chat steps) says so in
 its Steps — *This step is a conversation* — with a link to it, and **the conversation's page draws
-the ticket's frame**: its title is the ticket, its decision row the step's Accept, and its strip the
+the ticket's frame**: its title is the ticket (and opens the ticket's details, § The details), its foot bar the step's Accept, and its strip the
 ticket's, with Talk the conversation and the other views leading to the ticket's (`?tab=`); the
 conversation's own `?tab=` is not read there, since those views are the ticket's, and its subline is
 the ticket's own — number, the state's mark and name, its status when not active — with the step's
@@ -2451,32 +2611,36 @@ visit after it. Both
 pages draw Accept from the same component and the same state: `ForgeWeb.Components.StepAccept`
 drawn from one read model, `Forge.Steps.view/2`.
 
-**Before the step's document has its first version there is nothing to accept** (`16e`): no row,
-nothing amber, the screen is the conversation. **Once v1 exists the row appears** (`16f`): the
-document, its version and age, *Read*, and an amber Accept. It updates to each new version and
-stays on every view. **Tapping Accept drops the confirmation** (`16g`), and the question card folds
-away behind it, since answers no longer count once the step is accepted.
+**Before the step's document has its first version there is nothing to accept** (`16e`): no bar,
+nothing amber, the screen is the conversation. **Once v1 exists the bar appears** (`16f`), on every
+view of the ticket — Steps, Changes, Docs, Activity and the conversation's Talk — **beside Talk**
+(ticket 107: *Talk*, **Other ways ▴** and *Accept, go to planning*, the button on Talk itself having no *Talk*
+beside it, since it is there). With one outcome open Accept is the forward way and is one press; with
+several there is none forward and none preselected, and the bar is *Pick a way forward ▴*, which
+opens the sheet to pick the outcome. It updates to each new version. **Accepting with questions open
+opens the sheet on the outcome** (`16g`), since the warning must be read, and the question card
+folds away behind it, since answers no longer count once the step is accepted.
 
-The panel lists each document the step declares, and any an outcome approves that it does not, with
+The sheet lists each document the step declares, and any an outcome approves that it does not, with
 its latest version, whether it is written, and whether this visit's conversation wrote it or it is
 from an earlier visit (or, for one the step does not declare, an earlier step). A step with one
 outcome shows no picker; a step with several shows each outcome as a choice row saying where it
 leads and whether it counts as approval, **with none preselected and Accept disabled until one is
-picked** — and until then it reads *Pick an outcome*, saying why it does nothing rather than naming
+picked** — and until then the sheet's button reads *Pick a way*, saying why it does nothing rather than naming
 an act it cannot take. The handoff preselects one; this keeps the earlier rule, because the outcome decides
 where the ticket goes and a default is a decision taken for the person. With questions open it
-warns *N open questions will stay unanswered* and offers *Answer first* (§ The decision row). The
+warns *N open questions will stay unanswered* and offers *Answer first* (§ The way forward). The
 form carries the version number of each document as it was drawn, in hidden fields, so what is sent
 is what the DOM showed; a newer version since refuses it and redraws.
 
 States, each saying what to do rather than going blank:
 
-| State | The row and panel say |
+| State | The bar and sheet say |
 |---|---|
-| Nothing produced yet | no row; the Steps line names the documents expected, and that they appear as the agent writes them. **In a phone's dock the sentence is not drawn** (*Nothing to accept yet. Expected: … They appear as the agent writes them.*, which took two lines of a screen the conversation needs); above the phone layout it stays |
-| A turn in flight | the row, its button disabled, and that it is waiting for the reply to finish (at every width) |
+| Nothing produced yet | no bar; the Steps line names the documents expected, and that they appear as the agent writes them. **In a phone's dock the sentence is not drawn** (*Nothing to accept yet. Expected: … They appear as the agent writes them.*, which took two lines of a screen the conversation needs); above the phone layout it stays |
+| A turn in flight | the bar, its button disabled, and that it is waiting for the reply to finish (at every width) |
 | Ready | the documents with versions, the outcome rows, Accept |
-| Refused | why in words, inside the panel (no version of X, the step has moved on, the outcome has no edge or its `max` is spent, a newer version arrived) and what to do |
+| Refused | why in words, inside the sheet (no version of X, the step has moved on, the outcome has no edge or its `max` is spent, a newer version arrived) and what to do |
 | Every way out blocked | no outcome can be taken now, and for each one why: no edge, `max` spent, or an approved document nobody has written; no button |
 
 The outcome pick and an open confirm live in a form with an `id` and `phx-change`, so they survive
@@ -2486,13 +2650,13 @@ step waiting for a machine, a slot, a credential or a missing secret says why on
 the step in Steps, and in the conversation where the reply will appear. Steps draws an accepted
 step's outcome as a job's row does.
 
-**On a desktop** (`16h`) the row is pinned under the title row with Accept on the right, the
+**On a desktop** (`16h`) the bar is at the foot of the content's column, the
 question card keeps the split pane at the bottom with its own Send, and the two never touch.
 **On a wide screen** (`16i`) the document opens beside the conversation instead of over it, with
-the passage behind an open question highlighted, and Accept's panel is anchored to its button. **Both pages draw
+the passage behind an open question highlighted, and Accept's sheet is drawn from the foot of the frame. **Both pages draw
 the same document beside the view** (`StepAccept.aside_doc_name/1`): the first of the step's
 documents that has a version — its own ones come first, then those an outcome approves — at its latest version on the ticket — so going from Steps
-to Talk never adds or removes the column. **Only while the step has its row**: a visit that is over
+to Talk never adds or removes the column. **Only while the step has its bar**: a visit that is over
 (accepted, moved on) draws no column on either page. The column is the person's to resize (§ Three layouts).
 
 ## The project page
@@ -3168,7 +3332,7 @@ nothing — on You as `…/git/PROJECT.git` with a line saying to put the projec
 and the dock's button, *I have copied it*, is the only way out.
 
 A row reads top to bottom (`9b`): the name (whole, wrapping: a phone has no hover for a `title`) and
-its expiry — *in 5 days*, or *△ never expires* in warning; its **reach** — *every project*, the
+its expiry — *in 5 days*, or *never expires*, led by the warning icon, in warning; its **reach** — *every project*, the
 chosen projects by name, *#12, #14 in forge · #3 in sundive* for a ticket token made in code, *a project
 you are no longer in* for a chosen project the viewer has left or one that is deleted (it counts for
 nothing), and *reaches nothing* when every chosen project is gone; what it may do **grouped by level**
@@ -3303,7 +3467,7 @@ leeway point of an hour it has paid for (`worker-tier.md` § The hour already pa
 when the viewer is a member of that project**: the machine is its owner's, the work it runs is a
 project's, and an owner who has left the project may not learn what it is doing there — such a job
 is its step alone. The head carries the short id, `other build` in warning when the release is not
-this platform's, the status (`▸ busy` in the running colour, `gone` for a destroyed row), and a
+this platform's, the status (a running dot and *busy* in the running colour, `gone` for a destroyed row), and a
 mono line naming where it comes from: the template and its projects, or `permanent` and its own
 (*hetzner-cx22 · site*, *permanent · no project*). The head is the link to the machine's log;
 nothing that commits is inside it. Under it, in this order, each only where it applies:
@@ -3690,7 +3854,7 @@ is the standard for what the figures mean; this is how they are drawn.
 
 **Two lines frame the top bar on every signed-in page**: the **five-hour window** as a 3px line
 directly above it, full width, and the **week** as the 2px line that replaces its bottom border, a
-pinned decision row sitting below it. Each fills left to right over a `--track` of ink at 10 %:
+band sitting below it. Each fills left to right over a `--track` of ink at 10 %:
 **below 80 % in quiet ink** (60 % for the five-hour, 45 % for the week), **from 80 % in warning,
 from 95 % in danger. Never amber**: capacity is resolved by time, not by a person (`capacity.md`
 § Two objects). On a desktop the same lines run around the header, and **the digits** — a quiet
@@ -3797,12 +3961,12 @@ file. What exists stays — a stored file is a download row, and an image a pers
 something an agent will read: the new-ticket form and accepting a proposal; a ticket chat's message and
 a project chat's message, and starting either (the project page's form, `/chats` and `/chats/new`); a
 question's answer in the queue and on a ticket's page (`questions:send`); a human document's editor; the
-decision row's rejection or approval note; and the *Run again* and *Extend* notes (`MoreRoom.fields/1`).
+way forward's sheet's note; and the *Run again* and *Extend* notes (`MoreRoom.fields/1`).
 A transition's comment has no control on the pages and takes files over the API only.
 A test fails when one of them stops drawing its paperclip: `attachments_pages_test.exs` for the chat's
 reply box, the three forms that start a chat, a new ticket's body, a question card and the document
 editor; `project_live_test.exs` for accepting a proposal; `extend_live_test.exs` for the *Extend*
-note; `queue_live_test.exs` for the queue's card; `decision_test.exs` for the decision row's note. A
+note; `queue_live_test.exs` for the queue's card; `decision_test.exs` for the sheet's note. A
 ticket page's own question card has no such test.
 
 **It is one compact control, never a row of its own.** It used to be a full-width *Attach files*
@@ -3984,8 +4148,8 @@ own (it forces a full page load on the way in). Always the latest version.
 
 An artifact's row carries its kind, so a build's package, its log and the plan beside them are told
 apart at a glance: a list of them is read by shape before it is read by name. It is drawn on every
-row and chip that is an artifact: Docs, a job page's *Wrote* and a command's log, a decision row, a
-decision panel's pinned versions. Where an artifact is named inline among other identifiers — the
+row and chip that is an artifact: Docs, a job page's *Wrote* and a command's log, a way forward's sheet's
+pinned versions. Where an artifact is named inline among other identifiers — the
 queue sentence, a question's answer, a human state's editor — it stays words.
 `ForgeWeb.FileType` is the one place a type is decided.
 
@@ -4175,6 +4339,15 @@ looked.
 ## Not built yet
 
 - **Pages** (ticket 66): what `pages.md` § Not built yet lists is not built here either.
+- **The way forward and the phone's frame, on a real phone** (ticket 107): what headless Chromium at a
+  phone's size checked — the bar's place and size at 412, 375 and 360, the strip following the
+  keyboard and not the focus, the dock staying at the foot, the box keeping its caret and its six lines,
+  the insets as `Emulation.setSafeAreaInsetsOverride` gives them — is not what a real device does. Not
+  verified: Android's back gesture closing the keyboard and the strip coming back; the visual
+  viewport's numbers after coming back from the background; `viewport-fit=cover` and the status
+  bar's real inset in the installed app and on an iPhone; the keyboard's real height beside the
+  caret on a box of six lines; the running dot's pulse on a real screen. **The job page draws no
+  *Talk*** (it is not a conversation).
 
 The code at this commit follows the previous version of this note (§ Where this comes from, and
 what is built). Each
@@ -4196,7 +4369,7 @@ previous note describes it.
   and the reply that says whether the order stands — is under test, for tickets and for milestones;
   the pointer handling, the restore on that reply and the cancel on a dropped socket have not run
   in a browser.
-- **The decision row**: the check's time in a changeset's meta line.
+- **The way forward's sheet**: the check's time in a changeset's meta line.
 - **The queue**: a changeset's check and its time in 18a's meta, and the list rows' track ticks.
   The question card's tabs and split pane are drawn in the queue and in a chat; the ticket draws
   the tabbed card without the pane's handle. Options are 46px rows at
@@ -4221,7 +4394,7 @@ previous note describes it.
   question is about.
 - **A chat's merge row with no `commit-message`** draws a disabled *Merge*, where § A chat draws no
   button; with a conflict, *Resolve ›* still goes to the two ways out.
-- **A decision row's tile** is `changeset` or `doc` by the pin, not the pinned artifact's file type
+- **A pinned version's tile in the sheet** is `changeset` or `doc` by the pin, not the pinned artifact's file type
   (§ Artifact types).
 - **Chats**: *End* is drawn on `/chats` only, not on a ticket's or a project's Chats, and on a
   live row that is not a workflow step's.
@@ -4245,7 +4418,7 @@ previous note describes it.
   hue (175), not 345.
 
 Left out on purpose, and not coming with this design: a holding screen while an OIDC callback is
-checked (§ Signing in), Stop on a workflow job's page (§ The job page), the diff between two
+checked (§ Signing in), the diff between two
 versions of a document (§ Docs), the *Not allowed*
 variant of not found **for a project** (§ Not found: a non-member is told only of a miss; the
 not-allowed wording is drawn for `/accounts` alone), and preselecting a chat step's outcome (§ The

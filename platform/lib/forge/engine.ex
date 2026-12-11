@@ -215,7 +215,7 @@ defmodule Forge.Engine do
     # transition's own `when` in that case; the job is told only what actually happened.
     #
     # What the job is told a person wrote: this transition's own comment, then the note a rejection
-    # since the last job was made with (`docs/design/ui.md` § The decision row). The event
+    # since the last job was made with (`docs/design/ui.md` § The way forward). The event
     # records only the former; the rejection's note is on its own event.
     entered = %{
       "from" => transition.from,
@@ -335,7 +335,7 @@ defmodule Forge.Engine do
   The note the ticket's latest rejection was made with, when no workflow job it would be handed to
   has been made on the ticket since it; nil otherwise. It is handed to the next such job in
   `entered.comment`, the way a person's comment on a transition is (`docs/design/ui.md` § The
-  decision row, `job-prompt.md` § How the job arrived): a reject needs a note so that the work
+  way forward, `job-prompt.md` § How the job arrived): a reject needs a note so that the work
   done next knows why.
   """
   @spec rejection_note(Ticket.t()) :: String.t() | nil
@@ -749,7 +749,7 @@ defmodule Forge.Engine do
          {:ok, transition} <-
            Core.choose(workflow, pending["from"], pending["to"], pending["outcome"]),
          # Read as `take/7` reads it, so a rebase's decision is checked against the `changeset`
-         # the decision row drew (`Workflow.approving/2`) and not refused as a stale extra name.
+         # the way forward drew (`Workflow.approving/2`) and not refused as a stale extra name.
          transition = Workflow.approving(workflow, transition),
          {:ok, pinned} <- as_seen(ticket, transition, seen) do
       said = %{comment: comment, pinned: pinned}
@@ -774,7 +774,7 @@ defmodule Forge.Engine do
     end
   end
 
-  # **A reject needs a note** (`docs/design/ui.md` § The decision row), and the rule is here, in
+  # **A reject needs a note** (`docs/design/ui.md` § The way forward), and the rule is here, in
   # the operation, so the API, `mix forge.approve`, a chat's request and the page all meet it:
   # nothing is written for a rejection whose comment is missing or only whitespace.
   defp noted(:rejected, comment) do
@@ -3186,7 +3186,7 @@ defmodule Forge.Engine do
   @doc """
   Why the ticket's pending decision is a rebase that did not merge on its own, or nil when it is
   not one: `:none`, `:rejected` or `:withdrawn`, which is `Forge.Artifacts.changeset_decision/1`
-  read now. What the decision row says above Approve, so the sentence and the guard use one
+  read now. What the way forward's sheet says above Approve, so the sentence and the guard use one
   reading.
   """
   @spec rebase_decision_reason(Ticket.t()) :: Artifacts.changeset_decision() | nil

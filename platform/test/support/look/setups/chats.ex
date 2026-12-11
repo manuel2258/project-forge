@@ -20,7 +20,7 @@ defmodule Forge.Look.Setups.Chats do
   Ticket 105 adds two conversations on the member's own credentials (`Personal account`, `Work
   account`): `swapped`, whose usage limit cut an answer off and went on on the other credential
   (the *usage limit · continued on Work account* line and the credential fact), and `switching`,
-  whose worker is asking for another credential right now (the *△ limited · switching credential*
+  whose worker is asking for another credential right now (the *limited · switching credential*
   now line); `swapped_activity` is the first one's Activity. `swapped_other` is a conversation that
   went on on another member's credential: the line says *another credential*, and the member is
   shown no credential fact.

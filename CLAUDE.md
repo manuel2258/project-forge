@@ -308,7 +308,7 @@ relaxes a check — the suite runs against a real database either way.
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
 `installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs` and
 `sim_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
-UI ticket. Their 44 tests (23, 7, 2, 11 and 1: counted when ticket 106 added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
+UI ticket. Their 48 tests (23, 7, 2, 15 and 1: counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
 chromedriver pool's size to the first; ticket 86 counted 29 in the first three) start a Chromium each, in the e2e tier, except that one,
 which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The

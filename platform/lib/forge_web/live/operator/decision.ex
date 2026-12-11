@@ -1,14 +1,16 @@
 defmodule ForgeWeb.Operator.Decision do
   @moduledoc """
-  The decision row and the panel it drops (`docs/design/ui.md` § The decision row): **every
-  approve, accept and merge in the product**, and nowhere else — a ticket's approval of its
-  changeset or a document, a chat step's Accept, a chat's merge.
+  **Every approve, accept and merge in the product**, and nowhere else — a ticket's approval of
+  its changeset or a document, a chat step's Accept, a chat's merge. The approval and the Accept
+  are drawn by the way forward's bar and sheet (`ForgeWeb.WayForward`, `docs/design/ui.md` § The
+  way forward), which presses the `decision:decide` and `decision:accept` events here; a chat's
+  merge is still the row and the panel it drops (`row/1`, § The way forward).
 
-  A page builds the decision it has with `approval/3`, `step/2` or `merge/2`, draws it with
-  `row/1` in the frame's `decision` slot, and hands every `decision:` event here. What the panel
+  A page builds the decision it has with `approval/3`, `step/3` or `merge/2` and hands every
+  `decision:` event here. What the sheet or the panel
   holds — open or folded, the note, the outcome picked — is the page's, in the assigns `init/1`
-  makes; the panel's form carries all of it with a `phx-change`, so a rejoin gives it back
-  (`docs/design/ui.md` § A reconnect is not a reload). A refusal is drawn inside the panel, never
+  makes; the sheet's form carries all of it with its `way:change` (`ForgeWeb.WayForward.state/3`),
+  so a rejoin gives it back (`docs/design/ui.md` § A reconnect is not a reload). A refusal is drawn inside the panel, never
   as a flash (§ Errors stay where you acted), and what succeeded is a toast.
 
   **A reject needs a note**, and that rule is `Forge.Engine.decide/4`'s: Reject is disabled here
@@ -24,7 +26,8 @@ defmodule ForgeWeb.Operator.Decision do
 
   **A press names what it was pressed on.** Approve and Reject send the approval the panel drew
   (`shown`), and a press on one that is no longer what waits does nothing and says so where the
-  person acted: in the panel of what waits now, or, when nothing does, in place of the row.
+  person acted: in the panel of what waits now, or, when nothing does, where the page says it
+  (`gone/1` on a chat's page; the bar's `#way-refusal`, or the queue's, where the item stood).
   """
 
   use ForgeWeb, :html
@@ -293,25 +296,6 @@ defmodule ForgeWeb.Operator.Decision do
   defp dispatch("decision:close", _params, socket, _reload),
     do: Component.assign(socket, decision_open: false, decision_error: nil)
 
-  # The panel's form, on every change and on a rejoin: it exists only while the panel is open, so
-  # a change is the panel open, with what it holds.
-  defp dispatch("decision:change", params, socket, _reload) do
-    Component.assign(socket,
-      decision_open: true,
-      decision_note: to_text(params["note"]),
-      decision_pick: blank_to_nil(params["outcome"])
-    )
-  end
-
-  # The picker at the foot of the presentation (`next/1`): the way picked and the note, which is
-  # the panel's — one note, whichever form it was written in — without opening the panel.
-  defp dispatch("decision:next", params, socket, _reload) do
-    Component.assign(socket,
-      decision_note: to_text(params["note"]),
-      decision_next: if(params["decision"] in ~w(approved rejected), do: params["decision"])
-    )
-  end
-
   # Approve or Reject. The ticket is read again rather than taken from the page, and what waits on
   # it now must be what the panel drew (`shown`): a press that arrives after someone else decided,
   # or after a newer version replaced what was read, decides nothing. Without the check, such a
@@ -355,7 +339,7 @@ defmodule ForgeWeb.Operator.Decision do
     # `|| decision_pick` is an equivalent mutant: the panel's form always carries `outcome`, as
     # a checked radio or the hidden input holding the pick (`ForgeWeb.Components.StepAccept`),
     # and a radio group with none checked leaves `decision_pick` nil too, since
-    # `decision:change` read it from the same form. Dropping it changes nothing a form sends.
+    # `way:change` read it from the same form. Dropping it changes nothing a form sends.
     outcome = blank_to_nil(params["outcome"]) || socket.assigns.decision_pick
 
     case Operator.accept_step(chat, user, outcome, seen(params["seen"])) do
@@ -426,20 +410,42 @@ defmodule ForgeWeb.Operator.Decision do
     end
   end
 
-  # The commit message's first line, which a wide row carries inline (`18f`); the panel draws it
-  # whole. Nothing for an approval that does not merge, or one with no message to carry.
-  defp subject(%{merges: true, commit_message: %{content: content}}) do
-    content |> ForgeCore.Document.body() |> String.trim() |> String.split("\n", parts: 2) |> hd()
+  @doc "The sheet folded, with no note, nothing picked, the other states folded and nothing refused."
+  @spec reset(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def reset(socket), do: decided(socket)
+
+  @doc """
+  The sheet belongs to what it was opened on (`ForgeWeb.WayForward.key/1`): when `key` is not the
+  one the page last drew, it folds and drops its note and its pick. The one fold of every page that
+  draws a bar (a ticket's, a job's, the queue's).
+  """
+  # Never folding at all is close to an equivalent mutant on the job and queue pages: after a way is
+  # taken the ticket's key has usually changed too, and an approval's sheet is folded by `put/2`'s
+  # own key. No test claims otherwise, and none should be invented for it.
+  @spec fold(Phoenix.LiveView.Socket.t(), term()) :: Phoenix.LiveView.Socket.t()
+  def fold(socket, key) do
+    if key == Map.get(socket.assigns, :way_key),
+      do: socket,
+      else: socket |> Component.assign(way_key: key) |> reset()
   end
 
-  defp subject(_decision), do: nil
+  @doc """
+  After a way taken through one of the ticket's operations: the sheet folds when it was done, and
+  stays, with what was typed in it, when it was refused, so that the refusal is drawn where it was
+  acted (`docs/design/ui.md` § Errors stay where you acted).
+  """
+  # Never resetting is close to an equivalent mutant for the same reason as `fold/2`'s: a way that
+  # was taken changes what waits, and the next load folds the sheet by its key.
+  @spec settle(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def settle(%{assigns: %{refusal: nil}} = socket), do: reset(socket)
+  def settle(socket), do: socket
 
   defp decided(socket) do
     Component.assign(socket,
       decision_open: false,
+      decision_other: false,
       decision_note: "",
       decision_pick: nil,
-      decision_next: nil,
       decision_error: nil
     )
   end
@@ -502,239 +508,6 @@ defmodule ForgeWeb.Operator.Decision do
   drops: what happens and where the ticket goes, what it pins or commits, any warning, then the
   secondary act and the primary.
   """
-  def row(%{decision: %{kind: :approval}} = assigns) do
-    d = assigns.decision
-
-    assigns =
-      assign(assigns,
-        label: Enum.map_join(d.pins, " · ", &"#{&1.name} v#{&1.version}"),
-        changeset: Enum.find(d.pins, & &1.changeset),
-        blank: String.trim(assigns.note) == "",
-        approvable: approvable?(d),
-        subject: subject(d)
-      )
-
-    ~H"""
-    <.frame_row open={@open} kind={if @changeset, do: "changeset", else: "doc"} action="Approve">
-      <:title>
-        {@label}
-        <.diff_stat
-          :if={@changeset && @decision.diff}
-          added={@decision.diff.added}
-          removed={@decision.diff.removed}
-        />
-      </:title>
-      <:meta>
-        {@decision.from} → {@decision.to}{written(@decision.pins)}<span
-          :if={@subject}
-          id="decision-will-commit"
-          class="decision-commit"
-        ><span class="decision-commit-label">will commit</span> {@subject}</span>
-      </:meta>
-      <.drop_panel
-        id="decision-panel"
-        title={"Approve #{@label}"}
-        body={approval_body(@decision)}
-        on_close="decision:close"
-      >
-        <form id="decision-form" phx-change="decision:change" phx-submit="decision:decide">
-          <div class="flex flex-col gap-3">
-            <p
-              :if={@decision.rebase_reason}
-              id={"rebase-reason-#{@decision.ticket.id}"}
-              class="text-sm/[1.55]"
-            >
-              {rebase_reason_sentence(@decision.rebase_reason)}
-            </p>
-
-            <ul :if={Enum.any?(@decision.pins, & &1.href)} id="decision-pins" class="flex flex-col">
-              <li :for={pin <- @decision.pins} :if={pin.href}>
-                <%!-- Read where it is, its bytes one button further (`ui.md` § Reading an
-                      artifact). --%>
-                <ForgeWeb.Peek.peek
-                  id={ForgeWeb.Peek.id("decision-#{@decision.ticket.id}-pin", pin.name)}
-                  where={@decision.where}
-                  name={pin.name}
-                  version={pin.version}
-                  kind={pin.kind}
-                  class="flex min-h-[46px] items-center gap-2 font-mono text-[12.5px] text-link"
-                >
-                  Read {pin.name} v{pin.version}
-                </ForgeWeb.Peek.peek>
-              </li>
-            </ul>
-
-            <ul
-              :if={Map.get(@decision, :pages, []) != []}
-              id="decision-pages"
-              class="flex flex-col"
-            >
-              <li :for={page <- @decision.pages}>
-                <.link
-                  href={page.href}
-                  class="flex min-h-[46px] items-center gap-2 font-mono text-[12.5px] text-link"
-                >
-                  Open {page.name} v{page.version} ›
-                </.link>
-              </li>
-            </ul>
-
-            <%!-- What the merge is built from, beside it (`decisions.md`): the documents, the
-                  questions a person answered and what the ticket cost. --%>
-            <%!-- Built from is the one fact here a reviewer reads closely: each version on a
-                  line of its own and linked to it, never cut by an ellipsis (UX pass, B12). --%>
-            <.fact_list :if={@decision.merges} id="decision-built-from">
-              <:fact :if={@decision.built_from != []} label="built from">
-                <ForgeWeb.Peek.peek
-                  :for={doc <- @decision.built_from}
-                  id={ForgeWeb.Peek.id("decision-#{@decision.ticket.id}-from", doc.name)}
-                  where={@decision.where}
-                  name={doc.name}
-                  version={doc.version}
-                  kind={doc.kind}
-                  class="decision-built-from-doc"
-                >
-                  {doc.name} v{doc.version}
-                </ForgeWeb.Peek.peek>
-              </:fact>
-              <:fact label="answered">{answered(@decision.answered)}</:fact>
-              <:fact :if={@decision.spent} label="spent">{@decision.spent}</:fact>
-            </.fact_list>
-
-            <%!-- What the merge will commit, read-only, above the control that approves it. --%>
-            <.commit_block
-              :if={@decision.commit}
-              commit={@decision.commit}
-              id={ForgeWeb.Operator.Components.commit_message_id(@decision.ticket)}
-            />
-
-            <%!-- *Note*, not *Note, optional*: beside "required to reject" the label contradicted
-                  its own hint (UX pass, A18). --%>
-            <ForgeWeb.UI.Attach.field id="decision-attach" project={@decision.project.name}>
-              <.input
-                id="decision-note"
-                name="note"
-                value={@note}
-                multiline
-                label="Note"
-                hint="Needed to reject. Kept with the decision either way."
-              >
-                <:lead><ForgeWeb.UI.Attach.clip /></:lead>
-              </.input>
-            </ForgeWeb.UI.Attach.field>
-
-            <.refusal error={@error} />
-
-            <%!-- Which approval this press is on (`dispatch/4`'s "decision:decide"). --%>
-            <input type="hidden" name="shown" value={@decision.shown} />
-
-            <div class="ui-drop-actions">
-              <.button
-                type="submit"
-                name="decision"
-                value="rejected"
-                variant="danger"
-                disabled={@blank}
-                phx-disable-with="Rejecting…"
-              >
-                Reject
-              </.button>
-              <.button
-                :if={@approvable}
-                type="submit"
-                name="decision"
-                value="approved"
-                variant="decision"
-                diamond={false}
-                fill
-                phx-disable-with="Approving…"
-              >
-                {approve_label(@decision.pins)}
-              </.button>
-            </div>
-          </div>
-        </form>
-        <.fold />
-      </.drop_panel>
-    </.frame_row>
-    """
-  end
-
-  def row(%{decision: %{kind: :step}} = assigns) do
-    %{step: step, questions: questions} = assigns.decision
-    picked = StepAccept.effective_pick(step, assigns.pick)
-
-    assigns =
-      assign(assigns,
-        step: step,
-        picked: picked,
-        to: StepAccept.target(step, picked),
-        title: step_title(step),
-        asked: length(questions)
-      )
-
-    ~H"""
-    <.frame_row open={@open} kind="doc" action="Accept" disabled={@step.in_flight}>
-      <:title>{@title}</:title>
-      <:meta>{step_meta(@step)}</:meta>
-      <.drop_panel
-        id="decision-panel"
-        title={"Accept step #{@step.state}"}
-        body={StepAccept.summary(@step, @picked)}
-        on_close="decision:close"
-      >
-        <:warning :if={@asked > 0} title={unanswered(@asked)}>
-          <span :for={question <- @decision.questions} class="block">“{question.text}”</span>
-          <span class="mt-1 block">
-            {@to || "The next state"} starts from the documents as written. Answer first if they
-            should change.
-          </span>
-        </:warning>
-        <form id="decision-form" phx-change="decision:change" phx-submit="decision:accept">
-          <div class="flex flex-col gap-3">
-            <StepAccept.panel step={@step} pick={@pick} />
-
-            <.refusal error={@error} />
-
-            <div class="ui-drop-actions">
-              <.button
-                :if={@asked > 0 and @decision.answer}
-                navigate={@decision.answer}
-                variant="secondary"
-              >
-                Answer first
-              </.button>
-              <.button
-                :if={@asked > 0 and is_nil(@decision.answer)}
-                type="button"
-                variant="secondary"
-                phx-click="decision:close"
-              >
-                Answer first
-              </.button>
-              <.button :if={@asked == 0} type="button" variant="quiet" phx-click="decision:close">
-                Cancel
-              </.button>
-              <.button
-                :if={@step.ready}
-                type="submit"
-                variant="decision"
-                diamond={false}
-                fill
-                disabled={is_nil(@picked)}
-                phx-disable-with="Accepting…"
-              >
-                {accept_label(@picked, @asked)}
-              </.button>
-            </div>
-          </div>
-        </form>
-        <.fold />
-      </.drop_panel>
-    </.frame_row>
-    """
-  end
-
   def row(%{decision: %{kind: :merge}} = assigns) do
     ~H"""
     <%!-- With no message written there is nothing to merge yet, and the row says so with no
@@ -777,7 +550,7 @@ defmodule ForgeWeb.Operator.Decision do
         body="Commits what the branch holds to the default branch, under the message below. Nobody is waiting on this."
         on_close="decision:close"
       >
-        <form id="decision-form" phx-change="decision:change" phx-submit="decision:merge">
+        <form id="decision-form" phx-submit="decision:merge">
           <div class="flex flex-col gap-3">
             <%!-- Read-only, above the control that merges (`conversations.md` § Commits). --%>
             <WorkScreen.commit_message
@@ -879,133 +652,29 @@ defmodule ForgeWeb.Operator.Decision do
     """
   end
 
-  defp approval_body(decision) do
-    "Moves ##{decision.ticket.number} from #{decision.from} to #{decision.to}." <>
-      if decision.merges,
-        do: " Entering #{decision.to} merges it into #{decision.project.default_branch}.",
-        else: ""
-  end
-
   # Why the rebase did not merge on its own, in the words a person acts on: the three readings of
   # `Forge.Artifacts.changeset_decision/1` that are not a standing approval.
-  defp rebase_reason_sentence(:none),
+  @doc "Why a rebase that ended `done` did not merge on its own, in the words a person acts on."
+  @spec rebase_reason_sentence(atom()) :: String.t()
+  def rebase_reason_sentence(:none),
     do: "The rebase finished, but nobody has approved this changeset, so it has not been merged."
 
-  defp rebase_reason_sentence(:rejected),
+  def rebase_reason_sentence(:rejected),
     do:
       "The rebase finished, but the last decision on this changeset was a rejection, so it has not been merged."
 
-  defp rebase_reason_sentence(:withdrawn),
+  def rebase_reason_sentence(:withdrawn),
     do:
       "The rebase finished, but this changeset's approval was withdrawn when it was taken out of the queue, so it has not been merged."
 
-  # The age alone: `written just …` cut the one word that mattered (UX re-check #19).
-  defp written([%{changeset: false, at: at}]), do: " · #{Format.ago_phrase(at)}"
-  defp written(_pins), do: ""
+  @doc "Whether an approval can be taken: a merge needs the message it will carry."
+  @spec approvable?(map()) :: boolean()
+  def approvable?(d), do: not (d.merges and is_nil(d.commit_message) and not d.legacy)
 
-  @doc """
-  The next step, picked at the foot of what was read (`docs/design/ui.md` § Changes, *What
-  next*): the approval the row holds, as two choices — approve, or send it back with a note — and
-  one button that takes the one picked. The same press as the panel's (`decision:decide`, with
-  the approval it was drawn on), so the same rules hold: a rejection needs a note, and a press on
-  an approval that is no longer what waits does nothing. The note is the panel's.
-  """
-  attr :decision, :map, required: true, doc: "`approval/3`"
-  attr :note, :string, default: ""
-  attr :pick, :string, default: nil, doc: "`approved`, `rejected` or nil"
-  attr :error, :string, default: nil
-
-  def next(assigns) do
-    d = assigns.decision
-
-    assigns =
-      assign(assigns,
-        approvable: approvable?(d),
-        blank: String.trim(assigns.note) == "",
-        subject: subject(d),
-        merge_into: d.merges && d.project.default_branch
-      )
-
-    ~H"""
-    <section id="next-step" class="next-step" aria-labelledby="next-step-title">
-      <h2 id="next-step-title" class="next-step-title">What next</h2>
-      <form id="next-step-form" phx-change="decision:next" phx-submit="decision:decide">
-        <div class="flex flex-col gap-2">
-          <.choice_row
-            :if={@approvable}
-            id="next-approve"
-            name="decision"
-            value="approved"
-            label={approve_label(@decision.pins)}
-            detail={approve_detail(@decision, @merge_into, @subject)}
-            selected={@pick == "approved"}
-          />
-          <.choice_row
-            id="next-reject"
-            name="decision"
-            value="rejected"
-            label="Send it back"
-            detail={"Rejected with your note: it stays in #{@decision.from}, and Steps offers the ways forward"}
-            selected={@pick == "rejected"}
-          />
-          <p :if={not @approvable} class="next-step-why">
-            It cannot be approved until the job writes the message the merge will carry.
-          </p>
-
-          <.input
-            :if={@pick == "rejected"}
-            id="next-step-note"
-            name="note"
-            value={@note}
-            multiline
-            label="Note"
-            hint="What should change. The next job reads it."
-          />
-          <input :if={@pick != "rejected"} type="hidden" name="note" value={@note} />
-          <input type="hidden" name="shown" value={@decision.shown} />
-
-          <.refusal error={@error} />
-
-          <.button
-            id="next-step-button"
-            type="submit"
-            variant={if @pick == "rejected", do: "danger", else: "decision"}
-            diamond={false}
-            fill
-            disabled={is_nil(@pick) or (@pick == "rejected" and @blank)}
-            phx-disable-with="Sending…"
-          >
-            {next_label(@pick, @decision.pins)}
-          </.button>
-        </div>
-      </form>
-    </section>
-    """
-  end
-
-  defp approvable?(d), do: not (d.merges and is_nil(d.commit_message) and not d.legacy)
-
-  defp approve_detail(d, nil, _subject), do: "#{d.from} → #{d.to}"
-  defp approve_detail(_d, branch, nil), do: "Merges into #{branch}"
-  defp approve_detail(_d, branch, subject), do: "Merges into #{branch} as “#{subject}”"
-
-  # Until a way is picked the button says so and does nothing, as Ways forward's does.
-  defp next_label(nil, _pins), do: "Pick what happens next"
-  defp next_label("rejected", _pins), do: "Send it back"
-  defp next_label("approved", pins), do: approve_label(pins)
-
-  # Until an outcome is picked the button says why it does nothing, rather than naming an act it
-  # cannot take (UX pass, B20).
-  defp accept_label(nil, _asked), do: "Pick an outcome"
-  defp accept_label(_picked, 0), do: "Accept"
-  defp accept_label(_picked, _asked), do: "Accept anyway"
-
-  defp approve_label([%{version: version}]), do: "Approve v#{version}"
-  defp approve_label(pins), do: "Approve #{length(pins)} versions"
-
-  defp answered(0), do: "no questions"
-  defp answered(1), do: "1 question"
-  defp answered(n), do: "#{n} questions"
+  @doc false
+  def answered_words(0), do: "no questions"
+  def answered_words(1), do: "1 question"
+  def answered_words(n), do: "#{n} questions"
 
   defp commits(1), do: "1 commit"
   defp commits(n), do: "#{n} commits"
@@ -1014,17 +683,4 @@ defmodule ForgeWeb.Operator.Decision do
   @spec unanswered(pos_integer()) :: String.t()
   def unanswered(1), do: "1 open question will stay unanswered"
   def unanswered(n), do: "#{n} open questions will stay unanswered"
-
-  # The step's own document with the newest version, as the row names it, and how many more.
-  defp step_title(%{documents: documents, state: state}) do
-    case Enum.filter(documents, &(&1.own and &1.version)) do
-      [] -> "step #{state}"
-      [doc] -> "#{doc.name} v#{doc.version}"
-      [doc | rest] -> "#{doc.name} v#{doc.version} +#{length(rest)}"
-    end
-  end
-
-  defp step_meta(%{in_flight: true}), do: "waiting for the reply to finish"
-
-  defp step_meta(%{state: state, visit: visit}), do: "step #{state} · visit #{visit}"
 end

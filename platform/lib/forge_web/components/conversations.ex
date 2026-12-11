@@ -191,7 +191,8 @@ defmodule ForgeWeb.Conversations do
             <%!-- When it was last used, which is what the list is ordered by; a live one's in the
                   colour of running. --%>
             <span class={["chat-row-at", summary.live && "chat-row-at--live"]}>
-              <span :if={summary.live} aria-hidden="true">▸</span> {Format.ago(summary.at, @now)}
+              <ForgeWeb.Indicators.mark :if={summary.live} topology={:job} running />
+              {Format.ago(summary.at, @now)}
             </span>
           </span>
 

@@ -22,7 +22,7 @@ defmodule ForgeWeb.Api.FallbackController do
     do: error(conn, :conflict, "nothing_pending", "no transition awaits approval")
 
   # `Forge.Engine.decide/4`'s rule, not the API's: a reject needs a note, so the next job is told
-  # why (`docs/design/ui.md` § The decision row).
+  # why (`docs/design/ui.md` § The way forward).
   def call(conn, {:error, :note_required}),
     do:
       error(

@@ -1250,12 +1250,12 @@ surface with no project to carry — and `/chats/new` stays, for *Ask about this
 the limits and secrets a first message rarely needs (`docs/design/ui.md` § A new chat).
 
 **A step's conversation draws its ticket's frame** (`docs/design/ui.md` § The Accept area): the
-ticket as its title, the step's Accept as its decision row, and the ticket's views beside Talk.
+ticket as its title, the step's Accept as its foot bar, and the ticket's views beside Talk.
 
-All four are built: the decision row (`Operator.Decision.row`, a merge in neutral or a step's
-Accept), the details with the machine it holds (`ChatViews.details`), the list composers on
+All four are built: the foot bar for a step's Accept (`ForgeWeb.WayForward`) and the merge's neutral
+decision row (`Operator.Decision.row`), the details with the machine it holds (`ChatViews.details`), the list composers on
 `/chats` and a project's Chats, and the ticket's frame for a step's conversation. The merge sits in
-the decision row and, on a wide screen, the column beside the conversation (`docs/design/ui.md`
+its row and, on a wide screen, the column beside the conversation (`docs/design/ui.md`
 § A chat, `15f`); there is no rail.
 
 Two things the page adds are this note's to state:

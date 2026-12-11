@@ -2,13 +2,14 @@ defmodule ForgeWeb.Components.TakeoverBand do
   @moduledoc """
   What a **taken-over** ticket draws where a hold's band is (`docs/design/ui.md` § The ticket,
   `docs/design/outside-work.md`): who took it over and how long ago, the commits pushed to its
-  branch since — *recorded when it is handed back* — a line to copy that fetches the branch, **Hand
-  back** with its step picker and note, and **Stop now** while a run of its state is going. Neutral,
-  as a hold's band is: nothing waits on you.
+  branch since — *recorded when it is handed back* — **Copy fetch**, the line that fetches the
+  branch, and **Stop now** while a run of its state is going: one line (`ForgeWeb.UI.Feedback.band/1`).
+  Neutral, as a hold's band is: nothing waits on you. **Handing it back is not here**: it is the
+  foot bar's way forward and its sheet, which holds the step picker and the note.
 
   **Nothing here carries a token.** The fetch line is the project's git address and the branch,
-  and a person's own token is the credential they already hold. The note is drawn as text and
-  never as markup; its limit is `Forge.Tickets.Takeover.note_limit/0`, enforced by
+  and a person's own token is the credential they already hold. A hand-back's note is drawn as
+  text and never as markup; its limit is `Forge.Tickets.Takeover.note_limit/0`, enforced by
   `Forge.Operator` and never by cutting what was typed.
 
   The two reads (`facts/2`, `steps/2`) are made on a load, never in a render.
@@ -22,7 +23,7 @@ defmodule ForgeWeb.Components.TakeoverBand do
   alias Forge.Tickets.{Takeover, Ticket}
   alias ForgeCore.Workflow
   alias ForgeWeb.Format
-  alias ForgeWeb.Operator.{Actions, Drafts}
+  alias ForgeWeb.Operator.Actions
 
   @doc """
   The open take-over of the ticket as the band draws it, or nil for a ticket that is not taken
@@ -109,72 +110,45 @@ defmodule ForgeWeb.Components.TakeoverBand do
   def who(_gone, _me, _addresses), do: "someone"
 
   @doc """
-  The band of a taken-over ticket. `drafts` holds the hand-back form's pick and note across a
-  reconnect (`docs/design/ui.md` § A reconnect is not a reload).
+  The band of a taken-over ticket (`docs/design/ui.md` § The ticket): one line — *Taken over by …
+  · ago* in bold, what was pushed since after it, and at the right *Copy fetch* (the line that
+  fetches the branch, which is the project's address and carries no credential) and *Stop now*
+  while a run of its state is going. **Hand back is not here**: it is the foot bar's way forward
+  and its sheet (`ForgeWeb.WayForward`), one control for one act (`docs/design/outside-work.md`
+  § Handing it back).
   """
   attr :ticket, :map, required: true
   attr :takeover, :map, required: true
-  attr :steps, :list, required: true
   attr :stoppable, :boolean, required: true
   attr :refusal, :map, default: nil
-  attr :drafts, :map, required: true
   attr :me, :string, required: true
   attr :addresses, :map, required: true
   attr :now, :any, required: true
 
   def band(assigns) do
-    assigns =
-      assign(assigns,
-        note: Drafts.field(assigns.drafts, "hand-back", "note"),
-        pick: Drafts.field(assigns.drafts, "hand-back", "to", assigns.ticket.state),
-        limit: Takeover.note_limit()
-      )
-
     ~H"""
-    <div id="hold-band" class="ticket-hold ticket-takeover">
-      <div class="ticket-hold-line">
-        <span id="takeover-word" class="ticket-hold-word">
-          Taken over by {who(@takeover.by, @me, @addresses)} · {Format.ago_phrase(@takeover.at, @now)}
-        </span>
-        <span id="takeover-pushed" class="ticket-hold-waits">
-          {pushed_words(@takeover.pushed)}
-        </span>
-      </div>
-      <div class="ticket-hold-actions">
-        <details id="hand-back-panel" class="ticket-handback" open={@note != "" or @refusal != nil}>
-          <summary id="hand-back-open" class="ui-btn ui-btn--outline ui-btn--md">Hand back</summary>
-          <form
-            id="hand-back-form"
-            phx-change="draft:change"
-            phx-submit="hand-back"
-            class="ticket-handback-form"
-          >
-            <input type="hidden" name="draft" value="hand-back" />
-            <input type="hidden" name="ticket" value={@ticket.id} />
-            <fieldset class="ticket-handback-steps">
-              <legend class="ui-field-label">Continue from</legend>
-              <label
-                :for={step <- @steps}
-                class="ticket-handback-step"
-                id={"hand-back-step-#{step.name}"}
-              >
-                <input type="radio" name="to" value={step.name} checked={step.name == @pick} />
-                <span class="ticket-handback-name">{step.name}</span>
-                <span class="ticket-handback-kind">{kind_word(step.kind)}</span>
-                <span :if={step.missing != []} class="ticket-handback-missing">
-                  needs {Enum.join(step.missing, ", ")}
-                </span>
-              </label>
-            </fieldset>
-            <label class="ticket-retitle-field">
-              <span class="ui-field-label">Note, optional · at most {@limit} characters</span>
-              <textarea id="hand-back-note" name="note" rows="3" class="ui-field-input">{@note}</textarea>
-            </label>
-            <.button id="hand-back-send" type="submit" variant="primary" size="md">
-              Hand back
-            </.button>
-          </form>
-        </details>
+    <ForgeWeb.UI.Feedback.band
+      id="hold-band"
+      class="ticket-hold ticket-takeover"
+      title_id="takeover-word"
+      title={"Taken over by #{who(@takeover.by, @me, @addresses)} · #{Format.ago_phrase(@takeover.at, @now)}"}
+    >
+      <:facts>
+        <span id="takeover-pushed" class="ui-band-fact">{pushed_words(@takeover.pushed)}</span>
+      </:facts>
+      <:actions>
+        <%!-- The fetch line rides on the button, in `data-copy` and `title`: the copy hook takes it
+              from there, so nothing of it is drawn on the band. --%>
+        <button
+          id="takeover-fetch-copy"
+          type="button"
+          phx-hook="ForgeWeb.Operator.Components.CopyToClipboard"
+          data-copy={@takeover.fetch}
+          title={@takeover.fetch}
+          class="ui-btn ui-btn--outline ui-btn--md"
+        >
+          <span data-label>Copy fetch</span>
+        </button>
         <.confirm
           :if={@stoppable}
           id="stop-now"
@@ -186,12 +160,9 @@ defmodule ForgeWeb.Components.TakeoverBand do
           phx-click="stop-now"
           phx-value-ticket={@ticket.id}
         />
-      </div>
-      <div id="takeover-fetch-line" class="ticket-takeover-fetch">
-        <.copyable id="takeover-fetch" value={@takeover.fetch} />
-      </div>
-      <Actions.refused id="hold-refusal" refusal={@refusal} at={~w(hand-back stop-now)} />
-    </div>
+      </:actions>
+      <Actions.refused id="hold-refusal" refusal={@refusal} at={~w(stop-now)} />
+    </ForgeWeb.UI.Feedback.band>
     """
   end
 
@@ -223,13 +194,12 @@ defmodule ForgeWeb.Components.TakeoverBand do
 
   @doc """
   What a ticket stopped because its branch moved during a job says: the commits that arrived and who
-  pushed them, where the job's work is kept (a line to copy) and the three ways out — **Keep the
-  job's work**, here; **Take over** (the details'); **Run again** (the ways forward below). A
-  refusal of keeping — the two clash in some paths, say — is drawn here and leaves all three.
+  pushed them and where the job's work is kept (a line to copy). **It has no button**: the three ways
+  out — *Keep the job's work*, *Take it over*, *Run again* — are rows of the way forward's sheet
+  (`ForgeWeb.WayForward`), the one control, and a refusal of keeping (the two clash in some paths,
+  say) is drawn by it and leaves all three.
   """
   attr :moved, :map, required: true
-  attr :ticket, :map, required: true
-  attr :refusal, :map, default: nil
   attr :me, :string, required: true
   attr :addresses, :map, required: true
 
@@ -261,35 +231,10 @@ defmodule ForgeWeb.Components.TakeoverBand do
       <p :if={!@moved.kept?} id="moved-nothing-kept" class="text-sm/[1.55] text-ink-2">
         The worker could not keep the job's work, so only Run again and Take over remain.
       </p>
-      <div class="ticket-moved-actions">
-        <.button
-          :if={@moved.kept?}
-          id="keep-work"
-          type="button"
-          variant="outline"
-          size="md"
-          phx-click="keep-work"
-          phx-value-ticket={@ticket.id}
-          phx-value-job={@moved.job_id}
-        >
-          Keep the job's work
-        </.button>
-        <.button
-          id="moved-take-over"
-          type="button"
-          variant="outline"
-          size="md"
-          phx-click="take-over"
-          phx-value-ticket={@ticket.id}
-        >
-          Take it over
-        </.button>
-      </div>
       <p class="text-[12.5px] text-ink-2">
-        Run again is in the ways forward below. It runs the step on the new commits
-        and leaves the kept work unused.
+        Keeping the job's work, taking it over and running the step again on the new commits are
+        in the ways forward below: one control, at the foot.
       </p>
-      <Actions.refused id="keep-work-refusal" refusal={@refusal} at={~w(keep-work)} />
     </div>
     """
   end
@@ -298,9 +243,11 @@ defmodule ForgeWeb.Components.TakeoverBand do
   defp arrived_words(1), do: "1 commit arrived on the branch while the job ran."
   defp arrived_words(n), do: "#{n} commits arrived on the branch while the job ran."
 
-  defp kind_word(:here), do: "where it rests"
-  defp kind_word(:edge), do: "transition"
-  defp kind_word(:jump), do: "jump"
+  @doc "What a hand-back step is, in the words the way-forward sheet says it in."
+  @spec kind_word(:here | :edge | :jump) :: String.t()
+  def kind_word(:here), do: "where it rests"
+  def kind_word(:edge), do: "transition"
+  def kind_word(:jump), do: "jump"
 
   defp pushed_words(0), do: "nothing pushed to the branch since"
 

@@ -136,7 +136,8 @@ defmodule ForgeWeb.UsageLiveTest do
       spent!(opus, credential, 20_000, DateTime.add(now, -120))
 
       {:ok, view, _html} = live(conn, ~p"/usage")
-      assert has_element?(view, "#usage-line-#{chat.id}.usage-line--running", "▸ chat · game")
+      assert has_element?(view, "#usage-line-#{chat.id}.usage-line--running", "chat · game")
+      assert has_element?(view, "#usage-line-#{chat.id} .ui-run-dot[data-running]")
 
       view |> element(~s(#usage-by button[phx-value-value="project"])) |> render_click()
       assert_patch(view, ~p"/usage?by=project")
@@ -414,7 +415,8 @@ defmodule ForgeWeb.UsageLiveTest do
 
       # The pool's line: 0.91 and 0.51.
       assert text(view, "#usage-panel-five_hour .frame-usage-figure") == "71%"
-      assert text(view, "#usage-panel-now") =~ "▸ chat · game"
+      assert text(view, "#usage-panel-now") =~ "chat · game"
+      assert has_element?(view, "#usage-panel-now .ui-run-dot[data-running]")
       assert has_element?(view, ~s(#usage-panel-details[href="/usage"]), "Details ›")
     end
 

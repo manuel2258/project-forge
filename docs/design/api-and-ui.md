@@ -248,15 +248,15 @@ The pages, as `design/ui.md` draws them in the redesign:
   the pass (`design/ui.md` § The queue). A document's questions are one card — options to lock in,
   free text beside them, one Send (`design/ui.md` § The question card); a stuck item offers its
   ways forward, including whether its state can be run again (`retry`) and whether the job that ran out can be extended (`extend`, the same offer the ticket carries). **An approval links to the
-  ticket's Changes or Docs, where it is decided; the queue decides nothing.** Non-blocking
+  ticket's Changes or Docs, where it is read, and is decided from the item's own bar** (`design/ui.md` § The way forward). Non-blocking
   questions asked on their own follow the pass as lines, each leading to its ticket
   (`design/ui.md` § Not waiting on you); one asked in the same document as a blocking question is
   in that document's card instead, optional. `GET /queue` serves every one as an item of kind
   `assumption`.
-- `/tickets/:project/:number` — the ticket: Steps, Changes, Docs, Activity, and its decision row.
+- `/tickets/:project/:number` — the ticket: Steps, Changes, Docs, Activity, and its way forward's foot bar.
   **Changes is the merge decision**: the presentation, the diff, the commits, the documents the
-  change was built from, the questions answered, the ticket's usage, and — in the decision row's
-  panel — the message its merge would commit and the approval that pins the changeset by version.
+  change was built from, the questions answered, the ticket's usage, and — in the way forward's
+  sheet — the message its merge would commit and the approval that pins the changeset by version.
 - `/tickets/:project/:number/jobs/:id` — the pinned manifest and the harness events.
 - `/projects`, `/projects/:name` (Tickets, Merge, Chats, Workflow, Proposals), its settings and
   its repository; `/chats`; `/workers` and `/templates`; `/usage`; `/accounts` for a node admin;

@@ -240,6 +240,49 @@ defmodule Forge.Events do
     )
   end
 
+  # The events that put a ticket in the state it rests in. Audited against every
+  # `Tickets.put_progress/4` that writes `state:`: `ticket.admitted` (the initial state) and
+  # `transition.taken`, which every move writes whatever took it (`Forge.Engine.put_move/8`): a
+  # declared transition or a jump (`"jump" => true`). `ticket.handed_back`
+  # re-enters the state a take-over was handed back into: a hand-back to another state is followed
+  # by its own `transition.taken`, and one to the same state runs it again, so the latest of the
+  # three is always the one that began the stay. **Left out on purpose**: `ticket.retried`,
+  # `ticket.stuck`/`unstuck`, `ticket.restored`, `ticket.work_kept` and `approval.requested` begin
+  # a *wait* (`Forge.Queue`'s marks) and leave the state where it was, so a ticket stuck and
+  # retried is still in the state it entered an hour ago.
+  @entering ["ticket.admitted", "transition.taken", "ticket.handed_back"]
+
+  @doc """
+  When the ticket entered the state it is in: the time of the latest event that put it there
+  (`@entering`), or nil for a ticket with no such event. The *now* card's *in refining for 14m*.
+  """
+  @spec entered_state_at(String.t()) :: DateTime.t() | nil
+  def entered_state_at(ticket_id) do
+    Repo.one(
+      from e in Event,
+        where: e.ticket_id == ^ticket_id and e.type in ^@entering,
+        order_by: [desc: e.seq],
+        limit: 1,
+        select: e.inserted_at
+    )
+  end
+
+  @doc """
+  The newest `job.harness.text` of a job that is the agent's own, or nil: a subagent's report to
+  its agent (`parent_tool_use_id` set) is left out, as `Forge.Tickets.Doing.said/1` leaves it out
+  of a ticket's last line.
+  """
+  @spec latest_text_for_job(String.t()) :: Event.t() | nil
+  def latest_text_for_job(job_id) do
+    Repo.one(
+      from e in Event,
+        where: e.job_id == ^job_id and e.type == "job.harness.text",
+        where: fragment("(? ->> 'parent_tool_use_id') IS NULL", e.payload),
+        order_by: [desc: e.seq],
+        limit: 1
+    )
+  end
+
   @doc """
   The oldest event of `type` for a job, or nil.
 
@@ -807,7 +850,7 @@ defmodule Forge.Events do
     do: "milestone #{bounded(name, 80, bound)} moved in the order"
 
   # A decision, with the note it was made with: a rejection always has one, and Activity draws it
-  # with the rejection (`docs/design/ui.md` § The decision row).
+  # with the rejection (`docs/design/ui.md` § The way forward).
   defp describe(%Event{type: "approval." <> decision, payload: %{"from" => from} = p}, bound)
        when decision in ["approved", "rejected"] do
     "#{decision} #{from} → #{p["to"]}" <> note(p["comment"], bound)

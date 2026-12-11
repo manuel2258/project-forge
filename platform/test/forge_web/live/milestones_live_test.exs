@@ -576,6 +576,10 @@ defmodule ForgeWeb.MilestonesLiveTest do
 
       assert has_element?(view, "#hold-band", "On hold")
       assert has_element?(view, "#hold-waits", "when released")
+      # One line (`ForgeWeb.UI.Feedback.band/1`): the title and the facts are one run of text, and
+      # Release is the band's one button, at its right end.
+      assert has_element?(view, "#hold-band.ui-band .ui-band-text .ui-band-title", "On hold")
+      assert has_element?(view, "#hold-band .ui-band-actions #release-ticket", "Release")
       assert has_element?(view, "#top-bar .ui-top-sub", "on hold")
       refute has_element?(view, "#hold-band .ui-btn--accent")
 

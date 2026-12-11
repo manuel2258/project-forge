@@ -15,6 +15,7 @@ defmodule ForgeWeb.QueuePastTest do
   import Forge.GitFixtures
   import Forge.MergeFixtures
   import Phoenix.LiveViewTest
+  import ForgeTest.Way, only: [open!: 1]
 
   alias Forge.{Artifacts, Conversations, Engine, FakeWorker, Jobs, Projects, Repo, Tickets}
 
@@ -188,7 +189,9 @@ defmodule ForgeWeb.QueuePastTest do
       # in the wide screen's column (22).
       assert at(item, ~s(class="queue-band")) < at(item, ~s(id="queue-past"))
       assert at(item, ~s(id="queue-past")) < at(item, ~s(id="queue-attempt"))
-      assert at(item, ~s(id="queue-attempt")) < at(item, "Ways forward")
+      # The ways forward are the bar's, at the foot of the page, and not part of the item.
+      refute item =~ "Ways forward"
+      assert has_element?(view, "#way-bar")
       refute has_element?(view, "#queue-aside #queue-past")
 
       assert html(view, "#queue-step-implementing") =~ "implementing · 3 runs · last done"
@@ -198,7 +201,8 @@ defmodule ForgeWeb.QueuePastTest do
       assert html(view, "#queue-loops") =~ "reviewing → implementing on changes_requested"
       assert html(view, "#queue-loops") =~ "2 of 2"
       # A human step says how often it has been visited, not how often it ran.
-      assert has_element?(view, "#ways-#{ticket.id}", "has not been visited yet")
+      open!(view)
+      assert has_element?(view, "#way-sheet", "has not been visited yet")
 
       assert html(view, "#queue-item .queue-sentence") =~
                "the reviewing → implementing loop on changes_requested ran out (2 of 2)"
@@ -391,9 +395,10 @@ defmodule ForgeWeb.QueuePastTest do
 
       assert ticket.state == "checking"
       {:ok, view, _html} = live(conn, ~p"/")
-      ways = "#ways-#{ticket.id}"
+      open!(view)
+      ways = "#way-sheet"
 
-      assert has_element?(view, ways <> " label", "Retry checking")
+      assert has_element?(view, ways <> " label", "Run checking again")
       assert has_element?(view, ways, "starts run 5 of checking")
       assert has_element?(view, ways, "starts a job in reviewing · has not run yet")
       assert has_element?(view, ways, "starts a job in implementing · has run 4 times")
@@ -477,9 +482,11 @@ defmodule ForgeWeb.QueuePastTest do
       assert html(view, "#queue-step-human_testing") =~ "human_testing · 1 visit"
 
       # The merge is not a row; what is left is the way back to work, and the link to the change.
-      refute has_element?(view, ~s(#way-#{ticket.id}-to\\:merged))
-      refute html(view, "#ways-#{ticket.id}") =~ "merged"
-      assert has_element?(view, "#ways-#{ticket.id} label", "Move to implementing")
+      open!(view)
+      refute has_element?(view, ~s(#way-sheet input[value="to:merged"]))
+      # The edge that merges is told, in place of a row, as a link to where it is decided.
+      assert has_element?(view, "#way-sheet #way-links a", "decided on the ticket")
+      assert has_element?(view, "#way-sheet label", "Move to implementing")
 
       link = "#review-#{ticket.id}-0"
       assert has_element?(view, link, "Review the changeset")
@@ -510,9 +517,7 @@ defmodule ForgeWeb.QueuePastTest do
       {:ok, view, _html} = live(conn, ~p"/")
       before = length(Forge.Events.for_ticket(ticket.id))
 
-      view
-      |> element("#ways-#{ticket.id}")
-      |> render_submit(%{"ticket" => ticket.id, "way" => "to:merged"})
+      render_hook(view, "way:take", %{"way" => "to:merged", "ticket" => ticket.id})
 
       assert has_element?(view, "#queue-refusal", "approves or merges")
       assert %{state: "human_testing", status: :active} = Tickets.get!(ticket.id)
@@ -546,9 +551,8 @@ defmodule ForgeWeb.QueuePastTest do
     test "a way that sends it back is taken here", %{conn: conn, ticket: ticket} do
       {:ok, view, _html} = live(conn, ~p"/")
 
-      view
-      |> element("#ways-#{ticket.id}")
-      |> render_submit(%{"ticket" => ticket.id, "way" => "to:implementing"})
+      open!(view)
+      ForgeTest.Way.take(view, "to:implementing")
 
       assert %{state: "implementing"} = Tickets.get!(ticket.id)
     end
@@ -677,9 +681,10 @@ defmodule ForgeWeb.QueuePastTest do
 
       {:ok, view, _html} = live(conn, ~p"/?item=stuck-#{ticket.id}")
 
-      refute has_element?(view, ~s(#way-#{ticket.id}-to\\:planning))
-      assert has_element?(view, "#queue-ways-on-ticket")
-      refute has_element?(view, "#queue-take")
+      refute has_element?(view, ~s(#way-sheet input[value="to:planning"]))
+      # The approving way is a link, in the sheet, to the ticket's page, which decides it.
+      open!(view)
+      assert has_element?(view, "#way-sheet a[href='/tickets/#{project.name}/#{ticket.number}']")
 
       assert html(view, "#review-#{ticket.id}-0") =~
                ~s(href="/tickets/#{project.name}/#{ticket.number}?tab=docs")

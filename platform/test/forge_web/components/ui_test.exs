@@ -226,7 +226,7 @@ defmodule ForgeWeb.UITest do
   describe "state_label/1" do
     test "each state draws its own mark in its own colour" do
       expected = %{
-        "running" => "▸",
+        "running" => "",
         "waiting" => "●",
         "step" => "●",
         "stuck" => "●",
@@ -238,8 +238,14 @@ defmodule ForgeWeb.UITest do
         html = rendered_to_string(~H|<.state_label state={@state}>implementing</.state_label>|)
         assert "ui-state--#{state}" in classes(html, ".ui-state"), state
         assert text(html, ".ui-state-mark") == mark, state
-        assert text(html, ".ui-state") == "#{mark} implementing"
+        assert text(html, ".ui-state") == String.trim("#{mark} implementing")
       end
+
+      # The running mark is the pulsing dot, and no other state draws one.
+      assigns = %{}
+      running = rendered_to_string(~H|<.state_label state="running">busy</.state_label>|)
+      assert LazyHTML.to_tree(all(running, ".ui-state-mark .ui-run-dot[data-running]")) != []
+      refute rendered_to_string(~H|<.state_label state="idle">x</.state_label>|) =~ "ui-run-dot"
     end
   end
 

@@ -273,24 +273,83 @@ defmodule ForgeWeb.UI.Forms do
             this.el.form?.requestSubmit()
           })
 
-          this.el.addEventListener("input", () => this.fit())
+          // Typing at the end keeps the caret's line in sight: the measure below throws the box's
+          // scroll away and puts it back, and a caret at the end is where it belongs.
+          this.el.addEventListener("input", () => {
+            const atEnd = this.el.selectionStart === this.el.value.length
+            this.fit()
+            if (atEnd && this.el.scrollHeight > this.el.clientHeight) this.el.scrollTop = this.el.scrollHeight
+            this.clear()
+            requestAnimationFrame(() => this.clear())
+          })
+
+          // The frame's height changes when the keyboard comes and goes, with no keystroke and no
+          // patch: a measure taken in the middle of that move would stand until the next one.
+          this.refit = () => this.fit()
+          window.visualViewport?.addEventListener("resize", this.refit)
+          this.frame = document.getElementById("frame")
+          if (this.frame && window.ResizeObserver) {
+            this.watch = new ResizeObserver(this.refit)
+            this.watch.observe(this.frame)
+          }
           this.fit()
         },
 
         updated() { this.fit() },
 
-        // From one line to six, then it scrolls inside itself.
-        fit() {
-          const style = getComputedStyle(this.el)
-          const edges = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) +
-            parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
-          const most = parseFloat(style.lineHeight) * Number(this.el.dataset.maxLines) + edges
+        destroyed() {
+          window.visualViewport?.removeEventListener("resize", this.refit)
+          this.watch?.disconnect()
+        },
 
-          this.el.style.height = "auto"
-          const wanted = this.el.scrollHeight + parseFloat(style.borderTopWidth) +
-            parseFloat(style.borderBottomWidth)
-          this.el.style.height = `${Math.min(wanted, most)}px`
-          this.el.style.overflowY = wanted > most ? "auto" : "hidden"
+        // The box's foot stays above the dock, which sticks over the scroller's foot: the box has
+        // just grown by a line, after the browser scrolled to the caret, and the scroller is the
+        // nearest ancestor that scrolls. A box inside the dock is already above its own foot.
+        clear() {
+          const dock = document.getElementById("frame-composer")
+          if (!dock || dock.contains(this.el) || document.activeElement !== this.el) return
+
+          const over = this.el.getBoundingClientRect().bottom - (dock.getBoundingClientRect().top - 8)
+          if (over <= 0) return
+
+          let scroller = this.el.parentElement
+          while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+          if (scroller) scroller.scrollTop += over
+        },
+
+        // The most the box may be: six lines, or the room the frame leaves it — the frame less the
+        // top bar, the strip where it is shown and the rest of the dock — and never less than a
+        // line. The content gives way, never the composer (`docs/design/ui.md` § The phone).
+        most(lines, edges, line) {
+          const sixLines = line * lines + edges
+          const frame = this.frame || document.getElementById("frame")
+          if (!frame) return sixLines
+
+          const top = document.getElementById("frame-top")?.offsetHeight || 0
+          const strip = document.querySelector(".frame-strip")?.offsetHeight || 0
+          const dock = this.el.closest("#frame-composer")
+          const others = dock ? Math.max(0, dock.offsetHeight - this.el.offsetHeight) : 0
+          const room = frame.clientHeight - top - strip - others
+
+          return Math.max(line + edges, Math.min(sixLines, room))
+        },
+
+        // From one line to six, then it scrolls inside itself. Setting the height to `auto` to
+        // measure drops the box's scroll position, so it is kept across the measure: past six
+        // lines the box otherwise showed its first lines under a caret on the last.
+        fit() {
+          const el = this.el
+          const style = getComputedStyle(el)
+          const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
+          const edges = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + borders
+          const most = this.most(Number(el.dataset.maxLines), edges, parseFloat(style.lineHeight))
+          const scrolled = el.scrollTop
+
+          el.style.height = "auto"
+          const wanted = el.scrollHeight + borders
+          el.style.height = `${Math.min(wanted, most)}px`
+          el.style.overflowY = wanted > most ? "auto" : "hidden"
+          el.scrollTop = scrolled
         }
       }
     </script>

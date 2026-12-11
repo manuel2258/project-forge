@@ -2,7 +2,7 @@ defmodule Forge.Look.Setups.Takeover do
   @moduledoc """
   Tickets worked on outside forge (`docs/design/outside-work.md`, ticket 79), in one project of one
   member: `look-takeover#1` open and refining, with nothing running (the details' *Take over*);
-  `#2` taken over by the member, for the band, its fetch line and the hand-back picker; `#3` taken
+  `#2` taken over by the member, for the one-line band and its *Copy fetch* (the hand-back picker is the foot bar's sheet); `#3` taken
   over by a project token called `my-pc`, so a holder who is not a person is drawn; `#4` stuck because
   its branch moved under a job, with three commits that arrived, two pushers and the job's work kept
   aside, for the stuck item and its three ways out. Users: `member` (a project admin). Paths:

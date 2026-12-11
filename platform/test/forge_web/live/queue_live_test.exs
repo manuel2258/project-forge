@@ -19,6 +19,7 @@ defmodule ForgeWeb.QueueLiveTest do
   import Forge.MergeFixtures
   import ForgeWeb.Operator.Components, only: [commit_message_id: 1]
   import Phoenix.LiveViewTest
+  import ForgeTest.Way, only: [open!: 1, pick: 2, take: 2]
 
   alias Forge.{Artifacts, Jobs, Projects, Repo, Tickets}
   alias Forge.Artifacts.Question
@@ -737,6 +738,21 @@ defmodule ForgeWeb.QueueLiveTest do
       assert %{choice: "SQLite", text: "and keep a copy"} = answers["store"]
     end
 
+    # An item that draws no bar has nothing to press: a crafted press there does nothing, and the
+    # page, which holds no ticket of an item with no way inputs, survives it.
+    test "a way pressed on a question card does nothing", %{conn: conn, project: project} do
+      ticket = admit(project, "Persist scores")
+      ask(ticket, [rich("store", recommended: true)])
+      {:ok, view, _html} = live(conn, ~p"/")
+      before = length(Forge.Events.for_ticket(ticket.id))
+
+      render_hook(view, "way:take", %{"way" => "approve", "ticket" => ticket.id, "shown" => "x"})
+      render_hook(view, "way:take", %{"way" => "to:merged", "ticket" => ticket.id})
+
+      assert Process.alive?(view.pid)
+      assert length(Forge.Events.for_ticket(ticket.id)) == before
+    end
+
     test "a question opened by hand sends the choice it shows", %{conn: conn, project: project} do
       ticket = admit(project, "Persist scores")
       version = ask(ticket, [rich("store", recommended: true)])
@@ -903,9 +919,10 @@ defmodule ForgeWeb.QueueLiveTest do
     assert has_element?(view, "#queue-end")
   end
 
-  # The queue never decides; it links (`docs/design/ui.md` § The decision row). What a merge
-  # will commit is in the decision's panel on the ticket, beside the diff, and not here.
-  test "an approval item links to its change, and decides nothing", %{
+  # The item leads with the way to read what it decides (`docs/design/ui.md` § The queue) and takes
+  # the decision from its bar (§ The way forward): what a merge will commit is in the sheet and
+  # beside the diff on the ticket.
+  test "an approval item leads with a link to its change", %{
     conn: conn,
     project: project
   } do
@@ -945,6 +962,131 @@ defmodule ForgeWeb.QueueLiveTest do
     assert has_element?(view, "#{row} .ui-row-age", "now")
     assert has_element?(view, "#{row} .ui-row-latest", "→ merged")
     assert view |> element(row) |> render() |> String.split("→") |> length() == 2
+  end
+
+  # An approval is decided here as it is on the ticket (`docs/design/ui.md` § The way forward, ticket
+  # 107): the same bar and sheet, the same one decision and the same operation, then the pass moves
+  # on in place.
+  describe "an approval's bar" do
+    defp pend_refinement(ticket) do
+      {:ok, _version} =
+        Artifacts.record_version(ticket.id, "refinement.md", :document, :system, %{
+          content: "---\noutcome: done\n---\n# Refinement\n"
+        })
+
+      ticket
+      |> Ecto.Changeset.change(
+        status: :active,
+        pending_transition: %{
+          "from" => "refining",
+          "to" => "planning",
+          "outcome" => "done",
+          "approve" => ["refinement.md"]
+        }
+      )
+      |> Repo.update!()
+    end
+
+    test "is Later, Other ways and the forward button, and one press approves", %{
+      conn: conn,
+      project: project
+    } do
+      ticket = admit(project, "Persist scores")
+      pend_refinement(ticket)
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      assert has_element?(view, "#queue-dock #way-bar #way-forward", "Approve, go to planning")
+      assert has_element?(view, "#queue-dock #way-bar #way-other", "Other ways")
+      assert has_element?(view, "#queue-dock #way-bar #queue-later")
+
+      view |> form("#way-forward-form") |> render_submit()
+
+      assert %{state: "planning", pending_transition: nil} = Tickets.get!(ticket.id)
+      assert has_element?(view, "#queue-end")
+    end
+
+    test "Send back asks for its note in the sheet and goes to the next job", %{
+      conn: conn,
+      project: project
+    } do
+      ticket = admit(project, "Persist scores")
+      pend_refinement(ticket)
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      open!(view)
+      pick(view, "reject")
+      assert ForgeTest.Way.take_disabled?(view)
+
+      ForgeTest.Way.take(view, "reject", %{"note" => "Say what it costs"})
+
+      assert %{status: :stuck, pending_transition: nil} = Tickets.get!(ticket.id)
+      # What a rejection leaves is a stuck ticket, which waits on the person in its own item.
+      assert has_element?(view, "#item-stuck-#{ticket.id}")
+      # The decided approval stays in the pass, dimmed with a tick, and is not what is on screen.
+      assert has_element?(view, "#item-approval-#{ticket.id}[data-decided]")
+    end
+
+    # What the bar drew was decided by somebody else before the press arrived: nothing is
+    # decided on the person's behalf, and the page survives.
+    test "a press on what is no longer waiting decides nothing", %{
+      conn: conn,
+      project: project
+    } do
+      ticket = admit(project, "Persist scores")
+      pend_refinement(ticket)
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      Repo.update_all(from(t in Tickets.Ticket, where: t.id == ^ticket.id),
+        set: [pending_transition: nil]
+      )
+
+      view |> form("#way-forward-form") |> render_submit()
+
+      assert %{state: "refining", pending_transition: nil} = Tickets.get!(ticket.id)
+      assert Process.alive?(view.pid)
+
+      # In words, where the item stood (criterion 18): nothing waits any more, so no bar draws them.
+      assert has_element?(view, "#way-refusal", "Someone decided this before your press arrived")
+    end
+
+    # A press names the ticket it was drawn on. The item on screen is whatever the last tap left, and
+    # a press drawn on another one can arrive after it: it is dropped, and nothing is approved.
+    test "a press drawn on another ticket decides nothing", %{conn: conn, project: project} do
+      ticket = admit(project, "Persist scores")
+      pend_refinement(ticket)
+      {:ok, view, _html} = live(conn, ~p"/")
+      before = length(Forge.Events.for_ticket(ticket.id))
+
+      view |> form("#way-forward-form") |> render_submit(%{"ticket" => "another-ticket"})
+      render_hook(view, "way:take", %{"way" => "approve", "shown" => "x"})
+
+      assert %{state: "refining"} = Tickets.get!(ticket.id)
+      assert Tickets.get!(ticket.id).pending_transition != nil
+      assert length(Forge.Events.for_ticket(ticket.id)) == before
+      assert has_element?(view, "#way-forward-form input[name=ticket][value='#{ticket.id}']")
+    end
+
+    # The page stays connected after its viewer leaves the project: a press is checked against who
+    # they are when it arrives (`Forge.Operator.decide`).
+    test "a press by somebody no longer in the project decides nothing", %{
+      user: admin,
+      project: project
+    } do
+      ticket = admit(project, "Persist scores")
+      pend_refinement(ticket)
+
+      member = Forge.AccountsFixtures.user_fixture()
+      {:ok, _} = Projects.put_member(project, member, :member, admin)
+      {:ok, view, _html} = live(log_in_user(build_conn(), member), ~p"/")
+      :ok = Projects.remove_member(project, member, admin)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        view |> form("#way-forward-form") |> render_submit()
+      end)
+
+      assert %{state: "refining"} = Tickets.get!(ticket.id)
+      assert Tickets.get!(ticket.id).pending_transition != nil
+    end
   end
 
   # 13: the way on is the presentation when the ticket has one — it is what is read to decide — and
@@ -1239,25 +1381,27 @@ defmodule ForgeWeb.QueueLiveTest do
       # Its row's line is amber, as a wait is, not a warning (UX re-check #4).
       assert has_element?(view, "#item-stuck-#{ticket.id} .ui-row-latest--accent")
       refute has_element?(view, "#item-stuck-#{ticket.id} .ui-row-latest--warning")
-      ways = "#ways-#{ticket.id}"
-      assert has_element?(view, ways <> " label", "Retry verifying")
+      # The bar at the foot of the item, and the sheet it opens, hold the ways.
+      assert has_element?(view, "#way-bar #way-other", "Pick a way forward")
+      open!(view)
+      ways = "#way-sheet"
+      assert has_element?(view, ways <> " label", "Run verifying again")
       assert has_element?(view, ways <> " label", "Move to review_ready")
-      # Nothing is preselected: the dock's button names no way and takes none until one is picked.
+
+      # Nothing is preselected: the sheet's button names no way and takes none until one is picked.
       refute has_element?(view, ways <> " input[checked]")
-      assert has_element?(view, ~s(#queue-take[form="ways-#{ticket.id}"][disabled]), "Pick a way")
+      assert has_element?(view, "#way-take[disabled]", "Pick a way")
       # A document read in place toggles and commits nothing (`ui.md` § Reading an artifact).
       refute has_element?(view, "#queue-item [phx-click]:not(.peek-head)")
 
-      # Picking changes what the dock says, and nothing else.
-      view |> element(ways) |> render_change(%{"ticket" => ticket.id, "way" => "to:review_ready"})
-      assert has_element?(view, "#queue-take", "Move to review_ready")
-      refute has_element?(view, "#queue-take[disabled]")
+      # Picking changes what the button says, and nothing else.
+      pick(view, "to:review_ready")
+      assert has_element?(view, "#way-take", "Move to review_ready")
+      refute has_element?(view, "#way-take[disabled]")
       assert has_element?(view, ways <> ~s( input[value="to:review_ready"][checked]))
       assert Tickets.get!(ticket.id).status == :stuck
 
-      view
-      |> element(ways)
-      |> render_submit(%{"ticket" => ticket.id, "way" => "to:review_ready"})
+      take(view, "to:review_ready")
 
       refute_redirected(view)
       assert %{state: "review_ready", status: :active} = Tickets.get!(ticket.id)
@@ -1280,9 +1424,7 @@ defmodule ForgeWeb.QueueLiveTest do
     {:ok, view, _html} = live(conn, ~p"/")
     assert on_screen(view) == "stuck-#{ticket.id}"
 
-    view
-    |> element("#ways-#{ticket.id}")
-    |> render_submit(%{"ticket" => ticket.id, "way" => "to:nowhere"})
+    render_hook(view, "way:take", %{"way" => "to:nowhere", "ticket" => ticket.id})
 
     assert on_screen(view) == "stuck-#{ticket.id}"
     assert has_element?(view, "#queue-refusal[role=alert]", "Failed")

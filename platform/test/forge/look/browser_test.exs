@@ -931,6 +931,14 @@ defmodule Forge.Look.BrowserTest do
                      seen = Look.script(session, @cut)
                      assert seen["open"] and seen["scroll"] == seen["client"]
                      assert seen["label"] == "Show less"
+
+                     # A picture is fetched when it comes near the window, and what stands above the
+                     # text decides where that is: it is scrolled to, as a person reading on would.
+                     Look.script(
+                       session,
+                       "const i = document.querySelectorAll('#ticket-text img'); i[i.length - 1]?.scrollIntoView(); return true"
+                     )
+
                      until(session, @below, "the picture below the cut to be fetched")
                    end,
                    # A new version patched in: the text is still open.
@@ -1094,13 +1102,14 @@ defmodule Forge.Look.BrowserTest do
     end)
   end
 
-  # The ticket page's entry, *Snooze in my queue*, is in the details panel that drops from the title:
+  # The ticket page's entry, *Snooze ▴*, is in the row of actions at the head of the details panel
+  # that drops from the title:
   # a press on it opens the menu there, which the LiveView tests cannot say (the panel is hidden
   # until opened, and a browser's click goes through the moved-button guard). On a window tall
   # enough for the whole panel: at 1280×800 the panel runs past the window's foot, where no click
   # reaches (the panel's own scroll does not bring its foot into the window), which every button
   # at the foot of the details has always met.
-  test "Snooze in my queue opens its menu from the details panel", %{opts: opts} do
+  test "Snooze opens its menu from the details panel", %{opts: opts} do
     built = Setups.Snooze.build()
     {login, _} = Forge.AccountsFixtures.generate_user_magic_link_token(built.users["member"])
     opts = Keyword.merge(opts, login_token: login, paths: built.paths)

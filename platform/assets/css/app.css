@@ -18,6 +18,7 @@
 
 @import "./areas/queue.css";
 @import "./areas/ticket.css";
+@import "./areas/way.css";
 @import "./areas/changes.css";
 @import "./areas/job.css";
 @import "./areas/explore.css";

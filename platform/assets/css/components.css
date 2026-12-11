@@ -499,18 +499,6 @@
   .artifact-read-version { color: var(--ink-3); }
   .artifact-read-head > .ui-btn { margin-left: auto; }
 
-  /* What next, where a presentation ends (docs/design/ui.md § Changes, *What next*). */
-  .next-step {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 28px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
-  }
-  .next-step-title { font-size: 15px; font-weight: 600; color: var(--ink); }
-  .next-step-why { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
-
   /* forms/Segmented: 2–4 equal options, never wraps. */
   .ui-seg {
     display: flex;
@@ -737,9 +725,13 @@
   .ui-row-meta { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11.5px; }
   .ui-row-latest { overflow: hidden; font-size: 13px; line-height: 1.45; opacity: .65; text-overflow: ellipsis; white-space: nowrap; }
   .ui-row-latest--warning { color: var(--warning); opacity: 1; }
-  /* Stuck waits on you, so its line is amber, with no △: amber is the wait (UX re-check #4). */
+  /* Stuck waits on you, so its line is amber, with no warning icon: amber is the wait (UX re-check #4). */
   .ui-row-latest--accent { color: var(--accent-text); opacity: 1; }
-  /* Every warning-coloured word leads with △ in its colour, so it is never told from amber by hue
+  /* The warning icon (ticket 107, replacing the glyph △, which read as a stray shape): a rounded
+     triangle with an exclamation mark, drawn in the word's own colour at its size, `currentColor`
+     through a mask. A shape as well as a colour, so a warning still reads in greyscale. */
+  :root { --icon-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.9 14.8 13.6H1.2Z' fill='none' stroke='%23000' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M8 6.2v3.5' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='11.6' r='.95' fill='%23000'/%3E%3C/svg%3E"); }
+  /* Every warning-coloured word leads with the warning icon in its colour, so it is never told from amber by hue
      alone (ui.md § Colour) — at 12px mono in the dark theme the two are close. One list, so a
      new warning class is added here rather than drawn without it. A figure on a gauge (a usage
      percentage, the header's digits) is a scale, not a sentence, and carries none. */
@@ -751,7 +743,16 @@
   .queue-attempt-outcome::before,
   .credential-build-standing--warning::before,
   .ui-choice:has(#token-git-admin) .ui-choice-detail::before,
-  .ui-notice--warning .ui-notice-title::before { content: "△"; margin-right: .35em; }
+  .ui-notice--warning .ui-notice-title::before {
+    content: "";
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-right: .35em;
+    background: currentColor;
+    mask: var(--icon-warning) center / contain no-repeat;
+    vertical-align: -.14em;
+  }
   .ui-row-latest--danger { color: var(--danger); opacity: 1; }
   .ui-row-chevron { align-self: center; opacity: .4; }
 
@@ -785,6 +786,13 @@
   .ui-status { color: var(--ink-3); font-family: var(--font-mono); font-size: 11.5px; white-space: nowrap; }
   .ui-status--stuck { color: var(--accent-text); }
   .ui-state--running .ui-state-mark { color: var(--info); }
+  /* The running mark (ui.md § Marks): a small blue dot, which pulses only while something runs. It
+     is the one thing in the product that moves (§ Motion and structure, *Nothing pulses*), and it
+     stops under reduced motion. */
+  .ui-run-dot { display: inline-block; width: .5em; height: .5em; flex-shrink: 0; margin-right: .1em; border-radius: 50%; background: var(--info); vertical-align: .05em; }
+  .ui-run-dot[data-running] { animation: ui-run-pulse 1.6s ease-in-out infinite; }
+  @keyframes ui-run-pulse { 50% { opacity: .35; transform: scale(.8); } }
+  @media (prefers-reduced-motion: reduce) { .ui-run-dot[data-running] { animation: none; } }
   .ui-state--waiting .ui-state-mark { color: var(--accent-text); }
   .ui-state--step .ui-state-mark { color: var(--link); }
   .ui-state--update .ui-state-mark { color: var(--ink-2); }

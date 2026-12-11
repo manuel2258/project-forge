@@ -201,7 +201,7 @@ drive a ticket; forge defines no project file for it and reads none.
 
 **Everything in this note is built**: the take-over and hand-back, a job's push and the moved-branch
 stop with its three ways out, what later jobs are told, outside work from a start commit, the MCP
-endpoint, and the screens (the band and its picker, *Take over* in the details, the rows and the
+endpoint, and the screens (the take-over band — one line with *Copy fetch* and *Stop now* — and the hand-back picker, which moved from the band to the foot bar's sheet in ticket 107 (`ui.md` § The ticket, § The way forward), *Take over* in the details, the rows and the
 milestones' *Hand back*, Activity's lines, the forms' *Start now* default, the connect command beside a
 new token, and the stuck item of a moved branch on the ticket page and in the queue).
 

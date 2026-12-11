@@ -1,6 +1,6 @@
 defmodule Forge.Look.Setups.Decision do
   @moduledoc """
-  Every kind of decision row (`docs/design/ui.md` § The decision row), each waiting on a page of
+  Every kind of way forward (`docs/design/ui.md` § The way forward), each waiting on a page of
   its own: a ticket in review with a changeset and a `commit-message` (`18b`, `18c`, `18f`), a
   ticket waiting on a document's approval (`18d`), a ticket in a chat step whose document has a
   version and whose last reply left one question open (`16f`, `16g`), and two chats with a

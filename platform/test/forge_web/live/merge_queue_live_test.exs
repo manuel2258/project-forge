@@ -93,6 +93,7 @@ defmodule ForgeWeb.MergeQueueLiveTest do
 
       # Nothing offers to approve what is approved, or to move a ticket the line owns.
       refute has_element?(view, ~s|button[phx-value-decision="approved"]|)
+      refute has_element?(view, "#way-bar")
       refute has_element?(view, "#transitions-#{second.id}")
       refute has_element?(view, "#integrate-ticket")
       refute has_element?(view, "#retry-#{second.id}")
@@ -170,7 +171,7 @@ defmodule ForgeWeb.MergeQueueLiveTest do
 
       assert MergeQueue.entry(ticket) == nil
       refute has_element?(view, "#merge-queue-#{ticket.id}")
-      assert has_element?(view, "#ways-forward")
+      assert has_element?(view, "#way-bar")
     end
 
     test "refuses a take-out that is too late in words, not an error page",

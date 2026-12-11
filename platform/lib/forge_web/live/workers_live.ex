@@ -862,7 +862,7 @@ defmodule ForgeWeb.WorkersLive do
   attr :worker, :map, required: true
   attr :stranded, :boolean, default: false
 
-  # A row's status in the head: `▸ busy` in the running colour, the database's word otherwise,
+  # A row's status in the head: a dot and `busy` in the running colour, the database's word otherwise,
   # and `gone` for a destroyed row (`12f`). Busy or ready and not connected is the one state that
   # cost a day, so the row draws it in danger instead — the caller's class, with the dot and the
   # *not connected* under it (UX pass, D14).

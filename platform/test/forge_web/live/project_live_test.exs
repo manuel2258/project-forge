@@ -659,7 +659,7 @@ defmodule ForgeWeb.ProjectLiveTest do
     end
 
     # The mark is the state's topology and nothing else (`ui.md` § The three axes): a ticket stuck
-    # in a job state still reads `▸`, and a finished one rests in a terminal state drawn `○`, the
+    # in a job state still reads the dot, and a finished one rests in a terminal state drawn `○`, the
     # status a muted word beside it, never a green `✓` that would call any end a success.
     test "a state's mark is its topology, whatever the ticket's status", %{
       conn: conn,
@@ -670,15 +670,18 @@ defmodule ForgeWeb.ProjectLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/projects/#{project.name}")
 
-      assert view |> element("#tickets-waiting-1 .ui-state-mark") |> render() =~ "▸"
+      assert has_element?(view, "#tickets-waiting-1 .ui-state-mark .ui-run-dot")
 
       done = view |> element("#history-4") |> render()
-      assert done =~ ~r/class="ui-state-mark"[^>]*>○</
+      assert done =~ ~r/class="ui-state-mark"[^>]*><span[^>]*>○</
       assert done =~ ~r/class="ui-status\s*">\s*done/
       refute done =~ "✓"
 
       cancelled = view |> element("#history-5") |> render()
-      assert cancelled =~ ~r/ui-state--running[^>]*><span[^>]*>▸</
+
+      assert cancelled =~
+               ~r/ui-state--running[^>]*>\s*<span[^>]*ui-state-mark[^>]*>\s*<span[^>]*ui-run-dot/
+
       assert cancelled =~ ~r/class="ui-status\s*">\s*cancelled/
       refute cancelled =~ "✗"
     end
@@ -902,16 +905,16 @@ defmodule ForgeWeb.ProjectLiveTest do
                "#decided-#{b.id} a[href='/tickets/#{project.name}/#{ticket.number}']"
              )
 
-      # The ticket's state by its topology (`refining` runs a job: `▸`), and its status, once it
+      # The ticket's state by its topology (`refining` runs a job: the dot), and its status, once it
       # has one, a word beside it — never a `✓` or `✗` standing for the state.
-      assert view |> element("#decided-#{b.id} .ui-state-mark") |> render() =~ "▸"
+      assert has_element?(view, "#decided-#{b.id} .ui-state-mark .ui-run-dot")
       refute has_element?(view, "#decided-#{b.id} .ui-status")
 
       Forge.Repo.update!(Ecto.Changeset.change(ticket, status: :cancelled))
       {:ok, view, _html} = live(conn, ~p"/projects/#{project.name}?view=proposals")
       view |> element(~s(#proposal-lists button[value="admitted"])) |> render_click()
       assert has_element?(view, "#decided-#{b.id} .ui-status", "cancelled")
-      assert view |> element("#decided-#{b.id} .ui-state-mark") |> render() =~ "▸"
+      assert has_element?(view, "#decided-#{b.id} .ui-state-mark .ui-run-dot")
 
       view |> element(~s(#proposal-lists button[value="declined"])) |> render_click()
       assert has_element?(view, "#decided-#{a.id}", "needs a server first")

@@ -1,8 +1,9 @@
 defmodule ForgeWeb.DecisionTest do
   @moduledoc """
-  The decision row and its panel on a ticket (`docs/design/ui.md` § The decision row): pinned in
-  the frame on every view, and a reject that needs a note — disabled on the page while the note
-  is blank, refused by the operation when it arrives anyway, and said inside the panel.
+  An approval's way forward on a ticket (`docs/design/ui.md` § The way forward): the bar at the
+  foot on every view and the sheet it opens, and a reject that needs a note — disabled on the page
+  while the note is blank, refused by the operation when it arrives anyway, and said inside the
+  sheet.
   """
 
   use ForgeWeb.ConnCase, tier: :integration
@@ -10,6 +11,7 @@ defmodule ForgeWeb.DecisionTest do
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
+  import ForgeTest.Way
 
   alias Forge.{Artifacts, Jobs, Projects, Tickets}
   alias ForgeWeb.Operator.Decision
@@ -59,45 +61,38 @@ defmodule ForgeWeb.DecisionTest do
   defp page(project, ticket, query \\ ""),
     do: "/tickets/#{project.name}/#{ticket.number}" <> query
 
-  defp open!(view) do
-    view |> element("#decision-row button[phx-click='decision:open']") |> render_click()
-    assert has_element?(view, "#decision-panel")
-    view
-  end
-
-  test "the row is pinned in the frame, on every view, and drops its panel", %{
+  test "the bar is at the foot on every view, and opens its sheet", %{
     conn: conn,
     project: project,
     ticket: ticket
   } do
-    for tab <- ~w(decide timeline changes docs activity) do
+    for tab <- ~w(steps changes docs activity) do
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=#{tab}"))
-      assert has_element?(view, ".frame-decision #decision-row", "refinement.md v1")
-      refute has_element?(view, "#decision-panel")
+
+      assert has_element?(
+               view,
+               "#frame-composer #way-bar #way-forward",
+               "Approve, go to planning"
+             )
+
+      assert has_element?(view, "#way-bar #way-other", "Other ways")
+      refute has_element?(view, "#way-sheet")
     end
 
-    # Written moments ago, in the sentence's words: never "written now" (r3 L3); the age alone, as
-    # `written just …` cut the one word that mattered (UX re-check #19).
-    {:ok, view, _html} = live(conn, page(project, ticket))
-    assert has_element?(view, "#decision-row", "· just now")
-    refute has_element?(view, "#decision-row", "written")
-
     {:ok, view, _html} = live(conn, page(project, ticket))
     open!(view)
-    assert has_element?(view, "#decision-row button[aria-expanded=true]", "Approve ▴")
+    assert has_element?(view, "#way-sheet #way-head", "Moves ##{ticket.number} from refining")
+    assert has_element?(view, "#way-sheet #way-sheet-form #way-take", "Approve, go to planning")
 
-    # The row's button again, the handle at the panel's foot, or a tap on the scrim folds it.
-    view |> element("#decision-row button[aria-expanded=true]") |> render_click()
-    refute has_element?(view, "#decision-panel")
+    # The handle at the sheet's head, or a tap on the scrim, folds it.
+    view |> element("#way-sheet button.frame-handle") |> render_click()
+    refute has_element?(view, "#way-sheet")
     open!(view)
-    view |> element("#decision-panel button.frame-handle") |> render_click()
-    refute has_element?(view, "#decision-panel")
-    open!(view)
-    view |> element("#decision-row .ui-drop-scrim") |> render_click()
-    refute has_element?(view, "#decision-panel")
+    view |> element("#way-sheet-wrap .way-scrim") |> render_click()
+    refute has_element?(view, "#way-sheet")
   end
 
-  test "Reject is disabled until the note holds more than whitespace", %{
+  test "Send back is disabled until the note holds more than whitespace", %{
     conn: conn,
     project: project,
     ticket: ticket
@@ -105,26 +100,26 @@ defmodule ForgeWeb.DecisionTest do
     {:ok, view, _html} = live(conn, page(project, ticket))
     open!(view)
 
-    assert has_element?(view, ~s(#decision-form button[value="rejected"][disabled]))
-    # The label does not call the note optional beside a hint that needs it (UX pass, A18).
-    assert has_element?(view, "#decision-panel", "Needed to reject.")
-    refute has_element?(view, "#decision-panel label", "optional")
+    # Approve is the forward way: picked, and never waiting for a note.
+    refute take_disabled?(view)
+
+    pick(view, "reject")
+    assert take_disabled?(view)
+    assert has_element?(view, "#way-panel", "Needed to send back.")
 
     # Files go with the note, from a paperclip in its corner and not a row under it
     # (`docs/design/ui.md` § Attaching files).
-    assert has_element?(view, "#decision-panel #decision-attach .ui-field-box .ui-attach-clip")
+    assert has_element?(view, "#way-panel #way-attach .ui-field-box .ui-attach-clip")
     refute has_element?(view, ".ui-attach-button")
 
-    view |> form("#decision-form", %{"note" => "  \n "}) |> render_change()
-    assert has_element?(view, ~s(#decision-form button[value="rejected"][disabled]))
+    pick(view, "reject", %{"note" => "  \n "})
+    assert take_disabled?(view)
 
-    view |> form("#decision-form", %{"note" => "Name the table."}) |> render_change()
-    refute has_element?(view, ~s(#decision-form button[value="rejected"][disabled]))
-    # Approve never waits for a note.
-    refute has_element?(view, ~s(#decision-form button[value="approved"][disabled]))
+    pick(view, "reject", %{"note" => "Name the table."})
+    refute take_disabled?(view)
   end
 
-  test "a reject that reaches the server without a note is refused inside the panel", %{
+  test "a reject that reaches the server without a note is refused inside the sheet", %{
     conn: conn,
     project: project,
     ticket: ticket
@@ -133,11 +128,9 @@ defmodule ForgeWeb.DecisionTest do
     open!(view)
 
     # Past the disabled button, as a stale page or a hand-sent event would be.
-    view
-    |> form("#decision-form", %{"note" => " "})
-    |> render_submit(%{"decision" => "rejected"})
+    take(view, "reject", %{"note" => " "})
 
-    assert has_element?(view, "#decision-panel #decision-error", "a reject needs a note")
+    assert has_element?(view, "#way-sheet #way-error", "a reject needs a note")
     refute has_element?(view, "#toast")
 
     again = Tickets.get!(ticket.id)
@@ -154,13 +147,11 @@ defmodule ForgeWeb.DecisionTest do
     {:ok, view, _html} = live(conn, page(project, ticket))
     open!(view)
 
-    view
-    |> form("#decision-form", %{"note" => "Say where the scores live."})
-    |> render_submit(%{"decision" => "rejected"})
+    take(view, "reject", %{"note" => "Say where the scores live."})
 
     assert has_element?(view, "#toast", "Rejected refinement.md v1")
     assert has_element?(view, "#toast", "the note goes to the next job")
-    refute has_element?(view, "#decision-row")
+    refute has_element?(view, "#way-sheet")
     assert Tickets.get!(ticket.id).status == :stuck
 
     # Drawn with the rejection, in Activity's list of what happened to the ticket itself
@@ -204,7 +195,7 @@ defmodule ForgeWeb.DecisionTest do
       "shown" => "refining>planning:refinement.md@1"
     })
 
-    assert has_element?(view, "#decision-panel #decision-error", "What waits changed")
+    assert has_element?(view, "#way-sheet #way-error", "What waits changed")
     assert has_element?(view, "#docs")
     refute has_element?(view, "#changes")
   end
@@ -220,16 +211,14 @@ defmodule ForgeWeb.DecisionTest do
     assert has_element?(view, "#changes")
     open!(view)
 
-    view
-    |> form("#decision-form", %{"note" => "Say where the scores live."})
-    |> render_submit(%{"decision" => "rejected"})
+    take(view, "reject", %{"note" => "Say where the scores live."})
 
     assert_patch(view, page(project, ticket))
     assert has_element?(view, "#steps")
     refute has_element?(view, "#changes")
   end
 
-  # `docs/design/ui.md` § The decision row: what the panel holds is the decision's it was opened
+  # `docs/design/ui.md` § The way forward: what the panel holds is the decision's it was opened
   # on. The review's scenario: a note typed on v1, v1 rejected by someone else, v2 arriving.
   test "a new approval arrives folded, with no note from the one before", %{
     conn: conn,
@@ -240,16 +229,19 @@ defmodule ForgeWeb.DecisionTest do
   } do
     {:ok, view, _html} = live(conn, page(project, ticket))
     open!(view)
-    view |> form("#decision-form", %{"note" => "my old note"}) |> render_change()
+    pick(view, "reject", %{"note" => "my old note"})
 
     replaced_elsewhere!(project, ticket, worker, user)
 
-    assert has_element?(view, "#decision-row", "refinement.md v2")
-    refute has_element?(view, "#decision-panel")
+    refute has_element?(view, "#way-sheet")
 
     open!(view)
+    assert has_element?(view, "#way-sheet", "refinement.md v2")
     refute render(view) =~ "my old note"
-    assert has_element?(view, ~s(#decision-form button[value="rejected"][disabled]))
+    # What was picked went with it: the forward way is picked again, and Send back is not.
+    refute take_disabled?(view)
+    pick(view, "reject")
+    assert take_disabled?(view)
   end
 
   # A press names the approval it was made on, and one on an approval since replaced decides
@@ -263,7 +255,7 @@ defmodule ForgeWeb.DecisionTest do
   } do
     {:ok, view, _html} = live(conn, page(project, ticket))
     open!(view)
-    shown = view |> element("#decision-form input[name=shown]") |> render()
+    shown = view |> element("#way-sheet-form input[name=shown]") |> render()
     assert shown =~ "refinement.md@1"
 
     replaced_elsewhere!(project, ticket, worker, user)
@@ -278,8 +270,8 @@ defmodule ForgeWeb.DecisionTest do
     assert again.state == "refining"
     assert again.pending_transition != nil
     assert Forge.Artifacts.approvals(Forge.Artifacts.latest(ticket.id, "refinement.md").id) == []
-    assert has_element?(view, "#decision-panel #decision-error", "What waits changed")
-    assert has_element?(view, "#decision-row", "refinement.md v2")
+    assert has_element?(view, "#way-sheet #way-error", "What waits changed")
+    assert has_element?(view, "#way-sheet", "refinement.md v2")
     refute has_element?(view, "#toast")
   end
 
@@ -312,7 +304,7 @@ defmodule ForgeWeb.DecisionTest do
     assert log =~ ":forbidden"
   end
 
-  test "a press after someone else decided is refused where the row was", %{
+  test "a press after someone else decided is refused where the bar was", %{
     conn: conn,
     project: project,
     ticket: ticket,
@@ -328,11 +320,8 @@ defmodule ForgeWeb.DecisionTest do
       "shown" => "refining>planning:refinement.md@1"
     })
 
-    refute has_element?(view, "#decision-row")
-    assert has_element?(view, ".frame-decision #decision-gone", "Someone decided this")
-
-    view |> element("#decision-gone button", "Dismiss") |> render_click()
-    refute has_element?(view, "#decision-gone")
+    refute has_element?(view, "#way-sheet")
+    assert has_element?(view, "#way-bar #way-refusal", "Someone decided this")
   end
 
   # `ui.md` § The ticket: the default view is chosen as the page is opened, not as it changes.
@@ -347,7 +336,7 @@ defmodule ForgeWeb.DecisionTest do
 
     {:ok, _} = Forge.Operator.decide(Tickets.get!(ticket.id), user, :approved, nil)
 
-    refute has_element?(view, "#decision-row")
+    refute has_element?(view, "#way-forward", "Approve")
     assert has_element?(view, "#docs")
     refute has_element?(view, "#steps")
 

@@ -150,7 +150,10 @@ defmodule ForgeWeb.TranscriptTest do
       assert [todo] = Floki.find(first_run, "[data-action=todo]")
 
       assert todo |> Floki.find("li") |> Enum.map(&String.trim(Floki.text(&1))) ==
-               ["☑parse", "▸lex"]
+               ["☑parse", "lex"]
+
+      # The item in progress is marked with the running dot, which pulses.
+      assert [_] = Floki.find(todo, ".ui-run-dot[data-running]")
 
       assert Floki.find(doc, "[data-action=todo]") == [todo]
     end

@@ -15,6 +15,7 @@ defmodule ForgeWeb.TicketChangesTest do
   import Forge.MergeFixtures
   import ForgeWeb.Operator.Components, only: [commit_message_id: 1]
   import Phoenix.LiveViewTest
+  import ForgeTest.Way
 
   alias Forge.{Artifacts, Git, Projects, Tickets}
 
@@ -36,13 +37,6 @@ defmodule ForgeWeb.TicketChangesTest do
       Tickets.admit(project, %{title: "Persist scores", body: "do it"}, {:user, scope.user.id})
 
     %{project: project, bare: bare, ticket: ticket}
-  end
-
-  # The row's button drops the panel, which holds the decision's form.
-  defp open!(view) do
-    view |> element("#decision-row button[phx-click='decision:open']") |> render_click()
-    assert has_element?(view, "#decision-panel")
-    view
   end
 
   test "Files draws the diff, the documents, the answers and the usage", context do
@@ -85,17 +79,15 @@ defmodule ForgeWeb.TicketChangesTest do
     pend_merge(ticket)
 
     {:ok, view, _html} = live(conn, changes(context))
-    assert has_element?(view, "#decision-row", "changeset v1")
+    assert has_element?(view, "#way-bar #way-forward", "Approve and merge")
     # The row says it waits; the subline says where the ticket is, and is not cut on a phone by
     # saying it again (UX pass, B13).
     assert has_element?(view, "#title-row .frame-subline", "review_ready")
     refute has_element?(view, "#title-row .frame-subline", "waiting on you")
     open!(view)
-    assert has_element?(view, "#decision-panel", "Approve changeset v1")
+    assert has_element?(view, "#way-sheet #way-take", "Approve and merge")
 
-    view
-    |> form("#decision-form", %{"note" => "ship it"})
-    |> render_submit(%{"decision" => "approved"})
+    take(view, "approve", %{"note" => "ship it"})
 
     assert Tickets.get!(ticket.id).state == "merged"
     {:ok, head} = Git.resolve(bare, "refs/heads/main")
@@ -122,7 +114,7 @@ defmodule ForgeWeb.TicketChangesTest do
 
     # Each opens where it is, to that version (`ui.md` § Reading an artifact).
     for name <- ~w(refinement.md plan.md) do
-      peek = "#" <> ForgeWeb.Peek.id("decision-#{ticket.id}-from", name)
+      peek = "#" <> ForgeWeb.Peek.id("way-#{ticket.id}-from", name)
       assert has_element?(view, peek <> " > button.decision-built-from-doc", "#{name} v1")
       view |> element(peek <> " > button") |> render_click()
 
@@ -133,8 +125,8 @@ defmodule ForgeWeb.TicketChangesTest do
              )
     end
 
-    refute has_element?(view, "#decision-built-from", "commit-message")
-    refute has_element?(view, "#decision-built-from", "spent")
+    refute has_element?(view, "#way-built-from", "commit-message")
+    refute has_element?(view, "#way-built-from", "spent")
 
     Forge.Repo.update_all(
       from(t in Forge.Tickets.Ticket, where: t.id == ^ticket.id),
@@ -143,7 +135,7 @@ defmodule ForgeWeb.TicketChangesTest do
 
     {:ok, view, _html} = live(conn, changes(context))
     open!(view)
-    assert has_element?(view, "#decision-built-from", ForgeWeb.Format.windows(300_000))
+    assert has_element?(view, "#way-built-from", ForgeWeb.Format.windows(300_000))
   end
 
   # The operator reads what the merge will commit and then confirms; the text is the agent's and
@@ -181,7 +173,8 @@ defmodule ForgeWeb.TicketChangesTest do
     refute block =~ "view only"
     refute block =~ "<textarea"
     refute block =~ "<input"
-    assert has_element?(view, ~s(button[value="approved"]))
+    refute take_disabled?(view)
+    assert has_element?(view, "#way-sheet #way-take", "Approve and merge")
   end
 
   # Approving with nothing written for the commit to say parks the ticket in its merging state,
@@ -199,9 +192,10 @@ defmodule ForgeWeb.TicketChangesTest do
 
     assert block =~ "nothing to merge yet"
     refute block =~ "view only"
-    refute has_element?(view, ~s(button[value="approved"]))
-    # Reject still is: a ticket nobody wrote a message for is one to send back.
-    assert has_element?(view, ~s(button[value="rejected"]))
+    assert take_disabled?(view)
+    assert has_element?(view, "#way-bar #way-forward[disabled]")
+    # Send back still is: a ticket nobody wrote a message for is one to send back.
+    assert has_element?(view, "#way-sheet #way-pick-reject")
   end
 
   # Files marks each document with whether it was approved, and that mark is the operator's
@@ -294,10 +288,9 @@ defmodule ForgeWeb.TicketChangesTest do
     refute has_element?(view, ~s([id="changes-doc-presentation.md"]))
   end
 
-  # `docs/design/ui.md` § Changes, *What next*: the presentation ends in the decision, so a person
-  # who read it to the end decides there. One button takes the way picked, and says so until one
-  # is; picking writes nothing to the row's panel, which stays folded.
-  describe "what next, at the presentation's foot" do
+  # `docs/design/ui.md` § The way forward: the bar is at the foot of Changes too, so a person who
+  # read the presentation to the end decides from where they are. Nothing is drawn under it.
+  describe "the way forward, from Changes" do
     setup context do
       sha = commit_on_branch(context, "score.ex", "def persist, do: :ok")
       changeset!(context.ticket, sha)
@@ -305,98 +298,57 @@ defmodule ForgeWeb.TicketChangesTest do
       :ok
     end
 
-    test "approves from the foot, merging what the panel would", context do
+    test "approves from the bar, merging what the sheet would", context do
       %{conn: conn, ticket: ticket} = context
       commit_message!(ticket, "Persist the scores\n")
       pend_merge(ticket)
 
       {:ok, view, _html} = live(conn, changes(context))
 
-      assert has_element?(view, "#changes-presentation #next-step")
-      assert has_element?(view, "#next-step-button[disabled]", "Pick what happens next")
+      assert has_element?(view, "#frame-composer #way-bar #way-forward", "Approve and merge")
+      refute has_element?(view, "#next-step")
 
-      assert has_element?(
-               view,
-               "label[for=next-approve]",
-               "Merges into main as “Persist the scores”"
-             )
-
-      view |> form("#next-step-form", %{"decision" => "approved"}) |> render_change()
-
-      refute has_element?(view, "#decision-panel")
-      refute has_element?(view, "#next-step-button[disabled]")
-      assert has_element?(view, "#next-step-button", "Approve v1")
-
-      view |> form("#next-step-form", %{"decision" => "approved"}) |> render_submit()
+      view |> form("#way-forward-form") |> render_submit()
 
       assert Tickets.get!(ticket.id).state == "merged"
     end
 
-    test "sends it back only with a note, and then points at the ways forward", context do
+    test "sends it back only with a note", context do
       %{conn: conn, ticket: ticket} = context
       commit_message!(ticket, "Persist the scores\n")
       pend_merge(ticket)
 
       {:ok, view, _html} = live(conn, changes(context))
-      refute has_element?(view, "#next-step-note")
+      open!(view)
+      pick(view, "reject")
+      assert take_disabled?(view)
 
-      view |> form("#next-step-form", %{"decision" => "rejected"}) |> render_change()
+      take(view, "reject", %{"note" => " "})
+      assert has_element?(view, "#way-sheet #way-error", "a reject needs a note")
+      assert Tickets.get!(ticket.id).pending_transition != nil
 
-      assert has_element?(view, "#next-step-note")
-      assert has_element?(view, "#next-step-button[disabled]", "Send it back")
-      refute has_element?(view, "#decision-panel")
-
-      view
-      |> form("#next-step-form", %{"decision" => "rejected", "note" => "Keep the old table"})
-      |> render_change()
-
-      refute has_element?(view, "#next-step-button[disabled]")
-
-      view
-      |> form("#next-step-form", %{"decision" => "rejected", "note" => "Keep the old table"})
-      |> render_submit()
-
-      ticket = Tickets.get!(ticket.id)
-      assert ticket.state == "review_ready"
-      assert ticket.status == :stuck
-
-      {:ok, view, _html} = live(conn, changes(context))
-      refute has_element?(view, "#next-step-form")
-      assert has_element?(view, "#next-step a#next-step-ways[href$=\"?tab=steps\"]")
+      take(view, "reject", %{"note" => "Keep the old table"})
+      assert Tickets.get!(ticket.id).pending_transition == nil
+      refute has_element?(view, "#way-sheet")
     end
 
-    # The rule is the operation's: a press that arrives with no note is refused, and nothing moves.
-    test "a rejection pressed without a note is refused", context do
-      %{conn: conn, ticket: ticket} = context
-      commit_message!(ticket, "Persist the scores\n")
-      pend_merge(ticket)
-
-      {:ok, view, _html} = live(conn, changes(context))
-
-      view
-      |> form("#next-step-form", %{"decision" => "rejected"})
-      |> render_submit(%{"note" => " "})
-
-      assert Tickets.get!(ticket.id).status == :active
-    end
-
-    # A merge without the message it would carry cannot be approved, here as in the panel.
-    test "offers only Send it back while there is no commit message", context do
+    test "cannot approve a merge with no message, and still sends it back", context do
       %{conn: conn, ticket: ticket} = context
       pend_merge(ticket)
 
       {:ok, view, _html} = live(conn, changes(context))
 
-      refute has_element?(view, "#next-approve")
-      assert has_element?(view, "#next-reject")
-      assert has_element?(view, "#next-step", "cannot be approved until")
+      assert has_element?(view, "#way-bar #way-forward[disabled]")
+      open!(view)
+      assert has_element?(view, "#way-sheet", "cannot be approved until")
+      assert has_element?(view, "#way-sheet #way-pick-reject")
     end
 
     test "is not drawn while nothing waits and nothing stopped", context do
       {:ok, view, _html} = live(context.conn, changes(context))
 
       assert has_element?(view, "#changes-presentation")
-      refute has_element?(view, "#next-step")
+      refute has_element?(view, "#way-bar")
     end
   end
 
@@ -1239,7 +1191,7 @@ defmodule ForgeWeb.TicketChangesTest do
       pend_merge(ticket)
       Forge.Events.notify(ticket.id)
 
-      assert has_element?(view, "#decision-row")
+      assert has_element?(view, "#way-bar #way-forward")
       assert has_element?(view, "#changes-files-view")
       refute has_element?(view, "#changes #changes-presentation")
 
@@ -1328,7 +1280,7 @@ defmodule ForgeWeb.TicketChangesTest do
 
   # `18f`: on a wide screen the row carries the message's first line inline; CSS shows it there
   # and nowhere narrower, so what is asserted is that the row holds it.
-  test "the approval row carries the commit message's subject", context do
+  test "the approval's choice row carries the commit message's subject", context do
     %{conn: conn, ticket: ticket} = context
     sha = commit_on_branch(context, "score.ex", "def persist, do: :ok")
     changeset!(ticket, sha)
@@ -1337,8 +1289,11 @@ defmodule ForgeWeb.TicketChangesTest do
 
     {:ok, view, _html} = live(conn, ticket_page(context))
 
-    assert view |> element("#decision-row #decision-will-commit") |> render() =~
-             ~r/will commit<\/span>\s*Persist the scores\s*</
+    open!(view)
+
+    row = ~s(#way-sheet label[for="way-pick-approve"])
+    assert view |> element(row) |> render() =~ "Persist the scores"
+    assert has_element?(view, row, "Merges into main as “Persist the scores”")
   end
 
   describe "an excerpt" do

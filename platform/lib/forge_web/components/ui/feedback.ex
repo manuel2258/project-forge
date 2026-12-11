@@ -15,7 +15,7 @@ defmodule ForgeWeb.UI.Feedback do
   open questions that will stay unanswered, a branch that does not merge cleanly. Not a toast; it
   stays. `accent` leads its title with an amber ◆ and is for what waits on you; `warning` is a
   consequence that waits on nobody — "1 open question will stay unanswered" — and leads its title
-  with `△` in warning (`docs/design/ui.md` § Colour).
+  with the warning icon, in warning (`docs/design/ui.md` § Colour).
   """
   attr :tone, :string, default: "accent", values: ~w(accent warning danger neutral)
   attr :title, :string, default: nil
@@ -50,6 +50,38 @@ defmodule ForgeWeb.UI.Feedback do
   def error_note(assigns) do
     ~H"""
     <p id={@id} role="alert" class={["ui-error-note", @class]} {@rest}>{render_slot(@inner_block)}</p>
+    """
+  end
+
+  @doc """
+  The band under the top bar that says what state a ticket is in and that nothing waits on you
+  (`docs/design/ui.md` § The ticket): held, snoozed, taken over. **One line**: what it is in bold,
+  its facts in quiet text after it, and its one button at the line's right end, centred on the
+  band. A long text wraps *under the bold words* (the title and the facts are one run of inline
+  text), and the buttons stay at the right and centred; the grid never lets them wrap below.
+  `inner_block` is what goes under the line across its whole width — a refusal.
+
+  Neutral, as every band is: the surface and the quiet ink, never the accent.
+  """
+  attr :id, :string, default: nil
+  attr :title, :string, required: true
+  attr :title_id, :string, default: nil
+  attr :class, :any, default: nil
+  attr :rest, :global
+  slot :facts, doc: "quiet text after the title, wrapping under it"
+  slot :actions, doc: "the buttons, at the right end"
+  slot :inner_block, doc: "under the line, the band's width: a refusal"
+
+  def band(assigns) do
+    ~H"""
+    <div id={@id} class={["ui-band", @class]} {@rest}>
+      <p class="ui-band-text">
+        <strong id={@title_id} class="ui-band-title">{@title}</strong>
+        {render_slot(@facts)}
+      </p>
+      <div :if={@actions != []} class="ui-band-actions">{render_slot(@actions)}</div>
+      <div :if={@inner_block != []} class="ui-band-more">{render_slot(@inner_block)}</div>
+    </div>
     """
   end
 

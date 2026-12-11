@@ -175,7 +175,9 @@
   /* In the ticket's details: the width of the row, like the buttons beside it. */
   .snooze-anchor--fill { display: flex; width: 100%; }
   .snooze-anchor--fill > .ui-btn { flex: 1 1 auto; }
-  .snooze-menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30; display: flex; width: max-content; min-width: 17rem; max-width: min(22rem, calc(100vw - 24px)); max-height: min(70dvh, 30rem); flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); box-shadow: 0 8px 28px rgb(0 0 0 / .35); }
+  /* Dropped from the head of the details panel: below its button, not above it. */
+  .snooze-anchor--down .snooze-menu { top: calc(100% + 6px); bottom: auto; }
+  .snooze-menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30; display: flex; width: max-content; min-width: 17rem; max-width: min(22rem, calc(100vw - 24px)); max-height: min(60dvh, 30rem); flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); box-shadow: 0 8px 28px rgb(0 0 0 / .35); }
   .snooze-row { display: flex; width: 100%; min-height: var(--target-min); align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; font-size: 14px; text-align: left; }
   .snooze-row:hover, .snooze-row:focus-visible { background: var(--surface-2, var(--border-soft)); }
   .snooze-row[hidden] { display: none; }

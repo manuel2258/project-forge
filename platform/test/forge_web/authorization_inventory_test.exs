@@ -270,15 +270,15 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"job_live.ex", "first-failure"} => :local,
     {"job_live.ex", "pane"} => :local,
     {"job_live.ex", "show"} => :local,
+    # Put the ticket on hold and stop its run: `Operator.hold/2` and `Operator.stop_now/2`, each
+    # guarded as a member's write and read again for the person pressing, as the details' *Put on
+    # hold* and *Stop now* are.
+    {"job_live.ex", "job:stop"} => :member,
     {"ticket_live.ex", "attachments:withdraw"} => :member,
     # Navigates to a conversation with the reference in the address; sends nothing.
     {"ticket_live.ex", "ask"} => :local,
     {"ticket_live.ex", "more"} => :local,
     {"ticket_live.ex", "notices"} => :local,
-    # A way forward picked is page state; taking it is `transition` or `retry`, guarded in
-    # `Forge.Operator` like every other.
-    {"ticket_live.ex", "forward:pick"} => :local,
-    {"ticket_live.ex", "forward"} => :member,
     {"project_new_live.ex", "create"} => :approved,
     {"project_new_live.ex", "validate"} => :local,
     {"project_settings_live.ex", "issue"} => :manage,
@@ -364,14 +364,13 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"ticket_live.ex", "snooze:change"} => :local,
     {"ticket_live.ex", "snooze:choose"} => :member,
     {"ticket_live.ex", "snooze:bring-back"} => :member,
-    {"queue_live.ex", "queue:pick"} => :local,
     # Which step's line is open on the item on screen: the page's own state, dropped whenever it
     # names an item other than the one the pass is on. It reads what that item's ticket already
     # shows to the same members (its runs and their closing words), and writes nothing.
     {"queue_live.ex", "queue:step"} => :local,
-    # Taken through `ForgeWeb.Operator.Actions`, which resolves the ticket off the wire and goes
-    # through `Forge.Operator`'s membership check (`retry`, `transition`).
-    {"queue_live.ex", "queue:way"} => :member,
+    # The queue's bar and sheet are the way forward's (`way:*` below): its press is translated
+    # into `retry`, `extend` or `transition`, which `ForgeWeb.Operator.Actions` resolves off the
+    # wire and takes through `Forge.Operator`'s membership check.
     # The same operation named by its own event, which the queue refuses an approving way on
     # (`approving: false`): a crafted or older page's event takes the same membership check.
     {"queue_live.ex", "transition"} => :member,
@@ -524,7 +523,8 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"operator/question_form.ex", "form:open"} => :local,
     {"operator/question_form.ex", "questions:send"} => :member,
     {"operator/question_form.ex", "chat:questions:send"} => :member,
-    # The decision row (`docs/design/ui.md` § The decision row). Two pages dispatch every
+    # The decision row of a chat's merge, and every approval and accept (`docs/design/ui.md` § The
+    # way forward). Two pages dispatch every
     # `decision:` event to `ForgeWeb.Operator.Decision`; opening, folding and what the panel's form
     # holds are the page's alone, and each press goes through `Forge.Operator` — `decide/4`,
     # `accept_step/4`, `merge_chat/2` — which asks for the project's `:use` and the person's
@@ -536,10 +536,18 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"ticket_live.ex", "changes:follow"} => :local,
     {"operator/decision.ex", "decision:open"} => :local,
     {"operator/decision.ex", "decision:close"} => :local,
-    {"operator/decision.ex", "decision:change"} => :local,
-    # The picker at the foot of the presentation: the note and the way picked, page state only;
-    # its press is `decision:decide`.
-    {"operator/decision.ex", "decision:next"} => :local,
+    # The way forward's sheet (`docs/design/ui.md` § The way forward, `ForgeWeb.WayForward`): what
+    # it holds is page state only (`way:open`, `way:close`, `way:change`), and a press (`way:take`)
+    # is translated into the `decision:` or `Actions` event it is, which carries its own guard and
+    # reads its ticket off the wire as it did when the page drew the choices itself.
+    {"chat_live.ex", "way:"} => :local,
+    {"ticket_live.ex", "way:"} => :local,
+    {"chat_live.ex", "way:take"} => :member,
+    {"ticket_live.ex", "way:take"} => :member,
+    {"queue_live.ex", "way:"} => :local,
+    {"queue_live.ex", "way:take"} => :member,
+    {"job_live.ex", "way:"} => :local,
+    {"job_live.ex", "way:take"} => :member,
     # A text artifact expanded in place (`ForgeWeb.Peek`): it reads the one version the page put
     # in its assigns, never one the event names (it takes no params), on a page whose mount
     # already asked for membership.

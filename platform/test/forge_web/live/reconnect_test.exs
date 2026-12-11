@@ -131,7 +131,9 @@ defmodule ForgeWeb.ReconnectTest do
       [%{question: question}] = Enum.filter(Forge.Queue.items(user), &(&1.kind == :question))
 
       {:ok, _view, html} = live(conn, ~p"/?item=approval-#{approving.id}")
-      # An approval draws no box here: it links to its ticket's decision row.
+
+      # An approval draws no box of its own here: it links to what it pins, and its sheet's note is
+      # held in the page's drafts like any other (`way:change`).
       assert html =~ "Review refinement.md v1"
 
       {:ok, _view, html} = live(conn, ~p"/?item=questions-#{question.artifact_version_id}")
@@ -139,15 +141,15 @@ defmodule ForgeWeb.ReconnectTest do
       assert_recoverable(html, "the queue's questions")
     end
 
-    # The note a reject needs is typed into the decision's panel, which drops from its row.
-    test "holds on a ticket's decision panel", %{conn: conn, user: user, project: project} do
+    # The note a reject needs is typed into the way forward's sheet, which opens from its bar.
+    test "holds on a ticket's way forward sheet", %{conn: conn, user: user, project: project} do
       ticket = awaiting_approval(project, user)
 
       {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=steps")
-      view |> element("#decision-row button[phx-click='decision:open']") |> render_click()
+      ForgeTest.Way.open!(view)
       html = render(view)
-      assert html =~ "Approve refinement.md v1"
-      assert_recoverable(html, "a ticket's decision panel")
+      assert html =~ "Approve, go to planning"
+      assert_recoverable(html, "a ticket's way forward sheet")
     end
 
     # The ticket's own two surfaces, both drawn by `ForgeWeb.Operator.QuestionForm`: a question
@@ -234,20 +236,24 @@ defmodule ForgeWeb.ReconnectTest do
       %{conn: conn, stuck: ticket, stuck_project: project} = ctx
       {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
 
+      ForgeTest.Way.open!(view)
+
       for way <- ["extend", "again"] do
-        html = view |> form("#ways-forward", %{"way" => way}) |> render_change()
-        assert html =~ ~s(id="forward-#{way}-note")
+        html = view |> form("#way-sheet-form", %{"way" => way}) |> render_change()
+        assert html =~ ~s(id="way-#{way}-note")
         assert_recoverable(html, "a stuck ticket's #{way} fields")
       end
     end
 
     test "hold in the queue, with each way picked", ctx do
-      %{conn: conn, stuck: ticket} = ctx
+      %{conn: conn} = ctx
       {:ok, view, _html} = live(conn, ~p"/")
 
-      for {way, fields} <- [{"extend", "extend"}, {"retry", "again"}] do
-        html = view |> form("#ways-#{ticket.id}", %{"way" => way}) |> render_change()
-        assert html =~ ~s(id="queue-#{ticket.id}-#{fields}-note")
+      ForgeTest.Way.open!(view)
+
+      for way <- ["extend", "again"] do
+        html = view |> form("#way-sheet-form", %{"way" => way}) |> render_change()
+        assert html =~ ~s(id="way-#{way}-note")
         assert_recoverable(html, "the queue's #{way} fields")
       end
     end
@@ -259,7 +265,8 @@ defmodule ForgeWeb.ReconnectTest do
       ticket |> Ecto.Changeset.change(usage: 98_000_000) |> Forge.Repo.update!()
       {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
 
-      view |> form("#ways-forward", %{"way" => "extend"}) |> render_change()
+      ForgeTest.Way.open!(view)
+      view |> form("#way-sheet-form", %{"way" => "extend"}) |> render_change()
 
       replayed = %{
         "way" => "extend",
@@ -270,7 +277,7 @@ defmodule ForgeWeb.ReconnectTest do
         "raise" => "7M"
       }
 
-      html = view |> form("#ways-forward", replayed) |> render_change(%{"_target" => ["raise"]})
+      html = view |> form("#way-sheet-form", replayed) |> render_change(%{"_target" => ["raise"]})
 
       assert html =~ ~s(value="9M")
       assert html =~ ~s(value="40")
@@ -279,17 +286,18 @@ defmodule ForgeWeb.ReconnectTest do
       assert html =~ ~s(value="5h")
       assert html =~ ~s(value="7M")
       assert html =~ "Look at the parser."
-      assert has_element?(view, "#forward-extend-fields")
+      assert has_element?(view, "#way-extend-fields")
     end
 
     test "put back what was typed in the queue", ctx do
-      %{conn: conn, stuck: ticket} = ctx
+      %{conn: conn} = ctx
       {:ok, view, _html} = live(conn, ~p"/")
-      view |> form("#ways-#{ticket.id}", %{"way" => "extend"}) |> render_change()
+      ForgeTest.Way.open!(view)
+      view |> form("#way-sheet-form", %{"way" => "extend"}) |> render_change()
 
       html =
         view
-        |> form("#ways-#{ticket.id}", %{
+        |> form("#way-sheet-form", %{
           "way" => "extend",
           "tokens" => "3M",
           "timeout" => "5h",
@@ -350,16 +358,16 @@ defmodule ForgeWeb.ReconnectTest do
     } do
       ticket = awaiting_approval(project, user)
       {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
-      refute has_element?(view, "#decision-panel")
+      refute has_element?(view, "#way-sheet")
 
-      # The panel's form exists only while it is open, so its replay opens it again.
-      render_hook(view, "decision:change", %{"note" => "pinned at the wrong one"})
+      # The sheet's form exists only while it is open, so its replay opens it again.
+      render_hook(view, "way:change", %{"way" => "reject", "note" => "pinned at the wrong one"})
 
-      assert view |> element("#decision-form textarea[name=note]") |> render() =~
+      assert view |> element("#way-sheet-form textarea[name=note]") |> render() =~
                "pinned at the wrong one"
 
-      # And the Reject the note enables is enabled again with it.
-      refute has_element?(view, ~s(#decision-form button[value="rejected"][disabled]))
+      # And the Send back the note enables is enabled again with it.
+      refute ForgeTest.Way.take_disabled?(view)
     end
 
     # The list can change while a socket is away: the worker that offered `max` was replaced by one
@@ -879,7 +887,7 @@ defmodule ForgeWeb.ReconnectTest do
       for site <- [
             {"components/chat_views.ex", "send"},
             {"live/chats_live.ex", "chat:start"},
-            {"live/operator/decision.ex", "decision:decide"},
+            {"components/way_forward.ex", "way:take"},
             {"components/proposals_view.ex", "decide_proposal"},
             {"live/operator/components.ex", "write_document"},
             {"live/project_live.ex", "release:start"},
@@ -892,11 +900,7 @@ defmodule ForgeWeb.ReconnectTest do
             # (`docs/design/ui.md` § Milestones).
             {"components/milestones_view.ex", "milestones:create"},
             {"components/milestones_view.ex", "milestones:update"},
-            {"components/ticket_views.ex", "retitle"},
-            # The Extend and Run again fields under a stuck ticket's ways forward, on its page and
-            # in the queue (`ForgeWeb.Components.MoreRoom`).
-            {"components/ticket_views.ex", "forward"},
-            {"live/queue_live.ex", "queue:way"}
+            {"components/ticket_views.ex", "retitle"}
           ] do
         assert site in recovering, "#{inspect(site)} is not in the scan at all"
       end

@@ -69,6 +69,10 @@ defmodule ForgeWeb.Operator.Actions do
     """
   end
 
+  @doc "Whether `refusal` is one of `at`'s: what `refused/1` draws, for a page that must know."
+  @spec refused_at?(map() | nil, list()) :: boolean()
+  def refused_at?(refusal, at), do: here?(refusal, at)
+
   defp here?(nil, _at), do: false
   defp here?(%{at: {:form, _id} = form}, at), do: form in at or :questions in at
   defp here?(%{at: event}, at), do: event in at
@@ -318,6 +322,7 @@ defmodule ForgeWeb.Operator.Actions do
 
   def describe(:already_on_hold), do: "it is already on hold"
   def describe(:not_on_hold), do: "it is not on hold"
+  def describe(:not_running), do: "this run is not running any more. Nothing was held or stopped"
   def describe({:not_holdable, status}), do: "a #{status} ticket cannot be put on hold"
   def describe({:not_releasable, status}), do: "a #{status} ticket cannot be released"
 

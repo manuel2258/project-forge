@@ -91,14 +91,16 @@ first, then the code.
 The short version, because these are the rules most easily broken by habit:
 
 - The product is **quiet**. Structure is 1px rules, not cards; shadows only on what floats or
-  pins. Nothing pulses and nothing is decorative. Live output only where a person is looking at the
+  pins. Nothing pulses (but the one small dot that says something is running) and nothing is
+  decorative. Live output only where a person is looking at the
   work — a conversation's reply, a ticket's running job — and it never scrolls away from what the
   reader is looking at (`docs/design/ui.md` § Motion and structure).
 - **A border means you can tap it.** Identifiers — states, outcomes, branches, artifact names — are
   plain mono text with no box. Boxes are for things that do something.
 - **Accent (amber) means one thing: a human is being waited on.** Never use it for anything else.
-- **Approve, accept and merge live only in a decision row** and the panel it drops; the queue links
-  to a decision and never takes one; the bottom strip only navigates and the composer only replies.
+- **Approve, accept and merge live only in the way forward's foot bar and its sheet** (and a chat's
+  merge in its row); the queue draws the same bar for an approval and a step's Accept; the bottom
+  strip only navigates and the composer only replies.
 - Mono is for things the system named; never for language a person wrote or reads.
 - Phone targets are ≥44px, with the control sizes `docs/design/ui.md` § Space, sizes and targets
   gives. A disabled control keeps its size and place.

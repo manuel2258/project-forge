@@ -119,12 +119,6 @@
      the page (UX pass, B28). */
   .ticket-steps + .ticket-section { padding-top: 0; border-top: 0; }
 
-  /* The way forward's button, under the choices it commits from 768; the dock's on a phone. */
-  .ticket-forward-inline { display: none; }
-  @media (min-width: 768px) {
-    .ticket-forward-inline { display: flex; }
-    .ticket-dock.ticket-dock--forward { display: none; }
-  }
 
   /* -- the release (`21e`) ----------------------------------------------------------------- */
 
@@ -181,9 +175,48 @@
     font-size: 12.5px;
   }
 
+  /* -- the Now card: what is going on, and since when (ui.md § Steps) ----------------------- */
+
+  .now-card {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 20px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-1);
+  }
+  .now-card-head { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-family: var(--font-mono); font-size: 12.5px; }
+  .now-card-state { color: var(--info); font-size: 14px; font-weight: 600; }
+  .now-card-job,
+  .now-card-turns,
+  .now-card-since { color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; }
+  /* What an agent wrote is text: three lines, then cut, and a long word never widens the card past
+     a phone's edge. */
+  .now-card-words {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .now-card-wait { color: var(--ink-2); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+  .now-card-open { display: inline-flex; min-height: var(--target-min); align-items: center; align-self: flex-start; color: var(--link); font-size: 13.5px; }
+
   /* -- the details (`6d`) ------------------------------------------------------------------ */
 
   .ticket-details { display: flex; flex-direction: column; gap: 18px; }
+  /* The actions at the head: one row, wrapping rather than cutting a label; a take-over that asks
+     whether to stop the run takes a line of its own. */
+  .details-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .details-actions > #take-over { flex: 0 1 auto; }
+  .details-actions > #take-over:has(#take-over-choice) { flex-basis: 100%; }
+  .details-docs { align-self: flex-start; min-height: 44px; display: inline-flex; align-items: center; color: var(--link); font-size: 13px; }
   .ticket-details-title { font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
   .ticket-details-sub { margin-top: 4px; color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; }
   .ticket-usage-track { display: block; height: 4px; margin-top: 8px; background: var(--track); }
@@ -327,38 +360,30 @@
   .work-act-turn::before,
   .work-act-turn::after { height: 1px; flex: 1 1 0%; background: var(--border-soft); content: ""; }
 
-  /* -- on hold (docs/design/ui.md § The ticket) -----------------------------------------------
-     A neutral band where a status goes: the surface and the quiet ink, never the accent, because
-     nothing waits on you. */
-  .ticket-hold { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px var(--gutter, 16px); border-bottom: 1px solid var(--border-soft); background: var(--surface-1); max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain; }
-  .ticket-hold-line { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-  .ticket-hold-word { font-family: var(--font-mono); font-size: 12px; letter-spacing: var(--tracking-eyebrow); text-transform: uppercase; color: var(--ink-2); }
-  .ticket-hold-waits { min-width: 0; overflow-wrap: anywhere; color: var(--ink-3); font-size: 13px; }
-  .ticket-hold-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  /* A taken-over ticket's band (docs/design/ui.md § The ticket): the same neutral band, with the
-     fetch line and the hand-back picker under the words, each on a line of its own. */
-  .ticket-takeover > .ticket-takeover-fetch, .ticket-takeover > [id="hold-refusal"] { flex: 1 1 100%; min-width: 0; }
-  .ticket-handback > summary { display: inline-flex; cursor: pointer; align-items: center; list-style: none; }
-  .ticket-handback > summary::-webkit-details-marker { display: none; }
-  .ticket-handback[open] { flex: 1 1 100%; }
-  .ticket-handback-form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-  /* The band is pinned under the top bar and the picker can be taller than a short phone: the band
-     is capped and scrolls (`.ticket-hold`), and Hand back stays at its foot (ui.md § The ticket). The
-     shadow is the band's own surface, so what scrolls under the button does not show around it. */
-  .ticket-handback-form > button[type="submit"] { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 0 0 10px var(--surface-1); }
-  .ticket-handback-steps { display: flex; flex-direction: column; gap: 2px; min-width: 0; border: 0; padding: 0; margin: 0; }
-  .ticket-handback-step { display: flex; min-height: 44px; min-width: 0; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 14px; }
-  .ticket-handback-name { overflow-wrap: anywhere; }
-  .ticket-handback-kind { font-family: var(--font-mono); font-size: 11px; letter-spacing: var(--tracking-eyebrow); text-transform: uppercase; color: var(--ink-3); }
+  /* -- the bands (docs/design/ui.md § The ticket) ---------------------------------------------
+     A neutral band under the top bar where a status goes: the surface and the quiet ink, never the
+     accent, because nothing waits on you. One line (`ForgeWeb.UI.Feedback.band/1`): what it is in
+     bold and its facts after it are one run of text, which wraps under the bold words; its buttons
+     are the second grid column, at the right and centred on the band, and never wrap below it. */
+  .ui-band { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 8px var(--gutter, 16px); border-bottom: 1px solid var(--border-soft); background: var(--surface-1); max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain; }
+  .ui-band-text { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--ink-3); font-size: 13px; line-height: 1.4; }
+  .ui-band-title { margin-right: .5em; color: var(--ink); font-size: 13px; font-weight: 600; }
+  .ui-band-fact { margin-right: .5em; }
+  .ui-band-actions { display: flex; align-items: center; gap: 8px; }
+  /* No row gap: a `more` that holds only whitespace is still a grid row, and a gap on it moved the
+     buttons off the band's middle. What it holds keeps its distance as its own margin. */
+  .ui-band-more { grid-column: 1 / -1; min-width: 0; }
+  .ui-band-more > :first-child { margin-top: 6px; }
+  .ui-band-more:empty { display: none; }
+  /* A taken-over ticket's fetch line is the copy button's, so nothing else is drawn for it. */
   .ticket-moved { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 6px 0; }
   .ticket-moved-commits { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; font-size: 13px; }
   .ticket-moved-commit { display: flex; min-width: 0; gap: 8px; }
-  .ticket-moved-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .ticket-handback-missing { overflow-wrap: anywhere; color: var(--ink-2); font-size: 13px; }
   .ticket-retitle { display: flex; align-items: flex-end; gap: 8px; }
   .ticket-retitle-field { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; }
   .ticket-milestone-form { display: flex; }
   @media (width >= 768px) {
-    .ticket-hold { padding: 10px var(--gutter-desk); }
+    .ui-band { padding: 8px var(--gutter-desk); }
   }
 }

@@ -141,7 +141,7 @@ defmodule ForgeWeb.Actions do
   def now_words({:rate_limited, %DateTime{} = at}),
     do: "rate limited, resumes #{Calendar.strftime(at, "%H:%M")} UTC"
 
-  def now_words({:switching}), do: "△ limited · switching credential"
+  def now_words({:switching}), do: "limited · switching credential"
   def now_words({:memory, payload}), do: Forge.Jobs.Memory.sentence(payload)
   def now_words({:action, action}), do: doing(kind(action), action)
 
@@ -419,7 +419,13 @@ defmodule ForgeWeb.Actions do
     ~H"""
     <ul class="flex flex-col gap-0.5 text-info">
       <li :for={todo <- @todos} class={["flex gap-2", todo["status"] == "completed" && "opacity-50"]}>
-        <span aria-hidden="true" class="shrink-0">{todo_mark(todo["status"])}</span>
+        <span aria-hidden="true" class="shrink-0">
+          <ForgeWeb.Indicators.mark
+            :if={todo["status"] == "in_progress"}
+            topology={:job}
+            running
+          /><span :if={todo["status"] != "in_progress"}>{todo_mark(todo["status"])}</span>
+        </span>
         <span class="min-w-0 break-words font-sans text-sm/[1.4]">{todo_text(todo)}</span>
       </li>
     </ul>
@@ -427,7 +433,6 @@ defmodule ForgeWeb.Actions do
   end
 
   defp todo_mark("completed"), do: "☑"
-  defp todo_mark("in_progress"), do: "▸"
   defp todo_mark(_pending), do: "☐"
 
   @doc "What a plan item says: while it is in progress, its present-tense form if it has one."

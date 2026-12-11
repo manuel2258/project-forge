@@ -1,8 +1,8 @@
 defmodule ForgeWeb.TicketJumpLiveTest do
   @moduledoc """
-  The fold of other states on a ticket's Steps (`docs/design/ui.md` § Steps): every state no arrow
-  reaches, each a jump, behind a fold below the ways forward, on the phone's dock too, kept across
-  a reconnect, and read back in Steps (ticket 56, criteria 14 to 18, 22, 23).
+  The fold of other states in the way forward's sheet (`docs/design/ui.md` § The way forward):
+  every state no arrow reaches, each a jump, behind a fold below the ways, kept across a reconnect,
+  and read back in Steps (ticket 56, criteria 14 to 18, 22, 23; ticket 107).
   """
 
   use ForgeWeb.ConnCase, tier: :integration
@@ -10,6 +10,7 @@ defmodule ForgeWeb.TicketJumpLiveTest do
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
   import Forge.MergeFixtures
+  import ForgeTest.Way, only: [open!: 1, take_disabled?: 1]
 
   alias Forge.{Artifacts, Jobs, Projects, Repo, Tickets}
 
@@ -48,39 +49,39 @@ defmodule ForgeWeb.TicketJumpLiveTest do
 
   defp html_of(view, selector), do: view |> element(selector) |> render()
 
-  # What a person does: open the fold, and then pick a row in it.
+  # What a person does: open the sheet, open the fold, and then pick a row in it.
   defp open_fold(view, way \\ nil) do
-    view |> form("#ways-forward", %{"other" => "open"}) |> render_change()
-
-    if way,
-      do: view |> form("#ways-forward", %{"other" => "open", "way" => way}) |> render_change()
+    open!(view)
+    view |> form("#way-sheet-form", %{"other" => "open"}) |> render_change()
+    if way, do: view |> form("#way-sheet-form", %{"way" => way}) |> render_change(), else: view
   end
 
   test "the fold sits under the arrows, closed, and lists every other state when opened", ctx do
     %{conn: conn, project: project, ticket: ticket} = ctx
     stuck!(ticket)
     {:ok, view, _html} = live(conn, page(project, ticket))
+    open!(view)
 
     # The arrow to `planning` is as it was; the other states are behind the fold.
-    assert has_element?(view, ~s(#ways-forward input[value="to:planning"]))
-    assert has_element?(view, "#ways-other-toggle")
-    assert has_element?(view, "#ways-other", "Other states")
-    refute has_element?(view, ~s(#ways-forward input[value^="jump:"]))
+    assert has_element?(view, ~s(#way-sheet input[value="to:planning"]))
+    assert has_element?(view, "#way-other-toggle")
+    assert has_element?(view, "#way-others", "Other states")
+    refute has_element?(view, ~s(#way-sheet input[value^="jump:"]))
 
     open_fold(view)
 
     for state <- ~w(implementing review_ready chatting merged integrating) do
-      assert has_element?(view, ~s(#ways-forward input[value="jump:#{state}"])), state
+      assert has_element?(view, ~s(#way-sheet input[value="jump:#{state}"])), state
     end
 
     # Closing it hides them again: the checkbox is the fold's state, not a one-way latch.
-    render_hook(view, "forward:pick", %{})
-    refute has_element?(view, ~s(#ways-forward input[value^="jump:"]))
+    render_hook(view, "way:change", %{})
+    refute has_element?(view, ~s(#way-sheet input[value^="jump:"]))
     open_fold(view)
 
     # Not the arrow's own target, and not the state it rests in unless nothing leads to it.
-    refute has_element?(view, ~s(#ways-forward input[value="jump:planning"]))
-    assert has_element?(view, "#way-jump\\:review_ready", "")
+    refute has_element?(view, ~s(#way-sheet input[value="jump:planning"]))
+    assert has_element?(view, "#way-pick-jump-review_ready", "")
     assert render(view) =~ "no transition leads here"
     assert render(view) =~ "Jump to review_ready"
   end
@@ -102,20 +103,18 @@ defmodule ForgeWeb.TicketJumpLiveTest do
     refute has_element?(view, ~s(input[value="jump:review_ready"][disabled]))
   end
 
-  test "the button of a row that cannot be taken is disabled, in the dock and under the rows",
-       ctx do
+  test "the button of a row that cannot be taken is disabled", ctx do
     %{conn: conn, project: project, ticket: ticket} = ctx
     stuck!(ticket)
     {:ok, view, _html} = live(conn, page(project, ticket))
     open_fold(view, "jump:review_ready")
-    refute has_element?(view, "#forward-button-inline[disabled]")
-    refute has_element?(view, "#forward-button[disabled]")
+    refute take_disabled?(view)
 
     # `implementing` needs `plan.md`, which has no version, so its row cannot be chosen; what can
-    # arrive is a pick replayed on a rejoin (`forward:pick`), and it takes nothing.
-    render_hook(view, "forward:pick", %{"other" => "open", "way" => "jump:implementing"})
-    assert has_element?(view, "#forward-button-inline[disabled]", "Jump to implementing")
-    assert has_element?(view, "#forward-button[disabled]", "Jump to implementing")
+    # arrive is a pick replayed on a rejoin (`way:change`), and it takes nothing.
+    render_hook(view, "way:change", %{"other" => "open", "way" => "jump:implementing"})
+    assert has_element?(view, "#way-sheet #way-take[disabled]", "Jump to implementing")
+    assert take_disabled?(view)
   end
 
   # Criterion 10 on the page: what a person reads under Changes for a reopened ticket is what the
@@ -157,9 +156,11 @@ defmodule ForgeWeb.TicketJumpLiveTest do
     open_fold(view)
 
     assert render(view) =~ "merges, approving the changeset v1 in your name"
-    row = ~s(#ways-forward label[for="way-jump:merged"])
+    row = ~s(#way-sheet label[for="way-pick-jump-merged"])
     assert has_element?(view, row, "merges, approving")
-    assert has_element?(view, row, "· no transition leads here")
+    # The size of what it would approve, as the page read it: one file, one line added.
+    assert has_element?(view, row, "· +1 −0 in 1 file · no transition leads here")
+    assert has_element?(view, row, "no transition leads here")
     refute has_element?(view, row, "rests there")
 
     # The words for a state that merges are the state's, wherever they are drawn (the queue too).
@@ -179,10 +180,9 @@ defmodule ForgeWeb.TicketJumpLiveTest do
     {:ok, view, _html} = live(conn, page(project, ticket))
     open_fold(view, "jump:review_ready")
 
-    assert has_element?(view, "#forward-button-inline", "Jump to review_ready")
-    assert has_element?(view, ".ticket-dock--forward #forward-button", "Jump to review_ready")
+    assert has_element?(view, "#way-take", "Jump to review_ready")
 
-    html = view |> form("#ways-forward") |> render_submit()
+    html = view |> form("#way-sheet-form") |> render_submit()
     assert html =~ "Jumped to review_ready"
     assert %{state: "review_ready"} = Tickets.get!(ticket.id)
 
@@ -290,12 +290,12 @@ defmodule ForgeWeb.TicketJumpLiveTest do
     # What the client replays on a rejoin is the form's change, whole.
     {:ok, view, _html} = live(conn, page(project, ticket))
     open_fold(view, "jump:review_ready")
-    assert has_element?(view, ~s(#ways-other-toggle[checked]))
+    assert has_element?(view, ~s(#way-other-toggle[checked]))
     assert has_element?(view, ~s(input[value="jump:review_ready"][checked]))
 
     {:ok, fresh, _html} = live(conn, page(project, ticket))
     refute has_element?(fresh, ~s(input[value="jump:review_ready"]))
-    render_hook(fresh, "forward:pick", %{"other" => "open", "way" => "jump:review_ready"})
+    render_hook(fresh, "way:change", %{"other" => "open", "way" => "jump:review_ready"})
     assert has_element?(fresh, ~s(input[value="jump:review_ready"][checked]))
   end
 
@@ -304,12 +304,13 @@ defmodule ForgeWeb.TicketJumpLiveTest do
     stuck!(ticket, "merged", :done)
     {:ok, view, _html} = live(conn, page(project, ticket))
 
-    refute has_element?(view, ~s(#ways-forward input[value^="to:"]))
-    assert has_element?(view, "#ways-other", "Other states")
+    open!(view)
+    refute has_element?(view, ~s(#way-sheet input[value^="to:"]))
+    assert has_element?(view, "#way-others", "Other states")
 
     ticket |> Ecto.Changeset.change(status: :cancelled) |> Repo.update!()
     {:ok, cancelled, _html} = live(conn, page(project, ticket))
-    refute has_element?(cancelled, "#ways-other")
+    refute has_element?(cancelled, "#way-bar")
   end
 
   # Between a job's end and what the engine does with it the ticket is active in a state that runs
@@ -318,7 +319,12 @@ defmodule ForgeWeb.TicketJumpLiveTest do
     %{conn: conn, project: project, ticket: ticket} = ctx
     stuck!(ticket, "refining", :active)
     {:ok, view, _html} = live(conn, page(project, ticket))
-    refute has_element?(view, "#ways-other")
+
+    # What a person has then is Run again, as before; the other states are not offered.
+    open!(view)
+    assert has_element?(view, ~s(#way-sheet input[value="again"]))
+    refute has_element?(view, "#way-others")
+    refute has_element?(view, ~s(#way-sheet input[value^="jump:"]))
   end
 
   test "a press drawn as an arrow whose target is now a jump is refused in words", ctx do

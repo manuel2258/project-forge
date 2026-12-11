@@ -35,7 +35,9 @@ defmodule ForgeWeb.ProjectRows do
       >
         <:meta>
           <span class="project-open">{row.open_tickets} open</span>
-          <span :if={row.running > 0} class="project-running">▸ {row.running} running</span>
+          <span :if={row.running > 0} class="project-running">
+            <ForgeWeb.Indicators.mark topology={:job} running /> {row.running} running
+          </span>
           <span class="project-runs-on">{runs_on(row)}</span>
         </:meta>
         <:trailing>
@@ -81,7 +83,8 @@ defmodule ForgeWeb.ProjectRows do
         </span>
         <span role="cell" class={[row.running > 0 && "project-running"]}>
           <span :if={row.running == 0} class="projects-table-zero">0</span>
-          {if row.running > 0, do: "▸ #{row.running}"}
+          <ForgeWeb.Indicators.mark :if={row.running > 0} topology={:job} running />
+          {if row.running > 0, do: row.running}
         </span>
         <span role="cell">
           <span :if={row.open_tickets == 0} class="projects-table-zero">0</span>

@@ -303,9 +303,19 @@ defmodule ForgeWeb.WorkflowMap do
       rx="6"
       class={["wf-map-rect", @selected && "wf-map-rect--selected"]}
     />
+    <%!-- A job state's mark is the small blue dot, a circle of its own (an SVG label has no markup
+          to put the component in); the label starts after it. The other kinds keep their glyph. --%>
+    <circle
+      :if={@box.topology == :job}
+      cx={@box.x + 14}
+      cy={@box.y + 16}
+      r="3.5"
+      class="wf-map-dot"
+    />
     <text x={@box.x + 10} y={@box.y + 20} class="wf-map-name">
-      <tspan class="wf-map-mark">{Topology.mark(@box.topology)}</tspan>
-      {@box.label}
+      <tspan :if={@box.topology != :job} class="wf-map-mark">{Topology.mark(@box.topology)}</tspan>
+      <tspan :if={@box.topology == :job} dx="12">{@box.label}</tspan>
+      <tspan :if={@box.topology != :job}>{@box.label}</tspan>
     </text>
     <%!-- How many open tickets rest here, in figures: the dots alone had to be counted. --%>
     <text

@@ -5,10 +5,10 @@ defmodule ForgeWeb.TicketViews do
   on a wide screen, the document a decision waits on beside the view.
 
   **Where the Decide tab's contents went** (`ui.md` § Steps): a document's questions to the
-  question pane in the dock, on every view; the transition card and *Run again* to **Ways
-  forward** under the current step — a choice row each and a dock button naming the one picked;
+  question pane in the dock, on every view; the transition card and *Run again* to the way
+  forward's bar and sheet at the foot (`ForgeWeb.WayForward`), on every view;
   a human state's editors and the merge queue to the current step; assumptions under Steps,
-  unaccented; the not-buildable page to Steps' whole content. The approval is the decision row's.
+  unaccented; the not-buildable page to Steps' whole content. The approval is the bar's.
 
   Every control here sends an event `TicketLive` handles; nothing in this module handles one.
   """
@@ -25,13 +25,14 @@ defmodule ForgeWeb.TicketViews do
 
   alias Forge.{Artifacts, Conversations, Git, Jobs, Projects}
   alias ForgeCore.Workflow
-  alias ForgeWeb.Components.{MoreRoom, StepAccept}
+  alias ForgeWeb.Components.StepAccept
   alias ForgeWeb.{Diff, FileType, Format, WorkScreen}
-  alias ForgeWeb.Operator.{Actions, Decision, QuestionForm}
+  alias ForgeWeb.Operator.{Actions, QuestionForm}
+  alias ForgeWeb.WayForward
 
   # The events whose type alone does not say what happened: which outcome a batch decided, why the
   # ticket stuck, where it went, why a conversation's request to move it moved nothing, the note a
-  # decision was made with — a rejection always has one (`ui.md` § The decision row). Activity's
+  # decision was made with — a rejection always has one (`ui.md` § The way forward). Activity's
   # *On the ticket* lists these with what each says.
   @said ~w(commands.decided ticket.stuck transition.taken ticket.merge_conflicted
            chat.transition_refused merge_queue.entered merge_queue.returned merge_queue.taken_out
@@ -204,144 +205,7 @@ defmodule ForgeWeb.TicketViews do
   def doc?(%{artifact: artifact, latest: latest}),
     do: latest != nil and artifact.name != Workflow.changeset_artifact()
 
-  # -- ways forward --------------------------------------------------------------------------
-
-  @doc """
-  The ways forward from where the ticket rests (`ui.md` § Steps): a transition the person may take
-  to each state offered, and *Run `<state>` again* when the state can be run again — each with
-  where it leads and what it starts. None while an approval waits, questions block, the merge
-  queue holds the ticket or a chat step's conversation is live: those have their own ways on.
-  """
-  @spec ways(map()) :: [%{value: String.t(), label: String.t(), detail: String.t()}]
-  def ways(%{workflow: workflow, ticket: ticket} = assigns) do
-    moves =
-      if moves?(assigns),
-        do:
-          for(
-            to <- assigns.transitions,
-            do: %{value: "to:" <> to, label: "Move to #{to}", detail: leads(workflow, to)}
-          ),
-        else: []
-
-    extend =
-      if assigns.retry and Map.get(assigns, :extend),
-        do: [
-          %{
-            value: "extend",
-            label: "Extend #{ticket.state}",
-            detail: "the same job carries on with its session, on the room you give it"
-          }
-        ],
-        else: []
-
-    again =
-      if assigns.retry,
-        do: [
-          %{
-            value: "again",
-            label: "Run #{ticket.state} again",
-            detail: "a new job in #{ticket.state}, from what it was handed last time"
-          }
-        ],
-        else: []
-
-    moves ++ extend ++ again
-  end
-
-  # Where a way forward may be offered at all: nothing waits on a decision, a question, the merge
-  # line or a live conversation, which have their own ways on.
-  defp resting?(assigns) do
-    assigns.ticket.pending_transition == nil and blocking(assigns) == [] and
-      assigns.queue == nil and not step_live?(assigns.step)
-  end
-
-  defp moves?(assigns),
-    do: resting?(assigns) and (assigns.ticket.status == :stuck or assigns.human_state)
-
-  @doc """
-  The fold of **other states** under the ways forward (`ui.md` § Steps): every state of the pinned
-  workflow that is not one of the arrows' targets, each a **jump** — a move no transition leads to,
-  taking none and so recording none of its approvals. Drawn where the arrows are, and on a ticket
-  that is done, which has no arrows and is reopened by one; never on a cancelled ticket, and not
-  at all when there is no state to offer.
-
-  `assigns.jumps` is what `ForgeWeb.TicketLive` read of each: its name, whether it merges and what
-  its job would find missing (`Forge.Jobs.missing_inputs/3`, the rule creation uses). A row with
-  something missing is listed and disabled and says what, and that a ticket chat can write it; one
-  into a state that merges is drawn as the approval it records.
-  """
-  @spec fold(map()) :: [map()]
-  def fold(%{workflow: workflow, ticket: ticket} = assigns) do
-    if fold?(assigns) do
-      for jump <- assigns.jumps do
-        %{
-          value: "jump:" <> jump.to,
-          label: "Jump to #{jump.to}",
-          detail: jump_detail(workflow, jump, assigns),
-          disabled: missing_note(workflow, jump.missing),
-          merges: jump.merges,
-          ticket: ticket
-        }
-      end
-    else
-      []
-    end
-  end
-
-  defp fold?(assigns) do
-    # A cancelled ticket is neither stuck, in a human state (that is an *open* ticket's) nor done, so
-    # `moves?/1` and this refuse it without a guard of their own: the fold is never drawn for it.
-    assigns.jumps != [] and
-      (moves?(assigns) or (resting?(assigns) and assigns.ticket.status == :done))
-  end
-
-  defp jump_detail(_workflow, %{merges: true}, assigns) do
-    "merges, approving the changeset#{approving(assigns.changeset)} in your name" <>
-      stat(assigns.diff) <> " · no transition leads here"
-  end
-
-  defp jump_detail(workflow, %{to: to}, _assigns), do: leads_by_jump(workflow, to)
-
-  defp leads_by_jump(workflow, to), do: leads(workflow, to) <> "; no transition leads here"
-
-  defp approving(%{version: version}), do: " v#{version}"
-  defp approving(_none), do: ""
-
-  defp stat(%{added: added, removed: removed, files: files}) when is_list(files),
-    do:
-      " · +#{added} −#{removed} in #{length(files)} #{if length(files) == 1, do: "file", else: "files"}"
-
-  defp stat(_none), do: ""
-
-  # What stops a jump from being taken from the page: the page writes no document, so what is
-  # missing is said with who can write it (`ui.md` § Steps).
-  defp missing_note(_workflow, []), do: nil
-
-  defp missing_note(workflow, names) do
-    made = [Workflow.changeset_artifact(), Workflow.commit_message_artifact()]
-    {produced, written} = Enum.split_with(names, &(&1 in made))
-
-    Enum.join(
-      Enum.reject(
-        [
-          written != [] &&
-            "#{Enum.join(written, ", ")} has no version yet — a ticket chat can write it",
-          produced != [] && produced_by(workflow, produced)
-        ],
-        &(&1 == false)
-      ),
-      "; "
-    )
-  end
-
-  defp produced_by(workflow, names) do
-    Enum.map_join(names, "; ", fn name ->
-      case Workflow.producers(workflow, name) do
-        [] -> "#{name} has no version yet"
-        states -> "#{name} has no version yet — #{Enum.join(states, ", ")} writes it"
-      end
-    end)
-  end
+  # -- what taking an edge starts ----------------------------------------------------------
 
   # What taking the edge starts, in words: the state's kind decides it. Public because the queue
   # offers the same ways and says the same words (`ForgeWeb.QueueLive`).
@@ -364,11 +228,6 @@ defmodule ForgeWeb.TicketViews do
     end
   end
 
-  # No by-hand transition is offered while a step's conversation is live: Accept is the way out
-  # (`docs/design/conversations.md` § A conversation that is a step).
-  defp step_live?(%{current: true, live: true}), do: true
-  defp step_live?(_step), do: false
-
   defp blocking(%{questions: {blocking, _assumed}}), do: blocking
 
   # One form per document version (`docs/design/ui.md` § The question card). A version holding a
@@ -387,24 +246,32 @@ defmodule ForgeWeb.TicketViews do
 
   @doc """
   Whether the dock above the strip has anything: the question pane while a document's questions
-  block, the way forward's button on Steps, or the running job's chip while nothing waits.
+  block, the way forward's bar on every view, or the running job's chip while nothing waits.
   """
   @spec dock?(map()) :: boolean()
   def dock?(assigns),
-    do: questions?(assigns) or button?(assigns) or chip?(assigns) or questions_gone?(assigns)
+    do: questions?(assigns) or way_bar?(assigns) or chip?(assigns) or questions_gone?(assigns)
 
   defp questions?(assigns),
     do: assigns.ticket.pending_transition == nil and blocking(assigns) != []
 
-  defp button?(assigns),
-    do: assigns.view == "steps" and (assigns.ways != [] or assigns.fold != [])
+  # The way forward's bar: anything to press, or a refusal to say where there is nothing left to
+  # press (`ForgeWeb.WayForward.bar/1`).
+  defp way_bar?(%{way: way} = assigns) do
+    way.ways != [] or way.others != [] or way.links != [] or assigns.decision_error != nil or
+      talk_path(assigns) != nil or WayForward.refused_here?(assigns.refusal)
+  end
+
+  # Where Talk goes, beside the way forward, while the ticket's step is a conversation.
+  defp talk_path(%{step: %{current: true, chat: %{id: id}}}), do: ~p"/chats/#{id}"
+  defp talk_path(_assigns), do: nil
 
   # With nothing waiting, the job running now is a quiet chip that opens its page (`5d`) — on
   # Changes and Docs. Steps and Activity lead with the job's own row, which says the same thing a
   # line above (UX pass, B27).
   defp chip?(%{current: %{status: status}, decision: nil, view: view} = assigns)
        when status in [:pending, :running, :waiting, :parked] and view not in ~w(steps activity),
-       do: not questions?(assigns) and not button?(assigns)
+       do: not questions?(assigns) and not way_bar?(assigns)
 
   defp chip?(_assigns), do: false
 
@@ -415,16 +282,13 @@ defmodule ForgeWeb.TicketViews do
 
   defp questions_gone?(_assigns), do: false
 
-  defp picked_merge?(fold, forward), do: Enum.any?(fold, &(&1.value == forward and &1.merges))
-
-  @doc "The dock: the question pane, the way forward's button, or the job's chip."
+  @doc "The dock: the question pane, the way forward's bar, or the job's chip."
   def dock(assigns) do
     assigns =
       assign(assigns,
         pane: questions?(assigns),
-        dock_button: button?(assigns),
-        job_chip: chip?(assigns),
-        picked: Enum.find(assigns.ways ++ assigns.fold, &(&1.value == assigns.forward))
+        way_bar: way_bar?(assigns),
+        job_chip: chip?(assigns)
       )
 
     ~H"""
@@ -450,40 +314,24 @@ defmodule ForgeWeb.TicketViews do
         hidden={[{"ticket", @ticket.id}, {"version", version_id}]}
       />
     </div>
-    <%!-- Under the thumb on a phone; from 768 the step draws it under the choices it commits
-          (`#forward-inline`), and this one is hidden (UX pass, B1). --%>
-    <div :if={@dock_button and not @pane} class="ticket-dock ticket-dock--forward">
-      <.forward_button id="forward-button" picked={@picked} />
-    </div>
+    <WayForward.bar
+      :if={@way_bar}
+      way={@way}
+      open={@decision_open}
+      error={@decision_error}
+      refusal={@refusal}
+      talk={talk_path(assigns)}
+    />
     <div :if={@job_chip} class="ticket-dock ticket-dock--chip">
       <.link
         id="job-chip"
         navigate={~p"/tickets/#{@project.name}/#{@ticket.number}/jobs/#{@current.id}"}
         class="ticket-job-chip"
       >
-        ▸ {@current.state} #{@current.attempt} · {@current.status}
+        <ForgeWeb.Indicators.mark topology={:job} running={@current.status == :running} />
+        {@current.state} #{@current.attempt} · {@current.status}
       </.link>
     </div>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :picked, :map, default: nil
-
-  # The one button that takes the way picked: the dock's on a phone, under the choices from 768.
-  # Nothing is picked until a person picks it, so until then it says so and does nothing.
-  defp forward_button(assigns) do
-    ~H"""
-    <button
-      type="submit"
-      form="ways-forward"
-      id={@id}
-      disabled={is_nil(@picked) or @picked[:disabled] != nil}
-      phx-disable-with="Sending…"
-      class="ui-btn ui-btn--primary ui-btn--lg ui-btn--fill"
-    >
-      {if @picked, do: @picked.label, else: "Pick a way forward"}
-    </button>
     """
   end
 
@@ -525,7 +373,7 @@ defmodule ForgeWeb.TicketViews do
 
   @doc """
   The slim band a release ticket carries under its top bar (`21e`): what it is, who started it and
-  the workflow it runs. Not a decision row — no button, no amber.
+  the workflow it runs. Not a way forward — no button, no amber.
   """
   attr :ticket, :map, required: true
   attr :release, :map, required: true
@@ -552,14 +400,13 @@ defmodule ForgeWeb.TicketViews do
 
   def hold_band(assigns) do
     ~H"""
-    <div id="hold-band" class="ticket-hold">
-      <div class="ticket-hold-line">
-        <span class="ticket-hold-word">On hold</span>
-        <span :if={on_release_words(@on_release)} id="hold-waits" class="ticket-hold-waits">
+    <ForgeWeb.UI.Feedback.band id="hold-band" class="ticket-hold" title="On hold">
+      <:facts>
+        <span :if={on_release_words(@on_release)} id="hold-waits" class="ui-band-fact">
           {on_release_words(@on_release)}
         </span>
-      </div>
-      <div class="ticket-hold-actions">
+      </:facts>
+      <:actions>
         <.button
           id="release-ticket"
           type="button"
@@ -581,9 +428,9 @@ defmodule ForgeWeb.TicketViews do
           phx-click="stop-now"
           phx-value-ticket={@ticket.id}
         />
-      </div>
+      </:actions>
       <Actions.refused id="hold-refusal" refusal={@refusal} at={~w(release-ticket stop-now)} />
-    </div>
+    </ForgeWeb.UI.Feedback.band>
     """
   end
 
@@ -598,7 +445,7 @@ defmodule ForgeWeb.TicketViews do
   defp on_release_words(nil), do: nil
 
   # The current step's dot (`ui.md` § Colour): amber only while the ticket waits on a person — it
-  # is stuck, a decision row is drawn, or a job in the step stopped to ask — info while something
+  # is stuck, a way forward is drawn, or a job in the step stopped to ask — info while something
   # runs in it, muted once the ticket is in a terminal state, ink otherwise.
   # An equivalent mutant: Steps always ends on the ticket's current state, so there is a last step.
   defp current_dot(nil, _assigns), do: "still"
@@ -628,7 +475,8 @@ defmodule ForgeWeb.TicketViews do
   @doc """
   Steps (`ui.md` § Steps, `5g`): a step per visit on the line-and-dot, the current one open with
   what waits there, the done ones folded; then the merge queue's part of the story, what an agent
-  assumed, and the ticket's conversations. Above them, **the ticket's text** — the latest `ticket`
+  assumed, and the ticket's conversations. Above them, **the *Now* card** while work runs
+  (`ForgeWeb.NowCard`), then **the ticket's text** — the latest `ticket`
   version as Markdown, cut short (`ticket_text/1`) — and the files that came with it.
   """
   def steps(assigns) do
@@ -639,6 +487,13 @@ defmodule ForgeWeb.TicketViews do
       )
 
     ~H"""
+    <ForgeWeb.NowCard.card
+      :if={@now_card}
+      card={@now_card}
+      project={@project}
+      ticket={@ticket}
+      now={@now}
+    />
     <.release_lead :if={@release} release={@release} project={@project} text={@ticket_text} />
     <.ticket_text :if={!@release and @ticket_text} text={@ticket_text} class="mb-5" />
     <ForgeWeb.UI.Attach.names
@@ -995,8 +850,6 @@ defmodule ForgeWeb.TicketViews do
       <ForgeWeb.Components.TakeoverBand.moved_branch
         :if={@ticket.status == :stuck and @moved}
         moved={@moved}
-        ticket={@ticket}
-        refusal={@refusal}
         me={@current_scope.user.id}
         addresses={@addresses}
       />
@@ -1019,14 +872,14 @@ defmodule ForgeWeb.TicketViews do
         <StepAccept.status step={@step} />
       </div>
 
-      <%!-- The approval itself is the row pinned above, on every view: read Changes or Docs and
-            decide from where you are (`docs/design/ui.md` § The decision row). --%>
+      <%!-- The approval itself is the bar at the foot, on every view: read Changes or Docs and
+            decide from where you are (`docs/design/ui.md` § The way forward). --%>
       <p :if={@ticket.pending_transition} id="approval-pinned" class="text-sm/[1.55] text-ink-2">
         Waiting on your approval of {Enum.map_join(
           @decision.pins,
           ", ",
           &"#{&1.name} v#{&1.version}"
-        )}. Approve or reject it from the row above.
+        )}. Approve or send it back from the bar below.
       </p>
 
       <%!-- Where the approval stood: approving a queueing edge puts the ticket in line, and the
@@ -1053,86 +906,6 @@ defmodule ForgeWeb.TicketViews do
       <%!-- Outside the editors: a Save refused because an approval arrived meanwhile finds them
             gone after the reload, and the refusal must still be drawn. --%>
       <Actions.refused id="write-refusal" refusal={@refusal} at={["write_document"]} />
-
-      <%!-- A choice row each; the dock's button takes the one picked. Nothing is picked until a
-            person picks it, so the button says so and does nothing. --%>
-      <form
-        :if={@ways != [] or @fold != []}
-        id="ways-forward"
-        phx-change="forward:pick"
-        phx-submit="forward"
-        class="flex flex-col gap-2"
-      >
-        <.eyebrow :if={@ways != []}>Ways forward</.eyebrow>
-        <%= for way <- @ways do %>
-          <.choice_row
-            id={"way-#{way.value}"}
-            name="way"
-            value={way.value}
-            label={way.label}
-            detail={way.detail}
-            selected={@forward == way.value}
-          />
-          <%!-- Its fields, under the row picked: the form is one, so the one button submits them
-                on a phone and on a laptop alike (`ui.md` § Steps, *Ways forward*). --%>
-          <MoreRoom.fields
-            :if={@forward == way.value and way.value in ~w(extend again)}
-            way={way.value}
-            offer={@extend}
-            room={@room}
-            drafts={@drafts}
-            draft="ways-forward"
-            prefix="forward"
-            project={@project.name}
-          />
-        <% end %>
-        <%!-- Other states: each a jump, which takes no transition. The fold is a checkbox of this
-              form, so what the client replays on a rejoin opens it and picks the row together
-              (`ui.md` § A reconnect is not a reload). --%>
-        <div :if={@fold != []} id="ways-other" class="flex flex-col gap-2">
-          <label
-            for="ways-other-toggle"
-            class="flex min-h-[46px] cursor-pointer items-center gap-2 text-sm text-ink-2 hover:text-ink"
-          >
-            <input
-              id="ways-other-toggle"
-              type="checkbox"
-              name="other"
-              value="open"
-              checked={@other}
-              class="sr-only"
-            />
-            <span aria-hidden="true">{if @other, do: "▾", else: "▸"}</span>
-            Other states ({length(@fold)})
-          </label>
-          <.choice_row
-            :for={way <- if(@other, do: @fold, else: [])}
-            id={"way-#{way.value}"}
-            name="way"
-            value={way.value}
-            label={way.label}
-            detail={way.disabled || way.detail}
-            selected={@forward == way.value}
-            disabled={way.disabled != nil}
-          />
-          <Decision.commit_block
-            :if={@other and picked_merge?(@fold, @forward)}
-            id="jump-commit"
-            commit={Decision.commit_of(@ticket)}
-          />
-        </div>
-      </form>
-      <%!-- From 768 the button sits under the choices it commits, not a screen away in the
-            dock (UX pass, B1); the dock keeps it on a phone, under the thumb. --%>
-      <div :if={@ways != [] or @fold != []} id="forward-inline" class="ticket-forward-inline">
-        <.forward_button
-          id="forward-button-inline"
-          picked={Enum.find(@ways ++ if(@other, do: @fold, else: []), &(&1.value == @forward))}
-        />
-      </div>
-      <%!-- Under the ways forward, and drawn without them too: a way sent from a page drawn
-            before the ticket moved is refused after they have gone. --%>
-      <Actions.refused id="forward-refusal" refusal={@refusal} at={~w(retry extend transition)} />
     </div>
     """
   end
@@ -1379,14 +1152,31 @@ defmodule ForgeWeb.TicketViews do
   @doc """
   The ticket's details, dropped from its title (`ui.md` § The details, `6d`): what it is, what it
   has spent of its allowance, its facts and pin, the notices that are true of it now, what its
-  jobs proposed, and its lifecycle.
+  jobs proposed — its actions first, Cancel last.
   """
   def details(assigns) do
     visits = Enum.count(assigns.steps, &(&1[:name] == assigns.ticket.state))
-    assigns = assign(assigns, :visits, visits)
+
+    assigns =
+      assign(assigns,
+        visits: visits,
+        docs_count: Enum.count(assigns.artifacts, &doc?/1)
+      )
 
     ~H"""
     <div id="ticket-details" class="ticket-details">
+      <%!-- The actions come first (`docs/design/ui.md` § The details): one row, an action the ticket's
+            state does not allow not drawn, and Cancel last. --%>
+      <div id="details-actions" class="details-actions">
+        <.hold_button ticket={@ticket} />
+        <ForgeWeb.Components.TakeoverBand.take_over
+          ticket={@ticket}
+          running={@running}
+          refusal={@refusal}
+        />
+        <.snooze_button ticket={@ticket} snooze={@snooze} menu={@snooze_menu} />
+      </div>
+
       <div>
         <p class="ticket-details-title">{@ticket.title}</p>
         <p class="ticket-details-sub">
@@ -1501,6 +1291,17 @@ defmodule ForgeWeb.TicketViews do
         </:fact>
       </.fact_list>
 
+      <%!-- What the ticket holds is Docs' to list: a link says how many and opens it. --%>
+      <.link
+        :if={@docs_count > 0}
+        id="details-docs"
+        patch={~p"/tickets/#{@project.name}/#{@ticket.number}?tab=docs"}
+        phx-click={JS.push("frame:close")}
+        class="details-docs"
+      >
+        {Format.counted(@docs_count, "document")} ›
+      </.link>
+
       <%!-- A ticket reads its workflow, prompts and command scripts at its pin for its whole life,
             so a fix that lands on the default branch does not reach it until a person says so
             (`workflow-grammar-v1.md` § Pinning). Said where the pin is, with the way to take it. --%>
@@ -1557,24 +1358,6 @@ defmodule ForgeWeb.TicketViews do
         </p>
       </div>
 
-      <%!-- What the ticket holds, each at its exact version: the changeset among them, which Docs
-            leaves to Changes. --%>
-      <div id="ticket-artifacts">
-        <.eyebrow>What it holds</.eyebrow>
-        <div class="mt-2 flex flex-wrap gap-2">
-          <.artifact_chip
-            :for={entry <- @artifacts}
-            id="held-chip"
-            entry={entry}
-            project={@project.name}
-            ticket={@ticket}
-          />
-        </div>
-        <p :if={@artifacts == []} class="text-[12.5px] text-ink-3">
-          The first job writes the first document.
-        </p>
-      </div>
-
       <.warm_build
         :if={@warm_build}
         warm_build={@warm_build}
@@ -1583,22 +1366,7 @@ defmodule ForgeWeb.TicketViews do
         now={@now}
       />
 
-      <div class="flex flex-col gap-2">
-        <.link
-          :if={@ways != []}
-          id="details-ways"
-          patch={~p"/tickets/#{@project.name}/#{@ticket.number}?tab=steps"}
-          class="ui-btn ui-btn--secondary ui-btn--lg"
-        >
-          {ways_label(@ways)}
-        </.link>
-        <.lifecycle ticket={@ticket} snooze={@snooze} menu={@snooze_menu} />
-        <ForgeWeb.Components.TakeoverBand.take_over
-          ticket={@ticket}
-          running={@running}
-          refusal={@refusal}
-        />
-      </div>
+      <.cancel_ticket ticket={@ticket} />
       <%!-- What the details' own buttons were refused, in the panel they were pressed in. --%>
       <Actions.refused
         id="details-refusal"
@@ -1689,9 +1457,6 @@ defmodule ForgeWeb.TicketViews do
     """
   end
 
-  defp ways_label([%{label: label}]), do: label <> "…"
-  defp ways_label(_several), do: "Ways forward…"
-
   attr :drift, :map, required: true
   attr :ticket, :map, required: true
   attr :project, :map, required: true
@@ -1727,15 +1492,34 @@ defmodule ForgeWeb.TicketViews do
 
   attr :ticket, :map, required: true
 
+  defp hold_button(assigns) do
+    ~H"""
+    <.button
+      :if={@ticket.status in Forge.Tickets.Ticket.open_statuses() and @ticket.held_at == nil}
+      id="hold-ticket"
+      type="button"
+      variant="outline"
+      size="md"
+      phx-click="hold-ticket"
+      phx-value-ticket={@ticket.id}
+    >
+      Put on hold
+    </.button>
+    """
+  end
+
+  attr :ticket, :map, required: true
+
   attr :snooze, :map,
     default: nil,
     doc: "`TicketLive`'s read of the viewer's snoozes of this ticket"
 
   attr :menu, :any, default: nil, doc: "the open snooze menu (`ForgeWeb.Snoozing`), or nil"
 
-  # Cancelling is rare and undoable, so it sits at the foot of the details rather than among the
-  # ways forward: `workflow-grammar-v1.md` § Cancelling a ticket.
-  defp lifecycle(assigns) do
+  # Shown only while something on the ticket waits on the viewer and is not snoozed by them, and not
+  # on a held ticket, whose hold outranks it. The same times as Later, without *Skip for this pass*;
+  # the menu drops below its button, the row being at the panel's head.
+  defp snooze_button(assigns) do
     assigns =
       assign(assigns,
         offer: snooze_offered?(assigns.snooze, assigns.ticket),
@@ -1743,24 +1527,21 @@ defmodule ForgeWeb.TicketViews do
       )
 
     ~H"""
-    <%!-- Above *Put on hold* (`docs/design/ui.md` § The details): shown only while something on the
-          ticket waits on the viewer and is not snoozed by them, and not on a held ticket, whose
-          hold outranks it. The same times as Later, without *Skip for this pass*. --%>
     <ForgeWeb.Components.Snooze.anchor
       :if={@offer}
       id="ticket-snooze"
       open={@open}
       skip={false}
+      down
       ticket={@ticket.id}
       picking={@open and @menu.picking}
       at={(@open && @menu.at) || ""}
       refusal={(@open && @menu.refusal) || nil}
       last={@snooze.last}
-      label="Snooze in my queue"
+      label="Snooze"
       mark=" ▴"
       variant="outline"
-      size="lg"
-      fill
+      size="md"
     />
     <ForgeWeb.Components.Snooze.form
       :if={@offer}
@@ -1769,17 +1550,15 @@ defmodule ForgeWeb.TicketViews do
       ticket={@ticket.id}
       picking={@open and @menu.picking}
     />
-    <.button
-      :if={@ticket.status in Forge.Tickets.Ticket.open_statuses() and @ticket.held_at == nil}
-      id="hold-ticket"
-      type="button"
-      variant="outline"
-      size="lg"
-      phx-click="hold-ticket"
-      phx-value-ticket={@ticket.id}
-    >
-      Put on hold
-    </.button>
+    """
+  end
+
+  attr :ticket, :map, required: true
+
+  # Cancelling is rare and undoable, so it is the last thing in the details, in red, rather than
+  # among the ways forward: `workflow-grammar-v1.md` § Cancelling a ticket.
+  defp cancel_ticket(assigns) do
+    ~H"""
     <.confirm
       :if={@ticket.status in Forge.Tickets.Ticket.open_statuses()}
       id="cancel-ticket"
@@ -1855,7 +1634,8 @@ defmodule ForgeWeb.TicketViews do
         <.repin {assigns} />
       </div>
       <div class="mt-3 flex flex-col gap-2">
-        <.lifecycle ticket={@ticket} />
+        <.hold_button ticket={@ticket} />
+        <.cancel_ticket ticket={@ticket} />
       </div>
       <Actions.refused
         id="unreadable-refusal"

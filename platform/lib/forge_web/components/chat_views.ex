@@ -100,7 +100,7 @@ defmodule ForgeWeb.ChatViews do
       </p>
 
       <%!-- End refused: drawn where it was pressed, which outlives the button it replaces. --%>
-      <.error_note :if={match?({:details, _}, @chat_error)} id="chat-ending-error">
+      <.error_note :if={!@step && match?({:details, _}, @chat_error)} id="chat-ending-error">
         {elem(@chat_error, 1)}
       </.error_note>
 
@@ -284,9 +284,19 @@ defmodule ForgeWeb.ChatViews do
             are waiting on is exactly where a decorative animation would be most tempting and
             least honest. --%>
       <div :if={@responding} id="now-line" class="chat-now">
-        <span class="chat-now-words">{Actions.now_words(@now) || "…"}</span>
+        <%!-- A swap in progress is a warning, so its words lead with the warning icon the stylesheet
+              draws for `.text-warning` (they carried a literal △ of their own). --%>
+        <span class={["chat-now-words", @now == {:switching} && "text-warning"]}>
+          {Actions.now_words(@now) || "…"}
+        </span>
         <.button type="button" size="sm" phx-click="stop">Stop</.button>
       </div>
+
+      <%!-- A step's conversation has no details of its own (its title opens its ticket's), so an
+            End refused there is said here, where the page is. --%>
+      <.error_note :if={@step && match?({:details, _}, @chat_error)} id="chat-ending-error">
+        {elem(@chat_error, 1)}
+      </.error_note>
 
       <StepAccept.status :if={@step} step={@step} dock />
 
@@ -404,7 +414,7 @@ defmodule ForgeWeb.ChatViews do
 
     <WorkScreen.commits commits={@commits} now={@at} />
 
-    <%!-- Merging is the decision row's, on every view (`docs/design/ui.md` § The decision row). --%>
+    <%!-- Merging is the decision row's, on every view (`docs/design/ui.md` § The way forward). --%>
     <p :if={@diff && @merged} id="chat-merged" class="mt-8 text-sm/[1.55] text-ink-2">
       Already on {@project.default_branch}.
     </p>

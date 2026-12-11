@@ -38,7 +38,7 @@ and then its own. A first state run again has no arrival to add to, and is told 
 state, by a person, with the note.
 
 **A rejection's note reaches the next job the same way.** Rejecting an approval needs a note
-(`ui.md` § The decision row), and the note is the reason the work came back: a ticket rejected at
+(`ui.md` § The way forward), and the note is the reason the work came back: a ticket rejected at
 review and run again, or moved on by hand, is exactly the case `entered` exists for. So the newest
 `approval.rejected` on the ticket since its newest workflow job was created is joined into the
 next job's `entered.comment`, after a comment the transition carries of its own, wherever that

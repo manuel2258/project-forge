@@ -789,4 +789,287 @@ defmodule ForgeWeb.JobLiveTest do
       refute has_element?(view, "#run-#{run.id}-limited")
     end
   end
+
+  # The way forward's bar and sheet are the ticket's own (`docs/design/ui.md` § The way forward,
+  # ticket 107): what waits on a person is decided from the page of the run that led to it, with the
+  # same operations and the same guards.
+  describe "the way forward" do
+    import ForgeTest.Way
+
+    defp pend_approval(ticket) do
+      {:ok, _version} =
+        Forge.Artifacts.record_version(ticket.id, "refinement.md", :document, :system, %{
+          content: "---\noutcome: done\n---\n# Refinement\n"
+        })
+
+      ticket
+      |> Ecto.Changeset.change(
+        status: :active,
+        pending_transition: %{
+          "from" => "refining",
+          "to" => "planning",
+          "outcome" => "done",
+          "approve" => ["refinement.md"]
+        }
+      )
+      |> Repo.update!()
+    end
+
+    defp finished_and_stuck(ticket) do
+      [job] = Jobs.for_ticket(ticket.id)
+      job = progress!(job, %{status: :finished, outcome: :converged})
+
+      {:ok, _version} =
+        Forge.Artifacts.record_version(ticket.id, "refinement.md", :document, :system, %{
+          content: "---\noutcome: done\n---\n# Refinement\n"
+        })
+
+      {:ok, _stuck} = Forge.Engine.stick(Tickets.get!(ticket.id), "a reason")
+      job
+    end
+
+    test "a ticket that waits on an approval is decided from the job's page", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      [job] = Jobs.for_ticket(ticket.id)
+      pend_approval(ticket)
+
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+
+      assert has_element?(
+               view,
+               "#frame-composer #way-bar #way-forward",
+               "Approve, go to planning"
+             )
+
+      # One press, on what the bar drew.
+      view |> form("#way-forward-form") |> render_submit()
+
+      assert %{state: "planning", pending_transition: nil} = Tickets.get!(ticket.id)
+      refute has_element?(view, "#way-bar #way-forward", "Approve")
+    end
+
+    test "a stuck ticket's ways are the sheet's, and a way is taken through its operation", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      job = finished_and_stuck(ticket)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+
+      assert has_element?(view, "#frame-composer #way-bar #way-other", "Pick a way forward")
+      open!(view)
+      assert has_element?(view, ~s(#way-sheet input[value="to:planning"]))
+      assert take_disabled?(view)
+
+      take(view, "to:planning")
+
+      assert %{state: "planning", status: :active} = Tickets.get!(ticket.id)
+      refute has_element?(view, "#way-sheet")
+    end
+
+    test "nothing waiting draws no bar", %{conn: conn, project: project, ticket: ticket} do
+      [job] = Jobs.for_ticket(ticket.id)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      refute has_element?(view, "#way-bar")
+    end
+
+    # The page stays connected after its viewer leaves the project: a press is checked against who
+    # they are when it arrives (`Forge.Operator`), as on the ticket's own page.
+    test "a press by somebody no longer in the project decides nothing", %{
+      user: admin,
+      project: project,
+      ticket: ticket
+    } do
+      [job] = Jobs.for_ticket(ticket.id)
+      pend_approval(ticket)
+
+      member = Forge.AccountsFixtures.user_fixture()
+      {:ok, _} = Projects.put_member(project, member, :member, admin)
+      {:ok, view, _html} = live(log_in_user(build_conn(), member), page(project, ticket, job))
+      :ok = Projects.remove_member(project, member, admin)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        view |> form("#way-forward-form") |> render_submit()
+      end)
+
+      assert %{state: "refining"} = Tickets.get!(ticket.id)
+      assert Tickets.get!(ticket.id).pending_transition != nil
+    end
+  end
+
+  # Stop (`docs/design/ui.md` § The job page, ticket 107): a hold and a stop, the two operations that
+  # exist, from the page of the run they stop.
+  describe "Stop" do
+    defp running!(ticket) do
+      [job] = Enum.filter(Jobs.for_ticket(ticket.id), &(&1.status == :pending))
+      progress!(job, %{status: :running})
+    end
+
+    defp types(ticket), do: ticket.id |> Forge.Events.for_ticket() |> Enum.map(& &1.type)
+
+    test "is drawn for a running job of the ticket's state, and for no other", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      job = running!(ticket)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      assert has_element?(view, "#job-stop-ask", "Stop")
+      assert text(view, "#job-stop-confirm") =~ "put on hold"
+      assert text(view, "#job-stop-confirm") =~ "runs again when you release"
+
+      # A job of another state than the ticket's now.
+      Repo.update_all(from(j in Job, where: j.id == ^job.id), set: [state: "elsewhere"])
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      refute has_element?(view, "#job-stop-ask")
+      Repo.update_all(from(j in Job, where: j.id == ^job.id), set: [state: ticket.state])
+
+      # A run that is over.
+      progress!(job, %{status: :finished, outcome: :cancelled})
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      refute has_element?(view, "#job-stop-ask")
+      progress!(job, %{status: :running, outcome: nil})
+
+      # A ticket that is no longer open.
+      Repo.update_all(from(t in Tickets.Ticket, where: t.id == ^ticket.id),
+        set: [status: :cancelled]
+      )
+
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      refute has_element?(view, "#job-stop-ask")
+    end
+
+    test "puts the ticket on hold as the person and stops the run", %{
+      conn: conn,
+      user: user,
+      project: project,
+      ticket: ticket
+    } do
+      job = running!(ticket)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+
+      view |> element("#job-stop") |> render_click()
+
+      assert Tickets.get!(ticket.id).held_at
+      assert %Job{status: :finished, outcome: :cancelled} = Jobs.get!(job.id)
+
+      assert %{actor: %{"kind" => "user", "id" => id}} =
+               ticket.id |> Forge.Events.for_ticket() |> Enum.find(&(&1.type == "ticket.held"))
+
+      assert id == user.id
+      assert "ticket.stopped" in types(ticket)
+      refute has_element?(view, "#job-stop-ask")
+      refute has_element?(view, "#job-stop-refusal")
+    end
+
+    test "on a ticket already on hold it only stops", %{
+      conn: conn,
+      user: user,
+      project: project,
+      ticket: ticket
+    } do
+      job = running!(ticket)
+      {:ok, _held} = Forge.Operator.hold(Tickets.get!(ticket.id), user)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+
+      view |> element("#job-stop") |> render_click()
+
+      assert %Job{status: :finished, outcome: :cancelled} = Jobs.get!(job.id)
+      assert Enum.count(types(ticket), &(&1 == "ticket.held")) == 1
+      assert Enum.count(types(ticket), &(&1 == "ticket.stopped")) == 1
+      refute has_element?(view, "#job-stop-refusal")
+    end
+
+    test "a run that ended before the press is refused in words, and nothing is held", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      job = running!(ticket)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      # Over, with nothing telling the page.
+      progress!(job, %{status: :finished, outcome: :cancelled})
+
+      view |> element("#job-stop") |> render_click()
+
+      assert text(view, "#job-stop-refusal") =~ "not running any more"
+      refute Tickets.get!(ticket.id).held_at
+      refute "ticket.held" in types(ticket)
+      refute "ticket.stopped" in types(ticket)
+    end
+
+    # A press names the run it was drawn on: attempt 1 ended and the retry's attempt 2 runs in the
+    # same state when the press for attempt 1 arrives. Stopping attempt 2 is not what was pressed.
+    test "a press drawn on an attempt that ended does not stop the one that runs now", %{
+      conn: conn,
+      user: user,
+      project: project,
+      ticket: ticket
+    } do
+      first = running!(ticket)
+      {:ok, view, _html} = live(conn, page(project, ticket, first))
+
+      # Attempt 1 failed, the person ran the state again, and attempt 2 is running: all before the
+      # press for attempt 1 arrives.
+      progress!(first, %{status: :finished, outcome: :error})
+      {:ok, stuck} = Forge.Engine.stick(Tickets.get!(ticket.id), "boom")
+      {:ok, _} = Forge.Operator.retry(stuck, user)
+      second = running!(ticket)
+      assert second.id != first.id
+
+      # The page may already have been told and have dropped the button; the press is the event a
+      # page drawn before that sends.
+      render_hook(view, "job:stop", %{})
+
+      assert text(view, "#job-stop-refusal") =~ "not running any more"
+      assert %Job{status: :running} = Jobs.get!(second.id)
+      refute Tickets.get!(ticket.id).held_at
+    end
+
+    # Crafted presses are refusals, never a crashed page: no job to extend, and no step to accept
+    # on a page that is not a conversation.
+    test "a crafted way press does nothing and the page survives", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      job = running!(ticket)
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      before = length(types(ticket))
+
+      render_hook(view, "way:take", %{"way" => "extend"})
+      render_hook(view, "way:take", %{"way" => "accept:done"})
+      render_hook(view, "way:take", %{"way" => "nonsense"})
+
+      assert Process.alive?(view.pid)
+      assert length(types(ticket)) == before
+    end
+
+    # The page stays connected after its viewer leaves the project: a press is checked against who
+    # they are when it arrives (`Forge.Operator.hold/2`).
+    test "a press by somebody no longer in the project holds and stops nothing", %{
+      user: admin,
+      project: project,
+      ticket: ticket
+    } do
+      member = Forge.AccountsFixtures.user_fixture()
+      {:ok, _} = Projects.put_member(project, member, :member, admin)
+      job = running!(ticket)
+      {:ok, view, _html} = live(log_in_user(build_conn(), member), page(project, ticket, job))
+      :ok = Projects.remove_member(project, member, admin)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          view |> element("#job-stop") |> render_click()
+        end)
+
+      refute Tickets.get!(ticket.id).held_at
+      assert %Job{status: :running} = Jobs.get!(job.id)
+      assert log =~ ":forbidden"
+      refute "ticket.held" in types(ticket)
+    end
+  end
 end

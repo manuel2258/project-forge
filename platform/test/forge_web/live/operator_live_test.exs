@@ -4,6 +4,7 @@ defmodule ForgeWeb.OperatorLiveTest do
   use ForgeWeb.ConnCase, tier: :integration
 
   import Phoenix.LiveViewTest
+  import ForgeTest.Way
   import Forge.GitFixtures
   import Forge.ForgeFixtures, only: [pool!: 2, credential_fixture: 1]
 
@@ -91,66 +92,9 @@ defmodule ForgeWeb.OperatorLiveTest do
     job
   end
 
-  # The row's button drops the panel, which holds the decision's form.
-  defp open!(view) do
-    view |> element("#decision-row button[phx-click='decision:open']") |> render_click()
-    assert has_element?(view, "#decision-panel")
-    view
-  end
-
-  test "a queue item's link stops before the thing that commits", %{
-    conn: conn,
-    user: user,
-    project: project
-  } do
-    {:ok, ticket} = Tickets.admit(project, %{title: "Persist scores"}, {:user, user.id})
-    scenario("blocking", "refinement.md")
-    run_pending(ticket.id)
-
-    {:ok, view, _html} = live(conn, ~p"/")
-
-    # docs/design/ui.md § The affordance rule: a navigating region never encloses a control that
-    # commits, or "read this" and "approve this" become the same gesture. A regression that
-    # wrapped the answer affordance inside the link is the precise failure this pins.
-    row = view |> element(~s(#queue-decisions a[href^="/?item=questions-"])) |> render()
-    assert row =~ "question"
-    refute row =~ "<form"
-    refute row =~ "phx-submit"
-
-    link =
-      view
-      |> element(~s(#queue-item a[href="/tickets/#{project.name}/#{ticket.number}"]))
-      |> render()
-
-    refute link =~ "<form"
-    assert has_element?(view, ~s(#queue-pane form[phx-submit="questions:send"]))
-  end
-
-  # The rail names what this ticket's jobs proposed and sends the decision to the project page,
-  # so a proposal has one place to be decided rather than two. Without the naming half, a ticket
-  # whose refinement raised three follow-ups shows no trace of them anywhere near it.
-  test "a ticket page names what its jobs proposed, and sends the decision elsewhere", %{
-    conn: conn,
-    project: project
-  } do
-    {:ok, ticket} = Tickets.admit(project, %{title: "Persist scores"}, :system)
-    [job | _] = Jobs.for_ticket(ticket.id)
-
-    Forge.ForgeFixtures.proposal_fixture(%{job: job, title: "Extract the score table"})
-
-    {:ok, _view, html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
-
-    assert html =~ "Proposed here"
-    assert html =~ "Extract the score table"
-
-    # Named, not decided: the affordance that commits lives on the project page.
-    refute html =~ "Accept as a ticket"
-    # To the view that decides them, not the project's Tickets.
-    assert html =~ ~s(href="/projects/#{project.name}?view=proposals")
-  end
-
-  # `docs/design/ui.md` § The decision row: the queue never decides, it links to the ticket, where
-  # the row is beside what it approves; the panel names the version and links to it.
+  # `docs/design/ui.md` § The way forward: the queue's item takes the bar (its press is `way:take`,
+  # tested in `queue_live_test`) and links to the ticket for what it pins; on the ticket the sheet
+  # names the version and links to it.
   test "an approval is decided on its ticket, with a link to what it pins", %{
     conn: conn,
     user: user,
@@ -161,7 +105,7 @@ defmodule ForgeWeb.OperatorLiveTest do
     run_pending(ticket.id)
 
     {:ok, queue, _html} = live(conn, ~p"/")
-    # Nothing in the queue decides: no form posts a decision, and the item is a link.
+    # No form of the old decision panel is in the queue, and the item still links to its pages.
     refute has_element?(queue, "form[phx-submit*=decide]")
     refute has_element?(queue, ~s(button[value="approved"]))
 
@@ -172,13 +116,13 @@ defmodule ForgeWeb.OperatorLiveTest do
            )
 
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=docs")
-    assert has_element?(view, "#decision-row", "refinement.md v1")
-    assert has_element?(view, "#decision-row", "refining → planning")
+    assert has_element?(view, "#way-bar #way-forward", "Approve, go to planning")
     open!(view)
+    assert has_element?(view, "#way-sheet #way-head", "from refining to planning")
 
     # What it pins is read in the panel, its bytes one button further (`ui.md` § Reading an
     # artifact).
-    pin = "#" <> ForgeWeb.Peek.id("decision-#{ticket.id}-pin", "refinement.md")
+    pin = "#" <> ForgeWeb.Peek.id("way-#{ticket.id}-pin", "refinement.md")
     assert has_element?(view, pin <> " > button", "Read refinement.md v1")
     view |> element(pin <> " > button") |> render_click()
 
@@ -190,7 +134,7 @@ defmodule ForgeWeb.OperatorLiveTest do
 
     # This approval does not merge, so the panel draws no box for what a merge would say.
     refute has_element?(view, ~s([id="#{commit_message_id(ticket)}"]))
-    assert has_element?(view, ~s(#decision-form button[value="approved"]), "Approve v1")
+    assert has_element?(view, "#way-sheet #way-take", "Approve, go to planning")
   end
 
   # `docs/design/ui.md` § The affordance rule: Enter never commits a decision. The note is a box
@@ -207,8 +151,8 @@ defmodule ForgeWeb.OperatorLiveTest do
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
     open!(view)
 
-    assert has_element?(view, "#decision-form textarea[name=note]")
-    refute has_element?(view, "#decision-form input[type=text]")
+    assert has_element?(view, "#way-sheet-form textarea[name=note]")
+    refute has_element?(view, "#way-sheet-form input[type=text]")
   end
 
   test "pages require login", %{project: _project} do
@@ -241,9 +185,7 @@ defmodule ForgeWeb.OperatorLiveTest do
     {:ok, page, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
     open!(page)
 
-    page
-    |> form("#decision-form", %{"note" => "fine"})
-    |> render_submit(%{"decision" => "approved"})
+    take(page, "approve", %{"note" => "fine"})
 
     assert has_element?(page, "#toast", "Approved refinement.md v1")
     assert has_element?(page, "#toast", "planning started")
@@ -328,7 +270,7 @@ defmodule ForgeWeb.OperatorLiveTest do
     {:ok, view, html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
     assert html =~ "Persist scores"
     assert has_element?(view, ~s(#tab-docs[aria-current="page"]))
-    assert has_element?(view, "#decision-row", "refinement.md v1")
+    assert has_element?(view, "#way-bar #way-forward", "Approve, go to planning")
 
     {:ok, _steps, html} =
       live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=steps")
@@ -344,9 +286,7 @@ defmodule ForgeWeb.OperatorLiveTest do
 
     open!(view)
 
-    view
-    |> form("#decision-form", %{"note" => "Say where the scores live."})
-    |> render_submit(%{"decision" => "rejected"})
+    take(view, "reject", %{"note" => "Say where the scores live."})
 
     assert has_element?(view, "#toast", "Rejected refinement.md v1")
     assert Tickets.get!(ticket.id).state == "refining"
@@ -432,18 +372,17 @@ defmodule ForgeWeb.OperatorLiveTest do
     run_pending(ticket.id)
 
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
-    assert has_element?(view, "#decision-row", "refinement.md v1")
+    assert has_element?(view, "#way-bar #way-forward", "Approve, go to planning")
     open!(view)
 
-    view
-    |> form("#decision-form", %{"note" => "Not yet."})
-    |> render_submit(%{"decision" => "rejected"})
+    take(view, "reject", %{"note" => "Not yet."})
 
-    refute has_element?(view, "#decision-row")
+    refute has_element?(view, "#way-forward", "Approve")
 
     # And what replaces it is the thing the design says rejection hands over: the transitions
     # out of the state the ticket stayed in, as its ways forward.
-    assert has_element?(view, ~s(#ways-forward input[value="to:planning"]))
+    open!(view)
+    assert has_element?(view, ~s(#way-sheet input[value="to:planning"]))
     assert Tickets.get!(ticket.id).status == :stuck
   end
 
@@ -462,14 +401,15 @@ defmodule ForgeWeb.OperatorLiveTest do
     assert Tickets.get!(ticket.id).status == :stuck
 
     {:ok, queue, _html} = live(conn, ~p"/")
-    assert has_element?(queue, "label[for='way-#{ticket.id}-retry']", "Retry refining")
+    open!(queue)
+    assert has_element?(queue, "label[for='way-pick-again']", "Run refining again")
     refute has_element?(queue, "input[value='to:planning']")
 
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
-    refute has_element?(view, ~s(#ways-forward input[value="to:planning"]))
+    open!(view)
+    refute has_element?(view, ~s(#way-sheet input[value="to:planning"]))
 
-    assert view |> form("#ways-forward", %{"way" => "again"}) |> render_submit() =~
-             "Running refining again"
+    assert take(view, "again") =~ "Running refining again"
 
     assert Tickets.get!(ticket.id).status == :active
 
@@ -489,8 +429,9 @@ defmodule ForgeWeb.OperatorLiveTest do
     run_pending(ticket.id)
 
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=steps")
-    assert has_element?(view, "#ways-forward #way-again")
-    assert has_element?(view, "#ways-forward", "Run refining again")
+    open!(view)
+    assert has_element?(view, "#way-sheet #way-pick-again")
+    assert has_element?(view, "#way-sheet", "Run refining again")
 
     {:ok, queue, _html} = live(conn, ~p"/")
     refute has_element?(queue, "#retry-#{ticket.id}")
@@ -707,8 +648,8 @@ defmodule ForgeWeb.OperatorLiveTest do
   end
 
   # A person sent a ticket nobody approved to be rebased, and the rebase ended done: it waits
-  # at the rebase state with the decision row `review_ready` shows, and says why it did not merge.
-  test "a rebase that did not merge on its own shows the decision row and says why", %{
+  # at the rebase state with the way forward `review_ready` shows, and says why it did not merge.
+  test "a rebase that did not merge on its own shows the way forward and says why", %{
     conn: conn,
     user: user
   } do
@@ -719,9 +660,9 @@ defmodule ForgeWeb.OperatorLiveTest do
     assert view |> element("#rebase-reason-#{ticket.id}") |> render() =~
              "nobody has approved this changeset"
 
-    assert has_element?(view, "#decision-panel button[value=approved]")
-    assert has_element?(view, "#decision-panel button[value=rejected]")
-    assert has_element?(view, "#decision-row", "changeset v")
+    assert has_element?(view, "#way-sheet #way-pick-approve")
+    assert has_element?(view, "#way-sheet #way-pick-reject")
+    assert has_element?(view, ~s(#way-sheet label[for="way-pick-approve"]), "Merges into")
   end
 
   test "the sentence says when the last decision was a rejection", %{conn: conn, user: user} do
@@ -745,15 +686,14 @@ defmodule ForgeWeb.OperatorLiveTest do
              "approval was withdrawn when it was taken out of the queue"
   end
 
-  # The ticket page with its decision row's panel dropped, where Approve and Reject are.
+  # The ticket page with its way forward's sheet open, where Approve and Send back are.
   defp decision_panel(conn, project, ticket) do
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
-    view |> element("#decision-row button[phx-click='decision:open']") |> render_click()
-    view
+    open!(view)
   end
 
   # Criterion 13: the queue lists the refused ticket as an approval waiting, leading to the
-  # ticket's decision row, and decides nothing itself.
+  # ticket, where what it pins is read; it takes the way forward's bar like any approval.
   test "the queue lists the refused rebase as an approval leading to the ticket", %{
     conn: conn,
     user: user
@@ -860,14 +800,16 @@ defmodule ForgeWeb.OperatorLiveTest do
     )
     |> Forge.Repo.update!()
 
+    commit_message!(ticket, "Settings\n")
+
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
     open!(view)
-    view |> form("#decision-form") |> render_submit(%{"decision" => "approved"})
+    take(view, "approve")
 
-    # Refused inside the panel, which stays open (`ui.md` § Errors stay where you acted).
+    # Refused inside the sheet, which stays open (`ui.md` § Errors stay where you acted).
     assert has_element?(
              view,
-             "#decision-panel #decision-error",
+             "#way-sheet #way-error",
              "it conflicts with the default branch in README.md"
            )
 
@@ -990,14 +932,14 @@ defmodule ForgeWeb.OperatorLiveTest do
     assert render_hook(view, "transition", %{"ticket" => ticket.id, "to" => "planning"}) =~
              "the ticket is cancelled; restore it first"
 
-    # Each where it was sent from: the details' own buttons in the details, a way forward under
-    # the ways forward — and the last refusal only, never a pile.
-    assert has_element?(view, "#forward-refusal[role=alert]", "restore it first")
+    # Each where it was sent from: the details' own buttons in the details, a way forward above
+    # the bar — and the last refusal only, never a pile.
+    assert has_element?(view, "#way-action-refusal[role=alert]", "restore it first")
     refute has_element?(view, "#details-refusal")
 
     render_hook(view, "cancel-ticket", %{"ticket" => ticket.id})
     assert has_element?(view, "#ticket-details #details-refusal", "cannot be cancelled")
-    refute has_element?(view, "#forward-refusal")
+    refute has_element?(view, "#way-action-refusal")
   end
 
   # **A job's turns were drawn against a ceiling they are not measured against.** `job.turns` is
@@ -1296,7 +1238,7 @@ defmodule ForgeWeb.OperatorLiveTest do
       assert view |> element(~s([id="#{commit_message_id(ticket)}"])) |> render() =~
                "nothing to merge yet"
 
-      refute has_element?(view, ~s(button[value="approved"]))
+      assert take_disabled?(view)
 
       {:ok, _version} =
         Forge.Artifacts.record_version(ticket.id, "commit-message", :document, :system, %{
@@ -1309,7 +1251,7 @@ defmodule ForgeWeb.OperatorLiveTest do
       assert view |> element(~s([id="#{commit_message_id(ticket)}"])) |> render() =~
                "Persist the scores"
 
-      assert has_element?(view, ~s(button[value="approved"]))
+      refute take_disabled?(view)
     end
 
     # And it does not merge, so there is nothing for a message to say and Approve is offered:
@@ -1325,7 +1267,8 @@ defmodule ForgeWeb.OperatorLiveTest do
       open!(view)
 
       refute has_element?(view, ~s([id="#{commit_message_id(ticket)}"]))
-      assert has_element?(view, ~s(button[value="approved"]))
+      assert has_element?(view, "#way-sheet #way-take", "Approve")
+      refute take_disabled?(view)
     end
   end
 
@@ -1349,7 +1292,7 @@ defmodule ForgeWeb.OperatorLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=docs")
     open!(view)
-    assert has_element?(view, ~s(#decision-pages a[href="#{path}"]), "Open form v1")
-    refute has_element?(view, ~s(#decision-pins a[href="#{path}"]))
+    assert has_element?(view, ~s(#way-pages a[href="#{path}"]), "Open form v1")
+    refute has_element?(view, ~s(#way-pins a[href="#{path}"]))
   end
 end

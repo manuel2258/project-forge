@@ -11,7 +11,7 @@ defmodule ForgeWeb.ChatLiveTest do
   use ForgeWeb.ConnCase, tier: :integration
 
   # The id of a Docs row's peek (`ForgeWeb.Peek.id/3`), as a selector.
-  defp pk(name, version \\ nil), do: "#" <> ForgeWeb.Peek.id("docs-peek", name, version)
+  defp pk(name, version), do: "#" <> ForgeWeb.Peek.id("docs-peek", name, version)
 
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures, only: [chat_started!: 1]
@@ -1073,6 +1073,18 @@ defmodule ForgeWeb.ChatLiveTest do
     assert has_element?(view, "#top-bar .ui-top-title > .ui-top-sub", "idle")
   end
 
+  # A project chat has no ticket and so no way forward to take: a crafted press (which `action/3`
+  # would read the ticket's id off) does nothing, and the page survives it.
+  test "a way pressed on a project chat does nothing", %{conn: conn, chat: chat} do
+    {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
+
+    render_hook(view, "way:take", %{"way" => "to:merged"})
+    render_hook(view, "way:take", %{"way" => "accept:done"})
+
+    assert Process.alive?(view.pid)
+    assert has_element?(view, "#top-bar")
+  end
+
   defp stop_quietly(chat) do
     {:ok, _stopped} =
       chat |> Jobs.Job.progress_changeset(%{status: :hibernated}) |> Forge.Repo.update()
@@ -1875,7 +1887,10 @@ defmodule ForgeWeb.ChatLiveTest do
           payload: %{state: "asking"}
         })
 
-      assert view |> element("#now-line") |> render() =~ "△ limited · switching credential"
+      assert view |> element("#now-line") |> render() =~ "limited · switching credential"
+      # The warning icon is the stylesheet's, drawn for `.text-warning`: no glyph in the words.
+      assert has_element?(view, "#now-line .text-warning", "switching credential")
+      refute render(view) =~ "△"
     end
   end
 

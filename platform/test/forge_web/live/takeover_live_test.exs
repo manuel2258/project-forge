@@ -1,10 +1,11 @@
 defmodule ForgeWeb.TakeoverLiveTest do
   @moduledoc """
   A taken-over ticket on its page and in the lists (`docs/design/ui.md` § The ticket,
-  `docs/design/outside-work.md`): the band with who, since when and the line to fetch the branch;
-  **Take over** in the details, asking what to do with a run that is going; **Hand back** with its
-  step picker and note, refusing in place; the stuck item of a branch that moved under a job
-  (criteria 23 to 27, 30, 31).
+  `docs/design/outside-work.md`): the one-line band with who, since when and **Copy fetch**, the line
+  that fetches the branch; **Take over** in the details, asking what to do with a run that is going;
+  the **hand-back** event and the steps it may continue from, refusing in place (the control that
+  sends it is the foot bar's sheet, `ForgeWeb.WayForward`, tested in its own file); the stuck item of
+  a branch that moved under a job (criteria 23 to 27, 30, 31).
   """
 
   use ForgeWeb.ConnCase, tier: :integration
@@ -14,6 +15,7 @@ defmodule ForgeWeb.TakeoverLiveTest do
   import Forge.GitFixtures
 
   alias Forge.{FakeWorker, Git, Jobs, Operator, Projects, Tickets}
+  alias ForgeWeb.Components.TakeoverBand
 
   setup :register_and_log_in_user
 
@@ -58,13 +60,31 @@ defmodule ForgeWeb.TakeoverLiveTest do
       assert has_element?(view, "#hold-band")
       assert has_element?(view, "#takeover-word", "Taken over by you")
       assert has_element?(view, "#takeover-pushed", "nothing pushed")
-      assert has_element?(view, "#hand-back-open", "Hand back")
       refute has_element?(view, "#take-over-ticket")
 
-      fetch = view |> element("#takeover-fetch") |> render()
-      assert fetch =~ "git fetch #{Git.Url.for(project)} #{ticket.branch}"
+      # One line (`.ui-band`): the title, what was pushed, and at the right *Copy fetch*, which
+      # carries the line in `data-copy` and `title` and draws no line of its own.
+      assert has_element?(
+               view,
+               "#hold-band.ui-band .ui-band-actions #takeover-fetch-copy",
+               "Copy fetch"
+             )
+
+      refute has_element?(view, "#takeover-fetch")
+
+      button = view |> element("#takeover-fetch-copy") |> render()
+      line = "git fetch #{Git.Url.for(project)} #{ticket.branch}"
+      assert button =~ ~s(data-copy="#{line}")
+      assert button =~ ~s(title="#{line}")
       # The line is the address and the branch, never a credential.
-      refute fetch =~ "@"
+      refute button =~ "@"
+      refute button =~ "token"
+
+      # Hand back is the foot bar's, not the band's: no button, picker, form or note in it.
+      refute has_element?(view, "#hold-band", "Hand back")
+      refute has_element?(view, "#hand-back-open")
+      refute has_element?(view, "#hand-back-panel")
+      refute has_element?(view, "#hand-back-form")
     end
 
     test "commits pushed since are counted, and said to be recorded on hand-back", ctx do
@@ -121,31 +141,35 @@ defmodule ForgeWeb.TakeoverLiveTest do
   end
 
   describe "handing back (criteria 24, 31)" do
-    setup %{conn: conn, project: project, ticket: ticket} do
+    # The hand-back event and its operation keep every guard they had. The control that sends it
+    # moved from the band's picker to the way-forward sheet, so these send the event itself.
+    setup %{project: project, ticket: ticket, user: user, conn: conn} do
+      {:ok, _taken} = Operator.take_over(ticket, user)
       {:ok, view, _html} = live(conn, page(project, ticket))
-      take_over(view)
       %{view: view}
     end
 
-    test "lists every step, preset to where it rests, each marked and naming what it lacks",
-         %{view: view, ticket: ticket} do
-      steps = Forge.Tickets.workflow(Tickets.get!(ticket.id)) |> ForgeCore.Workflow.state_names()
+    test "the steps it may continue from: every state, each marked and naming what it lacks",
+         %{ticket: ticket} do
+      ticket = Tickets.get!(ticket.id)
+      workflow = Tickets.workflow(ticket)
+      steps = TakeoverBand.steps(ticket, workflow)
+
+      assert Enum.map(steps, & &1.name) == ForgeCore.Workflow.state_names(workflow)
       assert length(steps) > 2
-
-      for name <- steps, do: assert(has_element?(view, "#hand-back-step-#{name}"), name)
-
-      assert has_element?(view, ~s(#hand-back-step-refining input[checked]))
-      assert has_element?(view, "#hand-back-step-refining", "where it rests")
-      assert has_element?(view, "#hand-back-step-implementing", "needs")
+      assert %{kind: :here, missing: []} = Enum.find(steps, &(&1.name == "refining"))
+      assert %{missing: [_ | _]} = Enum.find(steps, &(&1.name == "implementing"))
     end
 
     test "hands back, the band goes and what was pushed is the change", ctx do
       %{view: view, project: project, ticket: ticket} = ctx
       sha = commit_file_on_branch(project, ticket.branch, "mine.txt", "from my pc")
 
-      view
-      |> form("#hand-back-form", %{"to" => "refining", "note" => "polished"})
-      |> render_submit()
+      render_hook(view, "hand-back", %{
+        "ticket" => ticket.id,
+        "to" => "refining",
+        "note" => "polished"
+      })
 
       refute has_element?(view, "#hold-band")
       assert {:ok, %{sha: ^sha}} = Forge.Merge.changeset(Tickets.get!(ticket.id))
@@ -153,27 +177,30 @@ defmodule ForgeWeb.TakeoverLiveTest do
 
     test "a step missing a document is refused where it was pressed, naming it, and stays taken over",
          %{view: view, ticket: ticket} do
-      typed = %{"to" => "implementing", "note" => "<b>hi</b>"}
-      view |> form("#hand-back-form", typed) |> render_change()
-      view |> form("#hand-back-form", typed) |> render_submit()
+      render_hook(view, "hand-back", %{
+        "ticket" => ticket.id,
+        "to" => "implementing",
+        "note" => "<b>hi</b>"
+      })
 
       assert has_element?(view, "#hold-band")
-      assert has_element?(view, "#hold-refusal", "no version yet")
+      # Said once, by the way forward (the band no longer says a hand-back's refusal as well).
+      assert has_element?(view, "#way-action-refusal", "no version yet")
+      refute has_element?(view, "#hold-refusal")
       assert Tickets.get!(ticket.id).takeover_id
-      # The note is text: drawn escaped, and kept for the next try.
-      assert render(view) =~ "&lt;b&gt;hi&lt;/b&gt;"
-      refute render(view) =~ "<b>hi</b>"
     end
 
     test "a note over the limit is refused with the limit, never cut", %{view: view} = ctx do
       note = String.duplicate("x", Forge.Tickets.Takeover.note_limit() + 1)
 
-      typed = %{"to" => "refining", "note" => note}
-      view |> form("#hand-back-form", typed) |> render_change()
-      view |> form("#hand-back-form", typed) |> render_submit()
+      render_hook(view, "hand-back", %{
+        "ticket" => ctx.ticket.id,
+        "to" => "refining",
+        "note" => note
+      })
 
-      assert has_element?(view, "#hold-refusal", "2000")
-      assert has_element?(view, "#hand-back-note", String.slice(note, 0, 50))
+      assert has_element?(view, "#way-action-refusal", "2000")
+      refute has_element?(view, "#hold-refusal")
       assert Tickets.get!(ctx.ticket.id).takeover_id
     end
   end
@@ -276,9 +303,13 @@ defmodule ForgeWeb.TakeoverLiveTest do
       fetch = view |> element("#moved-fetch") |> render()
       assert fetch =~ "refs/forge/kept/#{run.job.id}"
       refute fetch =~ "@"
-      assert has_element?(view, "#keep-work", "Keep the job's work")
-      assert has_element?(view, "#moved-take-over")
-      assert has_element?(view, "#ways-forward")
+      # One control for the ways out: the card has no button of its own.
+      refute has_element?(view, "#keep-work")
+      refute has_element?(view, "#moved-take-over")
+      assert has_element?(view, "#way-bar #way-other")
+      ForgeTest.Way.open!(view)
+      assert has_element?(view, "#way-sheet #way-pick-keep-work")
+      assert has_element?(view, "#way-sheet #way-pick-take-over")
     end
 
     test "a parked run's moved branch is drawn the same, on the page and in the queue", ctx do
@@ -289,7 +320,6 @@ defmodule ForgeWeb.TakeoverLiveTest do
       assert has_element?(view, "#moved-branch")
       assert has_element?(view, "#moved-arrived", "1 commit arrived")
       assert has_element?(view, "#moved-fetch", "refs/forge/kept/#{run.job.id}")
-      assert has_element?(view, "#keep-work", "Keep the job's work")
 
       {:ok, queue, _html} = live(conn, "/")
       assert has_element?(queue, "#moved-branch")
@@ -312,7 +342,6 @@ defmodule ForgeWeb.TakeoverLiveTest do
 
       {:ok, queue, _html} = live(conn, "/")
       assert has_element?(queue, "#moved-arrived", "Pushed by #{colleague.email}, API · my-pc")
-      assert has_element?(queue, "#keep-work")
     end
 
     test "a take-over refused from the queue's item says why, in the queue", ctx do
@@ -321,7 +350,8 @@ defmodule ForgeWeb.TakeoverLiveTest do
       colleague = member_fixture(project)
 
       {:ok, queue, _html} = live(conn, "/")
-      assert has_element?(queue, "#moved-take-over")
+      ForgeTest.Way.open!(queue)
+      assert has_element?(queue, "#way-sheet #way-pick-take-over")
 
       # Somebody else took it over meanwhile; what this page presses is stale.
       {:ok, _} = Operator.take_over(Tickets.get!(ticket.id), colleague)
@@ -335,7 +365,9 @@ defmodule ForgeWeb.TakeoverLiveTest do
       stuck_for_moved_branch!(ctx, {"theirs.txt", "from a person"})
 
       {:ok, view, _html} = live(conn, page(project, ticket))
-      view |> element("#keep-work") |> render_click()
+      ForgeTest.Way.open!(view)
+      ForgeTest.Way.pick(view, "keep-work")
+      ForgeTest.Way.take(view, "keep-work")
 
       refute has_element?(view, "#moved-branch")
       refute Tickets.get!(ticket.id).status == :stuck
@@ -346,11 +378,14 @@ defmodule ForgeWeb.TakeoverLiveTest do
       stuck_for_moved_branch!(ctx, {"same.txt", "the person's"})
 
       {:ok, view, _html} = live(conn, page(project, ticket))
-      view |> element("#keep-work") |> render_click()
+      ForgeTest.Way.open!(view)
+      ForgeTest.Way.pick(view, "keep-work")
+      ForgeTest.Way.take(view, "keep-work")
 
-      assert has_element?(view, "#keep-work-refusal", "same.txt")
-      assert has_element?(view, "#keep-work")
-      assert has_element?(view, "#moved-take-over")
+      # In the sheet it was pressed in, which stays open with every way still on it.
+      assert has_element?(view, "#way-sheet-refusal", "same.txt")
+      assert has_element?(view, "#way-sheet #way-pick-keep-work")
+      assert has_element?(view, "#way-sheet #way-pick-take-over")
       assert Tickets.get!(ticket.id).status == :stuck
     end
 
@@ -359,7 +394,8 @@ defmodule ForgeWeb.TakeoverLiveTest do
       stuck_for_moved_branch!(ctx, {"theirs.txt", "from a person"})
 
       {:ok, view, _html} = live(conn, page(project, ticket))
-      view |> element("#moved-take-over") |> render_click()
+      ForgeTest.Way.open!(view)
+      ForgeTest.Way.take(view, "take-over")
       assert has_element?(view, "#hold-band")
     end
   end

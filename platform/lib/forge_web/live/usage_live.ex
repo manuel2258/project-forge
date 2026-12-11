@@ -168,7 +168,8 @@ defmodule ForgeWeb.UsageLive do
             />
             <p :if={@lines == []} class="usage-empty">Nothing has spent this window yet.</p>
             <p id="usage-legend" class="usage-legend">
-              {legend(@windows["five_hour"])} · ▸ running now
+              {legend(@windows["five_hour"])} · <ForgeWeb.Indicators.mark topology={:job} running />
+              running now
             </p>
           </section>
 

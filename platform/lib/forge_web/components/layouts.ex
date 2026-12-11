@@ -15,7 +15,7 @@ defmodule ForgeWeb.Layouts do
 
   @doc """
   The frame every signed-in page is drawn in (`docs/design/ui.md` § The frame): the usage lines,
-  the top bar on a phone and the header and title row on a desktop, the object's decision row,
+  the top bar on a phone and the header and title row on a desktop, the object's bands,
   the content — the page's only scroller — the composer, and the strip of the object's views.
   `ForgeWeb.Frame` reads what it draws; a page passes `frame={@frame}` and `capacity={@capacity}`
   and says what it is.
@@ -49,6 +49,18 @@ defmodule ForgeWeb.Layouts do
   attr :subline, :string,
     default: nil,
     doc: "mono, under the title: the object's number and state"
+
+  attr :mark, :atom,
+    default: nil,
+    values: [nil, :job, :update, :human, :terminal, :unknown],
+    doc: """
+    the kind of state the object is in, drawn before the subline (`ForgeWeb.Indicators.mark/1`): a
+    job state's is the small blue dot. The subline's text carries no glyph of its own.
+    """
+
+  attr :running, :boolean,
+    default: false,
+    doc: "something runs for the object: a job state's dot pulses"
 
   attr :context, :any,
     default: nil,
@@ -94,9 +106,24 @@ defmodule ForgeWeb.Layouts do
     and the content: a ticket's and a chat's pages only (`docs/design/ui.md` § Three layouts)
     """
 
+  attr :details_path, :string,
+    default: nil,
+    doc: """
+    where the object's details are, when they are another object's page: the title leads there
+    and opens them (a step's conversation, whose details are its ticket's)
+    """
+
   slot :details, doc: "the object's details, dropped from its title"
-  slot :decision, doc: "the decision row, pinned under the top bar"
+
+  slot :decision,
+    doc:
+      "the bands (held, snoozed, taken over, a release) and a chat's merge row, under the top bar"
+
   slot :composer, doc: "what sits under the content: a conversation's composer"
+
+  slot :sheet,
+    doc: "a sheet over the frame, drawn from its foot: the way forward's (`ForgeWeb.WayForward`)"
+
   slot :list, doc: "the list column, on the left on a wide screen"
   slot :aside, doc: "the context column, on the right on a wide screen"
   slot :inner_block, required: true
@@ -106,7 +133,9 @@ defmodule ForgeWeb.Layouts do
       assign(assigns,
         back: assigns.back || (assigns.top_level == nil && assigns.context),
         open: assigns.frame.open,
-        on_title: title_event(assigns.top_level, assigns.details)
+        on_title:
+          (assigns.details_path && JS.navigate(assigns.details_path)) ||
+            title_event(assigns.top_level, assigns.details)
       )
 
     ~H"""
@@ -117,7 +146,7 @@ defmodule ForgeWeb.Layouts do
     <div
       id="frame"
       phx-hook=".ViewportFrame"
-      phx-mounted={JS.ignore_attributes("style")}
+      phx-mounted={JS.ignore_attributes(["style", "data-keyboard"])}
       class={["frame", @fill && "frame--fill"]}
     >
       <%!-- The connection's state is drawn on the bars themselves (`docs/design/ui.md`
@@ -149,7 +178,10 @@ defmodule ForgeWeb.Layouts do
           menu_open={@open in [:menu, :details]}
           on_title={@on_title}
         >
-          <:subline :if={@subline}>{@subline}</:subline>
+          <:subline :if={@subline}>
+            <ForgeWeb.Indicators.mark :if={@mark} topology={@mark} running={@running} />
+            {@subline}
+          </:subline>
         </.top_bar>
         <.desktop_header
           frame={@frame}
@@ -176,14 +208,28 @@ defmodule ForgeWeb.Layouts do
             </.link>
             <div class="frame-heading-line">
               <h1 class="frame-h1">
-                <button :if={@details != []} type="button" phx-click="frame:details">
+                <button
+                  :if={@details_path}
+                  type="button"
+                  phx-click={JS.navigate(@details_path)}
+                >
+                  {@title}<span class="frame-h1-menu" aria-hidden="true">▾</span>
+                </button>
+                <button
+                  :if={@details != [] and !@details_path}
+                  type="button"
+                  phx-click="frame:details"
+                >
                   {@title}<span class="frame-h1-menu" aria-hidden="true">{if @open == :details,
                     do: "▴",
                     else: "▾"}</span>
                 </button>
-                <span :if={@details == []}>{@title}</span>
+                <span :if={@details == [] and !@details_path}>{@title}</span>
               </h1>
-              <span :if={@subline} class="frame-subline">{@subline}</span>
+              <span :if={@subline} class="frame-subline">
+                <ForgeWeb.Indicators.mark :if={@mark} topology={@mark} running={@running} />
+                {@subline}
+              </span>
             </div>
           </div>
           <%!-- A top-level page's context is an action, `+ New`, and has no back link to be: on
@@ -296,6 +342,8 @@ defmodule ForgeWeb.Layouts do
           </aside>
         </div>
       </main>
+
+      <div :if={@sheet != []} class="frame-sheet">{render_slot(@sheet)}</div>
 
       <div :if={@views != []} class="frame-strip">
         <.bottom_strip active={active_label(@views, @view)} aria-label="Views">
@@ -432,27 +480,79 @@ defmodule ForgeWeb.Layouts do
       }
     </script>
 
+    <%!-- `data-keyboard` on `#frame` says a keyboard is up, and the strip's hiding follows it
+          (`frame.css`). It is set when a text field has the focus **and** the visual viewport
+          (`height × scale`) is more than 120px shorter than the tallest it has been at this width:
+          a field's focus alone is not a keyboard, because Android's back gesture closes the
+          keyboard and leaves the focus, which left the strip hidden with nothing covering the
+          foot (ticket 107). The measure is taken again whenever something that moves the frame
+          happens — the viewport's resize and scroll, the window's, focus in and out, a turn of the
+          phone, the app coming back from the background — and each fit also clears a height that
+          is no longer true, so a frame drawn taller than the screen cannot stay. --%>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".ViewportFrame">
+      const EDITABLE =
+        'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], ' +
+        'input[type="url"], input[type="number"], input[type="password"], input[type="tel"], [contenteditable]'
+      const KEYBOARD_MIN = 120
+
       export default {
         mounted() {
           const viewport = window.visualViewport
-          if (!viewport) return
+          this.tallest = 0
+          this.width = 0
 
           this.fit = () => {
-            const covered = window.innerHeight - viewport.height > 1
+            const width = window.innerWidth
+            const height = viewport ? viewport.height * viewport.scale : window.innerHeight
+            // A turn of the phone is a new tallest, not a keyboard.
+            if (width !== this.width) { this.width = width; this.tallest = 0 }
+            this.tallest = Math.max(this.tallest, height, window.innerHeight)
 
+            const covered = viewport && window.innerHeight - viewport.height > 1
             this.el.style.height = covered ? `${viewport.height}px` : ""
             this.el.style.transform = covered ? `translateY(${viewport.offsetTop}px)` : ""
+
+            const active = document.activeElement
+            const typing = !!active && active.matches?.(EDITABLE) && !active.readOnly && !active.disabled
+            const up = typing && this.tallest - height > KEYBOARD_MIN
+            if (up) this.el.setAttribute("data-keyboard", "")
+            else this.el.removeAttribute("data-keyboard")
           }
 
-          viewport.addEventListener("resize", this.fit)
-          viewport.addEventListener("scroll", this.fit)
+          // Coming back from the background, the numbers the browser holds are the old ones for a
+          // moment: forget the tallest, fit now and again once it has settled.
+          this.back = () => {
+            if (document.visibilityState === "hidden") return
+            this.tallest = 0
+            this.fit()
+            clearTimeout(this.settle)
+            this.settle = setTimeout(this.fit, 300)
+          }
+
+          this.later = () => requestAnimationFrame(this.fit)
+
+          viewport?.addEventListener("resize", this.fit)
+          viewport?.addEventListener("scroll", this.fit)
+          window.addEventListener("resize", this.fit)
+          window.addEventListener("orientationchange", this.back)
+          window.addEventListener("pageshow", this.back)
+          document.addEventListener("visibilitychange", this.back)
+          document.addEventListener("focusin", this.later)
+          document.addEventListener("focusout", this.later)
           this.fit()
         },
 
         destroyed() {
-          window.visualViewport?.removeEventListener("resize", this.fit)
-          window.visualViewport?.removeEventListener("scroll", this.fit)
+          const viewport = window.visualViewport
+          viewport?.removeEventListener("resize", this.fit)
+          viewport?.removeEventListener("scroll", this.fit)
+          window.removeEventListener("resize", this.fit)
+          window.removeEventListener("orientationchange", this.back)
+          window.removeEventListener("pageshow", this.back)
+          document.removeEventListener("visibilitychange", this.back)
+          document.removeEventListener("focusin", this.later)
+          document.removeEventListener("focusout", this.later)
+          clearTimeout(this.settle)
         }
       }
     </script>

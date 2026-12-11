@@ -271,7 +271,7 @@ defmodule ForgeWeb.CreateLiveTest do
       # anything is typed (`12e`), each once (ux/c.md C19).
       assert html =~ "First step"
       assert has_element?(view, "#first-step .ui-state", "refining")
-      assert has_element?(view, "#first-step .ui-state-mark", "▸")
+      assert has_element?(view, "#first-step .ui-state-mark .ui-run-dot")
       assert has_element?(view, "#first-step .first-step-line", "20 turns")
       assert has_element?(view, "#first-step .first-step-job", "refine.md → refinement.md")
       refute has_element?(view, "#first-step .first-step-line", "refine.md")
@@ -430,7 +430,7 @@ defmodule ForgeWeb.CreateLiveTest do
 
       {:ok, ticket} = Tickets.admit(project, %{title: "Nothing to approve"}, {:user, user.id})
 
-      {:ok, _view, html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
+      {:ok, _view, html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=docs")
 
       # The ticket body is an artifact and has no approval row; before the fix it was marked.
       assert html =~ "ticket"
@@ -455,7 +455,7 @@ defmodule ForgeWeb.CreateLiveTest do
           content: "---\noutcome: done\n---\n# Refined\n"
         })
 
-      {:ok, _view, html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
+      {:ok, _view, html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=docs")
 
       assert html =~ "unapproved"
     end

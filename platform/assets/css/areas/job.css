@@ -28,6 +28,8 @@
   .job-back { color: var(--link); font-family: var(--font-sans); font-size: 14px; }
   .job-name { min-width: 0; flex: 1 1 0%; overflow-wrap: anywhere; }
 
+  /* Stop and, where a press came too late, its refusal: one block under the headline. */
+  .job-stop { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 2px; }
   .job-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding-top: 6px; }
   .job-outcome { font-size: 24px; line-height: 1.2; }
   .job-figures { font-family: var(--font-mono); font-size: 12.5px; color: var(--ink-2); }

@@ -13,6 +13,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
+  import ForgeTest.Way
   import Forge.GitFixtures
   import Forge.MergeFixtures
   import ForgeWeb.Operator.Components, only: [commit_message_id: 1]
@@ -101,13 +102,6 @@ defmodule ForgeWeb.TicketWorkScreenTest do
 
   defp found(view, selector, within) do
     view |> element(within) |> render() |> Floki.parse_fragment!() |> Floki.find(selector)
-  end
-
-  # The row's button drops the panel, which holds the decision's form.
-  defp open!(view) do
-    view |> element("#decision-row button[phx-click='decision:open']") |> render_click()
-    assert has_element?(view, "#decision-panel")
-    view
   end
 
   # A document's approval waiting into planning: Docs is where it is read.
@@ -223,9 +217,9 @@ defmodule ForgeWeb.TicketWorkScreenTest do
   end
 
   describe "the current step, where Decide was" do
-    # The approval is the decision row, not a card: the current step says where it is, and the
-    # panel shows the message the merge would commit (`docs/design/ui.md` § The decision row).
-    test "points at the row, whose panel shows the message, and no Approve without one", %{
+    # The approval is the bar, not a card: the current step says where it is, and the sheet
+    # shows the message the merge would commit (`docs/design/ui.md` § The way forward).
+    test "points at the bar, whose sheet shows the message, and no Approve without one", %{
       conn: conn,
       project: project,
       ticket: ticket
@@ -235,20 +229,21 @@ defmodule ForgeWeb.TicketWorkScreenTest do
 
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=steps"))
       assert has_element?(view, "#steps #approval-pinned", "changeset v1")
-      refute has_element?(view, "#steps #decision-form")
+      refute has_element?(view, "#steps #way-sheet-form")
       open!(view)
 
       assert view |> element("##{commit_message_id(ticket)}") |> render() =~
                "nothing to merge yet"
 
-      refute has_element?(view, ~s(#decision-form button[value="approved"]))
+      assert take_disabled?(view)
 
       commit_message!(ticket, "Persist the scores\n")
       {:ok, view, _html} = live(conn, page(project, ticket))
       open!(view)
 
       assert view |> element("##{commit_message_id(ticket)}") |> render() =~ "Persist the scores"
-      assert has_element?(view, ~s(#decision-form button[value="approved"]), "Approve v1")
+      assert has_element?(view, "#way-sheet #way-take", "Approve and merge")
+      refute take_disabled?(view)
     end
 
     # Same rule on the ticket's own page: the change is what it opens on because the decision
@@ -421,7 +416,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       running!(job)
       {:ok, view, _html} = live(conn, page(project, ticket))
 
-      refute has_element?(view, "#ways-forward")
+      refute has_element?(view, "#way-bar")
       refute has_element?(view, "#question-pane")
       refute has_element?(view, "#approval-pinned")
       refute has_element?(view, "#job-chip")
@@ -605,7 +600,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       sha: sha
     } do
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=changes"))
-      refute has_element?(view, "#decision-row")
+      refute has_element?(view, "#way-bar")
 
       changeset!(ticket, sha)
       pend_merge(ticket)
@@ -613,17 +608,15 @@ defmodule ForgeWeb.TicketWorkScreenTest do
 
       for tab <- ~w(changes docs activity steps) do
         {:ok, view, _html} = live(conn, page(project, ticket, "?tab=#{tab}"))
-        assert has_element?(view, "#decision-row", "changeset v1")
+        assert has_element?(view, "#way-bar #way-forward", "Approve and merge")
       end
 
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=changes"))
-      # The row names its size, from the diff below it.
-      assert has_element?(view, "#decision-row .ui-diffstat", "+1")
       open!(view)
-      assert has_element?(view, ~s(#decision-form button[value="approved"]), "Approve v1")
+      assert has_element?(view, "#way-sheet #way-take", "Approve and merge")
 
       # The operator reads what the merge will commit on this surface too.
-      assert view |> element("#decision-panel ##{commit_message_id(ticket)}") |> render() =~
+      assert view |> element("#way-sheet ##{commit_message_id(ticket)}") |> render() =~
                "Persist the scores"
 
       # And above the files, before anything else on a phone (`18b`), drawn as the panel draws it:
@@ -898,34 +891,6 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       refute view |> element(~s(section[id="doc-shots/home.png"])) |> render() =~ "Android app"
     end
 
-    # The ticket's chips are its artifacts too, and carry the same mark.
-    test "marks the rail's artifact chips with their type", %{
-      conn: conn,
-      project: project,
-      ticket: ticket
-    } do
-      {:ok, _plan} =
-        Artifacts.record_version(ticket.id, "plan.md", :document, :system, %{content: "# P\n"})
-
-      # The changeset is a commit and not a file, and says so.
-      sha = commit_file_on_branch(project, ticket.branch, "lib/score.ex", "def persist, do: :ok")
-      changeset!(ticket, sha)
-
-      {:ok, view, _html} = live(conn, page(project, ticket, "?tab=docs"))
-
-      # The chip's own size, smaller than a row's tile.
-      assert has_element?(
-               view,
-               ~s(#frame-details #{"#" <> ForgeWeb.Peek.id("held-chip", "plan.md")} > button [data-file-type="markdown"].size-5)
-             )
-
-      assert has_element?(
-               view,
-               ~s(#frame-details a[href$="/artifacts/changeset/1"] [data-file-type="changeset"]),
-               "±"
-             )
-    end
-
     # Approval is marked only where the workflow can ask for it, and says which way it stands.
     test "marks a document the workflow approves as unapproved, then approved", %{
       conn: conn,
@@ -955,10 +920,6 @@ defmodule ForgeWeb.TicketWorkScreenTest do
              )
 
       refute Enum.any?(mark.(view, "notes.md"), &(&1 =~ "approved"))
-
-      # And on its chip under the step, in the same amber.
-      {:ok, view, _html} = live(conn, page(project, ticket))
-      assert has_element?(view, ".ticket-chip span.text-accent-text", "◇ unapproved")
 
       {:ok, _} =
         Ecto.Multi.new()
@@ -1224,7 +1185,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
   end
 
   describe "ways forward" do
-    test "are choice rows on the current step, nothing picked, the dock naming the one picked", %{
+    test "are rows of the sheet, the forward one picked only when it is the one way", %{
       conn: conn,
       project: project,
       ticket: ticket
@@ -1232,36 +1193,27 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       stuck_with_refinement(ticket)
       {:ok, view, _html} = live(conn, page(project, ticket))
 
-      assert has_element?(
-               view,
-               ~s(#steps .ticket-step--current #ways-forward input[value="to:planning"])
-             )
+      # Nothing on Steps lists them: the bar is the way in, and says there is none to name.
+      refute has_element?(view, "#steps #way-sheet-form")
+      assert has_element?(view, "#frame-composer #way-bar #way-other", "Pick a way forward")
+      refute has_element?(view, "#way-forward")
 
-      assert has_element?(view, "#ways-forward #way-again")
-      refute has_element?(view, "#ways-forward input[checked]")
-      assert has_element?(view, "#forward-button[disabled]", "Pick a way forward")
-      # The same button under the choices it commits, which the CSS shows from 768 in place of
-      # the dock's (UX pass, B1): it submits the same form and names the same pick.
-      assert has_element?(
-               view,
-               ~s(#steps .ticket-step--current #forward-inline #forward-button-inline[form="ways-forward"][disabled]),
-               "Pick a way forward"
-             )
+      open!(view)
+      assert has_element?(view, ~s(#way-sheet input[value="to:planning"]))
+      assert has_element?(view, "#way-sheet #way-pick-again")
+      refute has_element?(view, "#way-sheet input[checked]")
+      assert take_disabled?(view)
+      assert has_element?(view, "#way-sheet #way-take", "Pick a way")
 
-      assert has_element?(view, ".ticket-dock--forward #forward-button")
+      pick(view, "to:planning")
 
-      view |> form("#ways-forward", %{"way" => "to:planning"}) |> render_change()
+      refute take_disabled?(view)
+      assert has_element?(view, "#way-sheet #way-take", "Move to planning")
+      assert has_element?(view, ~s(#way-sheet input[value="to:planning"][checked]))
 
-      refute has_element?(view, "#forward-button[disabled]")
-      assert has_element?(view, "#forward-button", "Move to planning")
-      refute has_element?(view, "#forward-button-inline[disabled]")
-      assert has_element?(view, "#forward-button-inline", "Move to planning")
-      assert has_element?(view, ~s(#ways-forward input[value="to:planning"][checked]))
-
-      # The dock's button is Steps': on another view there is nothing on screen it would take.
+      # The bar is the page's, on every view: what is on screen is what takes it.
       {:ok, docs, _html} = live(conn, page(project, ticket, "?tab=docs"))
-      refute has_element?(docs, "#forward-button")
-      refute has_element?(docs, "#forward-button-inline")
+      assert has_element?(docs, "#way-bar #way-other")
     end
 
     test "take the one picked through the operation that takes it anywhere", %{
@@ -1271,13 +1223,14 @@ defmodule ForgeWeb.TicketWorkScreenTest do
     } do
       stuck_with_refinement(ticket)
       {:ok, view, _html} = live(conn, page(project, ticket))
+      open!(view)
 
-      view |> form("#ways-forward", %{"way" => "to:planning"}) |> render_submit()
+      take(view, "to:planning")
 
       # A person taking it approves what it approves; the ticket is in planning, with nothing
       # left to pick.
       assert %{state: "planning", status: :active} = Tickets.get!(ticket.id)
-      refute has_element?(view, "#ways-forward")
+      refute has_element?(view, "#way-sheet")
     end
 
     test "run the state again when that is the one picked", %{
@@ -1287,9 +1240,9 @@ defmodule ForgeWeb.TicketWorkScreenTest do
     } do
       stuck_with_refinement(ticket)
       {:ok, view, _html} = live(conn, page(project, ticket))
+      open!(view)
 
-      assert view |> form("#ways-forward", %{"way" => "again"}) |> render_submit() =~
-               "Running refining again"
+      assert take(view, "again") =~ "Running refining again"
 
       assert Tickets.get!(ticket.id).status == :active
       assert [_first, %{attempt: 2}] = Jobs.for_ticket(ticket.id)
@@ -1350,25 +1303,6 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       view |> element("#frame-details #cancel-ticket") |> render_click()
       assert Tickets.get!(ticket.id).status == :cancelled
       assert has_element?(view, "#frame-details #restore-ticket")
-    end
-
-    # Ways forward live on Steps; the details lead there rather than offering them twice.
-    test "lead to the ways forward when there are some", %{
-      conn: conn,
-      project: project,
-      ticket: ticket
-    } do
-      {:ok, view, _html} = live(conn, page(project, ticket, "?tab=docs"))
-      refute has_element?(view, "#details-ways")
-
-      stuck_with_refinement(ticket)
-      {:ok, view, _html} = live(conn, page(project, ticket, "?tab=docs"))
-
-      assert has_element?(
-               view,
-               ~s(#details-ways[href="#{page(project, ticket, "?tab=steps")}"]),
-               "Ways forward"
-             )
     end
   end
 
@@ -1600,8 +1534,63 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       {:ok, ticket} = ticket |> Ecto.Changeset.change(status: :stuck) |> Forge.Repo.update()
       {:ok, view, _html} = live(conn, page(project, ticket))
 
-      assert has_element?(view, "#ways-forward #way-again")
+      open!(view)
+      assert has_element?(view, "#way-sheet #way-pick-again")
       refute has_element?(view, ~s(form[phx-submit="write_document"]))
+    end
+  end
+
+  # `docs/design/ui.md` § The details (ticket 107, criterion 8): the actions first, in one row; then
+  # the title and the facts; Cancel last. No list of the ticket's documents — a link says how many
+  # and opens Docs.
+  describe "the ticket's details" do
+    test "lead with the actions, end with Cancel, and list no documents", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      {:ok, _version} =
+        Artifacts.record_version(ticket.id, "plan.md", :document, :system, %{content: "# Plan\n"})
+
+      {:ok, view, _html} = live(conn, page(project, ticket))
+      html = render(view)
+
+      at = fn needle -> html |> :binary.match(needle) |> elem(0) end
+
+      assert has_element?(view, "#details-actions #hold-ticket", "Put on hold")
+      assert has_element?(view, "#details-actions #take-over-ticket", "Take over")
+      assert at.(~s(id="hold-ticket")) < at.(~s(id="take-over-ticket"))
+      assert at.(~s(id="details-actions")) < at.(~s(class="ticket-details-title"))
+      assert at.(~s(id="ticket-facts")) < at.(~s(id="cancel-ticket"))
+
+      # The documents are Docs': no chips, a link that opens it.
+      refute has_element?(view, "#ticket-artifacts")
+      refute has_element?(view, "#ticket-details [id^=held-chip]")
+      assert view |> element("#details-docs") |> render() =~ "tab=docs"
+
+      # The link says as many as Docs lists.
+      {:ok, docs, _html} = live(conn, page(project, ticket, "?tab=docs"))
+      listed = length(found(docs, "section", "#docs"))
+      assert listed >= 1
+
+      assert has_element?(
+               view,
+               "#ticket-details a#details-docs",
+               ForgeWeb.Format.counted(listed, "document")
+             )
+    end
+
+    test "draw no Put on hold or Take over for a ticket that is done", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      ticket |> Ecto.Changeset.change(status: :done) |> Forge.Repo.update!()
+      {:ok, view, _html} = live(conn, page(project, ticket))
+
+      refute has_element?(view, "#hold-ticket")
+      refute has_element?(view, "#take-over-ticket")
+      refute has_element?(view, "#cancel-ticket")
     end
   end
 end

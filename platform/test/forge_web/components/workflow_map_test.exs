@@ -621,7 +621,7 @@ defmodule ForgeWeb.WorkflowMapTest do
       |> Floki.find("text.wf-map-name")
       |> List.first()
       |> Floki.text()
-      |> String.replace(~r/[▸\s]/u, "")
+      |> String.replace(~r/\s/u, "")
 
     job = doc |> Floki.find("text.wf-map-job") |> List.first() |> Floki.text()
 
@@ -637,7 +637,7 @@ defmodule ForgeWeb.WorkflowMapTest do
       |> Floki.find("text.wf-map-name")
       |> List.first()
       |> Floki.text()
-      |> String.replace(~r/[▸\s]/u, "")
+      |> String.replace(~r/\s/u, "")
 
     assert String.length(counted) == 15
   end
@@ -663,7 +663,7 @@ defmodule ForgeWeb.WorkflowMapTest do
       |> Floki.parse_fragment!()
       |> Floki.find("text.wf-map-name")
       |> Floki.text()
-      |> String.replace(~r/[▸\s]/u, "")
+      |> String.replace(~r/\s/u, "")
     end
 
     assert names.(String.duplicate("a", 18)) == String.duplicate("a", 18)

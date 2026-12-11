@@ -207,7 +207,7 @@ defmodule ForgeWeb.UsagePanel do
   `shown`, from `shown/2`, or its share as a percent. **The bar is absolute**: its share of the
   whole track, so a line at 22 % draws a fifth of it and the bars of a list add up to the card's
   own (UX pass, D6 — they were drawn against the largest line, so 22 % filled the track). A
-  running item is marked `▸` and drawn in the running colour. *elsewhere* is spend in projects the
+  running item is marked with the pulsing dot and drawn in the running colour. *elsewhere* is spend in projects the
   viewer is not in, unnamed.
   """
   attr :line, :map, required: true
@@ -221,7 +221,8 @@ defmodule ForgeWeb.UsagePanel do
     <div id={@id} class={["usage-line", @line.running && "usage-line--running"]}>
       <span class="usage-line-what">
         <.link :if={@what.path} navigate={@what.path} class="usage-line-ref">
-          {if @line.running, do: "▸ "}{@what.ref}
+          <ForgeWeb.Indicators.mark :if={@line.running} topology={:job} running />
+          {@what.ref}
         </.link>
         <span :if={!@what.path} class="usage-line-ref">{@what.ref}</span>
         <span :if={@what.sub && !@compact} class="usage-line-sub">{@what.sub}</span>

@@ -2,8 +2,8 @@ defmodule ForgeWeb.TicketLive do
   @moduledoc """
   One ticket in the frame (`docs/design/ui.md` § The ticket): **Steps · Changes · Docs ·
   Activity**, and Talk while it has a live or step conversation; the details drop from its title,
-  the decision row is pinned under it, and a document's questions sit in the pane above the
-  strip.
+  the way forward's bar is docked at the foot (`ForgeWeb.WayForward`), and a document's questions sit
+  in the pane above it.
 
   **The view it opens on is the one holding what waits**: Changes for a changeset approval, Docs
   for a document approval, Steps for everything else. A named view is the one shown, and a view
@@ -27,9 +27,9 @@ defmodule ForgeWeb.TicketLive do
   alias Forge.{Queue, ReleaseTickets, Spend, Tickets}
   alias Forge.Tickets.Views
   alias ForgeCore.Workflow
-  alias ForgeWeb.{Changes, Diff, Format, JobStream, Snoozing, TicketViews, WorkScreen}
+  alias ForgeWeb.{Changes, Diff, Format, JobStream, Snoozing, TicketViews, WayForward, WorkScreen}
   alias ForgeWeb.Components.{Snooze, TakeoverBand}
-  alias ForgeWeb.Operator.{Actions, Decision, Drafts, QuestionForm}
+  alias ForgeWeb.Operator.{Actions, Decision, Drafts, QuestionForm, Ways}
 
   @views ~w(steps changes docs activity)
 
@@ -69,9 +69,6 @@ defmodule ForgeWeb.TicketLive do
        since: last_looked,
        looked: connected?(socket),
        default_view: nil,
-       forward: nil,
-       # The fold of other states, open or not: a field of the ways form, held with the pick.
-       other: false,
        forms: QuestionForm.init(),
        drafts: Drafts.init(),
        refusal: nil,
@@ -128,8 +125,13 @@ defmodule ForgeWeb.TicketLive do
      )
      |> Changes.choose_again()
      |> load_changes()
-     |> load_activity()}
+     |> load_activity()
+     |> open_details(params)}
   end
+
+  # A step's conversation leads here with its title: the ticket's details are what it opens.
+  defp open_details(socket, %{"details" => "1"}), do: ForgeWeb.Frame.show(socket, :details)
+  defp open_details(socket, _params), do: socket
 
   # What Changes shows is read only while it is the view on screen (`ForgeWeb.Changes`).
   defp load_changes(%{assigns: %{workflow: nil}} = socket), do: socket
@@ -236,6 +238,8 @@ defmodule ForgeWeb.TicketLive do
       questions: Artifacts.open_questions(ticket.id) |> Enum.split_with(& &1.blocking),
       jobs: jobs,
       current: current,
+      # What is going on now, and since when, at the head of Steps (`ForgeWeb.NowCard`).
+      now_card: ForgeWeb.NowCard.read(ticket),
       step: step,
       accepted: accepted_steps(ticket),
       # A page's files are not chips of a step: the page is one thing, listed in Docs.
@@ -266,7 +270,7 @@ defmodule ForgeWeb.TicketLive do
       activity: activity(socket, current),
       transcripts: transcripts(project, ticket, current),
       transitions: Engine.offered_transitions(ticket, workflow),
-      jumps: jumps(ticket, workflow),
+      jumps: Ways.jumps(ticket, workflow),
       retry: Engine.retryable?(ticket),
       # What a job that ran out may be given, and the cap it is judged against: the Extend and Run
       # again forms are drawn from these (`ForgeWeb.Components.MoreRoom`).
@@ -278,9 +282,7 @@ defmodule ForgeWeb.TicketLive do
       drift: Tickets.drift(ticket, project),
       conflict: conflict,
       rebase_outcome: conflict && conflict.send_to && Engine.rebase_outcome(ticket, workflow),
-      human_state:
-        ticket.status in Forge.Tickets.Ticket.open_statuses() and
-          Workflow.State.human?(Workflow.state(workflow, ticket.state)),
+      human_state: Ways.human_state?(ticket, workflow),
       writable: writable(ticket, workflow),
       opens: opens(project, ticket, workflow),
       proposals: Proposals.open_for_ticket(ticket.id),
@@ -379,14 +381,26 @@ defmodule ForgeWeb.TicketLive do
     end
   end
 
-  # The one decision row the ticket has (`docs/design/ui.md` § The decision row): its pending
+  # The one decision the ticket has (`docs/design/ui.md` § The way forward): its pending
   # approval, or else its chat step's Accept, whose *Answer first* goes to the conversation.
   defp assign_decision(%{assigns: assigns} = socket) do
     decision =
       Decision.approval(assigns.project, assigns.ticket, assigns.diff) ||
         Decision.step(assigns.step, step_questions(assigns.step), step_href(assigns.step))
 
-    Decision.put(socket, decision)
+    socket = Decision.put(socket, decision)
+
+    # What the bar and its sheet are drawn on: when it is not what the sheet was opened on, the
+    # sheet folds and drops its note and pick (`ForgeWeb.WayForward.key/1`).
+    Decision.fold(socket, WayForward.key(%{decision: decision, ticket: assigns.ticket}))
+  end
+
+  # What the way forward is drawn from: what the page already holds of the ticket.
+  defp way_inputs(assigns) do
+    assigns
+    |> Map.take(~w(ticket workflow project decision transitions jumps retry extend room
+                   human_state queue questions step takeover hand_steps moved changeset diff)a)
+    |> Map.put(:ticket_path, ~p"/tickets/#{assigns.project.name}/#{assigns.ticket.number}")
   end
 
   # Docs is grouped by what each document asks of you (`ui.md` § Docs), so which ones the decision
@@ -522,24 +536,6 @@ defmodule ForgeWeb.TicketLive do
     end
 
     assign(socket, following: current && current.id)
-  end
-
-  # What the fold of other states lists: every state a jump reaches, with whether it merges and what
-  # its job would find missing. Read here, on a load, and not in a render.
-  #
-  # **The clause for a cancelled ticket is an equivalent mutant**: `TicketViews.fold/1` draws
-  # nothing for one whatever is read (`moves?/1` is false for it), so this only spares reading the
-  # repository for a page that will not draw the result.
-  defp jumps(%{status: :cancelled}, _workflow), do: []
-
-  defp jumps(ticket, workflow) do
-    for to <- Engine.jumps(ticket, workflow) do
-      %{
-        to: to,
-        merges: Workflow.merges_on_enter?(workflow, to),
-        missing: Forge.Jobs.missing_inputs(ticket, workflow, to)
-      }
-    end
   end
 
   # The address of the person who took the ticket over, for the band (Activity names a person by
@@ -911,11 +907,17 @@ defmodule ForgeWeb.TicketLive do
       ) do
     if JobStream.streamed?(event) do
       case JobStream.add(socket.assigns.activity, event) do
+        # Read with the stream and broadcast as well: the card may have been read before the stream
+        # was, so it takes the event too (taking one twice changes nothing).
         :seen ->
-          {:noreply, socket}
+          {:noreply, ForgeWeb.NowCard.heard(socket, event)}
 
         {:ok, activity} ->
-          {:noreply, socket |> assign(activity: activity) |> JobStream.catch_up(event)}
+          {:noreply,
+           socket
+           |> assign(activity: activity)
+           |> ForgeWeb.NowCard.heard(event)
+           |> JobStream.catch_up(event)}
       end
     else
       {:noreply, load(socket)}
@@ -1086,23 +1088,20 @@ defmodule ForgeWeb.TicketLive do
   def handle_event("changes:follow", params, socket),
     do: {:noreply, Changes.follow(socket, params)}
 
-  # The way forward picked, held so the dock button names it and a rejoin gives it back
-  # (`docs/design/ui.md` § A reconnect is not a reload). Picking commits nothing.
-  def handle_event("forward:pick", params, socket),
-    do:
-      {:noreply,
-       socket
-       |> assign(forward: params["way"], other: params["other"] == "open")
-       |> hold_typed(params)}
-
-  # The dock button: the way picked, taken by the operation that takes it anywhere — a transition
-  # or running the state again, each guarded in `Forge.Operator`.
-  def handle_event("forward", params, socket) do
-    case forward(params, socket.assigns.ticket) do
-      {event, params} -> forward_act(event, params, socket)
+  # **A press of the way forward** (`way:take`, the one event of it that commits): the way pressed
+  # becomes the event the page already handles, through the operation that way is and the guard it
+  # has (`WayForward.action/3`). Opening, folding and changing the sheet commit nothing and are
+  # `way:open`, `way:close` and `way:change` (`WayForward.state/3`).
+  def handle_event("way:take", params, socket) do
+    case WayForward.action(params["way"], params, socket.assigns.ticket) do
+      {:decision, event, params} -> handle_event(event, params, socket)
+      {:action, event, params} -> way_act(event, params, socket)
       nil -> {:noreply, socket}
     end
   end
+
+  def handle_event("way:" <> _ = event, params, socket),
+    do: {:noreply, WayForward.state(event, params, socket)}
 
   def handle_event(event, params, socket) do
     case Actions.handle(event, params, socket) do
@@ -1112,52 +1111,12 @@ defmodule ForgeWeb.TicketLive do
     end
   end
 
-  # A way forward taken: the pick is let go when it was done, and kept when it was refused, so that
-  # the refusal is drawn under the form with what was typed still in it (`ui.md` § Errors stay where
-  # you acted). The fold of other states goes with the pick, so a refused jump stays in sight.
-  defp forward_act(event, params, socket) do
+  # A way forward taken by an operation of `Actions`: the sheet folds when it was done, and stays,
+  # with what was typed in it, when it was refused, so that the refusal is drawn where it was acted
+  # (`ui.md` § Errors stay where you acted).
+  defp way_act(event, params, socket) do
     {:noreply, socket} = handle_event(event, params, socket)
-
-    if socket.assigns.refusal == nil,
-      do: {:noreply, assign(socket, forward: nil, other: false)},
-      else: {:noreply, socket}
-  end
-
-  # Taken by the operation that takes it anywhere — each guarded in `Forge.Operator`. What was
-  # typed under the row rides along: the note and the cap raise of both, the tokens, turns and time of
-  # Extend, and the job the person was shown, which is the one the act checks.
-  defp forward(%{"way" => "again"} = params, ticket),
-    do: {"retry", params |> Map.take(~w(note raise draft)) |> Map.put("ticket", ticket.id)}
-
-  defp forward(%{"way" => "extend"} = params, ticket),
-    do:
-      {"extend",
-       params
-       |> Map.take(~w(tokens turns timeout note raise job draft))
-       |> Map.put("ticket", ticket.id)}
-
-  # Each press says what kind of move it was drawn as, so one drawn before the ticket moved is
-  # refused and not taken as the other kind (`Forge.Engine.choose/4`).
-  defp forward(%{"way" => "to:" <> to}, ticket),
-    do: {"transition", %{"ticket" => ticket.id, "to" => to, "jump" => "false"}}
-
-  defp forward(%{"way" => "jump:" <> to}, ticket),
-    do: {"transition", %{"ticket" => ticket.id, "to" => to, "jump" => "true"}}
-
-  defp forward(_nothing, _ticket), do: nil
-
-  # What is typed under the way picked, held in the page's drafts so that a rejoin gives it back and
-  # the raise box can be drawn from it. The raise is the shortfall until the person types in it:
-  # picking another way or changing the tokens drops what an earlier shortfall filled in, so it
-  # follows them; a change to anything else leaves a raise the person typed alone.
-  defp hold_typed(socket, params) do
-    params =
-      if params["_target"] in [["tokens"], ["way"]], do: Map.delete(params, "raise"), else: params
-
-    case Drafts.handle("draft:change", Map.put(params, "draft", "ways-forward"), socket) do
-      {:state, socket} -> socket
-      :unknown -> socket
-    end
+    {:noreply, Decision.settle(socket)}
   end
 
   # The view shown: the one named, else the one that held what waited when the page was opened.
@@ -1189,16 +1148,21 @@ defmodule ForgeWeb.TicketLive do
     )
   end
 
-  defp subline(assigns) do
-    topology =
-      if assigns.workflow, do: ForgeWeb.Topology.of(assigns.workflow, assigns.ticket.state)
+  # The kind of state the ticket rests in, which the top bar draws as a mark before the subline.
+  defp mark(%{workflow: nil}), do: nil
+  defp mark(assigns), do: ForgeWeb.Topology.of(assigns.workflow, assigns.ticket.state)
 
+  # Something runs for the ticket now: a job state's dot pulses only then.
+  defp running?(%{current: %{status: :running}}), do: true
+  defp running?(_assigns), do: false
+
+  defp subline(assigns) do
     [
-      "##{assigns.ticket.number} · #{ForgeWeb.Topology.mark(topology)} #{assigns.ticket.state}",
+      "##{assigns.ticket.number} · #{assigns.ticket.state}",
       assigns.ticket.status != :active && to_string(assigns.ticket.status),
       Forge.Tickets.Ticket.held?(assigns.ticket) &&
         if(Forge.Tickets.Ticket.taken_over?(assigns.ticket), do: "taken over", else: "on hold"),
-      # No "waiting on you": the decision row says it, in amber, and on a phone it was the part
+      # No "waiting on you": the way forward's bar says it, in amber, and on a phone it was the part
       # the ellipsis cut (`ui.md` § The ticket).
       assigns.paused && spend_paused(assigns.now)
     ]
@@ -1261,10 +1225,12 @@ defmodule ForgeWeb.TicketLive do
       assign(assigns,
         view: view(assigns),
         subline: subline(assigns),
-        ways: TicketViews.ways(assigns)
+        mark: mark(assigns),
+        running: running?(assigns)
       )
 
-    assigns = assign(assigns, fold: TicketViews.fold(assigns))
+    inputs = way_inputs(assigns)
+    assigns = assign(assigns, way_inputs: inputs, way: WayForward.model(inputs, :ticket))
 
     ~H"""
     <Layouts.app
@@ -1274,6 +1240,8 @@ defmodule ForgeWeb.TicketLive do
       capacity={@capacity}
       title={@ticket.title}
       subline={@subline}
+      mark={@mark}
+      running={@running}
       context={{@project.name, ~p"/projects/#{@project.name}"}}
       views={views(assigns)}
       view={@view}
@@ -1281,18 +1249,14 @@ defmodule ForgeWeb.TicketLive do
       fill
       resizable
     >
-      <:decision :if={
-        @decision || @release || @decision_error || @ticket.held_at || snoozed_band?(assigns)
-      }>
+      <:decision :if={@release || @ticket.held_at || snoozed_band?(assigns)}>
         <TicketViews.release_band :if={@release} ticket={@ticket} release={@release} />
         <TakeoverBand.band
           :if={@takeover}
           ticket={@ticket}
           takeover={@takeover}
-          steps={@hand_steps}
           stoppable={@stoppable}
           refusal={@refusal}
-          drafts={@drafts}
           me={@current_scope.user.id}
           addresses={Map.merge(@addresses, @taker_addresses)}
           now={@now}
@@ -1305,22 +1269,13 @@ defmodule ForgeWeb.TicketLive do
           refusal={@refusal}
         />
         <%!-- Neutral, never amber, and where the hold's band goes; a hold outranks it
-              (`docs/design/ui.md` § The ticket). The decision row under it still works. --%>
+              (`docs/design/ui.md` § The ticket). The foot bar still works. --%>
         <Snooze.band
           :if={snoozed_band?(assigns)}
           id="snooze-band"
           until={band_until(@snooze)}
           now={@now}
           refusal={@bring_refusal}
-        />
-        <Decision.gone :if={is_nil(@decision) && @decision_error} error={@decision_error} />
-        <Decision.row
-          :if={@decision}
-          decision={@decision}
-          open={@decision_open}
-          note={@decision_note}
-          pick={@decision_pick}
-          error={@decision_error}
         />
       </:decision>
       <:details>
@@ -1329,6 +1284,21 @@ defmodule ForgeWeb.TicketLive do
       <:composer :if={TicketViews.dock?(assigns)}>
         <TicketViews.dock {assigns} />
       </:composer>
+      <:sheet :if={TicketViews.dock?(assigns)}>
+        <WayForward.sheet
+          way={@way}
+          inputs={@way_inputs}
+          open={@decision_open}
+          note={@decision_note}
+          pick={@decision_pick}
+          other={@decision_other}
+          error={@decision_error}
+          refusal={@refusal}
+          drafts={@drafts}
+          project={@project.name}
+          answer={@decision && @decision[:answer]}
+        />
+      </:sheet>
       <:aside :if={TicketViews.aside?(assigns)}>
         <TicketViews.aside {assigns} />
       </:aside>

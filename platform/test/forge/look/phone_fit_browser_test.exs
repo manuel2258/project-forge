@@ -50,6 +50,23 @@ defmodule Forge.Look.PhoneFitBrowserTest do
 
   defp size(session, {w, h}), do: Wallaby.Browser.resize_window(session, w, h)
 
+  # Where each element is, for a failure to say: `selector => [top, bottom, left, right]` (rounded),
+  # and the window's height. A failing layout assertion is read from this and not guessed at.
+  defp placed(session, selectors) do
+    Look.script(session, """
+    return (function (selectors) {
+      const out = {window: innerHeight}
+      for (const css of selectors) {
+        out[css] = [...document.querySelectorAll(css)].slice(0, 6).map(e => {
+          const r = e.getBoundingClientRect()
+          return [Math.round(r.top * 10) / 10, Math.round(r.bottom * 10) / 10, Math.round(r.left), Math.round(r.right)]
+        })
+      }
+      return out
+    })(#{Jason.encode!(selectors)})
+    """)
+  end
+
   defp look(%{users: users, paths: paths}, token, steps) do
     {login, _} = Forge.AccountsFixtures.generate_user_magic_link_token(users["member"])
 
@@ -79,18 +96,72 @@ defmodule Forge.Look.PhoneFitBrowserTest do
     assert result == :ok
   end
 
-  test "a taken-over ticket's Hand back stays in reach with the picker open on a short phone", %{
-    token: token
-  } do
+  # A band's geometry (`docs/design/ui.md` § The ticket, `ForgeWeb.UI.Feedback.band/1`): the text is
+  # one run, the buttons are the grid's second column. Where the band is, how tall its text is, where
+  # each line of it starts, and where the buttons are against the band.
+  @band """
+  const band = document.querySelector('#hold-band')
+  if (!band) return 'no band'
+  const text = band.querySelector('.ui-band-text')
+  const actions = band.querySelector('.ui-band-actions')
+  const b = band.getBoundingClientRect()
+  const t = text.getBoundingClientRect()
+  const a = actions.getBoundingClientRect()
+  const range = document.createRange()
+  range.selectNodeContents(text)
+  const lefts = [...new Set([...range.getClientRects()].filter(r => r.width).map(r => Math.round(r.top)))]
+    .map(top => Math.min(...[...range.getClientRects()].filter(r => r.width && Math.round(r.top) === top).map(r => r.left)))
+  return {
+    lines: lefts.length,
+    firstLeft: lefts[0], lastLeft: lefts[lefts.length - 1], textLeft: t.left,
+    actionsRight: a.right, width: innerWidth,
+    bandMiddle: (b.top + b.bottom) / 2, actionsMiddle: (a.top + a.bottom) / 2,
+    scrollWidth: document.documentElement.scrollWidth
+  }
+  """
+
+  defp band(session), do: Look.script(session, "return (function () { #{@band} })()")
+
+  test "a band is one line with its button at the right and centred, and a long text wraps under the bold words",
+       %{token: token} do
+    # A short text on a phone: one line, Release at the right end.
+    look(Setups.Milestones.build(), token, [
+      fn session -> size(session, {412, 915}) end,
+      "visit :held_idle",
+      ~s|wait "#hold-band .ui-band-actions"|,
+      fn session ->
+        band = band(session)
+        assert band["lines"] == 1
+
+        assert abs(band["actionsMiddle"] - band["bandMiddle"]) <= 1.0,
+               inspect(
+                 placed(session, [
+                   "#hold-band",
+                   "#hold-band > *",
+                   "#hold-band .ui-band-actions > *"
+                 ])
+               )
+
+        assert band["width"] - band["actionsRight"] <= 20
+        assert band["scrollWidth"] <= band["width"]
+      end
+    ])
+
+    # A take-over's text is longer than a phone's line: it wraps under the bold words, and the
+    # button stays at the right, centred on the band.
     look(Setups.Takeover.build(), token, [
       fn session -> size(session, @short) end,
       "visit :taken",
-      ~s|click "#hand-back-open"|,
-      ~s|wait "#hand-back-send"|,
+      ~s|wait "#hold-band .ui-band-actions"|,
       fn session ->
-        assert tappable(session, "#hand-back-send") == "tappable"
-        # The band gave way, not the strip under it.
-        assert tappable(session, "nav.ui-strip a") == "tappable"
+        band = band(session)
+        assert band["lines"] >= 2
+        assert_in_delta band["firstLeft"], band["textLeft"], 1.0
+        assert_in_delta band["lastLeft"], band["textLeft"], 1.0
+        assert_in_delta band["actionsMiddle"], band["bandMiddle"], 1.0
+        assert band["width"] - band["actionsRight"] <= 20
+        assert band["scrollWidth"] <= band["width"]
+        assert tappable(session, "#takeover-fetch-copy") == "tappable"
       end
     ])
   end
@@ -120,18 +191,22 @@ defmodule Forge.Look.PhoneFitBrowserTest do
       # A document approval's panel, with the keyboard up and the note focused.
       "visit :document",
       fn session -> size(session, @keyboard) end,
-      ~s|click ".frame-decision .ui-decision-bar button"|,
-      ~s|wait ".frame-decision .ui-drop textarea"|,
+      # The bar is at the foot and moved with the window: a press on a button that moved in the
+      # last half second is ignored (`assets/js/moved_guard.js`), so the page is let settle.
+      # outside: Chromium (the moved-button guard's half second, which the page runs on its own clock)
+      fn _session -> Process.sleep(700) end,
+      ~s|click "#way-bar #way-other"|,
+      ~s|wait "#way-sheet textarea"|,
       fn session ->
-        Look.script(
-          session,
-          "document.querySelector('.frame-decision .ui-drop textarea').focus()"
-        )
+        Look.script(session, "document.querySelector('#way-sheet textarea').focus()")
 
-        assert tappable(session, ".ui-drop-actions button[value=approved]") == "tappable"
+        assert tappable(session, "#way-take") == "tappable"
       end,
-      # The strip: kept for a mouse, which has no keyboard covering anything; stepping aside on a
-      # touch screen while a text field has the focus, and back when it loses it.
+      # The strip: kept for a mouse and for a field with the focus and no keyboard (Android's back
+      # gesture closes the keyboard and leaves the focus); stepping aside on a touch screen while a
+      # field has the focus **and** the window is shorter than it was; back when the keyboard goes
+      # with the focus kept, and when the focus goes.
+      fn session -> size(session, @short) end,
       "visit :merge",
       ~s|wait "#draft"|,
       fn session ->
@@ -143,9 +218,225 @@ defmodule Forge.Look.PhoneFitBrowserTest do
         Look.script(session, "document.querySelector('#draft').blur()")
         assert strip(session) == "block"
         Look.script(session, "document.querySelector('#draft').focus()")
-        assert strip(session) == "none"
-        Look.script(session, "document.querySelector('#draft').blur()")
+        # outside: Chromium (the hook's frame after a focus, which no event announces)
+        Process.sleep(100)
         assert strip(session) == "block"
+
+        size(session, @keyboard)
+
+        Device.until(
+          session,
+          "return !!document.querySelector('#frame[data-keyboard]')",
+          "the keyboard"
+        )
+
+        assert strip(session) == "none"
+
+        size(session, @short)
+
+        Device.until(
+          session,
+          "return !document.querySelector('#frame[data-keyboard]')",
+          "no keyboard"
+        )
+
+        assert Look.script(session, "return document.activeElement.id") == "draft"
+        assert strip(session) == "block"
+
+        size(session, @keyboard)
+
+        Device.until(
+          session,
+          "return !!document.querySelector('#frame[data-keyboard]')",
+          "the keyboard"
+        )
+
+        Look.script(session, "document.querySelector('#draft').blur()")
+
+        Device.until(
+          session,
+          "return !document.querySelector('#frame[data-keyboard]')",
+          "no keyboard"
+        )
+
+        assert strip(session) == "block"
+      end
+    ])
+  end
+
+  # The foot of what is visible: where the dock ends, where the strip begins, how tall the window is.
+  @foot """
+  const rect = (css) => document.querySelector(css)?.getBoundingClientRect()
+  const dock = rect('#frame-composer')
+  const strip = rect('.frame-strip')
+  const visible = strip && getComputedStyle(document.querySelector('.frame-strip')).display !== 'none'
+  return {dock: dock && dock.bottom, strip: visible ? strip.top : null, window: innerHeight}
+  """
+
+  defp foot(session), do: Look.script(session, "return (function () { #{@foot} })()")
+
+  test "a step's dock stays at the foot of what is visible while the content is scrolled, with and without the keyboard",
+       %{token: token} do
+    look(Setups.Decision.build(), token, [
+      # The width stays: a turn of the phone is a new tallest, not a keyboard.
+      fn session -> size(session, @short) end,
+      "visit :step",
+      ~s|wait "#say button[type=submit]"|,
+      fn session ->
+        # The page is scrolled by hand and by the wheel, as a thumb and a mouse would.
+        Look.script(session, "document.querySelector('#frame-content').scrollTop = 99999")
+
+        Device.cdp(session, "Input.dispatchMouseEvent", %{
+          type: "mouseWheel",
+          x: 200,
+          y: 300,
+          deltaX: 0,
+          deltaY: 600
+        })
+
+        # outside: Chromium (the page's own scroll and layout settling after an input event)
+        Process.sleep(200)
+        %{"dock" => dock, "strip" => strip} = foot(session)
+        assert_in_delta dock, strip, 1.5
+
+        assert Look.script(session, "return document.querySelector('#frame-content').scrollTop") ==
+                 0
+      end,
+      fn session ->
+        touch(session)
+        size(session, @keyboard)
+        Look.script(session, "document.querySelector('#draft').focus()")
+
+        Device.until(
+          session,
+          "return !!document.querySelector('#frame[data-keyboard]')",
+          "the keyboard"
+        )
+
+        # outside: Chromium (the page's own scroll and layout settling after an input event)
+        Process.sleep(200)
+        %{"dock" => dock, "strip" => strip, "window" => window} = foot(session)
+        assert strip == nil
+        # Directly on the keyboard: no band between the foot bar and what the keyboard leaves.
+        assert_in_delta dock, window, 1.5
+
+        where =
+          placed(session, [
+            "#frame-composer",
+            "#way-bar",
+            "#way-other",
+            ".qcard",
+            "#say",
+            "#say button[type=submit]"
+          ])
+
+        # Criterion 13: the reply box above the foot bar, the foot bar on the keyboard, both in sight.
+        assert tappable(session, "#say button[type=submit]") == "tappable", inspect(where)
+        assert tappable(session, "#way-other") == "tappable", inspect(where)
+
+        %{"bar" => bar, "say" => say} =
+          Look.script(session, """
+          const top = (css) => document.querySelector(css).getBoundingClientRect()
+          return {bar: {top: top('#way-bar').top, bottom: top('#way-bar').bottom}, say: {bottom: top('#say').bottom}}
+          """)
+
+        assert_in_delta bar["bottom"], window, 1.5
+        assert say["bottom"] <= bar["top"] + 1.5, inspect(where)
+      end
+    ])
+  end
+
+  # Criterion 3: the bar fits a 360px phone with no label cut: each button holds its words (nothing
+  # overflows it, in either direction), and the row stays inside the window.
+  @bar_fit """
+  return [...document.querySelectorAll('#way-bar .ui-btn')].map(b => {
+    const r = b.getBoundingClientRect()
+    return {id: b.id, text: b.textContent.trim(), cutX: b.scrollWidth > b.clientWidth + 1, cutY: b.scrollHeight > b.clientHeight + 1, right: r.right, left: r.left}
+  })
+  """
+
+  test "the way forward's bar holds its words at 360px: with Talk beside it, and with a long label",
+       %{token: token} do
+    look(Setups.Decision.build(), token, [
+      fn session -> size(session, {360, 640}) end,
+      "visit :step_ticket",
+      ~s|wait "#way-bar"|,
+      fn session -> bar_fits!(session, "way-talk") end,
+      "visit :changeset",
+      ~s|wait "#way-forward"|,
+      fn session -> bar_fits!(session, "way-forward") end
+    ])
+  end
+
+  defp bar_fits!(session, id) do
+    buttons = Look.script(session, "return (function () { #{@bar_fit} })()")
+    assert id in Enum.map(buttons, & &1["id"]), inspect(buttons)
+
+    for button <- buttons do
+      refute button["cutX"] or button["cutY"], "#{button["text"]} is cut: #{inspect(buttons)}"
+      assert button["left"] >= 0 and button["right"] <= 360, inspect(buttons)
+    end
+  end
+
+  test "a box grown to six lines shows the caret's line, keeps its scroll through an update and stays six lines tall when the keyboard comes",
+       %{token: token} do
+    look(Setups.Decision.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :merge",
+      ~s|wait "#draft"|,
+      fn session ->
+        touch(session)
+        field = Wallaby.Browser.find(session, Wallaby.Query.css("#draft"))
+        Wallaby.Element.click(field)
+
+        Wallaby.Element.send_keys(
+          field,
+          Enum.intersperse(~w(one two three four five six seven eight nine ten), :enter)
+        )
+
+        Device.until(
+          session,
+          "const t = document.querySelector('#draft'); return t.scrollHeight > t.clientHeight",
+          "the box to scroll"
+        )
+
+        six = """
+        const t = document.querySelector('#draft')
+        const s = getComputedStyle(t)
+        return Math.abs(t.clientHeight + parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth) -
+          (parseFloat(s.lineHeight) * 6 + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom))) < 2
+        """
+
+        # The caret's line: the box is scrolled to its end.
+        assert Look.script(session, """
+               const t = document.querySelector('#draft')
+               return t.scrollHeight - t.scrollTop - t.clientHeight < 2
+               """)
+
+        assert Look.script(session, six)
+
+        # A measure with the caret elsewhere keeps where the box was scrolled to.
+        Look.script(session, """
+        const t = document.querySelector('#draft')
+        t.setSelectionRange(0, 0)
+        t.scrollTop = 12
+        t.dispatchEvent(new Event('input', {bubbles: true}))
+        """)
+
+        assert Look.script(session, "return document.querySelector('#draft').scrollTop") == 12
+
+        # The keyboard comes: still six lines.
+        size(session, @keyboard)
+
+        Device.until(
+          session,
+          "return !!document.querySelector('#frame[data-keyboard]')",
+          "the keyboard"
+        )
+
+        # outside: Chromium (the page's own scroll and layout settling after an input event)
+        Process.sleep(200)
+        assert Look.script(session, six)
       end
     ])
   end
@@ -236,15 +527,24 @@ defmodule Forge.Look.PhoneFitBrowserTest do
           Enum.intersperse(~w(one two three four five six seven eight), :enter)
         )
 
-        Device.until(
-          session,
-          """
-          const box = document.querySelector('textarea').getBoundingClientRect()
-          const dock = document.querySelector('#frame-composer').getBoundingClientRect()
-          return box.bottom <= dock.top
-          """,
-          "the box's foot, where the caret is, to be above the dock"
-        )
+        # outside: Chromium (the typed lines are scrolled and laid out by the page, with no event to wait for)
+        Process.sleep(1_500)
+
+        assert Look.script(session, """
+               const box = document.querySelector('textarea').getBoundingClientRect()
+               const dock = document.querySelector('#frame-composer').getBoundingClientRect()
+               return box.bottom <= dock.top
+               """),
+               inspect(
+                 placed(session, [
+                   "#frame",
+                   "#frame-top",
+                   "#frame-content",
+                   ".frame-body",
+                   "#frame-composer",
+                   "textarea"
+                 ])
+               )
       end,
       # What `.ViewportFrame` does when a keyboard covers the window, which a desktop Chromium
       # cannot be made to do; then a patch, as a keystroke makes one. LiveView fires `phx:update`
@@ -415,6 +715,40 @@ defmodule Forge.Look.PhoneFitBrowserTest do
       ~s|wait text "switching credential"|,
       fn session ->
         assert swap_words(session, fits, "span, p, div", "switching credential") == "fits"
+      end
+    ])
+  end
+
+  # The marks (`docs/design/ui.md` § Marks, ticket 107): the running mark is a dot that pulses only
+  # while something runs and not at all under reduced motion, and a warning word leads with an icon
+  # drawn by the stylesheet, never a glyph in the text.
+  test "the running dot pulses and stops under reduced motion, and a warning word leads with the icon",
+       %{token: token} do
+    look(Setups.Chats.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :switching",
+      ~s|wait text "switching credential"|,
+      fn session ->
+        dot =
+          "return getComputedStyle(document.querySelector('.ui-run-dot[data-running]')).animationName"
+
+        assert Look.script(session, dot) == "ui-run-pulse"
+
+        Device.cdp(session, "Emulation.setEmulatedMedia", %{
+          features: [%{name: "prefers-reduced-motion", value: "reduce"}]
+        })
+
+        assert Look.script(session, dot) == "none"
+
+        # The icon is a mask on the word's `::before`; it is drawn in the word's own colour.
+        icon = """
+        const w = document.querySelector('#now-line .text-warning')
+        const s = getComputedStyle(w, '::before')
+        return [s.content, s.maskImage.startsWith('url("data:image/svg+xml'), s.backgroundColor === getComputedStyle(w).color]
+        """
+
+        assert Look.script(session, icon) == ["\"\"", true, true]
+        refute Look.script(session, "return document.body.textContent.includes('△')")
       end
     ])
   end

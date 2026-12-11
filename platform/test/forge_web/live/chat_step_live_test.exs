@@ -2,7 +2,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
   @moduledoc """
   The Accept area of a chat step (`docs/design/ui.md` § The Accept area), on the conversation's
   page and on the ticket's: what it says before anything is written, while a reply is in flight,
-  and when it can be pressed — the decision row and its panel (§ The decision row) — and that a
+  and when it can be pressed — the way forward's bar and sheet (§ The way forward) — and that a
   press sends what the page showed.
   """
 
@@ -11,6 +11,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
   import Phoenix.LiveViewTest
   import Forge.ForgeFixtures
   import Forge.GitFixtures
+  import ForgeTest.Way, only: [open!: 1, take_disabled?: 1]
 
   alias Forge.{Artifacts, Conversations, Jobs, Projects, Repo, Tickets}
   alias Forge.Jobs.Job
@@ -56,8 +57,13 @@ defmodule ForgeWeb.ChatStepLiveTest do
     %{project: project, ticket: ticket, chat: chat}
   end
 
-  defp answered(chat, index, documents) do
+  defp answered(chat, index, documents, said \\ nil) do
     run!(chat)
+
+    if said,
+      do:
+        :ok =
+          Jobs.record_harness_event(chat.id, %{type: "job.harness.text", payload: %{text: said}})
 
     {:ok, chat} =
       Conversations.record_turn(chat, %{
@@ -86,12 +92,6 @@ defmodule ForgeWeb.ChatStepLiveTest do
     |> String.trim()
   end
 
-  defp open!(view) do
-    view |> element("#decision-row button[phx-click='decision:open']") |> render_click()
-    assert has_element?(view, "#decision-panel")
-    view
-  end
-
   test "before anything is written it says what is expected, and draws no button", %{
     conn: conn,
     chat: chat,
@@ -113,6 +113,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
       |> render()
       |> Floki.parse_fragment!()
       |> Floki.text()
+      |> String.replace(~r/\s+/, " ")
       |> String.trim()
 
     chat_sub =
@@ -121,14 +122,15 @@ defmodule ForgeWeb.ChatStepLiveTest do
       |> render()
       |> Floki.parse_fragment!()
       |> Floki.text()
+      |> String.replace(~r/\s+/, " ")
       |> String.trim()
 
     assert chat_sub == ticket_sub <> " · visit 1"
     # Markup in the ticket title is text.
     assert html =~ "&lt;b&gt;Persist&lt;/b&gt; scores"
     assert has_element?(view, "#step-nothing-yet", "refinement.md")
-    # Nothing to accept, so no row and nothing amber (`16e`).
-    refute has_element?(view, "#decision-row")
+    # Nothing to accept, so no bar and nothing amber (`16e`).
+    refute has_element?(view, "#way-bar")
 
     # A phone's dock does not draw the sentence, nor a section holding nothing else: the
     # conversation needs that height, and the Steps view names the expected documents. The ticket's
@@ -426,7 +428,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
     # Nothing recorded yet: the opening is in flight.
     {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
     assert has_element?(view, "#step-waiting", "Waiting for the reply")
-    refute has_element?(view, "#decision-row")
+    refute has_element?(view, "#way-bar")
   end
 
   test "several outcomes preselect none, and Accept is a second step that moves the ticket", %{
@@ -437,31 +439,34 @@ defmodule ForgeWeb.ChatStepLiveTest do
     answered(chat, 1, %{"refinement.md" => "# R\n"})
     {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
 
-    # The row, amber, with the document and its version; the panel only once it is pressed.
-    assert has_element?(view, "#decision-row:not(.ui-decision--neutral)", "refinement.md v1")
-    refute has_element?(view, "#decision-panel")
+    # The bar, amber, with no forward way to name (two outcomes); the sheet only once it is pressed.
+    assert has_element?(view, "#way-bar #way-other", "Pick a way forward")
+    refute has_element?(view, "#way-forward")
+    refute has_element?(view, "#way-sheet")
     open!(view)
 
-    assert has_element?(view, "#decision-form input[type=radio][value=done]")
-    assert has_element?(view, "#decision-form input[type=radio][value=needs_more]")
+    assert has_element?(view, ~s(#way-sheet input[type=radio][value="accept:done"]))
+    assert has_element?(view, ~s(#way-sheet input[type=radio][value="accept:needs_more"]))
     # None preselected (plan.md § 6, `ui.md` § The Accept area), and Accept waits for a pick.
-    refute has_element?(view, "#decision-form input[type=radio][checked]")
+    refute has_element?(view, "#way-sheet-form input[type=radio][checked]")
     # Until a pick, the button says why it does nothing (UX pass, B20).
-    assert has_element?(view, "#decision-form button[type=submit][disabled]", "Pick an outcome")
-    assert has_element?(view, "#step-documents", "version 1, written in this visit")
+    assert has_element?(view, "#way-sheet #way-take[disabled]", "Pick a way")
+    refute has_element?(view, "#step-documents")
 
-    view |> form("#decision-form", %{"outcome" => "done"}) |> render_change()
-    refute has_element?(view, "#decision-form button[type=submit][disabled]")
-    assert has_element?(view, "#decision-form button[type=submit]", "Accept")
-    refute has_element?(view, "#decision-form button[type=submit]", "Pick an outcome")
-    assert has_element?(view, "#decision-panel", "approves the latest version of refinement.md")
-    assert has_element?(view, "#decision-form button[type=submit][phx-disable-with]")
+    view |> form("#way-sheet-form", %{"way" => "accept:done"}) |> render_change()
+    # What Accept approves is read in the sheet once an outcome is picked.
+    assert has_element?(view, "#way-sheet #step-documents", "version 1, written in this visit")
+    refute has_element?(view, "#way-sheet #way-take[disabled]")
+    assert has_element?(view, "#way-sheet #way-take", "Accept")
+    refute has_element?(view, "#way-sheet #way-take", "Pick a way")
+    assert has_element?(view, "#way-sheet", "approves the latest version of refinement.md")
+    assert has_element?(view, "#way-sheet #way-take[phx-disable-with]")
 
-    view |> form("#decision-form") |> render_submit()
+    view |> form("#way-sheet-form") |> render_submit()
 
     assert Tickets.get!(ticket.id).state == "planning"
     assert has_element?(view, "#step-over", "accepted")
-    refute has_element?(view, "#decision-row")
+    refute has_element?(view, "#way-bar")
     assert has_element?(view, "#toast", "Accepted step refining")
     # A finished step is not offered Reopen: it would be refused.
     refute has_element?(view, "button[phx-click=reopen]")
@@ -504,22 +509,22 @@ defmodule ForgeWeb.ChatStepLiveTest do
 
     assert has_element?(
              view,
-             "#decision-panel .ui-notice",
+             "#way-sheet .ui-notice",
              "2 open questions will stay unanswered"
            )
 
-    assert has_element?(view, "#decision-panel .ui-notice", "How many rows?")
-    assert has_element?(view, "#decision-panel .ui-notice", "Show the rank?")
+    assert has_element?(view, "#way-sheet .ui-notice", "How many rows?")
+    assert has_element?(view, "#way-sheet .ui-notice", "Show the rank?")
     # Never answered in here: the panel has no question's options and no answer box.
-    refute has_element?(view, "#decision-panel input[name^=answers]")
-    refute has_element?(view, "#decision-panel textarea[name^=answers]")
-    assert has_element?(view, "#decision-form button[type=submit][disabled]", "Pick an outcome")
-    view |> form("#decision-form", %{"outcome" => "done"}) |> render_change()
-    assert has_element?(view, "#decision-form button[type=submit]", "Accept anyway")
+    refute has_element?(view, "#way-sheet input[name^=answers]")
+    refute has_element?(view, "#way-sheet textarea[name^=answers]")
+    assert has_element?(view, "#way-sheet #way-take[disabled]", "Pick a way")
+    view |> form("#way-sheet-form", %{"way" => "accept:done"}) |> render_change()
+    assert has_element?(view, "#way-sheet #way-take", "Accept, go to planning")
 
     # Answer first folds the panel, and the question card is there under it.
-    view |> element("#decision-form button", "Answer first") |> render_click()
-    refute has_element?(view, "#decision-panel")
+    view |> element("#way-sheet-form button", "Answer first") |> render_click()
+    refute has_element?(view, "#way-sheet")
     assert has_element?(view, "#answer-rows", "How many rows?")
 
     # On the ticket's page the same warning, and Answer first goes to the conversation.
@@ -528,11 +533,11 @@ defmodule ForgeWeb.ChatStepLiveTest do
 
     assert has_element?(
              page,
-             "#decision-panel .ui-notice",
+             "#way-sheet .ui-notice",
              "2 open questions will stay unanswered"
            )
 
-    assert has_element?(page, ~s(#decision-form a[href="/chats/#{chat.id}"]), "Answer first")
+    assert has_element?(page, ~s(#way-sheet-form a[href="/chats/#{chat.id}"]), "Answer first")
   end
 
   test "an outcome whose edge has no allowance left is drawn disabled and refused", %{
@@ -572,12 +577,17 @@ defmodule ForgeWeb.ChatStepLiveTest do
 
     {:ok, again, _html} = live(conn, ~p"/chats/#{second.id}")
     open!(again)
-    assert has_element?(again, "#decision-form input[type=radio][value=needs_more][disabled]")
-    assert has_element?(again, "#decision-form", "already taken as often as allowed")
+
+    assert has_element?(
+             again,
+             ~s(#way-sheet input[type=radio][value="accept:needs_more"][disabled])
+           )
+
+    assert has_element?(again, "#way-sheet-form", "already taken as often as allowed")
     # One outcome is spent and the other is not: the form is there, and the card for a step with
     # nothing left to press is not.
     refute has_element?(again, "#step-blocked")
-    refute has_element?(again, "#decision-form input[type=radio][value=done][disabled]")
+    refute has_element?(again, ~s(#way-sheet input[type=radio][value="accept:done"][disabled]))
 
     render_hook(again, "decision:accept", %{
       "outcome" => "needs_more",
@@ -588,7 +598,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
     # Refused inside the panel, which stays open (`ui.md` § Errors stay where you acted).
     assert has_element?(
              again,
-             "#decision-panel #decision-error",
+             "#way-sheet #way-error",
              "as often as the workflow allows"
            )
   end
@@ -639,9 +649,10 @@ defmodule ForgeWeb.ChatStepLiveTest do
     {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
     open!(view)
 
-    refute has_element?(view, "#decision-form input[type=radio]")
-    assert has_element?(view, "#decision-form input[type=hidden][name=outcome][value=done]")
-    refute has_element?(view, "#decision-form button[type=submit][disabled]")
+    # The one way out is the forward way: the bar names it, and the sheet has it picked.
+    assert has_element?(view, "#way-bar #way-forward", "Accept, go to")
+    assert has_element?(view, ~s(#way-sheet input[type=radio][value="accept:done"][checked]))
+    refute has_element?(view, "#way-sheet #way-take[disabled]")
   end
 
   test "what was picked and the open panel come back on a rejoin", %{conn: conn, chat: chat} do
@@ -652,11 +663,16 @@ defmodule ForgeWeb.ChatStepLiveTest do
     # event draws the open panel and the pick again.
     {:ok, fresh, _html} = live(conn, ~p"/chats/#{chat.id}")
 
-    render_hook(fresh, "decision:change", %{"outcome" => "needs_more"})
+    render_hook(fresh, "way:change", %{"way" => "accept:needs_more"})
 
-    assert has_element?(fresh, "#decision-panel")
-    assert has_element?(fresh, "#decision-form input[type=radio][value=needs_more][checked]")
-    refute has_element?(view, "#decision-panel")
+    assert has_element?(fresh, "#way-sheet")
+
+    assert has_element?(
+             fresh,
+             ~s(#way-sheet input[type=radio][value="accept:needs_more"][checked])
+           )
+
+    refute has_element?(view, "#way-sheet")
   end
 
   test "a version written after the page drew is refused with the reason, and the page redraws",
@@ -668,7 +684,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
     chat = answered(chat, 1, %{"refinement.md" => "# R\n"})
     {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
     open!(view)
-    view |> form("#decision-form", %{"outcome" => "done"}) |> render_change()
+    view |> form("#way-sheet-form", %{"way" => "accept:done"}) |> render_change()
 
     {:ok, _} =
       Conversations.record_turn(Repo.get!(Job, chat.id), %{
@@ -686,7 +702,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
     })
 
     assert Tickets.get!(ticket.id).state == "refining"
-    assert has_element?(view, "#decision-error", "changed while you were looking")
+    assert has_element?(view, "#way-error", "changed while you were looking")
     assert has_element?(view, "#step-documents", "version 2")
     assert Artifacts.approvals(Artifacts.latest(ticket.id, "refinement.md").id) == []
   end
@@ -703,8 +719,81 @@ defmodule ForgeWeb.ChatStepLiveTest do
     assert has_element?(view, "#step-card", "This step is a conversation")
     assert has_element?(view, "#step-card a[href='/chats/#{chat.id}']")
     open!(view)
-    assert has_element?(view, "#decision-form input[type=radio][value=done]")
+    assert has_element?(view, ~s(#way-sheet input[type=radio][value="accept:done"]))
     refute has_element?(view, "button", "Run refining again")
+  end
+
+  # Criterion 6: Talk is beside the way forward on every other view of a chat step (the strip's
+  # Talk is there too, but a thumb on the bar should not have to leave it), and not on Talk itself,
+  # where the strip's Talk is this page and is patched, so its drafts and its scroll stay.
+  test "Talk is offered beside the way forward on every other view, and not on Talk", %{
+    conn: conn,
+    chat: chat,
+    project: project,
+    ticket: ticket
+  } do
+    answered(chat, 1, %{"refinement.md" => "# R\n"})
+
+    for tab <- ~w(steps changes docs activity) do
+      {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=#{tab}")
+
+      assert has_element?(view, ~s(#way-bar #way-talk[href="/chats/#{chat.id}"]), "Talk"),
+             "no Talk beside the way forward on #{tab}"
+
+      # Another page of the platform: a navigation, not a patch the server would turn into a reload.
+      assert view |> element("#way-talk") |> render() =~ ~s(data-phx-link="redirect")
+    end
+
+    {:ok, talk, _html} = live(conn, ~p"/chats/#{chat.id}")
+    refute has_element?(talk, "#way-talk")
+    assert has_element?(talk, "#way-bar #way-other")
+    assert talk |> element("#tab-talk") |> render() =~ ~s(data-phx-link="patch")
+  end
+
+  # Criterion 7: on a step's Talk the title opens the ticket's details, not the conversation's facts.
+  test "a step's title leads to the ticket's details, which open there", %{
+    conn: conn,
+    chat: chat,
+    project: project,
+    ticket: ticket
+  } do
+    answered(chat, 1, %{"refinement.md" => "# R\n"})
+    {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
+
+    path = "/tickets/#{project.name}/#{ticket.number}?details=1"
+    assert view |> element("#top-bar button.ui-top-title") |> render() =~ path
+    refute has_element?(view, "#chat-details")
+
+    {:ok, page, _html} = live(conn, path)
+    assert has_element?(page, "#ticket-details #details-actions")
+    refute has_element?(page, ".frame-drop--details[hidden]")
+
+    # Without `?details=1` the panel is drawn but folded.
+    {:ok, closed, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
+    assert has_element?(closed, ".frame-drop--details[hidden]")
+  end
+
+  # The queue's item for a step that waits on its reader takes the step's Accept from the item's bar
+  # (`docs/design/ui.md` § The way forward, ticket 107): the page's one decision, the same operation,
+  # and the pass moves on.
+  test "the queue takes a step's Accept from the item's bar", %{
+    conn: conn,
+    chat: chat,
+    ticket: ticket
+  } do
+    answered(chat, 1, %{"refinement.md" => "# R\n"}, "The refinement is written.")
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    # Two outcomes are open, so there is no forward way and none is picked for the person.
+    assert has_element?(view, "#queue-dock #way-bar #way-other", "Pick a way forward")
+    refute has_element?(view, "#queue-dock #way-forward")
+    open!(view)
+    assert take_disabled?(view)
+
+    ForgeTest.Way.take(view, "accept:done")
+
+    assert %{state: "planning"} = Tickets.get!(ticket.id)
+    assert has_element?(view, "#queue-end")
   end
 
   test "a stuck ticket is offered no by-hand move while its conversation is live, and is once released",
@@ -713,11 +802,13 @@ defmodule ForgeWeb.ChatStepLiveTest do
     {:ok, _} = Forge.Engine.stick(Tickets.get!(ticket.id), "cost cap")
 
     {:ok, live_view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
-    refute has_element?(live_view, ~s(#ways-forward input[value^="to:"]))
+    refute has_element?(live_view, "#way-sheet")
+    refute has_element?(live_view, ~s(input[value^="to:"]))
 
     {:ok, _released} = Conversations.ended(Repo.get!(Job, chat.id), nil, "idle")
     {:ok, released, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
-    assert has_element?(released, ~s(#ways-forward input[value^="to:"]))
+    open!(released)
+    assert has_element?(released, ~s(#way-sheet input[value^="to:"]))
   end
 
   # Nothing reads as stopped (criterion 11): the composer stays, there is no Reopen anywhere, and
@@ -759,7 +850,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
 
     render_hook(view, "close", %{})
 
-    assert has_element?(view, "#chat-details #chat-ending-error[role=alert]", "cannot be ended")
+    assert has_element?(view, "#chat-ending-error[role=alert]", "cannot be ended")
     assert Repo.get!(Job, chat.id).status in [:pending, :running]
 
     refute Enum.any?(
@@ -815,7 +906,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
     {:ok, again, _html} = live(conn, ~p"/chats/#{second.id}")
     open!(again)
     assert has_element?(again, "#step-blocked", "already taken as often as allowed")
-    refute has_element?(again, "#decision-form button[type=submit]")
+    assert take_disabled?(again)
 
     # The card is for a step that is open and quiet: the earlier visit is over, with every way out
     # spent as well, and says it is over; a reply in flight says it is waiting.
@@ -825,9 +916,10 @@ defmodule ForgeWeb.ChatStepLiveTest do
 
     {:ok, _event} = Conversations.send(Repo.get!(Job, second.id), "and another thing")
     {:ok, busy, _html} = live(conn, ~p"/chats/#{second.id}")
-    # The row stays, its button disabled until the reply has finished.
-    assert has_element?(busy, "#decision-row button[disabled]")
-    assert has_element?(busy, "#decision-row", "waiting for the reply to finish")
+    # The bar stays, its way disabled until the reply has finished.
+    open!(busy)
+    assert take_disabled?(busy)
+    assert has_element?(busy, "#way-sheet", "Waiting for the reply to finish.")
     refute has_element?(busy, "#step-blocked")
   end
 
@@ -884,7 +976,7 @@ defmodule ForgeWeb.ChatStepLiveTest do
            )
 
     assert has_element?(view, "#step-documents", "not written yet, and an outcome approves it")
-    refute has_element?(view, "#decision-form button[type=submit]")
+    assert take_disabled?(view)
 
     # Which the agent can: the document is then listed with its version, sent back as drawn, and
     # the button is there.
@@ -893,8 +985,9 @@ defmodule ForgeWeb.ChatStepLiveTest do
     open!(ready)
     refute has_element?(ready, "#step-blocked")
     assert has_element?(ready, "#step-documents", "version 1, written in this visit")
-    assert has_element?(ready, "#decision-form input[name='seen[refinement.md]'][value='1']")
-    assert has_element?(ready, "#decision-form button[type=submit]")
+    assert has_element?(ready, "#way-sheet-form input[name='seen[refinement.md]'][value='1']")
+    assert has_element?(ready, "#way-sheet #way-take")
+    refute take_disabled?(ready)
   end
 
   test "a name the client sends is shown as text, cut to the line, in the refusal", %{
@@ -912,11 +1005,11 @@ defmodule ForgeWeb.ChatStepLiveTest do
         "seen" => %{"refinement.md" => "1"}
       })
 
-    assert has_element?(view, "#decision-error", "is not an outcome of this step")
+    assert has_element?(view, "#way-error", "is not an outcome of this step")
     assert html =~ "&lt;img src=x onerror=alert(1)&gt;"
     refute html =~ "<img src=x"
     # The one refusal in place, whose rule wraps anywhere (`.ui-error-note`, components.css).
-    assert view |> element("#decision-error") |> render() =~ "ui-error-note"
+    assert view |> element("#way-error") |> render() =~ "ui-error-note"
   end
 
   test "the paragraph that carries document names wraps at phone width", %{conn: conn, chat: chat} do
@@ -945,14 +1038,22 @@ defmodule ForgeWeb.ChatStepLiveTest do
     answered(chat, 1, %{"refinement.md" => "# R\n"})
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
 
-    render_hook(view, "decision:change", %{"outcome" => "needs_more"})
-    assert has_element?(view, "#decision-panel")
-    assert has_element?(view, "#decision-form input[type=radio][value=needs_more][checked]")
+    render_hook(view, "way:change", %{"way" => "accept:needs_more"})
+    assert has_element?(view, "#way-sheet")
+
+    assert has_element?(
+             view,
+             ~s(#way-sheet input[type=radio][value="accept:needs_more"][checked])
+           )
 
     {:ok, fresh, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
-    refute has_element?(fresh, "#decision-panel")
-    render_hook(fresh, "decision:change", %{"outcome" => "needs_more"})
-    assert has_element?(fresh, "#decision-form input[type=radio][value=needs_more][checked]")
+    refute has_element?(fresh, "#way-sheet")
+    render_hook(fresh, "way:change", %{"way" => "accept:needs_more"})
+
+    assert has_element?(
+             fresh,
+             ~s(#way-sheet input[type=radio][value="accept:needs_more"][checked])
+           )
   end
 
   test "Steps shows the accepted step with its outcome, as a job's row does", %{

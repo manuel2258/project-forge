@@ -26,6 +26,7 @@ defmodule ForgeWeb.TitleMenu do
         {projects(@menu)}
       </.place>
       <.place navigate={~p"/chats"} label="Chats" current={@current == :chats}>
+        <ForgeWeb.Indicators.mark :if={@menu.chats.live > 0} topology={:job} running />
         {chats(@menu.chats)}
       </.place>
       <.place navigate={~p"/workers"} label="Machines" current={@current == :machines}>
@@ -102,7 +103,7 @@ defmodule ForgeWeb.TitleMenu do
 
   defp chats(%{total: 0}), do: "none yet"
   defp chats(%{live: 0, total: total}), do: "#{total}"
-  defp chats(%{live: live, total: total}), do: "▸ #{live} live of #{total}"
+  defp chats(%{live: live, total: total}), do: "#{live} live of #{total}"
 
   defp machines(%{busy: 0, idle: 0}), do: "none yet"
   defp machines(%{busy: busy, idle: 0}), do: "#{busy} busy"

@@ -3733,7 +3733,7 @@ defmodule Forge.ConversationsTest do
     end
 
     # A reject needs a note, for a conversation's request as for a person's press
-    # (`docs/design/ui.md` § The decision row): refused, in words the agent can act on.
+    # (`docs/design/ui.md` § The way forward): refused, in words the agent can act on.
     test "a rejection without a comment is refused and decides nothing", %{
       ticket: ticket,
       chat: chat,

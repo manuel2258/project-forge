@@ -3,7 +3,7 @@ defmodule ForgeWeb.Changes do
   A ticket's Changes view (`docs/design/ui.md` § Changes, `19d`–`19g`, `18b`, `18f`): **the review
   page and Changes are one view**, under a switch of **Presentation · Files · Commits**.
 
-  It opens on the presentation while the ticket is in review and has one — its decision row is
+  It opens on the presentation while the ticket is in review and has one — what waits is
   an approval of the change — and otherwise on Files, with Presentation dimmed and the reason.
   Every excerpt of the presentation links to its whole file at the changeset's commit, the lines
   it showed marked and a way back to its paragraph; on a wide screen the file sits beside the
@@ -305,33 +305,6 @@ defmodule ForgeWeb.Changes do
         <p :if={is_nil(@changes.head)} class="changes-empty">
           No job has produced a changeset on this ticket yet, so nothing it quotes can be drawn.
         </p>
-
-        <%!-- What next, where the reading ends (`ui.md` § Changes, *What next*): the approval
-              the row holds, or the way to the ways forward of a ticket that stopped. --%>
-        <ForgeWeb.Operator.Decision.next
-          :if={match?(%{kind: :approval}, assigns[:decision])}
-          decision={@decision}
-          note={assigns[:decision_note] || ""}
-          pick={assigns[:decision_next]}
-          error={assigns[:decision_error]}
-        />
-        <section
-          :if={!match?(%{kind: :approval}, assigns[:decision]) and @ticket.status == :stuck}
-          id="next-step"
-          class="next-step"
-        >
-          <h2 class="next-step-title">What next</h2>
-          <p class="next-step-why">
-            It stopped in {@ticket.state}. Its ways forward are on Steps.
-          </p>
-          <.link
-            id="next-step-ways"
-            patch={"#{@path}?tab=steps"}
-            class="ui-btn ui-btn--primary ui-btn--lg ui-btn--fill"
-          >
-            Pick a way forward
-          </.link>
-        </section>
       </div>
 
       <%!-- The wide screen's pane (`19g`): the whole file the paragraph in view points at. The

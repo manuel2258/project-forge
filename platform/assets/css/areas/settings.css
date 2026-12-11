@@ -132,7 +132,6 @@
 
   /* The main-branch choice says why it is worth choosing on purpose, as a warning (D13). */
   .ui-choice:has(#token-git-admin) .ui-choice-detail { color: var(--warning); }
-  .ui-choice:has(#token-git-admin) .ui-choice-detail::before { content: "△ "; }
 
   /* A secret's value is dots until shown (D19). */
   .settings-masked { -webkit-text-security: disc; }

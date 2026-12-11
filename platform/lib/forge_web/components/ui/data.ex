@@ -227,9 +227,9 @@ defmodule ForgeWeb.UI.Data do
   @states ~w(running waiting step stuck idle)
 
   @doc """
-  A status word with its mark (`data/StateLabel`, `docs/design/ui.md` § Marks): ▸ running (info),
+  A status word with its mark (`data/StateLabel`, `docs/design/ui.md` § Marks): a pulsing blue dot running (info),
   ● waiting on you (amber), ● a step (link), ● stuck (amber, since it waits on you), ○ idle. Mono, for sublines and
-  rows. The marks are `ForgeWeb.Topology.mark/1`'s — running is a job state's, the three dots a
+  rows. The marks are `ForgeWeb.Indicators.mark/1`'s — running is a job state's, the three dots a
   human state's, idle a terminal one's — so a word and a workflow state cannot draw one meaning
   two ways. A workflow state itself is drawn by `ForgeWeb.Indicators.state/1`, from its topology.
   """
@@ -238,13 +238,13 @@ defmodule ForgeWeb.UI.Data do
   slot :inner_block, required: true
 
   def state_label(assigns) do
-    assigns = assign(assigns, :mark, ForgeWeb.Topology.mark(topology(assigns.state)))
+    assigns = assign(assigns, :topology, topology(assigns.state))
 
     ~H"""
-    <span class={["ui-state", "ui-state--#{@state}"]} {@rest}><span
-      class="ui-state-mark"
-      aria-hidden="true"
-    >{@mark}</span> {render_slot(@inner_block)}</span>
+    <span class={["ui-state", "ui-state--#{@state}"]} {@rest}><span class="ui-state-mark"><ForgeWeb.Indicators.mark
+      topology={@topology}
+      running={@state == "running"}
+    /></span> {render_slot(@inner_block)}</span>
     """
   end
 

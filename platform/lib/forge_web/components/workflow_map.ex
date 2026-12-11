@@ -23,8 +23,12 @@ defmodule ForgeWeb.WorkflowMap do
   What a state's job is, in a few words: its prompt's file and what it produces, `chat · brief.md`
   for a chat step, the commands a command state runs, or `no job`.
   """
-  @spec job(State.t(), String.t() | nil) :: String.t()
-  def job(%State{} = state, default \\ nil) do
+  @spec job(State.t(), String.t() | nil, Workflow.t() | nil) :: String.t()
+  def job(%State{} = state, default \\ nil, workflow \\ nil) do
+    mark(workflow, state, job_line(state, default))
+  end
+
+  defp job_line(%State{} = state, default) do
     cond do
       # The box is narrow: the whole sentence is `job_words/2`'s, in the box's title and the flow.
       State.updates?(state) -> "up to date with #{default || "the default"}"
@@ -33,6 +37,44 @@ defmodule ForgeWeb.WorkflowMap do
       State.command?(state) -> "runs " <> Enum.map_join(state.invoke, ", ", & &1.command)
       true -> "no job"
     end
+  end
+
+  # **Where a state's job runs, when that is Windows** (`docs/design/ui.md` § Workflow): *on Windows*
+  # at the start of the words that say what the job is, resolved as the scheduler resolves it
+  # (`ForgeCore.Workflow.os/2`). A command state does the same when all of its commands run there;
+  # when only some do, each of those is marked `(Windows)` where it is named, so nothing says a
+  # Linux command runs on Windows. A caller with no workflow cannot resolve it and says nothing.
+  defp mark(nil, _state, words), do: words
+
+  defp mark(%Workflow{} = workflow, %State{} = state, words) do
+    cond do
+      State.command?(state) -> mark_commands(workflow, state, words)
+      State.updates?(state) -> words
+      # A state with no job (a person's step, an end) has nothing to place, whatever `defaults` say.
+      not State.job?(state) -> words
+      Workflow.os(workflow, state.name) == :windows -> "on Windows · " <> words
+      true -> words
+    end
+  end
+
+  defp mark_commands(workflow, state, words) do
+    windows =
+      Enum.map(state.invoke, &(Workflow.command_os(workflow, &1.command, state.name) == :windows))
+
+    cond do
+      Enum.all?(windows) -> "on Windows · " <> words
+      Enum.any?(windows) -> "runs " <> commands_marked(state.invoke, windows)
+      true -> words
+    end
+  end
+
+  defp commands_marked(invoke, windows) do
+    invoke
+    |> Enum.zip(windows)
+    |> Enum.map_join(", ", fn
+      {%{command: command}, true} -> command <> " (Windows)"
+      {%{command: command}, false} -> command
+    end)
   end
 
   # The line under an update step's job: where a conflict goes, since it has no budget to show.
@@ -50,8 +92,12 @@ defmodule ForgeWeb.WorkflowMap do
   not: `runs triage.md · writes triage.md` rather than `triage.md → triage.md`, which only read
   once the convention was known.
   """
-  @spec job_words(State.t(), String.t() | nil) :: String.t()
-  def job_words(%State{} = state, default \\ nil) do
+  @spec job_words(State.t(), String.t() | nil, Workflow.t() | nil) :: String.t()
+  def job_words(%State{} = state, default \\ nil, workflow \\ nil) do
+    mark(workflow, state, plain_words(state, default))
+  end
+
+  defp plain_words(%State{} = state, default) do
     cond do
       State.updates?(state) -> update_words(state, default)
       State.chat?(state) -> writes("a chat", state.produces)
@@ -137,7 +183,7 @@ defmodule ForgeWeb.WorkflowMap do
         name: name,
         initial: name == workflow.initial,
         topology: ForgeWeb.Topology.of(workflow, name),
-        job: job_words(state, default),
+        job: job_words(state, default, workflow),
         budget: budget(workflow, state),
         out: Workflow.transitions_from(workflow, name)
       }
@@ -372,7 +418,7 @@ defmodule ForgeWeb.WorkflowMap do
       name: name,
       label: label,
       topology: ForgeWeb.Topology.of(workflow, name),
-      job: job(state, default),
+      job: job(state, default, workflow),
       budget: box_budget(workflow, state),
       dots: dots,
       retries: retried,
@@ -380,7 +426,10 @@ defmodule ForgeWeb.WorkflowMap do
       title:
         [
           label != name && name,
-          State.updates?(state) && job_words(state, default),
+          # What the face cuts at 24 characters: the sentence in whole, for a state that has one the
+          # box cannot hold (an update step's, a job that runs on Windows).
+          (State.updates?(state) or windows?(workflow, state)) &&
+            job_words(state, default, workflow),
           retried != [] && "Retries on " <> Enum.join(retried, ", ")
         ]
         |> Enum.filter(& &1)
@@ -397,6 +446,9 @@ defmodule ForgeWeb.WorkflowMap do
   end
 
   defp x(i), do: @pad + i * (@box_w + @gap)
+
+  # Whether the face says anything about Windows: it differs from what it says with no workflow.
+  defp windows?(workflow, state), do: job(state, nil, workflow) != job(state, nil, nil)
 
   # Every edge between two drawn states, one per pair of states however many outcomes lead along it
   # (an edge whose source or target is not reached from `initial` has no place on the map and is

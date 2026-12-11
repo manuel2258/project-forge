@@ -15,7 +15,20 @@ defmodule ForgeWorker.MixProject do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
-      releases: [forge_worker: [include_executables_for: [:unix]]],
+      # `forge_worker` is the Linux release and the one a bare `mix release` builds; the second is
+      # the Windows folder (`docs/design/worker-windows.md`). Its ERTS and OTP applications are the
+      # Windows OTP's, handed in by `flake.nix` as `FORGE_WINDOWS_ERTS` (the `erts-X.Y` directory of
+      # an unpacked `otp_win64_*.zip`): Mix takes the ERTS and every OTP application from beside
+      # that directory, and the BEAM files of this project are the same on both. A function and not
+      # the path, because the variable exists only where that release is built.
+      default_release: :forge_worker,
+      releases: [
+        forge_worker: [include_executables_for: [:unix]],
+        forge_worker_windows: [
+          include_executables_for: [:windows],
+          include_erts: &windows_erts/0
+        ]
+      ],
       # The floor, not a target. `CLAUDE.md` § Coverage: raise it when the real figure rises,
       # never lower it without a human saying so. Nested under `:summary` because that is where
       # `mix test --cover` reads it; a top-level `:threshold` is silently ignored and leaves the
@@ -37,6 +50,9 @@ defmodule ForgeWorker.MixProject do
   # through the link, in `:test` only: no release has it.
   defp elixirc_paths(:test), do: ["lib", "test/support", "test/shared"]
   defp elixirc_paths(_), do: ["lib"]
+
+  @doc false
+  def windows_erts, do: System.fetch_env!("FORGE_WINDOWS_ERTS")
 
   def cli do
     [preferred_envs: [check: :test, "check.static": :test]]

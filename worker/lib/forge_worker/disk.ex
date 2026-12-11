@@ -19,6 +19,12 @@ defmodule ForgeWorker.Disk do
   directories are therefore sized one entry at a time (`size_each/2`), each entry with its own
   `-x`: the same way the sweeps size what they remove, and the filesystem is still not left.
 
+  **On Windows nothing is run to measure** (`ForgeWorker.Disk.Walk`, `docs/design/worker-windows.md`
+  § Copies, sizes and the explorer): a walk in Elixir that `lstat`s every entry, never follows a link, and adds up the
+  files' sizes. A figure that is the files' own bytes and not the blocks they occupy, and a report
+  with no `nix_store`, which a Windows machine does not have: a kind it cannot measure is left out
+  of the report and not drawn as zero.
+
   The records of cleanups live in `/run/forge-worker/cleanups.json` (`:cleanups_path`), which
   survives a restart of the worker and is gone after a reboot — which is what *not run since
   boot* means. **Nix's own `min-free` collection happens inside the daemon and is not seen
@@ -28,7 +34,7 @@ defmodule ForgeWorker.Disk do
   use GenServer
 
   alias ForgeCore.WorkerUpdate
-  alias ForgeWorker.{Config, Stats}
+  alias ForgeWorker.{Config, Disk, Host, Stats}
 
   @first_ms :timer.minutes(1)
   @every_ms :timer.minutes(30)
@@ -85,13 +91,21 @@ defmodule ForgeWorker.Disk do
   @spec size(String.t(), (String.t(), [String.t()], keyword() -> {String.t(), integer()}) | nil) ::
           non_neg_integer()
   def size(path, run \\ nil) do
-    case runner(run).("du", argv(path), stderr_to_stdout: false) do
-      {out, status} when status in [0, 1] -> first_number(out)
-      _failed -> 0
+    if native?(run) do
+      Disk.Walk.size(path)
+    else
+      case runner(run).("du", argv(path), stderr_to_stdout: false) do
+        {out, status} when status in [0, 1] -> first_number(out)
+        _failed -> 0
+      end
     end
   rescue
     _error in ErlangError -> 0
   end
+
+  # Whether sizes are walked in Elixir: on Windows, which has no `du`, unless a caller or a test
+  # names a runner of its own.
+  defp native?(run), do: is_nil(run) and Host.windows?()
 
   @doc """
   The sum of `size/2` over each entry directly under `path`, 0 when it is not there. For a
@@ -141,6 +155,22 @@ defmodule ForgeWorker.Disk do
   def sizes(dir, entries, run \\ nil) do
     kept = entries |> Enum.filter(fn {path, kind} -> inside?(dir, path, kind) end) |> Enum.uniq()
 
+    if native?(run), do: native_sizes(dir, kept), else: du_sizes(dir, kept, run)
+  end
+
+  # The same answer as `du`'s, from a walk: each kept entry's size, and in `.` what is left of the
+  # copy once they are taken out, so that the figures add up to the total as they do for `du`.
+  defp native_sizes(dir, kept) do
+    absolute = for {path, _kind} <- kept, do: Path.join(dir, path)
+    bytes = for {path, _kind} <- kept, into: %{}, do: {path, Disk.Walk.size(Path.join(dir, path))}
+    rest = Disk.Walk.size(dir, absolute)
+    {total, folders} = from_bytes(Map.put(bytes, ".", rest), kept)
+    {:ok, total, folders}
+  rescue
+    _error -> :error
+  end
+
+  defp du_sizes(dir, kept, run) do
     list =
       Path.join(tmp_root(), "forge-du-" <> Base.url_encode64(:crypto.strong_rand_bytes(6)))
 
@@ -177,6 +207,10 @@ defmodule ForgeWorker.Disk do
         {name, first_number(size)}
       end
 
+    from_bytes(bytes, kept)
+  end
+
+  defp from_bytes(bytes, kept) do
     sized = for {path, kind} <- kept, do: {path, kind, Map.get(bytes, path, 0)}
     {folders, loose} = Enum.split_with(sized, fn {_path, kind, _bytes} -> kind == :dir end)
     {shown, more} = folders |> Enum.sort_by(&elem(&1, 2), :desc) |> Enum.split(@max_folders)
@@ -253,7 +287,6 @@ defmodule ForgeWorker.Disk do
     store = Keyword.get(opts, :store, Config.nix_store())
 
     kinds = %{
-      "nix_store" => size(store, run),
       "volumes" =>
         size_each(Path.join([root, "volumes", "ticket"]), run) +
           size_each(Path.join([root, "volumes", "command"]), run) +
@@ -261,6 +294,9 @@ defmodule ForgeWorker.Disk do
       "seeds" => size_each(Path.join([root, "volumes", "seed"]), run),
       "jobs" => size(Path.join(root, "jobs"), run)
     }
+
+    # No Nix store on a Windows machine: the kind is left out and not reported as zero.
+    kinds = if Host.windows?(), do: kinds, else: Map.put(kinds, "nix_store", size(store, run))
 
     used = Map.get(Stats.disk(root), "disk_used", 0)
     rest = max(used - Enum.sum(Map.values(kinds)), 0)

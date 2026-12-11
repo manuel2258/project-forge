@@ -282,4 +282,24 @@ defmodule ForgeWorker.Job.CommandOutcomeTest do
                worktree: context.worktree
              )
   end
+
+  # Criterion 14 and 38 of ticket 101: a script is started by its extension, and an extension that is
+  # none of the five ends the command with a reason that names it, before anything is started
+  # (`ForgeWorker.Job.Script`). The host is set for this test's processes through the overlay.
+  test "on Windows a script with an extension that cannot be started ends before a process does",
+       context do
+    ForgeTest.Config.put(:forge_worker, :host_os, :windows)
+    base = spec([{:exit, 0}])
+    spec = put_in(base.command["run"], ".forge/commands/run.py")
+
+    {result, :never, dir} = run_ending(context, spec)
+
+    assert %Result{outcome: :error} = result
+
+    assert result.reason ==
+             "cannot start `run.py` on Windows: the extension `.py` is not one of .sh, .ps1, .cmd, .bat, .exe"
+
+    # Written under the one name that never carries the repository's extension, and never started.
+    refute File.exists?(Path.join(dir, "command.py"))
+  end
 end

@@ -67,6 +67,22 @@ commands:
     # worth keeping. The script's own 2 (a missing tool, bad usage) keeps an unbuilt tree, which costs nothing.
     keep_build: [0, 1, 2]
 
+  # **The Windows build of the worker, as a command, so that a ticket that changes the worker can put
+  # it on the ticket before it merges** (`docs/design/worker-windows.md` § The release's build): the zip a
+  # person unpacks on a Windows PC and runs `selftest.cmd` from. It is `nix build .#worker-windows` and
+  # nothing else, the same build a release carries in the platform image, so what was tested on the
+  # PC is what ships. The zip and its `SHA256SUMS` land on the ticket as `windows-worker/*`.
+  #
+  # **Cross-compiled on Linux, nothing here runs Windows**: the helper is C built with `zig cc` and the
+  # Erlang runtime is the Windows OTP's own zip, fetched by its hash. A cold build fetches the OTP zip
+  # (a download whose size was not measured) and compiles the worker's dependencies; 4 GiB and two cores are what `check` gets.
+  windows-build:
+    run: .forge/commands/windows-build.sh
+    env: default
+    produces: [windows-build.log, windows-worker/*]
+    timeout: 60m
+    resources: { memory: 4GiB, cpu: 2 }
+
 states:
   # `2` is the gate saying it could not run at all, which is not the gate saying no: the machine
   # is missing the devshell or a database it cannot start (`.forge/commands/check.sh`). It gets

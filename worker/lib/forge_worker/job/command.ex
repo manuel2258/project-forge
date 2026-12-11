@@ -33,8 +33,8 @@ defmodule ForgeWorker.Job.Command do
   use GenServer, restart: :temporary
 
   alias ForgeCore.Job.{Result, Spec}
-  alias ForgeWorker.Job.{Dir, Exec, Proc, Steps}
-  alias ForgeWorker.Log
+  alias ForgeWorker.{Host, Log, Names}
+  alias ForgeWorker.Job.{Dir, Exec, Proc, Script, Steps}
 
   @default_grace_ms :timer.seconds(10)
 
@@ -78,9 +78,23 @@ defmodule ForgeWorker.Job.Command do
     Dir.worker_dir!(job_dir)
     File.mkdir_p!(Path.join(job_dir, "home"))
     File.mkdir_p!(Path.join(job_dir, "out"))
-    script = Path.join(job_dir, "command")
-    File.write!(script, command["script"])
+    host = Host.os()
+    # **An equivalent mutant**: the name is `command` and an extension the worker chose
+    # (`Script.file_name/2`), never what the platform sent, so Windows' rules can never refuse it and a
+    # join that skipped them could not be told apart. It goes through `Names` all the same, so that
+    # every place that makes a path from a name does (`docs/design/worker-windows.md` § Names are checked with Windows' rules).
+    script = Names.join!(job_dir, Script.file_name(host, command["run"]), :segment)
+    File.write!(script, Script.bytes(command))
     File.chmod!(script, 0o755)
+
+    # What starts the script, decided here and before any spawn: on Windows a script whose extension
+    # is none of the five ends the command with a reason that names it, and nothing is started
+    # (`ForgeWorker.Job.Script`).
+    {launch, refusal} =
+      case Script.launcher(script, command["run"], command["args"] || []) do
+        {:ok, launch} -> {launch, nil}
+        {:error, reason} -> {nil, reason}
+      end
 
     state = %{
       spec: spec,
@@ -90,6 +104,8 @@ defmodule ForgeWorker.Job.Command do
       health: Keyword.get_lazy(opts, :health, &ForgeWorker.Health.server/0),
       started: System.monotonic_time(:millisecond),
       steps: Keyword.get(opts, :steps),
+      launch: launch,
+      refusal: refusal,
       spawned: nil,
       marked?: false,
       port: nil,
@@ -108,22 +124,28 @@ defmodule ForgeWorker.Job.Command do
   end
 
   @impl true
-  def handle_continue({:spawn, opts, script}, %{spec: spec} = state) do
+  def handle_continue({:spawn, _opts, _script}, %{refusal: reason} = state)
+      when is_binary(reason) do
+    Log.line("command.refused", :warning, reason, job_id: state.spec.job_id)
+    {:noreply, conclude(state, nil)}
+  end
+
+  def handle_continue({:spawn, opts, _script}, %{spec: spec} = state) do
     # The command's project secrets, opened here at spawn and only here, into the file the script's
     # process loads before it runs (`ForgeWorker.Job.Exec`, `docs/design/secrets.md` § Delivery).
     secrets =
       for {name, {:secret, value}} <- ForgeWorker.Job.Secrets.env(Keyword.get(opts, :secrets)),
           do: {name, value}
 
-    secrets_file = Exec.write_secrets(state.job_dir, secrets)
+    {secrets_file, secret_env} = Exec.deliver_secrets(state.job_dir, secrets)
     nix? = Exec.nix?(spec.env, Keyword.get(opts, :nix_env, false))
     marked? = nix? and state.steps != nil
     marker = if marked?, do: marker_path(state.job_dir)
 
     env =
       Exec.inherited_env() ++
+        Exec.home_env(state.job_dir) ++
         [
-          {"HOME", Path.join(state.job_dir, "home")},
           {"FORGE_JOB", state.job_dir},
           # Where the script writes its groups of files, one directory each
           # (`docs/design/workflow-grammar-v1.md` § Commands).
@@ -153,10 +175,13 @@ defmodule ForgeWorker.Job.Command do
         Process.send_after(self(), :timeout, spec.command["timeout_ms"])
         spawned = System.os_time(:millisecond)
 
+        {executable, args} = state.launch
+
         launch = %{
-          executable: script,
-          args: spec.command["args"] || [],
+          executable: executable,
+          args: args,
           env: env,
+          secret_env: secret_env,
           cwd: state.worktree,
           log: log_path(state.job_dir),
           marker: marker,
@@ -335,7 +360,7 @@ defmodule ForgeWorker.Job.Command do
       case {state.killed, status} do
         {:operator, _status} -> {:cancelled, nil, "cancelled", :cancelled}
         {:wall_clock, _status} -> {:error, nil, "outlived its timeout", :timeout}
-        {nil, nil} -> {:error, nil, "could not be confined", :never}
+        {nil, nil} -> {:error, nil, state.refusal || "could not be confined", :never}
         {nil, status} -> ended(status, killed_for_memory(ending, state))
       end
 

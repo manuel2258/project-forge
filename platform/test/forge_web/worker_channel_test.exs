@@ -13,7 +13,7 @@ defmodule ForgeWeb.WorkerChannelTest do
   import Forge.GitFixtures
   import Ecto.Query, only: [from: 2]
 
-  alias Forge.{Conversations, Events, Jobs, Projects, Tickets, Workers}
+  alias Forge.{Conversations, Events, Jobs, Tickets, Workers}
   alias Forge.Workers.Log
   alias ForgeCore.Job.Result
   alias ForgeWeb.{WorkerChannel, WorkerSocket}
@@ -415,6 +415,21 @@ defmodule ForgeWeb.WorkerChannelTest do
                WorkerChannel.join("worker:#{worker.id}", ["not", "an", "object"], socket)
 
       assert Workers.get!(worker.id).protocol == 0
+    end
+
+    # The operating system a machine says it runs (`docs/design/worker-channel.md` § Protocol 20):
+    # a join that names one this platform has no word for is refused with a reason that does not
+    # echo what was sent, and one that names Windows is recorded.
+    test "a join naming an operating system nobody knows is refused, and Windows is recorded", %{
+      worker: worker,
+      token: token
+    } do
+      assert {:error, %{reason: "os"} = reply} = join_worker(worker, token, %{"os" => "plan9"})
+      refute inspect(reply) =~ "plan9"
+      assert Workers.get!(worker.id).os == :linux
+
+      assert {:ok, _reply, _socket} = join_worker(worker, token, %{"os" => "windows"})
+      assert Workers.get!(worker.id).os == :windows
     end
 
     # A second join while the machine's channel is open is what a copy of a live machine's token

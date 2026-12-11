@@ -63,6 +63,9 @@
   .machine-update { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
   .machine-update-switch { min-height: 36px; }
   .machine-update-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A Windows machine's line with the link to the build (ticket 101): what to do and where, so it
+     wraps instead of being cut at the link. */
+  .machine-update-line--wrap { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
   .machine-update-now { align-items: flex-start; align-self: flex-start; }
 
   /* What fills the disk (ui.md § The machines view): neutral and never amber, as the meters are,

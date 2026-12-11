@@ -27,7 +27,9 @@ defmodule ForgeWorker.Link do
     Config,
     Disk,
     Health,
+    Host,
     Log,
+    Prerequisites,
     Slice,
     Stats,
     Store,
@@ -220,6 +222,10 @@ defmodule ForgeWorker.Link do
     }
     |> put_unless_nil("cores", Config.cores())
     |> put_unless_nil("accepts", Config.accepts())
+    # What a Windows machine found of Git, Git LFS, bash and Claude Code and of its core limit, so
+    # the platform can keep it out of placement and the owner can read why
+    # (`docs/design/worker-channel.md` § Protocol 20). A Linux machine finds nothing and sends no key.
+    |> put_unless_nil("prerequisites", Prerequisites.report())
   end
 
   defp put_unless_nil(payload, _key, nil), do: payload
@@ -1545,7 +1551,7 @@ defmodule ForgeWorker.Link do
       worktree: worktree,
       slice_opts: %{memory_max: slice["memory_max"], cpu_weight: slice["cpu_weight"]},
       secrets: Secrets.from_assignment(assignment),
-      nix_env: ForgeWorker.Config.get_env(:nix_env, true)
+      nix_env: ForgeWorker.Config.nix_env?()
     )
   end
 
@@ -1670,7 +1676,7 @@ defmodule ForgeWorker.Link do
         send(link, {:credential_wanted, job_id, self(), request})
       end,
       wall_clock_ms: assignment["wall_clock_ms"] || :timer.hours(1),
-      nix_env: ForgeWorker.Config.get_env(:nix_env, true),
+      nix_env: ForgeWorker.Config.nix_env?(),
       archive: ForgeWorker.Archive.grant(assignment),
       attachments: assignment["attachments"],
       extra_env: ForgeWorker.Config.get_env(:extra_env, []) ++ git_env(assignment)
@@ -1843,9 +1849,12 @@ defmodule ForgeWorker.Link do
   defp harness_offers(root) do
     primary = harness_offer(root)
 
+    # **Claude Code only on Windows**: Codex is not offered there, so a Codex job is never placed on
+    # the machine (`docs/design/worker-windows.md`, criterion 17c).
     extra =
       for {name, module} <- Enum.sort(ForgeWorker.Harness.drivers()),
           name != primary["driver"],
+          not Host.windows?(),
           offer = extra_offer(module, root),
           do: offer
 
@@ -1977,7 +1986,21 @@ defmodule ForgeWorker.Link do
   def build(root_dir \\ :code.root_dir()) do
     case Regex.run(~r"^/nix/store/([a-z0-9]{32})-forge-worker-", to_string(root_dir)) do
       [_all, hash] -> binary_part(hash, 0, 12)
-      nil -> nil
+      nil -> if Host.windows?(), do: build_file(to_string(root_dir))
+    end
+  end
+
+  # The Windows release is not in a store: it is a folder, and its `BUILD` file, written beside
+  # `forge-job.exe` when the zip was made, holds the same twelve characters the Linux worker's store
+  # path gives (`docs/design/worker-windows.md` § The release's build). Anything else in it — no file, an
+  # empty one, text that is not twelve lower-case letters or digits — is no build.
+  defp build_file(root_dir) do
+    with {:ok, text} <- File.read(Path.join(root_dir, "BUILD")),
+         build = String.trim(text),
+         true <- Regex.match?(~r/\A[a-z0-9]{12}\z/, build) do
+      build
+    else
+      _no_build -> nil
     end
   end
 
@@ -1991,7 +2014,10 @@ defmodule ForgeWorker.Link do
       "seeds" => Seed.present(socket.assigns.root),
       "root" => socket.assigns.root,
       "protocol" => WorkerProtocol.current(),
-      "release" => version()
+      "release" => version(),
+      # Said by every worker, a Windows one's above all: the platform places by it, and a worker that
+      # said nothing is a Linux machine (`docs/design/worker-channel.md` § Protocol 20).
+      "os" => Host.os_name()
     }
     |> put_unless_nil("build", build())
     # For as long as it believes it: a join without it is what clears the platform's mark

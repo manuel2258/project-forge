@@ -171,4 +171,52 @@ defmodule ForgeWorker.StatsTest do
       refute Map.has_key?(stats, "disk_total")
     end
   end
+
+  # What `forge-job.exe stats <dir>` prints on a Windows machine, in the order the note gives:
+  # idle, kernel (which includes idle, as Windows reports it), user, memory total and available,
+  # disk total and free.
+  describe "the Windows helper's line" do
+    @line "4000000 9000000 3000000 17179869184 8589934592 500000000000 200000000000\r\n"
+
+    test "is busy time, memory and disk as the Linux readers give them" do
+      assert {{8_000_000, 12_000_000}, figures} = Stats.parse_windows(@line)
+
+      assert figures == %{
+               "memory_total" => 17_179_869_184,
+               "memory_used" => 8_589_934_592,
+               "disk_total" => 500_000_000_000,
+               "disk_used" => 300_000_000_000
+             }
+    end
+
+    test "counts kernel as including idle: busy is kernel plus user less idle" do
+      assert {{busy, total}, _figures} = Stats.parse_windows("100 1000 500 1 1 1 1")
+
+      assert total == 1_500
+      assert busy == 1_400
+    end
+
+    test "is nothing for text that is not seven whole numbers" do
+      for bad <- [
+            nil,
+            "",
+            "1 2 3",
+            "1 2 3 4 5 6 7 8",
+            "1 2 3 4 5 6 seven",
+            "forge-job: no such directory"
+          ] do
+        assert Stats.parse_windows(bad) == nil, inspect(bad)
+      end
+    end
+
+    test "memory or disk that says more is free than there is is not negative" do
+      assert {_cpu, %{"memory_used" => 0, "disk_used" => 0}} =
+               Stats.parse_windows("0 10 10 100 200 100 200")
+    end
+
+    test "reads the first line only" do
+      assert {_cpu, %{"memory_total" => 17}} =
+               Stats.parse_windows("1 2 3 17 5 6 7\nignored text\n")
+    end
+  end
 end

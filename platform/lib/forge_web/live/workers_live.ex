@@ -29,7 +29,7 @@ defmodule ForgeWeb.WorkersLive do
   import ForgeWeb.Operator.Components, only: [copyable: 1, shown_once: 1]
   import ForgeWeb.ProjectAssign, only: [project_assign: 1]
 
-  alias Forge.{Jobs, Projects, Provisioning, Workers}
+  alias Forge.{Jobs, Projects, Provisioning, Workers, WorkerWindows}
   alias ForgeCore.WorkerProtocol
   alias ForgeWeb.{Format, Toast, WorkerUpdate}
 
@@ -129,6 +129,9 @@ defmodule ForgeWeb.WorkersLive do
       credentials: Provisioning.credentials(user),
       slice_bytes: Workers.slice_bytes(),
       current_build: Workers.current_build(),
+      # Where this platform's Windows build is downloaded from, or nil: the New machine note links
+      # it for a Windows PC (`Forge.WorkerWindows.download_path/0`).
+      windows_download: WorkerWindows.download_path(),
       now: now
     )
   end
@@ -207,10 +210,19 @@ defmodule ForgeWeb.WorkersLive do
   `serving/1` in the words a row's head and a machine's subline use (`12f`, `12g`): the template
   and its projects, or `permanent` and its own — `hetzner-cx22 · site`, `permanent · no project`.
   """
-  @spec where_from({:direct, list()} | {:template, String.t() | nil, list()}) :: String.t()
-  def where_from({:direct, projects}), do: "permanent · " <> project_names(projects)
+  @spec where_from({:direct, list()} | {:template, String.t() | nil, list()}, :linux | :windows) ::
+          String.t()
+  def where_from(serves, os \\ :linux)
 
-  def where_from({:template, name, projects}),
+  # **Windows is said here and nowhere else on the row's head**: no tag, no badge, a word in the
+  # grey mono line that says where a machine comes from (`docs/design/ui.md` § The machines view).
+  # A Windows machine is always a permanent one; no template makes it.
+  def where_from({:direct, projects}, :windows),
+    do: "permanent · windows · " <> project_names(projects)
+
+  def where_from({:direct, projects}, _linux), do: "permanent · " <> project_names(projects)
+
+  def where_from({:template, name, projects}, _os),
     do: (name || "from a template since removed") <> " · " <> project_names(projects)
 
   defp project_names([]), do: "no project"
@@ -677,7 +689,13 @@ defmodule ForgeWeb.WorkersLive do
 
   defp release(assigns) do
     assigns =
-      assign(assigns, hint: Format.build_hint(assigns.worker.build, assigns.current_build))
+      assign(assigns,
+        hint:
+          Format.build_hint(
+            assigns.worker.build,
+            current_build(assigns.worker, assigns.current_build)
+          )
+      )
 
     ~H"""
     <span>
@@ -731,8 +749,23 @@ defmodule ForgeWeb.WorkersLive do
     end
   end
 
-  defp other_build?(worker, current_build),
-    do: worker.protocol != nil and Format.build_hint(worker.build, current_build) == "other build"
+  defp other_build?(worker, current_build) do
+    worker.protocol != nil and
+      Format.build_hint(worker.build, current_build(worker, current_build)) == "other build"
+  end
+
+  # **The build a machine is compared with is the build of its own operating system**: a Windows
+  # machine's is the Windows build the platform carries, which is another file from the Linux
+  # worker's and has a hash of its own (`Forge.WorkerWindows`). Nil when the platform carries
+  # none, and then nothing is drawn, as on a node built outside Nix.
+  defp current_build(%{os: :windows}, _linux) do
+    case WorkerWindows.release() do
+      %{build: build} -> build
+      nil -> nil
+    end
+  end
+
+  defp current_build(_worker, linux), do: linux
 
   attr :worker, :map, required: true
 
@@ -800,6 +833,130 @@ defmodule ForgeWeb.WorkersLive do
   end
 
   defp other_harnesses(assigns), do: ~H""
+
+  # The tools a Windows machine needs beside Claude Code, which its harness line already shows:
+  # `{id, label, entry}` for each of Git, Git LFS and bash it reported (`docs/design/ui.md` § The
+  # machines view). Nothing for a Linux machine, which reports none.
+  @tool_labels %{"git" => "Git", "git lfs" => "Git LFS", "bash" => "bash"}
+
+  defp tools(%{os: :windows, prerequisites: [_ | _] = prerequisites}) do
+    for %{"name" => name} = entry <- prerequisites, label = @tool_labels[name] do
+      {String.replace(name, " ", "-"), label, entry}
+    end
+  end
+
+  defp tools(_worker), do: []
+
+  attr :worker, :map, required: true
+
+  # Git, Git LFS and bash **by name with the version the machine reported, in the muted colour**, as
+  # a harness is drawn beside it; one that is missing or below its minimum is drawn in danger, and
+  # the line under says the machine takes no job and which one (`prerequisites_line/1`). Every value
+  # is what a machine sent and goes through `harness_text/1`; each is clipped to one line with
+  # the whole of it in `title`.
+  defp tool_versions(assigns) do
+    ~H"""
+    <div
+      :for={{slug, label, entry} <- tools(@worker)}
+      id={"tool-#{@worker.id}-#{slug}"}
+      class="truncate"
+      title={tool_text(label, entry)}
+    >
+      <span>{label}</span>
+      <span class={[(entry["problem"] && "text-danger") || "text-ink-3"]}>
+        {tool_state(entry)}
+      </span>
+    </div>
+    """
+  end
+
+  defp tool_text(label, entry), do: label <> " " <> tool_state(entry)
+
+  defp tool_state(entry) do
+    case harness_text(entry["problem"]) do
+      "missing" -> "not installed"
+      _ok_old_or_failed -> harness_text(entry["version"]) || "not found"
+    end
+  end
+
+  @doc """
+  Why a Windows machine takes no job, in the owner's words, or nil when its tools are in order
+  (`docs/design/worker-windows.md` § Prerequisites and their minimums): *git lfs 3.1.4 is below 3.4; install a newer
+  Git for Windows*. Every problem the machine reported, then what to do about each once.
+
+  **Only a Windows machine's report is read**, and the same list the gate reads
+  (`Forge.Workers.prerequisites_ok?/1`): what is drawn is what holds the machine out. A core limit
+  that could not be set has no fix and ends the sentence with its reason.
+  """
+  # How much of one value a machine sent the line shows; the title has all of it.
+  @clip 60
+
+  @spec prerequisites_line(Forge.Workers.Worker.t(), keyword()) :: String.t() | nil
+  def prerequisites_line(worker, opts \\ [])
+
+  def prerequisites_line(%{status: :destroyed}, _opts), do: nil
+
+  def prerequisites_line(%{os: :windows, prerequisites: [_ | _] = prerequisites}, opts) do
+    broken =
+      for %{"problem" => problem} = entry when is_binary(problem) <- prerequisites,
+          name = harness_text(entry["name"]),
+          do: {name, problem, entry}
+
+    case broken do
+      [] ->
+        nil
+
+      _some ->
+        # **Each value a machine sent is clipped** (`@clip` characters, with an ellipsis) so that the
+        # line stays about the length of its own words whatever was sent; the whole of it is the
+        # line's title (`clip: nil`).
+        clip = Keyword.get(opts, :clip, @clip)
+        words = Enum.map_join(broken, ", ", &problem_words(&1, clip))
+
+        case broken |> Enum.map(&fix/1) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+          [] -> "takes no job: " <> words
+          fixes -> "takes no job: " <> words <> "; " <> Enum.join(fixes, ", ")
+        end
+    end
+  end
+
+  def prerequisites_line(_worker, _opts), do: nil
+
+  defp problem_words({"core limit", _problem, entry}, clip),
+    do:
+      "the core limit could not be set: " <>
+        (clipped(harness_text(entry["detail"]), clip) || "no reason given")
+
+  defp problem_words({name, "missing", _entry}, _clip), do: "#{name} is not installed"
+
+  defp problem_words({name, "old", entry}, clip),
+    do:
+      "#{name} #{clipped(harness_text(entry["version"]), clip) || "of an unknown version"} is below " <>
+        (clipped(harness_text(entry["minimum"]), clip) || "its minimum")
+
+  defp problem_words({name, _failed, entry}, clip),
+    do: "#{name} could not be run" <> detail(clipped(harness_text(entry["detail"]), clip))
+
+  defp clipped(nil, _clip), do: nil
+  defp clipped(text, nil), do: text
+
+  defp clipped(text, clip),
+    do: if(String.length(text) > clip, do: String.slice(text, 0, clip - 1) <> "…", else: text)
+
+  defp detail(nil), do: ""
+  defp detail(text), do: ": " <> text
+
+  # What the owner does, by the tool: Git, Git LFS and bash come with Git for Windows, Claude Code
+  # is installed and updates itself. The core limit has no fix of this page's: its words say it.
+  @git ["git", "git lfs", "bash"]
+
+  defp fix({name, "missing", _entry}) when name in @git, do: "install Git for Windows"
+  defp fix({name, "old", _entry}) when name in @git, do: "install a newer Git for Windows"
+  defp fix({name, _failed, _entry}) when name in @git, do: "reinstall Git for Windows"
+  defp fix({"claude", "missing", _entry}), do: "install Claude Code"
+  defp fix({"claude", "old", _entry}), do: "update Claude Code"
+  defp fix({"claude", _failed, _entry}), do: "reinstall Claude Code"
+  defp fix(_other), do: nil
 
   @doc """
   A string a machine sent about itself, or `nil` for anything that is not one.
@@ -915,7 +1072,7 @@ defmodule ForgeWeb.WorkersLive do
           <.status worker={@row.worker} stranded={@stranded} />
         </span>
         <span class="machine-doing">{doing(@row, @now)}</span>
-        <span class="machine-where">{where_from(@row.serves)}</span>
+        <span class="machine-where">{where_from(@row.serves, @row.worker.os)}</span>
         <span class={["machine-version", @other && "text-warning"]}>{version(@row.worker)}</span>
         <span class="machine-chevron" aria-hidden="true">›</span>
       </.link>
@@ -972,6 +1129,18 @@ defmodule ForgeWeb.WorkersLive do
           )}
         </p>
 
+        <%!-- A Windows machine whose Git, Git LFS, bash or Claude Code is missing or too old, or
+              whose core limit could not be set, takes no job (`Forge.Workers.prerequisites_ok?/1`),
+              and which one is said here. --%>
+        <p
+          :if={prerequisites_line(@row.worker)}
+          id={"worker-#{@row.worker.id}-prerequisites"}
+          class="machine-line text-danger [overflow-wrap:anywhere]"
+          title={prerequisites_line(@row.worker, clip: nil)}
+        >
+          {prerequisites_line(@row.worker)}
+        </p>
+
         <.meters row={@row} />
         <WorkerUpdate.disk_breakdown worker={@row.worker} now={@now} />
 
@@ -1023,6 +1192,7 @@ defmodule ForgeWeb.WorkersLive do
             </div>
             <.claude_update worker={@row.worker} />
             <.other_harnesses worker={@row.worker} />
+            <.tool_versions worker={@row.worker} />
             <div class="text-ink-3">
               last seen {(@row.worker.last_seen_at &&
                             Format.ago_phrase(@row.worker.last_seen_at, @now)) ||
@@ -1225,6 +1395,14 @@ defmodule ForgeWeb.WorkersLive do
           <code class="font-mono text-[12.5px]">worker.env</code>
           on a disk labelled <code class="font-mono text-[12.5px]">forge-config</code>, or give it to
           the provider as user data, and boot the worker image.
+          <span id="minted-windows">
+            For a Windows PC, put the same file beside the Windows worker and start it as
+            <code class="font-mono text-[12.5px]">docs/design/worker-windows.md</code>
+            says; the environment is the same for both.
+            <.link :if={@windows_download} id="minted-windows-download" href={@windows_download}>
+              Download the Windows worker
+            </.link>
+          </span>
         </:note>
         <.copyable id="minted-env" value={@minted} label="worker.env" multiline />
       </.shown_once>

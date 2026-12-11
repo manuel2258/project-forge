@@ -23,6 +23,15 @@ defmodule ForgeCore.WorkerProtocolTest do
     assert WorkerProtocol.current() == @number
   end
 
+  # **A version something arrived in is a fact, fixed once true** (the moduledoc): 20 is the one
+  # that brought `os`, and a platform built before it accepts at most 19, which is the whole of how
+  # such a platform refuses a Windows worker (`docs/design/worker-windows.md`, criterion 8). The
+  # number would go back under 20 only by someone writing it back.
+  test "the protocol that brought `os` is above the last one a platform ignored it in" do
+    assert WorkerProtocol.current() >= 20
+    refute WorkerProtocol.compatible?(WorkerProtocol.current() + 1)
+  end
+
   describe "what the platform accepts" do
     # The floor is 4 from 0.7.0 (docs/design/worker-channel.md § What needs a bump, and raising
     # the minimum): a worker that sends no protocol, and every one before the unhealthy message,

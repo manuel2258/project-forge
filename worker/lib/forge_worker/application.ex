@@ -9,6 +9,11 @@ defmodule ForgeWorker.Application do
 
   @impl true
   def start(_type, _args) do
+    # A Windows machine finds and judges its tools and sets its core limit before the link is up,
+    # so that the first `ready` says what it found (`docs/design/worker-windows.md` § Prerequisites and their minimums).
+    # Nothing on a Linux machine.
+    ForgeWorker.Prerequisites.start()
+
     children =
       [
         # One runner per running job; started by the link, gone when the job ends.

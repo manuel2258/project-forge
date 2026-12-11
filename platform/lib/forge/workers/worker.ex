@@ -53,6 +53,14 @@ defmodule Forge.Workers.Worker do
     field :release, :string
     field :build, :string
     field :protocol, :integer
+    # **The operating system it said it runs** at its last join: absent is Linux, which every
+    # machine before the field was (`docs/design/worker-windows.md`). A job is placed only on a
+    # machine of its own (`Forge.Workers.fits?/2`).
+    field :os, Ecto.Enum, values: [:linux, :windows], default: :linux
+    # What a machine said at `ready` of the tools it needs, as `ForgeWorker.Prerequisites` reports
+    # them: `%{"name", "version", "minimum", "problem"}` each. A machine with a problem in the list
+    # takes no job (`Forge.Workers.prerequisites_ok?/1`). Empty for a Linux machine.
+    field :prerequisites, {:array, :map}, default: []
     # The image this machine was made from, copied from its template like its figures. What a
     # refused machine teaches its template is about this image, not whatever the template names
     # by then (`docs/design/provisioning.md` § A snapshot that speaks the wrong protocol).
@@ -117,6 +125,8 @@ defmodule Forge.Workers.Worker do
       :release,
       :build,
       :protocol,
+      :os,
+      :prerequisites,
       :image,
       :unhealthy_at,
       :unhealthy_reason,

@@ -6,7 +6,7 @@ defmodule ForgeCore.Workflow.Validator do
 
   alias ForgeCore.Error
   alias ForgeCore.Workflow
-  alias ForgeCore.Workflow.{State, Transition}
+  alias ForgeCore.Workflow.{Command, State, Transition}
 
   @spec validate(Workflow.t(), keyword()) :: [Error.t()]
   def validate(%Workflow{} = workflow, opts \\ []) do
@@ -25,6 +25,7 @@ defmodule ForgeCore.Workflow.Validator do
       artifact_names(workflow),
       commands(workflow, Keyword.get(opts, :file_exists)),
       invocations(workflow),
+      operating_systems(workflow),
       secret_names(workflow),
       outcome_declarations(workflow),
       transitions(workflow),
@@ -322,6 +323,8 @@ defmodule ForgeCore.Workflow.Validator do
         # Nothing runs, so there is nothing to size — and a declaration nothing reads is one the
         # author believes is doing something.
         resources: human.resources,
+        # Nor does it run on any machine: the same reason, the same message.
+        os: human.os,
         exit: human.exit,
         may_invoke: human.may_invoke,
         secrets: human.secrets,
@@ -1356,6 +1359,79 @@ defmodule ForgeCore.Workflow.Validator do
       invoked ++ granted
     end)
   end
+
+  # `docs/design/workflow-grammar-v1.md` § Operating system. What a Windows job cannot have: Nix,
+  # so an `env`, and Codex, which the Windows worker does not offer. Each is judged where the
+  # operating system is *resolved* (`Workflow.os/2`, `Workflow.command_os/3`), not where it is
+  # written, so that `defaults: { os: windows }` cannot hide a state's `env` from the rule.
+  defp operating_systems(%Workflow{} = workflow) do
+    state_operating_systems(workflow) ++ command_operating_systems(workflow)
+  end
+
+  defp state_operating_systems(%Workflow{states: states} = workflow) do
+    states
+    |> Enum.sort_by(fn {name, _state} -> name end)
+    |> Enum.filter(fn {name, state} ->
+      State.job?(state) and Workflow.os(workflow, name) == :windows
+    end)
+    |> Enum.flat_map(fn {name, state} ->
+      windows_state_errors(Error.join("states", name), state)
+    end)
+  end
+
+  defp windows_state_errors(path, %State{env: env, harness: harness}) do
+    no_env =
+      if env == nil,
+        do: [],
+        else: [Error.new(path, "an `env` cannot be used with `os: windows`, which has no Nix")]
+
+    no_codex =
+      if harness == "codex",
+        do: [
+          Error.new(
+            Error.join(path, "harness"),
+            "codex does not run on Windows: choose claude_code, or run this state on linux"
+          )
+        ],
+        else: []
+
+    no_env ++ no_codex
+  end
+
+  # A command has an `env` and may run on Windows by its own `os`, or by the state that invokes it
+  # (an agent's `may_invoke` too), so each way it is reached is a pair to resolve. The message says
+  # which state made it Windows, so the person knows where to look.
+  defp command_operating_systems(%Workflow{commands: commands} = workflow) do
+    commands
+    |> Enum.sort_by(fn {name, _command} -> name end)
+    |> Enum.flat_map(fn {name, command} ->
+      for reason <- windows_reasons(workflow, name, command) do
+        Error.new(
+          Error.join("commands", name),
+          "an `env` cannot be used with `os: windows`, which has no Nix" <> reason
+        )
+      end
+    end)
+  end
+
+  # Nothing for a command with no `env`: it is the `env` that Windows lacks.
+  defp windows_reasons(_workflow, _name, %Command{env: nil}), do: []
+
+  defp windows_reasons(_workflow, _name, %Command{os: :windows}), do: [""]
+
+  # A command that names `linux` is Linux whoever invokes it, and one that names nothing is
+  # whatever the invoking state, then `defaults`, resolves to.
+  defp windows_reasons(_workflow, _name, %Command{os: :linux}), do: []
+
+  defp windows_reasons(%Workflow{states: states} = workflow, name, %Command{os: nil}) do
+    for {state_name, state} <- Enum.sort_by(states, fn {n, _s} -> n end),
+        invokes?(state, name),
+        Workflow.command_os(workflow, name, state_name) == :windows,
+        do: " (it runs on Windows when `#{state_name}` invokes it)"
+  end
+
+  defp invokes?(%State{invoke: invoke, may_invoke: may_invoke}, command),
+    do: Enum.any?(invoke, &(&1.command == command)) or Map.has_key?(may_invoke, command)
 
   defp outcome_declarations(%Workflow{states: states}) do
     Enum.flat_map(states, fn {name, state} ->

@@ -938,6 +938,41 @@ chat is not gated**: its `moving` field gains `jumps`, which an older worker dro
 request is made and applied by the platform, so it works unchanged. The scheduler's *Waiting for a
 newer worker image* reason and the workers page say so as they do for the other numbers.
 
+## Protocol 20 (ticket 101)
+
+Protocol 19 → 20, **a breaking change in the sense of § What needs a bump**: a platform that took a
+Windows worker for a Linux one would hand it Linux jobs. `minimum` stays 4, so every Linux machine
+still takes every job it did. The design is `worker-windows.md`; this section is the wire.
+
+**The join gains `os`**: `"linux"` or `"windows"`, written onto the row (`workers.os`) at every join, as
+`release` and `build` are. **A join with none is `linux`**, which is every worker that exists before this
+protocol; a value that is neither is refused with `{:error, {:os, value}}` after the row records the
+protocol it sent, as an unrecorded protocol is. A Linux worker of this release sends `"os": "linux"`.
+**A platform from before 20 refuses a Windows worker by the range alone** — `minimum ≤ P ≤ current`
+with `current` at most 19 against the 20 it sends — and so never treats it as Linux:
+`ForgeCore.WorkerProtocolTest` holds that the protocol that brought `os` is at least 20, so the guarantee cannot be
+lost by renumbering.
+
+**`ready` gains `prerequisites`**, from a Windows worker only (a Linux `ready` has no such key, and is
+byte for byte what it was): a list of `{"name", "version", "minimum", "problem"}`, with `"detail"`
+when there is a human reason. `name` is one of `"git"`, `"git lfs"`, `"bash"`, `"claude"` and
+`"core limit"`; `version` and `minimum` are strings or null; `problem` is null, `"missing"`,
+`"old"` or `"failed"`. The platform overwrites `workers.prerequisites` when the list is present and well
+formed and leaves it alone otherwise. **A machine with any non-null `problem` takes no job** (`provisioning.md` § The
+gate) and the screens draw each entry escaped (`ui.md` § The machines view). The disk report of a
+Windows worker has no `nix_store`.
+
+**The spec's `command` gains `script_base64`**: the script's bytes, base64, **for a script that is not
+valid UTF-8** (an `.exe`), with `script` then absent. `Forge.Jobs.Commands.insert/4` puts it when
+`Git.show` returns such bytes. `ForgeCore.Job.Spec` validates it as base64. **`Forge.Jobs.protocol_needs/1`
+asks 20 of a job whose `os` is `windows` and of one whose spec carries `script_base64`**, so a Linux
+machine of protocol 14 to 19 is never handed a binary script it would try to write as text; a Windows
+job is placed only on a Windows machine in any case, and 20 is the least a Windows machine speaks.
+
+**The platform never sends an `update` to a Windows machine**: `Forge.Workers.Updates.wanted/1` and
+`update_now?/2` are false for it, so its join reply has no target and `Update now` is refused
+(`worker-windows.md` § Installing).
+
 ## Protocol 19 (ticket 105)
 
 Protocol 18 → 19, **not a new minimum**: a worker below 19 takes every job it took and ends a limited

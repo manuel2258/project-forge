@@ -194,6 +194,10 @@ in a presentation, a document or a chat message reaches that file on ticket 34 o
 
 ## Not here
 
+**A job on a Windows machine has no archive** (ticket 101): the worker's 9P server and the kernel mount are
+Linux's, the folder is not made and the prompt says the project's past is not available on this machine
+(`docs/design/worker-windows.md` § Every guarantee a Linux worker gives that this one does not).
+
 Writing to the history. Transcripts, stderr and a chat's own history. Open proposals. Git diffs.
 A search or query interface. Another project's history, for any user. An operator page to browse
 it, a grammar key to turn it off, a retention rule. Credential and machine identity in `jobs.tsv`.

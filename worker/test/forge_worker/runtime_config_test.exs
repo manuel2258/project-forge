@@ -15,6 +15,12 @@ defmodule ForgeWorker.RuntimeConfigTest do
   `runtime_config_test.exs` cannot cover this: the platform spawns no harness and never forwards
   this key to a machine.
 
+  **The other rules live here too: the `worker.env` a Windows launcher names** (`FORGE_ENV_FILE`,
+  `docs/design/worker-windows.md` § Installing): `NAME=value` lines loaded into the environment
+  before anything else reads it, `#` and blank lines skipped, a line split at its first `=`, a
+  variable already set not overridden, and a line that is not `NAME=value` an error that names the
+  file and the line. It is read by the harness settings below, which is how it is observed here.
+
   **Why end to end.** `config/runtime.exs` evaluated in a VM of its own with a real system
   environment.
   """
@@ -27,7 +33,7 @@ defmodule ForgeWorker.RuntimeConfigTest do
   # reads — and all three are what is under test.
   # `FORGE_VOLUME` is here because the same file *raises* on a value it does not know, so an
   # operator with a typo'd one exported fails all three of these from inside the config.
-  @cleared ~w(FORGE_CLAUDE_EXECUTABLE FORGE_CODEX_EXECUTABLE FORGE_CLAUDE_MODEL FORGE_CLAUDE_EFFORT
+  @cleared ~w(FORGE_ENV_FILE FORGE_CLAUDE_EXECUTABLE FORGE_CODEX_EXECUTABLE FORGE_CLAUDE_MODEL FORGE_CLAUDE_EFFORT
               FORGE_NIX_ENV FORGE_SLICE FORGE_VOLUME
               ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN)
 
@@ -44,6 +50,16 @@ defmodule ForgeWorker.RuntimeConfigTest do
     do: ForgeWorker.RuntimeConfigRead.read(@runtime, :prod, Process.get(:env), @cleared)
 
   defp harness_opts, do: get_in(config(), [:forge_worker, :harness_opts]) || []
+
+  test "FORGE_NIX_ENV is left out when unset, so the host's own default decides" do
+    refute Keyword.has_key?(config()[:forge_worker], :nix_env)
+
+    set("FORGE_NIX_ENV", "0")
+    assert config()[:forge_worker][:nix_env] == false
+
+    set("FORGE_NIX_ENV", "true")
+    assert config()[:forge_worker][:nix_env] == true
+  end
 
   test "a harness variable set to nothing configures nothing" do
     set("FORGE_CLAUDE_EXECUTABLE", "")
@@ -91,5 +107,85 @@ defmodule ForgeWorker.RuntimeConfigTest do
     refute Keyword.has_key?(get_in(config, [:forge_worker, :harness_opts]) || [], :credential)
     refute inspect(config, limit: :infinity) =~ "sk-ant-api03-machine"
     refute inspect(config, limit: :infinity) =~ "sk-ant-oat01-machine"
+  end
+
+  describe "FORGE_ENV_FILE" do
+    defp env_file(text) do
+      path = Path.join(ForgeTest.Case.tmp_dir(), "worker.env")
+      File.write!(path, text)
+      set("FORGE_ENV_FILE", path)
+      path
+    end
+
+    test "its lines become the environment the rest of the file reads" do
+      env_file("""
+      # the machine's own
+      FORGE_CLAUDE_MODEL=opus
+
+      FORGE_CLAUDE_EFFORT=high=er
+      """)
+
+      opts = harness_opts()
+
+      assert opts[:model] == "opus"
+      # Split at the first `=`: a value may hold more.
+      assert opts[:effort] == "high=er"
+    end
+
+    test "spaces around the = are not part of the name or the value, which a hand-edited file has" do
+      env_file("FORGE_CLAUDE_MODEL = opus\nFORGE_CLAUDE_EFFORT =   high  \n")
+
+      opts = harness_opts()
+
+      assert opts[:model] == "opus"
+      assert opts[:effort] == "high"
+    end
+
+    test "a variable that is already set is not overridden" do
+      set("FORGE_CLAUDE_MODEL", "sonnet")
+      env_file("FORGE_CLAUDE_MODEL=opus\nFORGE_CLAUDE_EFFORT=high\n")
+
+      opts = harness_opts()
+
+      assert opts[:model] == "sonnet"
+      assert opts[:effort] == "high"
+    end
+
+    test "a byte order mark and carriage returns, which Notepad writes, are not part of anything" do
+      env_file("\uFEFFFORGE_CLAUDE_MODEL=opus\r\nFORGE_CLAUDE_EFFORT=high\r\n")
+
+      opts = harness_opts()
+
+      assert opts[:model] == "opus"
+      assert opts[:effort] == "high"
+    end
+
+    test "a line that is not NAME=value is an error naming the file and the line" do
+      path = env_file("FORGE_CLAUDE_MODEL=opus\nthis is not a setting\n")
+
+      error =
+        try do
+          config()
+        rescue
+          e in RuntimeError -> e.message
+        end
+
+      assert error =~ path
+      assert error =~ "line 2"
+    end
+
+    test "a file that cannot be read is an error naming it, not a machine without its token" do
+      set("FORGE_ENV_FILE", Path.join(ForgeTest.Case.tmp_dir(), "no-such.env"))
+
+      error =
+        try do
+          config()
+        rescue
+          e in RuntimeError -> e.message
+        end
+
+      assert error =~ "no-such.env"
+      assert error =~ "cannot be read"
+    end
   end
 end

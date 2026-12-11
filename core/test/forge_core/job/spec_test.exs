@@ -272,6 +272,36 @@ defmodule ForgeCore.Job.SpecTest do
       assert Spec.validate(%{command_spec() | branch: nil}) == {:error, [:branch]}
     end
 
+    # An `.exe` is not text, and JSON cannot carry its bytes: the platform sends them as base64 in
+    # `script_base64`, in place of `script` (`docs/design/worker-channel.md` § Protocol 20).
+    test "a script of bytes that are not text comes as base64 and stands in for `script`" do
+      exe = %{
+        Map.delete(command_spec().command, "script")
+        | "run" => ".forge/commands/parity.exe"
+      }
+
+      spec = %{
+        command_spec()
+        | command: Map.put(exe, "script_base64", Base.encode64(<<0, 255, 77, 90>>))
+      }
+
+      assert Spec.validate(spec) == :ok
+      assert {:ok, ^spec} = spec |> Spec.to_json() |> Spec.from_json()
+    end
+
+    test "a `script_base64` that is not base64 is refused by name, and neither script is missing" do
+      command = Map.delete(command_spec().command, "script")
+
+      for bad <- ["not base64!", 7, ["a"]] do
+        spec = %{command_spec() | command: Map.put(command, "script_base64", bad)}
+        assert Spec.validate(spec) == {:error, [:script_base64]}, inspect(bad)
+      end
+
+      # Bad base64 next to a text script is still a refusal: the worker would read the wrong one.
+      both = Map.put(command_spec().command, "script_base64", "%%%")
+      assert Spec.validate(%{command_spec() | command: both}) == {:error, [:script_base64]}
+    end
+
     # A spec built in memory has atom keys and one read back from the row has strings; the
     # manifest reads strings, and the two must render the same.
     test "an arrival reads the same whichever way its keys came" do

@@ -45,11 +45,24 @@ defmodule ForgeCore.Prompt do
   @spec chat_preamble_hash() :: String.t()
   def chat_preamble_hash, do: @chat_preamble_hash
 
-  @doc "The full prompt for `spec`, given the absolute job directory."
-  @spec compose(Spec.t(), String.t()) :: String.t()
-  def compose(%Spec{kind: :chat} = spec, job_dir) do
+  @doc """
+  The full prompt for `spec`, given the absolute job directory.
+
+  `os: :windows` composes it for a job on a Windows machine: the preambles carry the places where
+  the two differ — the archive folder, the tools and devshell, the memory ceiling — as
+  `<!-- linux -->` and `<!-- windows -->` blocks, and the other system's blocks and every marker
+  are removed (`for_os/2`). `:linux`, the default, is what every job got before the option
+  existed, byte for byte. The recorded hash is the file's, so it is the same for both: a job's
+  `preamble_hash` names the document and not the composition.
+  """
+  @spec compose(Spec.t(), String.t(), keyword()) :: String.t()
+  def compose(spec, job_dir, opts \\ [])
+
+  def compose(%Spec{kind: :chat} = spec, job_dir, opts) do
+    os = Keyword.get(opts, :os, :linux)
+
     [
-      @chat_preamble,
+      for_os(@chat_preamble, os),
       "---\n\n" <> chat_manifest(spec, job_dir),
       "---\n\n" <> String.trim(spec.prompt || "")
     ]
@@ -57,9 +70,11 @@ defmodule ForgeCore.Prompt do
     |> Kernel.<>("\n")
   end
 
-  def compose(%Spec{} = spec, job_dir) do
+  def compose(%Spec{} = spec, job_dir, opts) do
+    os = Keyword.get(opts, :os, :linux)
+
     [
-      @preamble,
+      for_os(@preamble, os),
       "---\n\n# Project instructions for state `#{spec.state}`\n\n" <> String.trim(spec.prompt),
       # A job a person extended that cannot resume its session runs cold, and is still told why it
       # has the room it has and what its note said (`docs/design/job-prompt.md`).
@@ -72,17 +87,36 @@ defmodule ForgeCore.Prompt do
   end
 
   @doc """
+  A preamble for one operating system: the other system's blocks (`<!-- windows -->` … `<!--
+  /windows -->`, each marker on a line of its own) are removed whole, and the markers of the one
+  kept are removed, leaving what stood between them. A preamble with no markers is returned as it
+  is, so a block cannot be added to the file and forgotten here.
+
+  Public for the test that holds every marker paired and nested nowhere; callers compose.
+  """
+  @spec for_os(String.t(), :linux | :windows) :: String.t()
+  def for_os(text, os) when os in [:linux, :windows] do
+    {keep, drop} = if os == :linux, do: {"linux", "windows"}, else: {"windows", "linux"}
+
+    text
+    |> String.replace(~r/<!-- #{drop} -->\n.*?<!-- \/#{drop} -->\n/s, "")
+    |> String.replace("<!-- #{keep} -->\n", "")
+    |> String.replace("<!-- /#{keep} -->\n", "")
+  end
+
+  @doc """
   What a workflow job is handed when it resumes its harness session: what changed while it was
   stopped, and the manifest as it stands now. See `docs/design/job-prompt.md` § The continuation
   prompt.
 
   The preamble and the state prompt are not repeated — the session already holds them, and they
-  are the bulk of `compose/2`. The manifest is: it is short, it now lists `answers.md` among the
+  are the bulk of `compose/3` — so the operating system the session was composed for is not an
+  option here: nothing in this prompt differs between Linux and Windows. The manifest is: it is short, it now lists `answers.md` among the
   inputs, and its budget is the one this run was assigned, which may have been lowered since.
 
   `head` is the commit the worktree is at, or nil when it could not be read.
 
-  Only for a run that passes `--resume`. A cold start gets `compose/2`, and the caller chooses
+  Only for a run that passes `--resume`. A cold start gets `compose/3`, and the caller chooses
   between them from the same value that puts the flag on the command line.
 
   `fork: true` is a new attempt of the state resuming its predecessor's session under a new id

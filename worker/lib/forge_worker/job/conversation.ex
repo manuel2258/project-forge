@@ -247,14 +247,23 @@ defmodule ForgeWorker.Job.Conversation do
   # model the write uses: expanded, then required to be under the folder. A check on the string
   # — "does it contain ..?" — is a different model from the one `File.write!` follows, and
   # CLAUDE.md says that is the trap.
-  defp contained(base, name) when is_binary(name) do
+  @doc false
+  @spec contained(Path.t(), term()) :: {:ok, Path.t()} | :error
+  def contained(base, name) when is_binary(name) do
     base = Path.expand(base)
-    dir = Path.expand(Path.join(base, name))
 
-    if dir != base and String.starts_with?(dir, base <> "/"), do: {:ok, dir}, else: :error
+    # The join is `ForgeWorker.Names`', which on Windows holds the name to Windows' rules as it
+    # makes the path (a device name, a stream, a drive), and on Linux is `Path.join/2`.
+    with {:ok, joined} <- ForgeWorker.Names.join(base, name, :path),
+         dir = Path.expand(joined),
+         true <- dir != base and String.starts_with?(dir, base <> "/") do
+      {:ok, dir}
+    else
+      _refused -> :error
+    end
   end
 
-  defp contained(_base, _name), do: :error
+  def contained(_base, _name), do: :error
 
   defp maybe_fetch(dir, %{"key" => key, "token" => token}), do: fetch_transcript(dir, key, token)
   defp maybe_fetch(_dir, _none), do: :ok
@@ -329,7 +338,7 @@ defmodule ForgeWorker.Job.Conversation do
       # A conversation is bounded by going idle, not by the clock: a chat someone is still in
       # is not a runaway. The wall clock stays as a backstop, far out.
       wall_clock_ms: assignment["wall_clock_ms"] || :timer.hours(24),
-      nix_env: ForgeWorker.Config.get_env(:nix_env, true),
+      nix_env: ForgeWorker.Config.nix_env?(),
       archive: ForgeWorker.Archive.grant(assignment),
       attachments: assignment["attachments"],
       extra_env: ForgeWorker.Config.get_env(:extra_env, []) ++ git_env(assignment)

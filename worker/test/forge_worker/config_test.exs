@@ -174,6 +174,26 @@ defmodule ForgeWorker.ConfigTest do
       assert Config.cores() == 4
     end
 
+    test "a setting that is not a count is not read as one, and does not raise" do
+      # Strings, as the environment gives them, and the other terms a configured value can be: an
+      # integer that is not a count is as unusable as its text.
+      for bad <- ["four", "0", "-2", "2.5", "", 0, -2, 2.5, :four] do
+        ForgeTest.Config.put(:forge_worker, :cores, bad)
+        assert Config.core_limit() == :invalid, inspect(bad)
+        assert Config.cores() == :erlang.system_info(:logical_processors_online), inspect(bad)
+      end
+    end
+
+    test "spaces around a count, which a hand-edited worker.env leaves, are not part of it" do
+      put_system_env("FORGE_CORES", " 4 ")
+      assert Config.core_limit() == {:ok, 4}
+      assert Config.cores() == 4
+    end
+
+    test "core_limit/0 is unset when nobody said" do
+      assert Config.core_limit() == :unset
+    end
+
     test "with nobody saying, it is what the VM was actually given" do
       assert Config.cores() == :erlang.system_info(:logical_processors_online)
       assert Config.cores() > 0
@@ -202,6 +222,27 @@ defmodule ForgeWorker.ConfigTest do
         put_system_env("FORGE_MANAGED", no)
         refute Config.managed?(), no
       end
+    end
+  end
+
+  describe "whether a job's devshell is used" do
+    test "a Linux worker uses it and a Windows one, which has no Nix, does not" do
+      # Nothing set for `:nix_env`, which in a unit test is the code's own default.
+      ForgeTest.Config.put(:forge_worker, :host_os, :linux)
+      assert Config.nix_env?()
+
+      ForgeTest.Config.put(:forge_worker, :host_os, :windows)
+      refute Config.nix_env?()
+    end
+
+    test "a value set for it says otherwise on either" do
+      ForgeTest.Config.put(:forge_worker, :host_os, :windows)
+      ForgeTest.Config.put(:forge_worker, :nix_env, true)
+      assert Config.nix_env?()
+
+      ForgeTest.Config.put(:forge_worker, :host_os, :linux)
+      ForgeTest.Config.put(:forge_worker, :nix_env, false)
+      refute Config.nix_env?()
     end
   end
 

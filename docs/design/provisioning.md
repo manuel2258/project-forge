@@ -39,6 +39,13 @@ rule, and it does everything a class would:
 - A class name can be misspelt into a job that schedules nowhere and errors never. `kind` is an
   `Ecto.Enum` and a list of them is checked against the same set.
 
+**The operating system is the one more dimension, and it does not make a class.** It is a fact a
+machine reports and a requirement a job states, the shape this section accepts: nobody can misspell
+it (`Ecto.Enum`, and the validator refuses any other value), it works in both directions, and it
+carries information the two ends already have. A general tag — strings an owner sets on machines
+that jobs require — is a different design that would reverse this section, and is proposed
+separately; ticket 101 chose the field (`worker-windows.md`).
+
 **This is the shape `worker-channel.md` § Open already reached for.** It proposes matching the
 model a job wants against `harness["models"]` on the worker row, and calls it *"a requirement
 beside the slice"*. Requirement on the job, capability on the worker, matched at placement. The
@@ -104,6 +111,14 @@ and a `CPUQuota` would trade that away.
 **Two mid-sized commands on one node are why `cpu` is a gate dimension at all.** With one job per
 machine it would be pure sizing and the gate would not need it; the moment two jobs share a node,
 memory alone cannot tell you that two four-core commands do not fit on four cores.
+
+**`os` is the second thing a job asks for, and it is a requirement and not a size.** A state, a
+command and `defaults` may each say `os: linux` or `os: windows`, resolved nearest-first like
+`resources` (`ForgeCore.Workflow.os/2`, `command_os/3`; `workflow-grammar-v1.md` § Resources), and
+**fixed when the job is created**: `jobs.os` is written once from the ticket's pinned workflow and
+never rewritten, as `memory_max` is. Nothing naming it is `linux`, so every workflow and every pin
+that exists reads as it did. A chat a person opens is always `linux`
+(`worker-windows.md`).
 
 **The numbers are denormalised onto the job row.** `spec` is the immutable record of what a job
 was asked to do and `resources` belongs in it, but the scheduler has to *sum* them across a
@@ -184,12 +199,35 @@ next step is to refuse the join, not to change which number wins.
 assignable(kind, memory, cores, harness, project, preferred) =
   preferred if it qualifies, else the first connected worker, oldest first, where
     (worker is assigned to project, or its template is)
+    and worker.os == job.os
     and kind in worker.accepts
     and worker runs harness, taking the job's credential from the assignment
     and worker.memory_budget - promised_memory(worker) >= memory
     and worker.cores        - promised_cores(worker)  >= cores
     and the worker is not marked unhealthy
 ```
+
+**`os` is matched exactly and in both directions** (`Workers.takes?/2`, so `fits?/2`,
+`holds_when_empty?`, the reservation's `holders` and the wait's `could_wait?` all read it from the one
+conjunction; the finder of a booting machine reads `os?/2` and `accepts?/2` itself, beside the
+machine's size, because a machine still being created has no protocol or harness to be asked): a `windows` job never reaches a Linux machine and a `linux` job
+never reaches a Windows one, whatever the job's kind. A worker's `os` is what it said at its join
+(`workers.os`, written at every join like `release`), and a worker that says none is `linux`: only a
+worker new enough to speak protocol 20 can be anything else, and one that is not is refused by the
+range (`worker-channel.md` § Protocol 20). **A machine whose prerequisites fail takes nothing, and is
+a queue and not a wall**: the check is `fits?/2` and not `takes?/2`, so a job that needs Windows waits
+for the machine to be fixed rather than sticking its ticket (`worker-windows.md` § Prerequisites and
+their minimums).
+
+**Templates are Linux only.** A worker template makes Linux machines, so a Windows demand never asks
+`for_demand`: `Provisioning.holds?/2`, `might_hold?/2` and `could_ever_hold?/2` hold only Linux
+demand, and `make_machine/1` answers `:at_capacity` when a Windows machine that serves the project
+could take the job once it is free and otherwise `{:no_windows, :none | :codex | :kind | :protocol | :too_small}` — no
+Windows machine serves the project; the one that does offers only Claude Code and the job needs
+Codex; none takes this kind of job; none runs a worker new enough for it; or none offers as much as
+the job asks. Each is a person being waited on and sticks the
+ticket (`Scheduler`'s five reasons, `ui.md` § A job waiting for a machine), and **forge never
+creates a machine for a Windows job**.
 
 Whose machines a project may use is `Workers.serving/1`: a permanent machine through the
 `project_workers` its owner made, one the platform made through its template's `project_templates`

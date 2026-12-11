@@ -50,8 +50,10 @@ defmodule Forge.Workers.Updates do
 
   @doc """
   What this machine should be running, as it goes on the wire — or nil, which tells it to stand
-  down. Nil for: a node with no release, a machine the platform made, the owner's switch off, and
-  a machine already running the platform's build.
+  down. Nil for: a node with no release, a machine the platform made, the owner's switch off, a
+  machine already running the platform's build, and **a Windows machine, always**: its self-update
+  installs a NixOS system, which does not apply to it, and it is updated by hand from the build the
+  platform carries (`docs/design/worker-windows.md` § Updating by hand).
   """
   @spec target(Worker.t()) :: map() | nil
   def target(%Worker{auto_update: true} = worker), do: wanted(worker)
@@ -59,6 +61,8 @@ defmodule Forge.Workers.Updates do
 
   @doc "As `target/1`, with the switch ignored: what *Update now* sends."
   @spec wanted(Worker.t()) :: map() | nil
+  def wanted(%Worker{os: :windows}), do: nil
+
   def wanted(%Worker{} = worker) do
     with true <- permanent?(worker),
          %{} = release <- WorkerImage.release(),
@@ -247,11 +251,16 @@ defmodule Forge.Workers.Updates do
   is away learns it at its next join.
   """
   @spec set_automatic(User.t(), String.t() | nil, boolean()) ::
-          {:ok, Worker.t()} | {:error, :not_found}
+          {:ok, Worker.t()} | {:error, :not_found | :windows}
   def set_automatic(%User{} = user, id, on) when is_boolean(on) do
     case mine(user, id) do
       nil ->
         {:error, :not_found}
+
+      # A Windows machine has no switch to turn, and writing it would only be read back as a
+      # setting nothing honours.
+      %Worker{os: :windows} ->
+        {:error, :windows}
 
       worker ->
         {:ok, worker} = Workers.update(worker, %{auto_update: on})

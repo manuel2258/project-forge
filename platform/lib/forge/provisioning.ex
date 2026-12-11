@@ -328,17 +328,25 @@ defmodule Forge.Provisioning do
   # A template with no `accepts` takes any kind, exactly as a worker with none does — the same
   # rule in the same words, because a template that said nothing and a machine that said
   # nothing must not mean different things.
+  #
+  # **Only Linux demand**: a worker template makes Linux machines and nothing else
+  # (`docs/design/worker-windows.md`), so a job that needs Windows is held by no template however
+  # large. `Forge.Workers` never asks a template about one; this is the second lock on that door.
   defp holds?(%Template{} = template, demand) do
-    accepts?(template, demand.kind) and speaks?(template, demand[:protocol]) and
-      sized?(template, demand)
+    linux?(demand) and accepts?(template, demand.kind) and
+      speaks?(template, demand[:protocol]) and sized?(template, demand)
   end
 
   # Every dimension but the protocol, for a template on the mark: the one dimension whose stored
   # answer is about a snapshot it may no longer be on, and the one the create attempt re-asks of
   # what it resolved. `for_demand/2` says why this is a fallback and not the rule.
   defp might_hold?(%Template{} = template, demand) do
-    Template.latest?(template) and accepts?(template, demand.kind) and sized?(template, demand)
+    linux?(demand) and Template.latest?(template) and accepts?(template, demand.kind) and
+      sized?(template, demand)
   end
+
+  # A demand that names no operating system is Linux, as every job was before the field.
+  defp linux?(demand), do: (demand[:os] || :linux) == :linux
 
   defp sized?(%Template{} = template, demand),
     do: template.memory >= demand.memory and template.cores >= demand.cores

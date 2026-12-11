@@ -67,7 +67,7 @@ These decisions are settled. They are not to be reopened.
 
 ## Environments and experiments
 
-- Job environments are declared declaratively, in-repo, per job type, using Nix.
+- Job environments are declared declaratively, in-repo, per job type, using Nix. *A permanent Windows machine has no Nix: a state or command that runs on Windows may declare no `env`, and the toolchain is whatever is installed on the machine (`design/worker-windows.md`).*
 - Agents may modify their own environment during a job. The change is job-local and becomes a reviewable proposal for the shared definition, never a mutation of shared machine state.
 - The same applies to workflow structure.
 - A job may request an experiment state permitting environment and workflow modification. Experiments always require human approval, requested through the same interruption mechanism as any other blocking question.
@@ -223,7 +223,7 @@ Settled for the PoC, reversible afterwards on evidence from it (see `poc-plan.md
 - Worker dials out over a Phoenix Channel, authenticated by a per-worker token injected at creation.
 - Git served by the platform over smart HTTP with a per-job short-lived token. No SSH: the operator reaches a repository over the same endpoint, with a token they mint — including an *admin* project token that may fast-forward the default branch, which is what seeds a repository and changes a workflow (`design/git-hosting.md` § One project token, two doors, and § The default-branch token, and what it costs).
 - The operator's Claude subscription (OAuth token) funds execution. API key billing remains a configuration choice; the comparison is not run.
-- Job isolation by transient systemd units with memory and CPU limits, a Unix user per job, environment via `nix develop`.
+- Job isolation by transient systemd units with memory and CPU limits, a Unix user per job, environment via `nix develop`. *A permanent Windows machine has none of these — no memory ceiling, no user per job, no `nix develop` — and says so (`design/worker-windows.md` § Every guarantee a Linux worker gives that this one does not); it closes a job's process tree with a Job Object instead.*
 - btrfs for copy-on-write worktrees and build directories.
 - A local VM driver behind the provider driver for the PoC; Hetzner as the second implementation in the closing step. **The Hetzner driver is written and has created and destroyed real Hetzner machines; no Hetzner worker has yet connected to a platform and run a job**, so what the closing step still owes the driver is that, not an implementation. Which driver speaks for a machine is resolved per machine from the row rather than per node from configuration (`docs/design/provisioning.md`), which is what a fleet spanning two providers needs and what one global `impl` prevented.
 - A storage behaviour for blobs and worker seeds, like the provider driver: one implementation, a directory on the platform host served over HTTP by the platform. No S3 client and no MinIO.

@@ -1,6 +1,6 @@
 defmodule ForgeCore.Workflow.Defaults do
   @moduledoc """
-  Workflow-wide fallbacks for keys a state may also declare: `resources`, and `timeout` for an
+  Workflow-wide fallbacks for keys a state may also declare: `resources`, `os`, and `timeout` for an
   agent state's runs.
 
   It is a struct rather than a bare `Resources` because the YAML key is `defaults:` with `resources:`
@@ -12,7 +12,11 @@ defmodule ForgeCore.Workflow.Defaults do
   alias ForgeCore.Workflow.Resources
 
   @enforce_keys []
-  defstruct [:resources, :timeout_ms]
+  defstruct [:resources, :os, :timeout_ms]
 
-  @type t :: %__MODULE__{resources: Resources.t() | nil, timeout_ms: pos_integer() | nil}
+  @type t :: %__MODULE__{
+          resources: Resources.t() | nil,
+          os: :linux | :windows | nil,
+          timeout_ms: pos_integer() | nil
+        }
 end

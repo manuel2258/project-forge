@@ -617,6 +617,14 @@ report of any of them.
   with `LoadCredential=`, as every secret does (`worker-tier.md` § The job slice,
   `secrets.md` § Delivery).
 
+- **On a Windows machine this is weaker, and says so** (ticket 101). The key is still the worker's
+  token, and the job's credential still reaches the process through the harness driver's function and
+  is never written to a file. But **every job on that machine runs as the one Windows user that also
+  holds the token in `worker.env`**, so any job can read the token, connect as the machine and open the
+  credentials sealed to it, and a job can read the environment of the jobs beside it
+  (`docs/design/worker-windows.md` § What a job here can reach). The sealing there protects logs and
+  crash reports and nothing more.
+
 One implementation of the seal, in `forge_core`, used by both ends: two implementations of a
 cipher that have to agree are two places to disagree.
 

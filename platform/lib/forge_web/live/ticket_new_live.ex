@@ -367,7 +367,9 @@ defmodule ForgeWeb.TicketNewLive do
               · {WorkflowMap.budget(elem(@workflow, 1), first_state(elem(@workflow, 1)))}
             </span>
           </p>
-          <p class="first-step-job">{WorkflowMap.job(first_state(elem(@workflow, 1)))}</p>
+          <p class="first-step-job">
+            {WorkflowMap.job(first_state(elem(@workflow, 1)), nil, elem(@workflow, 1))}
+          </p>
         </div>
 
         <.input

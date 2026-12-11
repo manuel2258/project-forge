@@ -222,6 +222,18 @@ a conversation's directory also holds `history/` (`conversations.md` § Context)
 been reopened, `conversation.md` — what was said before this process started, from the spec's
 `replay` (`conversations.md` § Lifetime). `Dir.prepare/3` removes it when the spec carries none.
 
+**On a Windows machine there is no `archive/` and no memory ceiling, and the prompt says so.** The
+preambles' blocks that describe what a Linux machine gives a job — the archive bullet, the tools and
+devshell paragraph, the memory-ceiling paragraph — are each written twice, in `<!-- linux -->…<!--
+/linux -->` and `<!-- windows -->…<!-- /windows -->` markers (`core/priv/preamble.md` and
+`chat-preamble.md`), and `ForgeCore.Prompt.compose/3` and `continuation/4` take `os:` (default
+`:linux`) and keep one, with the markers stripped. A Windows job is told that **there is no
+`$FORGE_JOB/archive/` and the project's past is not available on this machine** — not handed an empty
+or missing folder without a word — that the shell is Git for Windows' bash with paths written
+`C:/…` and the machine's own programs on `PATH`, and that there is no memory ceiling and so no
+`$FORGE_MEMORY_MAX`. **The preamble's hash is the file's**, markers included, so it does not move
+with the host. `core/priv/platform.md` says in a sentence that a Windows machine has no archive.
+
 `archive/` is `archive.md`: a read-only mount of the project's past, outside the repository like
 the rest of the directory, made after `Dir.prepare/3` and gone with the job — a resume gets a new
 one. The prompt says in one sentence that it is live and not pinned, so a document read there is

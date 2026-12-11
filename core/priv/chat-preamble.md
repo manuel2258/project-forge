@@ -29,6 +29,7 @@ checkout is yours until the conversation ends or goes idle.
 - `$FORGE_JOB/tickets/` — the project's tickets. `index.md` is one line each, plus any open
   proposals and the project's ticket types when it has them; a numbered file holds that ticket's
   body. Read-only, and a snapshot taken when this process started.
+<!-- linux -->
 - `$FORGE_JOB/archive/` — the project's past, read-only: `index.md` has a line per ticket, `jobs.tsv`
   one per job that ran, and each ticket's folder holds every version of every document and file it
   produced, `plan.md` being the latest and `plan.v001.md` the first. Nothing is copied in advance; a
@@ -39,6 +40,12 @@ checkout is yours until the conversation ends or goes idle.
   *Permission denied* — this conversation's access has ended; *Input/output error* — the file
   arrived damaged or the platform failed, so a retry may not help. Not here: transcripts (that is
   `history/`), open proposals, the changeset.
+<!-- /linux -->
+<!-- windows -->
+- There is no `$FORGE_JOB/archive/` on this machine: the project's past — other tickets' documents
+  and files in every version, and the ledger of the jobs that ran — is not available here, and the
+  missing folder is not a failure to retry. `history/`, above, is still the jobs of this ticket.
+<!-- /windows -->
 - `$FORGE_JOB/attachments/` — files people attached to the ticket (or to this conversation, in a
   project chat), read-only, when there are any. It is brought up to date before every turn, and a
   message's own files are there before you read it; the message names them. The newest version of a
@@ -59,13 +66,31 @@ checkout is yours until the conversation ends or goes idle.
 On a ticket, your branch starts from the ticket's branch, so the work of its jobs is already in
 your checkout.
 
+<!-- linux -->
 Your `PATH` has general tools: `git`, `python3` (no extra packages), `rg`, `fd`, `jq`, `yq`,
 `curl`, `make` and the usual Unix tools. A project's toolchain comes from its devshell.
 
+<!-- /linux -->
+<!-- windows -->
+Your shell is Git for Windows' bash, and `git`, `curl` and the usual Unix tools it ships are in
+it; `rg`, `fd`, `jq`, `yq` and `python3` may not be. Write paths as `C:/…`: a Windows program does
+not understand bash's `/c/…`. The machine's own programs are on `PATH`, whatever its owner
+installed. There is no devshell and no Nix, and you run as the machine's logged-in user, in that
+user's own profile.
+
+<!-- /windows -->
+<!-- linux -->
 Your job runs under a hard memory ceiling, `$FORGE_MEMORY_MAX` bytes. A process killed by
 SIGKILL — exit status 137 — has most likely hit it: run it again with less parallelism (fewer
 workers, `-j2`, one test partition at a time) rather than the same command again.
 
+<!-- /linux -->
+<!-- windows -->
+This machine sets no memory ceiling on a conversation: nothing stops a runaway process before it
+slows or takes down the machine and the jobs beside it. Watch what you start, and close what you
+open.
+
+<!-- /windows -->
 ## Committing
 
 Work you commit is kept. Commit to the current branch as ordinary commits; the platform pushes

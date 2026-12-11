@@ -28,7 +28,8 @@ defmodule ForgeWorker.Explore do
   """
 
   alias ForgeCore.Explore, as: Shared
-  alias ForgeWorker.{Config, Store}
+  alias ForgeWorker.{Config, Host, Names, Store}
+  alias ForgeWorker.Explore.TarStream
   alias ForgeWorker.Job.CommandCopy
 
   require Logger
@@ -145,17 +146,29 @@ defmodule ForgeWorker.Explore do
     end
   end
 
-  defp walk(dir, [last]), do: step(Path.join(dir, last))
+  defp walk(dir, [last]) do
+    with {:ok, path} <- join(dir, last), do: step(path)
+  end
 
   defp walk(dir, [part | rest]) do
-    next = Path.join(dir, part)
+    with {:ok, next} <- join(dir, part) do
+      case File.lstat(next, time: :posix) do
+        {:ok, %File.Stat{type: :directory}} -> walk(next, rest)
+        {:ok, %File.Stat{type: :symlink}} -> {:error, :path_refused}
+        {:ok, _a_file_or_other} -> {:error, :path_not_found}
+        {:error, :enoent} -> {:error, :path_not_found}
+        {:error, _other} -> {:error, :failed}
+      end
+    end
+  end
 
-    case File.lstat(next, time: :posix) do
-      {:ok, %File.Stat{type: :directory}} -> walk(next, rest)
-      {:ok, %File.Stat{type: :symlink}} -> {:error, :path_refused}
-      {:ok, _a_file_or_other} -> {:error, :path_not_found}
-      {:error, :enoent} -> {:error, :path_not_found}
-      {:error, _other} -> {:error, :failed}
+  # **The one place a component of the asked-for path becomes part of a path**, and the check is
+  # the join (`ForgeWorker.Names`): on Windows a reserved device name or a `name:stream` is refused
+  # here, by the code that would have opened it, and on Linux this is `Path.join/2`.
+  defp join(dir, part) do
+    case Names.join(dir, part, :segment) do
+      {:ok, path} -> {:ok, path}
+      {:error, _rule} -> {:error, :path_refused}
     end
   end
 
@@ -470,7 +483,18 @@ defmodule ForgeWorker.Explore do
     end
   end
 
-  defp source(abs, _stat, path), do: tar(abs, path)
+  defp source(abs, _stat, path) do
+    if Host.windows?(), do: win_tar(abs, path), else: tar(abs, path)
+  end
+
+  # Where there is no GNU `tar` and no FIFO (Windows), the archive is written in Elixir and read
+  # as it is written (`ForgeWorker.Explore.TarStream`): the same entries, the same backpressure,
+  # nothing stored. Entries are named as `tar/2` names them: `.` for the whole copy, the folder's
+  # own name first for a folder.
+  defp win_tar(abs, path) do
+    member = if path == "", do: ".", else: Path.basename(abs)
+    {:ok, TarStream.stream(abs, member), "tar", fn -> :ok end}
+  end
 
   defp read_chunk(fd) do
     case :file.read(fd, @chunk) do

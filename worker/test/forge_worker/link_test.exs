@@ -179,6 +179,31 @@ defmodule ForgeWorker.LinkTest do
 
     # Not in the Nix store, so no build: absent rather than null, like `cores`.
     refute Map.has_key?(payload, "build")
+
+    # Said by every worker: a platform that heard nothing would treat the machine as Linux, which
+    # is only right when it is one (`docs/design/worker-channel.md` § Protocol 20).
+    assert payload["os"] == "linux"
+  end
+
+  @tag :tmp_dir
+  test "a Windows release is named by the BUILD file beside forge-job.exe, and Linux never reads it",
+       %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "BUILD"), "3f9c41a71e0b\r\n")
+
+    # Linux: nothing in a folder is a build; only a store path is.
+    assert Link.build(dir) == nil
+
+    ForgeTest.Config.put(:forge_worker, :host_os, :windows)
+    assert Link.build(dir) == "3f9c41a71e0b"
+
+    # Anything else in it is no build, never a guess.
+    for text <- ["", "short", "NOT-A-BUILD-ID", "3f9c41a71e0b0"] do
+      File.write!(Path.join(dir, "BUILD"), text)
+      assert Link.build(dir) == nil, inspect(text)
+    end
+
+    File.rm!(Path.join(dir, "BUILD"))
+    assert Link.build(dir) == nil
   end
 
   test "a release in the Nix store is named by the first twelve characters of its hash" do
@@ -222,6 +247,36 @@ defmodule ForgeWorker.LinkTest do
       ForgeTest.Config.put(:forge_worker, :accepts, ["command"])
 
       assert %{"cores" => 4, "accepts" => ["command"]} = Link.ready_payload(socket)
+    end
+
+    # What a Windows machine found of its tools goes in `ready` as it stands; a machine that found
+    # nothing (every Linux one) sends no key at all, and the platform reads that as no problem.
+    test "ready carries the prerequisites a machine found, and a machine that found none no key",
+         %{socket: socket} do
+      refute Map.has_key?(Link.ready_payload(socket), "prerequisites")
+
+      entries = [
+        %{"name" => "git lfs", "version" => "3.1.4", "minimum" => "3.4", "problem" => "old"}
+      ]
+
+      ForgeWorker.Config.remember(:prerequisites, entries)
+
+      assert %{"prerequisites" => ^entries} = Link.ready_payload(socket)
+    end
+
+    # Criterion 17c: only Claude Code runs on Windows, so a Codex job is never placed there.
+    test "Codex is offered on Linux and never on Windows", %{socket: socket} do
+      ForgeTest.Config.put(:forge_worker, :memory_budget, 1_000_000_000)
+
+      drivers = fn ->
+        for offer <- Link.ready_payload(socket)["harnesses"], do: offer["driver"]
+      end
+
+      assert drivers.() == ["claude_code", "codex"]
+
+      ForgeTest.Config.put(:forge_worker, :host_os, :windows)
+
+      assert drivers.() == ["claude_code"]
     end
 
     # The key is *absent*, not null. The platform reads a missing key as "takes anything" and a

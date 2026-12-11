@@ -154,6 +154,24 @@ defmodule ForgeWorker.AttachmentsTest do
     refute File.exists?(Path.join(Path.dirname(Attachments.source_dir(job_dir)), "escape"))
   end
 
+  # Windows' rules at the place a name becomes a path (criterion 41): `nul.png` is a fine name on
+  # Linux and the NUL device on Windows, and the entry is refused there before anything is fetched.
+  test "a name Windows would open as a device is refused on Windows and placed on Linux", %{
+    root: root,
+    job_dir: job_dir,
+    served: served
+  } do
+    assert Attachments.sync(job_dir, [entry(served, "nul.png", "x")]) == []
+    assert placed(job_dir) == ["nul.png"]
+
+    ForgeTest.Config.put(:forge_worker, :host_os, :windows)
+    windows_dir = Path.join(root, uuid())
+    File.mkdir_p!(windows_dir)
+
+    assert Attachments.sync(windows_dir, [entry(served, "nul.png", "x")]) == ["nul.png"]
+    assert placed(windows_dir) == []
+  end
+
   test "an entry that is not shaped as the platform makes one is refused", %{
     job_dir: job_dir,
     served: served

@@ -1056,6 +1056,117 @@ defmodule ForgeCore.PromptTest do
     end
   end
 
+  # `docs/design/worker-windows.md`: a job on a Windows machine has no archive folder, no devshell
+  # and no memory ceiling, and is told so where a Linux job is told it has them. The preambles
+  # hold both as blocks, and `compose/3` keeps one.
+  describe "the preambles by operating system" do
+    @markers ~r/<!-- \/?(linux|windows) -->/
+
+    defp flat(text), do: String.replace(text, ~r/\s+/, " ")
+
+    defp both_ways(spec, fun) do
+      fun.(Prompt.compose(spec, "/j"), Prompt.compose(spec, "/j", os: :windows))
+    end
+
+    test "a Linux composition carries no marker and every sentence a Linux job always had" do
+      for spec <- [spec(), chat_spec()] do
+        linux = Prompt.compose(spec, "/j", os: :linux)
+        flat = flat(linux)
+
+        refute linux =~ @markers
+        assert flat =~ "$FORGE_JOB/archive/"
+        assert flat =~ "live, not pinned"
+        assert flat =~ "$FORGE_MEMORY_MAX"
+        assert flat =~ "toolchain comes from its devshell"
+        refute flat =~ "Git for Windows"
+      end
+    end
+
+    test "Linux is the default, byte for byte" do
+      for spec <- [spec(), chat_spec()] do
+        assert Prompt.compose(spec, "/j") == Prompt.compose(spec, "/j", os: :linux)
+      end
+    end
+
+    test "a Windows composition carries no marker, no archive folder and no memory ceiling" do
+      for spec <- [spec(), chat_spec()] do
+        windows = Prompt.compose(spec, "/j", os: :windows)
+        flat = flat(windows)
+
+        refute windows =~ @markers
+        refute flat =~ "$FORGE_MEMORY_MAX"
+        refute flat =~ "live, not pinned"
+        refute flat =~ "toolchain comes from its devshell"
+      end
+    end
+
+    test "and says plainly what is not there, in words that are not a missing folder's silence" do
+      flat = flat(Prompt.compose(spec(), "/j", os: :windows))
+
+      assert flat =~ "There is no `$FORGE_JOB/archive/` on this machine"
+      assert flat =~ "not available here"
+      assert flat =~ "no memory ceiling"
+      assert flat =~ "Git for Windows' bash"
+      assert flat =~ "no devshell and no Nix"
+      assert flat =~ "this machine has no archive"
+
+      chat = flat(Prompt.compose(chat_spec(), "/j", os: :windows))
+      assert chat =~ "There is no `$FORGE_JOB/archive/` on this machine"
+      assert chat =~ "no memory ceiling on a conversation"
+    end
+
+    # Only the preamble differs: the state's prompt and the manifest are the project's and the
+    # job's, whichever machine runs it.
+    test "everything after the preamble is the same on both" do
+      both_ways(spec(), fn linux, windows ->
+        [_, linux_rest] = String.split(linux, "\n---\n\n", parts: 2)
+        [_, windows_rest] = String.split(windows, "\n---\n\n", parts: 2)
+        assert linux_rest == windows_rest
+        refute linux == windows
+      end)
+    end
+
+    # The recorded hash is the file's, so one job's `preamble_hash` names the document and not
+    # the composition: a Windows job and a Linux job of one release record the same one.
+    test "the recorded hash is the file's, for both compositions" do
+      assert Prompt.preamble_hash() ==
+               "sha256:" <> Base.encode16(:crypto.hash(:sha256, Prompt.preamble()), case: :lower)
+
+      assert Prompt.chat_preamble_hash() ==
+               "sha256:" <>
+                 Base.encode16(:crypto.hash(:sha256, Prompt.chat_preamble()), case: :lower)
+    end
+
+    # A block added to a preamble with its other half forgotten would leak a marker, or a whole
+    # system's sentence, into the other's prompt.
+    test "every block in either file is a linux block followed at once by a windows one" do
+      for preamble <- [Prompt.preamble(), Prompt.chat_preamble()] do
+        linux = Regex.scan(~r/<!-- linux -->\n.*?<!-- \/linux -->\n/s, preamble)
+
+        paired =
+          Regex.scan(
+            ~r/<!-- linux -->\n.*?<!-- \/linux -->\n<!-- windows -->\n.*?<!-- \/windows -->\n/s,
+            preamble
+          )
+
+        assert linux != []
+        assert length(linux) == length(paired)
+        assert length(Regex.scan(@markers, preamble)) == 4 * length(linux)
+      end
+    end
+
+    test "text with no marker is returned as it is" do
+      text = "No blocks here.\n\nOr here.\n"
+      assert Prompt.for_os(text, :linux) == text
+      assert Prompt.for_os(text, :windows) == text
+    end
+
+    test "a state's own prompt that mentions a marker is not touched" do
+      spec = %{spec() | prompt: "Keep <!-- windows -->\nthis\n<!-- /windows -->\nline."}
+      assert Prompt.compose(spec, "/j", os: :linux) =~ "<!-- windows -->\nthis\n<!-- /windows -->"
+    end
+  end
+
   # A job is handed its ticket's type beside its number, and only when there is one.
   describe "the manifest's ticket type" do
     test "is named when the ticket has one, and absent when it does not" do

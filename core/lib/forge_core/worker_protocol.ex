@@ -18,7 +18,10 @@ defmodule ForgeCore.WorkerProtocol do
   platform asks only of a worker that says so; the minimum did not move, so every older machine
   still takes every job (`worker-channel.md` § Protocol 18). **19 is when a machine learned to ask for a
   credential** (`credential_wanted`), answered only from a worker that says so
-  (`worker-channel.md` § Protocol 19).
+  (`worker-channel.md` § Protocol 19). **20 is when a machine learned to say what operating system it
+  is** (`os` in its join) and what its tools are (`prerequisites`): a platform from before refuses a
+  Windows worker by the range alone, 20 against at most 19, rather than counting it a Linux machine and
+  handing it Linux jobs (`worker-channel.md` § Protocol 20, `docs/design/worker-windows.md`).
   """
 
   @path Path.join(__DIR__, "../../priv/worker_protocol")

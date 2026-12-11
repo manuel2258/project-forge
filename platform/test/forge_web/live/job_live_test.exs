@@ -179,6 +179,33 @@ defmodule ForgeWeb.JobLiveTest do
     end
   end
 
+  describe "where it ran" do
+    # *machine 4c2e91a0 · windows* where the page names the machine, in the facts and in the back
+    # row (`docs/design/ui.md` § The job page); a Linux job says nothing more than it did.
+    test "says windows after a Windows job's machine, and nothing after a Linux one's", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      job = run_pending(ticket)
+      [%{worker_id: worker} | _] = Forge.Jobs.Runs.for_job(job.id)
+      short = String.slice(worker, 0, 8)
+
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      assert text(view, "#job-facts") =~ "worker machine #{short}"
+
+      # ("windows" alone is also the name of the usage unit: it is the machine's mark that is asked.)
+      refute text(view, "#job-facts") =~ "· windows"
+      refute text(view, ".job-back-row") =~ "· windows"
+
+      job |> Ecto.Changeset.change(os: :windows) |> Repo.update!()
+
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      assert text(view, "#job-facts") =~ "worker machine #{short} · windows"
+      assert text(view, ".job-back-row") =~ "machine #{short} · windows"
+    end
+  end
+
   describe "the ticket's frame" do
     test "the strip is the ticket's, leading back to its views with its counts", %{
       conn: conn,

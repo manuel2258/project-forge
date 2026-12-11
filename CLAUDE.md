@@ -41,6 +41,18 @@ removes a commit someone else pushed, an MCP endpoint, the screens). **It is bui
 of it has run with a real agent on a real PC**: its § Not built, and not verified says what the suite could
 not. It is a migration and a worker protocol bump (17).
 
+`docs/design/worker-windows.md` is the standard for a permanent worker on a Windows PC: a machine that
+reports `os: windows` at protocol 20, a job's `os` in the workflow (a state, a command or `defaults`,
+`linux` when nothing names it) that places it only there, Git for Windows' bash and Claude Code only,
+run in the logged-in user's session with a Job Object closing each job's tree, scripts started by
+their extension, names checked with Windows' rules by `ForgeWorker.Names`, the prerequisites and the
+core limit it reports, an update by hand from the Windows build every release carries, a self test
+(`selftest.cmd`), and **every guarantee a Linux worker gives that it does not** (no memory ceiling, no
+user per job, no Nix, no archive, a token every job can read). **It is built** (ticket 101), a
+migration and worker protocol 20, and **almost none of it has run on Windows** (one self test of the 0.32.0 build on a Windows 10 PC found three defects, now fixed and not yet re-run: the release's `elixir.bat`, a log file Git's bash could not write, an empty argument Windows drops): its § Not verified here is the
+checklist for a first real PC. `docs/decisions.md` carries a line beside its Nix and systemd rules
+pointing to it.
+
 `docs/design/testing.md` is the standard for tests, in all three projects: the three tiers (unit touches
 only the BEAM, integration adds a real Postgres, e2e has the real git, scripts and Chromium), a tier
 declared on every module's `use` line, a guard that checks each test where its operations happen, no

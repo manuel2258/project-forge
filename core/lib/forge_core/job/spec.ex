@@ -70,9 +70,10 @@ defmodule ForgeCore.Job.Spec do
     # command state: the batch of commands that state last ran to a decision.
     :entered,
     # A command job's whole description, string keys: `name`, `args`, `run`, `script` (the text of
-    # `run` at the pinned commit), `at` (the commit to run against), `timeout_ms`, `produces`,
-    # `batch`, `keep_build` and `warm_start`, and `concurrent` when its invoker's grant limits it
-    # (`docs/design/commands.md`).
+    # `run` at the pinned commit, or `script_base64`, its bytes in base64, where they are not
+    # UTF-8, as an `.exe`'s are, and JSON could not carry them: one of the two), `at` (the commit
+    # to run against), `timeout_ms`, `produces`, `batch`, `keep_build` and `warm_start`, and
+    # `concurrent` when its invoker's grant limits it (`docs/design/commands.md`).
     :command,
     kind: :workflow,
     inputs: [],
@@ -573,11 +574,20 @@ defmodule ForgeCore.Job.Spec do
     command = spec.command || %{}
 
     missing =
-      [job_id: spec.job_id, branch: spec.branch, script: command["script"], at: command["at"]]
+      [
+        job_id: spec.job_id,
+        branch: spec.branch,
+        script: command["script"] || command["script_base64"],
+        at: command["at"]
+      ]
       |> Enum.filter(fn {_key, value} -> is_nil(value) end)
       |> Enum.map(&elem(&1, 0))
 
-    if missing == [], do: :ok, else: {:error, missing}
+    cond do
+      missing != [] -> {:error, missing}
+      not valid_script_base64?(command["script_base64"]) -> {:error, [:script_base64]}
+      true -> :ok
+    end
   end
 
   def validate(%__MODULE__{} = spec) do
@@ -586,6 +596,15 @@ defmodule ForgeCore.Job.Spec do
       missing -> {:error, missing}
     end
   end
+
+  # Absent is fine: the text is in `script`. Present, it has to decode, or the worker would fail
+  # a job on the machine, after its credential was minted, for bytes the platform could have refused.
+  defp valid_script_base64?(nil), do: true
+
+  defp valid_script_base64?(encoded) when is_binary(encoded),
+    do: match?({:ok, _bytes}, Base.decode64(encoded))
+
+  defp valid_script_base64?(_other), do: false
 
   defp input_from_map(map) do
     %Input{

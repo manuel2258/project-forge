@@ -86,6 +86,9 @@ defmodule Forge.Jobs do
   # A job pushes with a lease and reports a branch that moved under it (`docs/design/worker-channel.md`
   # § Protocol 17): an older worker would force-push over what someone else pushed.
   @lease_protocol 17
+  # A job for a Windows machine, and a command script that is not text
+  # (`docs/design/worker-channel.md` § Protocol 20). The same number for both: they arrived together.
+  @windows_protocol 20
 
   # How many of the merges that landed on the default branch since a ticket's base an integrating
   # job is told about by name; the rest are counted (`docs/design/job-prompt.md` § Integrating the
@@ -158,6 +161,7 @@ defmodule Forge.Jobs do
             spec: spec |> Spec.to_json() |> Jason.decode!(),
             memory_max: resources.memory,
             cores: resources.cores,
+            os: Workflow.os(workflow, state_name),
             secret_names: Workflow.state(workflow, state_name).secrets
           })
         )
@@ -203,6 +207,7 @@ defmodule Forge.Jobs do
           harness: resolve_harness(state.harness, ticket.project_id),
           memory_max: resources.memory,
           cores: resources.cores,
+          os: Workflow.os(workflow, state_name),
           secret_names: state.secrets
         })
       )
@@ -991,6 +996,11 @@ defmodule Forge.Jobs do
   - **A chat step needs protocol 10**: the spec's `step` is the contract the worker renders into
     the manifest, and an older worker drops the field and tells the agent there is nothing to
     write (`docs/design/worker-channel.md` § Versions).
+  - **A job that needs Windows needs protocol 20**, and so does a command whose spec carries
+    `script_base64`: only a worker of 20 reports an operating system at all (so no older worker is
+    ever a Windows machine, and the gate's `os` match already keeps this job off it), and one that
+    drops `script_base64` would run a command with no script (`docs/design/worker-channel.md`
+    § Protocol 20). A Linux job with a text script asks nothing more.
   - **A workflow job, or a chat step, that arrived by a jump needs protocol 12**: an older worker
     renders the arrival as a person's transition, and an integrating job's manifest as one a
     conflict sent (`docs/design/worker-channel.md` § Protocol 12). A ticket chat is not gated: its
@@ -1024,8 +1034,19 @@ defmodule Forge.Jobs do
       lease: lease_protocol(job),
       jump: jump_protocol(job),
       extension: extension_protocol(job),
+      os: os_protocol(job),
+      script: script_protocol(job),
       usage: @usage_protocol
     ]
+
+  defp os_protocol(%Job{os: :windows}), do: @windows_protocol
+  defp os_protocol(%Job{}), do: 0
+
+  defp script_protocol(%Job{kind: :command, spec: %{"command" => %{"script_base64" => script}}})
+       when is_binary(script),
+       do: @windows_protocol
+
+  defp script_protocol(%Job{}), do: 0
 
   defp chat_protocol(%Job{kind: :chat}), do: @chat_protocol
   defp chat_protocol(%Job{}), do: 0

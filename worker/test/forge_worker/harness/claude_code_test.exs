@@ -58,12 +58,25 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
       assert args ==
                ~w(-p --output-format stream-json --verbose --max-turns 40 --permission-mode bypassPermissions)
 
-      assert env == [
+      assert Enum.take(env, 4) == [
                {"FORGE_JOB", "/jobs/j"},
                {"DISABLE_AUTOUPDATER", "1"},
                {"ANTHROPIC_API_KEY", {:secret, "k"}},
                {"CLAUDE_CODE_OAUTH_TOKEN", false}
              ]
+    end
+
+    # On Windows the job inherits the logged-in user's environment, so what routes Claude Code to a
+    # service other than the one the platform named is unset, as the other credential already is.
+    test "every route to another service is explicitly absent, whatever the credential" do
+      for credential <- [{:api_key, "k"}, {:oauth, "t"}, nil] do
+        {_exe, _args, env} = ClaudeCode.command(spec(), "/jobs/j", credential: credential)
+
+        for name <- ~w(ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_USE_BEDROCK
+                       CLAUDE_CODE_USE_VERTEX AWS_BEARER_TOKEN_BEDROCK) do
+          assert {name, false} in env, "#{name} with #{inspect(credential)}"
+        end
+      end
     end
 
     # **The auto-updater is off for every harness process, and it is off here rather than on the

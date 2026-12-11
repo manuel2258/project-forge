@@ -111,10 +111,10 @@ defmodule ForgeWeb.WorkerLive do
   # The subline (`12g`): how the machine stands — for a destroyed one, how long ago — and where
   # it comes from, as its row on /workers says it.
   defp subline(%{worker: %{status: :destroyed} = worker, serves: serves, now: now}),
-    do: WorkersLive.destroyed(worker, now) <> " · " <> WorkersLive.where_from(serves)
+    do: WorkersLive.destroyed(worker, now) <> " · " <> WorkersLive.where_from(serves, worker.os)
 
   defp subline(%{worker: worker, serves: serves}),
-    do: "#{worker.status} · " <> WorkersLive.where_from(serves)
+    do: "#{worker.status} · " <> WorkersLive.where_from(serves, worker.os)
 
   @impl true
   def render(assigns) do

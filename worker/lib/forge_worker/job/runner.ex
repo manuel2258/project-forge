@@ -70,6 +70,7 @@ defmodule ForgeWorker.Job.Runner do
   alias ForgeCore.Prompt
   alias ForgeCore.RateLimit
   alias ForgeCore.Usage
+  alias ForgeWorker.Host
   alias ForgeWorker.Job.{Dir, Exec, Memory, Meter, Proc, Session}
   alias ForgeWorker.Log
 
@@ -337,10 +338,15 @@ defmodule ForgeWorker.Job.Runner do
   # (`docs/design/job-prompt.md` § The continuation prompt).
   defp prompt(spec, job_dir, true = _resume?, opts) do
     fork = opts |> Keyword.get(:harness_opts, []) |> Keyword.get(:fork_session, false)
-    Prompt.continuation(spec, job_dir, resolve_head(Keyword.get(opts, :head)), fork: fork)
+
+    Prompt.continuation(spec, job_dir, resolve_head(Keyword.get(opts, :head)),
+      fork: fork,
+      os: Host.os()
+    )
   end
 
-  defp prompt(spec, job_dir, false = _resume?, _opts), do: Prompt.compose(spec, job_dir)
+  defp prompt(spec, job_dir, false = _resume?, _opts),
+    do: Prompt.compose(spec, job_dir, os: Host.os())
 
   # The head is a commit, or a function that reads it now: a swap of credentials names the commit
   # the agent has left, which is not the one the run started on.
@@ -354,11 +360,11 @@ defmodule ForgeWorker.Job.Runner do
     # The environment is composed before the slice is made, not after, because a slice that
     # starts the process somewhere else has to be told what it is.
     {plain, secrets} = split_env(env ++ Keyword.get(opts, :extra_env, []) ++ secret_env(opts))
-    secrets_file = Exec.write_secrets(job_dir, secrets)
+    {secrets_file, secret_env} = Exec.deliver_secrets(job_dir, secrets)
 
     plain =
       Exec.inherited_env() ++
-        [{"HOME", Dir.home_dir(job_dir)}] ++
+        Exec.home_env(job_dir) ++
         Exec.memory_env(Keyword.get(opts, :slice_opts)) ++ plain
 
     case slice(opts, spec, job_dir, plain, secrets_file) do
@@ -372,7 +378,7 @@ defmodule ForgeWorker.Job.Runner do
                state,
                opts,
                Keyword.get(opts, :harness_opts, []),
-               {executable, args, secrets_file},
+               {executable, args, secrets_file, secret_env},
                plain
              )
            end)
@@ -407,7 +413,17 @@ defmodule ForgeWorker.Job.Runner do
   # thing that reads it. A job without a grant — a command, or a test — has no folder at all. One
   # that cannot be made does not start: its prompt promises the folder, and a job that runs without
   # one would be told something untrue.
-  defp with_archive(state, opts, start) do
+  #
+  # **No folder at all on Windows**, which has no 9P mount: the prompt says the project's past is
+  # not available on this machine (`ForgeCore.Prompt.compose/3` with `os: :windows`), and a folder
+  # that held a README would be a file the agent finds and the prompt does not name.
+  @doc false
+  @spec with_archive(map(), keyword(), (-> term())) :: term()
+  def with_archive(state, opts, start) do
+    if Host.windows?(), do: start.(), else: mount_archive(state, opts, start)
+  end
+
+  defp mount_archive(state, opts, start) do
     case Keyword.get(opts, :archive) do
       nil ->
         start.()
@@ -450,7 +466,13 @@ defmodule ForgeWorker.Job.Runner do
     state
   end
 
-  defp spawn_harness(state, opts, harness_opts, {executable, args, secrets_file}, plain) do
+  defp spawn_harness(
+         state,
+         opts,
+         harness_opts,
+         {executable, args, secrets_file, secret_env},
+         plain
+       ) do
     job_dir = state.job_dir
 
     port =
@@ -462,6 +484,7 @@ defmodule ForgeWorker.Job.Runner do
         output: {:lines, @max_line, Dir.stderr_path(job_dir)},
         stdin: stdin(state),
         secrets_file: secrets_file,
+        secret_env: secret_env,
         nix_env:
           if(Exec.nix?(state.spec.env, Keyword.get(opts, :nix_env, false)), do: state.spec.env),
         slice: state.slice,
@@ -588,11 +611,22 @@ defmodule ForgeWorker.Job.Runner do
   # runner's state keeps the sealed form inside `spawn_opts`, and a correction opens them again.
   defp secret_env(opts), do: opts |> Keyword.get(:secrets) |> ForgeWorker.Job.Secrets.env()
 
-  defp split_env(env) do
+  # A variable set to `false` is one the process must not have. On Linux the process starts from
+  # nothing (`env -i`), so it is dropped; **on Windows the process inherits the user's whole
+  # environment**, and the credential the driver says must be absent (`ANTHROPIC_API_KEY` when an
+  # OAuth token is given) is *unset* in it: it stays, as `false`, for `Proc.Windows`.
+  @doc false
+  @spec split_env([{String.t(), term()}]) :: {[{String.t(), term()}], [{String.t(), String.t()}]}
+  def split_env(env) do
     Enum.reduce(env, {[], []}, fn
-      {_key, false}, acc -> acc
-      {key, {:secret, value}}, {plain, secrets} -> {plain, secrets ++ [{key, value}]}
-      {key, value}, {plain, secrets} -> {plain ++ [{key, value}], secrets}
+      {key, false}, {plain, secrets} ->
+        if Host.windows?(), do: {plain ++ [{key, false}], secrets}, else: {plain, secrets}
+
+      {key, {:secret, value}}, {plain, secrets} ->
+        {plain, secrets ++ [{key, value}]}
+
+      {key, value}, {plain, secrets} ->
+        {plain ++ [{key, value}], secrets}
     end)
   end
 
@@ -1039,11 +1073,11 @@ defmodule ForgeWorker.Job.Runner do
   defp start_again(state, opts, harness_opts, spec) do
     {executable, args, env} = state.harness.command(spec, state.job_dir, harness_opts)
     {plain, secrets} = split_env(env ++ Keyword.get(opts, :extra_env, []) ++ secret_env(opts))
-    secrets_file = Exec.write_secrets(state.job_dir, secrets)
+    {secrets_file, secret_env} = Exec.deliver_secrets(state.job_dir, secrets)
 
     plain =
       Exec.inherited_env() ++
-        [{"HOME", Dir.home_dir(state.job_dir)}] ++
+        Exec.home_env(state.job_dir) ++
         Exec.memory_env(Keyword.get(opts, :slice_opts)) ++ plain
 
     state = %{
@@ -1059,7 +1093,7 @@ defmodule ForgeWorker.Job.Runner do
         finished_event: nil
     }
 
-    spawn_harness(state, opts, harness_opts, {executable, args, secrets_file}, plain)
+    spawn_harness(state, opts, harness_opts, {executable, args, secrets_file, secret_env}, plain)
   end
 
   # -- swapping a credential in place ---------------------------------------------------------------

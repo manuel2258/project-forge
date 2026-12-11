@@ -134,6 +134,28 @@ worker_image_release =
 
 config :forge, Forge.WorkerImage, release: worker_image_release
 
+# The Windows build of the worker this release carries, served by the platform itself beside its
+# other static files (`docs/design/worker-windows.md` § Installing). `flake.nix` sets
+# FORGE_WORKER_WINDOWS_RELEASE to a `release.env` of VERSION, BUILD, SHA256, SIZE and FILE, read here
+# at build time as the image's is, and never from the host's environment at run time. Unset outside
+# a Nix build, and then the Machines page says the platform carries no Windows build
+# (`Forge.WorkerWindows.release/0`).
+worker_windows_release =
+  case System.get_env("FORGE_WORKER_WINDOWS_RELEASE") do
+    nil ->
+      nil
+
+    path ->
+      path
+      |> File.read!()
+      |> String.split("\n", trim: true)
+      |> Enum.map(&String.split(&1, "=", parts: 2))
+      |> Enum.filter(&match?([_, _], &1))
+      |> Map.new(fn [key, value] -> {String.downcase(key), String.trim(value)} end)
+  end
+
+config :forge, Forge.WorkerWindows, release: worker_windows_release
+
 # Mailer for account emails (magic links, email-change confirmation). The local adapter is a
 # mailbox in memory: it is what development wants, and it is what a release keeps until
 # FORGE_SMTP_HOST names a relay — see runtime.exs § Mail.

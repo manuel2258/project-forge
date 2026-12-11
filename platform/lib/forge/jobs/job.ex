@@ -44,6 +44,10 @@ defmodule Forge.Jobs.Job do
     # a job with no figures is one the gate cannot place.
     field :memory_max, :integer
     field :cores, :integer
+    # The operating system it needs, fixed with its figures from the ticket's pinned workflow
+    # (`ForgeCore.Workflow.os/2`, `docs/design/provisioning.md` § What a job asks for). A chat a
+    # person opens is always Linux; the database says Linux for every row that predates it.
+    field :os, Ecto.Enum, values: [:linux, :windows], default: :linux
     # The project secrets it is handed, by name: its state's, its command's, or what the person
     # opening a conversation picked. Written once, like `spec` (`docs/design/secrets.md`).
     field :secret_names, {:array, :string}, default: []
@@ -158,6 +162,7 @@ defmodule Forge.Jobs.Job do
       :harness,
       :memory_max,
       :cores,
+      :os,
       :secret_names
     ])
     |> validate_required([:kind, :project_id, :attempt, :memory_max, :cores])
@@ -177,6 +182,7 @@ defmodule Forge.Jobs.Job do
     |> foreign_key_constraint(:worker_id)
     |> unique_constraint([:ticket_id, :state, :attempt])
     |> check_constraint(:kind, name: :jobs_kind_shape)
+    |> check_constraint(:os, name: :jobs_os_known)
   end
 
   defp validate_shape(changeset) do

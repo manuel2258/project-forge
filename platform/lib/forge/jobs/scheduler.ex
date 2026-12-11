@@ -156,6 +156,13 @@ defmodule Forge.Jobs.Scheduler do
         stick(job, {:no_template, why})
         {assigned, claims, reserved, yields}
 
+      # **The same wall for a job that needs Windows**, with its own words: no template ever makes
+      # a Windows machine, so what the owner does is assign one, not a template
+      # (`docs/design/worker-windows.md` § What it is).
+      {:error, {:no_windows, why}} ->
+        stick(job, {:no_windows, why})
+        {assigned, claims, reserved, yields}
+
       # Refused by the driver, or held by `concurrent`: the job waits and is offered again next
       # pass, and the pass continues to the jobs behind it. What it does is say why, which it
       # used to drop on the floor.
@@ -204,18 +211,30 @@ defmodule Forge.Jobs.Scheduler do
 
   defp at_capacity(job, demand, reserved, waited_since) do
     cond do
+      # A job that has waited this long still holds the machines that could take it, but **what it
+      # says is true of a Windows job too**: its reason is the Windows one (not connected, busy, its
+      # tools), never "first in line" for machines that may be switched off all night.
       reserving?(job, waited_since) ->
-        wait(job, :reserving)
+        if demand.os == :windows, do: wait_windows(job, demand), else: wait(job, :reserving)
         MapSet.union(reserved, Workers.holders(demand))
 
       Workers.assignable(demand, job.worker_id) != nil ->
         wait(job, :behind)
         reserved
 
+      demand.os == :windows ->
+        wait_windows(job, demand)
+        reserved
+
       true ->
         wait(job, :at_capacity)
         reserved
     end
+  end
+
+  defp wait_windows(job, demand) do
+    {count, state} = Workers.windows_wait(demand)
+    wait(job, {:windows, count, state})
   end
 
   # How long it has been pending, not how old it is: a resumed job that has just come back to the
@@ -286,6 +305,11 @@ defmodule Forge.Jobs.Scheduler do
     :ok
   end
 
+  # The sentence for a refusal, for the tests that hold what an owner is told.
+  @doc false
+  @spec reason_text(term()) :: String.t()
+  def reason_text(why), do: reason(why)
+
   # What the operator has to do about it, in the sentence they will read on the ticket.
   defp reason({:no_template, :none_assigned}),
     do:
@@ -307,6 +331,34 @@ defmodule Forge.Jobs.Scheduler do
     do:
       "no worker template assigned to this project takes this kind of job, is big enough for " <>
         "it and runs a worker new enough for it"
+
+  # A job that needs Windows, and what `Workers.provide/4` found of the project's Windows machines
+  # (`Workers.windows_refusal/1`). Each ends where the owner can act; no template is mentioned,
+  # since none makes a Windows machine.
+  defp reason({:no_windows, :none}),
+    do:
+      "needs a Windows machine, and none serves this project: " <>
+        "a machine's owner can assign one on Machines"
+
+  defp reason({:no_windows, :codex}),
+    do:
+      "needs Codex on Windows, and Windows machines run only Claude Code: " <>
+        "choose Claude Code for this state"
+
+  defp reason({:no_windows, :kind}),
+    do:
+      "needs a Windows machine that takes this kind of job, and the ones serving this project " <>
+        "take other kinds: their owner can change what they accept on Machines"
+
+  defp reason({:no_windows, :protocol}),
+    do:
+      "needs a Windows machine with a newer worker, and the ones serving this project run an " <>
+        "older one: update it by hand with this platform's Windows build"
+
+  defp reason({:no_windows, :too_small}),
+    do:
+      "needs a Windows machine big enough for it, and the one serving this project offers " <>
+        "less: its owner can change what it offers on Machines"
 
   defp reason({:no_secret, who, names}), do: Secrets.unset(who, names)
 
@@ -402,6 +454,19 @@ defmodule Forge.Jobs.Scheduler do
   defp waiting({:no_template, why} = refusal),
     do: {Atom.to_string(why), "Waiting for a template: " <> reason(refusal) <> "."}
 
+  # A chat step is never stuck for a missing Windows machine: it waits with the sentence its
+  # ticket would have been stuck with (`stick/2`), and says it is waiting.
+  defp waiting({:no_windows, why} = refusal),
+    do: {"no_windows_" <> Atom.to_string(why), "Waiting: " <> reason(refusal) <> "."}
+
+  # A Windows job whose machines exist and cannot take it now (`Workers.windows_wait/1`). The code
+  # carries the plural because the sentence does: a second machine changes what it says.
+  defp waiting({:windows, count, state}) do
+    {code, words} = windows_words(state, count)
+    many = if count > 1, do: "_many", else: ""
+    {"windows_" <> code <> many, "Waiting for a Windows machine: " <> words <> "."}
+  end
+
   defp waiting({:no_credential, _why} = refusal),
     do: {"no_credential", "Waiting for a credential: " <> reason(refusal) <> "."}
 
@@ -482,6 +547,21 @@ defmodule Forge.Jobs.Scheduler do
       {"unexplained",
        "Waiting, for a reason with no sentence yet: " <> String.slice(inspect(other), 0, 200)}
 
+  defp windows_words(:busy, 1), do: {"busy", "the one serving this project is busy"}
+  defp windows_words(:busy, _count), do: {"busy", "the ones serving this project are busy"}
+
+  defp windows_words(:not_connected, 1),
+    do: {"not_connected", "the one serving this project is not connected"}
+
+  defp windows_words(:not_connected, _count),
+    do: {"not_connected", "the ones serving this project are not connected"}
+
+  defp windows_words(:tools, 1),
+    do: {"tools", "the one serving this project takes no job until its tools are fixed"}
+
+  defp windows_words(:tools, _count),
+    do: {"tools", "the ones serving this project take no job until their tools are fixed"}
+
   # What this job was admitted with, resolved at creation and written on the row
   # (`docs/design/provisioning.md` § What a job asks for). The fallbacks are for rows that
   # predate the columns: they were admitted under the single slice and are placed under it.
@@ -495,7 +575,8 @@ defmodule Forge.Jobs.Scheduler do
       cores: job.cores || Workers.default_cores(),
       project_id: job.project_id,
       harness: Jobs.harness(job),
-      protocol: Jobs.protocol(job)
+      protocol: Jobs.protocol(job),
+      os: job.os
     }
   end
 

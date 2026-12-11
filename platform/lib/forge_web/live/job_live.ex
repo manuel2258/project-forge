@@ -598,13 +598,18 @@ defmodule ForgeWeb.JobLive do
   # usage is read from (`Forge.Jobs.Runs`, `Forge.Usage`).
   defp spent(runs), do: runs |> Enum.map(& &1.usage) |> Enum.sum()
 
-  # Where it ran: the latest run's machine, by the first eight of its id as a machine's page shows it.
-  defp machine([]), do: nil
+  # Where it ran: the latest run's machine, by the first eight of its id as a machine's page shows
+  # it, and **the operating system when it is not Linux** — *machine 4c2e91a0 · windows*
+  # (`docs/design/ui.md` § The job page). A Linux job says nothing more, as before.
+  defp machine(_job, []), do: nil
 
-  defp machine(runs) do
+  defp machine(job, runs) do
     case List.last(runs).worker_id do
-      nil -> nil
-      id -> "machine " <> String.slice(id, 0, 8)
+      nil ->
+        nil
+
+      id ->
+        "machine " <> String.slice(id, 0, 8) <> if(job.os == :windows, do: " · windows", else: "")
     end
   end
 
@@ -916,7 +921,7 @@ defmodule ForgeWeb.JobLive do
                 {@credentials[@job.credential_id]}
               </span>
             </:fact>
-            <:fact :if={machine(@runs)} label="worker">{machine(@runs)}</:fact>
+            <:fact :if={machine(@job, @runs)} label="worker">{machine(@job, @runs)}</:fact>
             <:fact label="branch">{@spec.branch}</:fact>
             <:fact label="base">{Diff.short(@ticket.base_commit)}</:fact>
             <:fact :if={@held != []} label="secrets">
@@ -992,7 +997,7 @@ defmodule ForgeWeb.JobLive do
         ‹ Steps
       </.link>
       <span id="job-name" class="job-name">{job_name(@job, @spec)}</span>
-      <span :if={machine(@runs)} class="job-dim">{machine(@runs)}</span>
+      <span :if={machine(@job, @runs)} class="job-dim">{machine(@job, @runs)}</span>
     </div>
     """
   end
@@ -1298,6 +1303,15 @@ defmodule ForgeWeb.JobLive do
 
   defp kept_words(_job), do: "not kept as this ticket's warm build"
 
+  # How big a binary script is, from what the spec carries: the bytes' count, or nothing more than
+  # *size unknown* when the base64 does not decode (a spec the platform wrote always does).
+  defp binary_size(base64) when is_binary(base64) do
+    case Base.decode64(base64) do
+      {:ok, bytes} -> Format.counted(byte_size(bytes), "byte")
+      :error -> "size unknown"
+    end
+  end
+
   # `docs/design/ui.md` § The job page: a command's page is the job page with what a command has —
   # its exit status, the script as it ran, its argument vector, its commit, its timeout, the job
   # that invoked it and its log — and none of an agent's turns, budget or prompt.
@@ -1353,7 +1367,7 @@ defmodule ForgeWeb.JobLive do
             <:fact label="commit">{Diff.short(@command["at"])}</:fact>
             <:fact label="script">{@command["run"]}</:fact>
             <:fact label="environment">{@spec.env || "none"}</:fact>
-            <:fact :if={machine(@runs)} label="worker">{machine(@runs)}</:fact>
+            <:fact :if={machine(@job, @runs)} label="worker">{machine(@job, @runs)}</:fact>
             <:fact :if={@held != []} label="secrets">
               <span class="job-secrets">
                 <span :for={run <- @held} class="block">{held_line(run)}</span>
@@ -1402,7 +1416,12 @@ defmodule ForgeWeb.JobLive do
       <section id="job-work" class="job-work">
         <BuildViews.command_log log={@command_log} job={@job} />
         <.eyebrow>Script</.eyebrow>
-        <pre id="command-script" class="job-prompt">{@command["script"]}</pre>
+        <%!-- A script that is not text — an `.exe` a Windows command runs — is not drawn as text:
+              its bytes are what the worker was given and a `<pre>` of them would be noise. --%>
+        <p :if={@command["script_base64"]} id="command-script-binary" class="job-none">
+          binary script, {binary_size(@command["script_base64"])}
+        </p>
+        <pre :if={!@command["script_base64"]} id="command-script" class="job-prompt">{@command["script"]}</pre>
       </section>
     </div>
     """

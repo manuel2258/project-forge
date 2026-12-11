@@ -22,7 +22,7 @@ defmodule ForgeWorker.Attachments do
 
   alias ForgeCore.Workflow
   alias ForgeWorker.Archive.Mount
-  alias ForgeWorker.{Config, Log, Store}
+  alias ForgeWorker.{Config, Host, Log, Names, Store}
   alias ForgeWorker.Job.Dir
 
   require Logger
@@ -80,7 +80,8 @@ defmodule ForgeWorker.Attachments do
   # `verify/2` compares the downloaded bytes' size and sha256 with the entry's, and the cache is a
   # directory only the worker can enter. They refuse an entry early, with the name in the log.
   defp valid?(entry) do
-    Workflow.valid_name?(entry["file"]) and shaped?(entry["version_id"], @version_id) and
+    Workflow.valid_name?(entry["file"]) and Names.check(Host.os(), entry["file"], :segment) == :ok and
+      shaped?(entry["version_id"], @version_id) and
       shaped?(entry["key"], @key) and is_binary(entry["token"]) and sized?(entry["size"]) and
       shaped?(entry["hash"], @hash)
   end
@@ -168,7 +169,11 @@ defmodule ForgeWorker.Attachments do
         do: File.rm_rf(Path.join(source, name))
 
     for {name, from} <- wanted do
-      target = Path.join(source, name)
+      # **An equivalent mutant** under test: `place/3` is given only entries `valid?/1` passed, and that
+      # asked `Names.check/3` of the same name for this machine, so the raise here cannot be reached
+      # by a name Windows refuses. The check is `valid?/1`'s, held by `AttachmentsTest`; this join is
+      # the one that makes the path, so that it too is the code that checked.
+      target = Names.join!(source, name, :segment)
 
       unless same_file?(from, target) do
         File.rm_rf!(target)

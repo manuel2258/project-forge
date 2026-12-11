@@ -18,7 +18,7 @@ defmodule ForgeWeb.WorkerUpdate do
 
   use ForgeWeb, :html
 
-  alias Forge.WorkerImage
+  alias Forge.{WorkerImage, WorkerWindows}
   alias Forge.Workers.Updates
   alias ForgeCore.WorkerUpdate
   alias ForgeWeb.Format
@@ -38,6 +38,9 @@ defmodule ForgeWeb.WorkerUpdate do
     if drawn?(worker, release), do: describe(worker, connected, release, now)
   end
 
+  # A Windows machine is never updated by the platform, so it has no update line of this kind
+  # (`windows_line/1` is its one line).
+  defp drawn?(%{os: :windows}, _release), do: false
   defp drawn?(_worker, nil), do: false
 
   defp drawn?(worker, _release),
@@ -182,6 +185,41 @@ defmodule ForgeWeb.WorkerUpdate do
 
   defp why(_other, _worker), do: "reinstall it once from the current image"
 
+  @doc """
+  The one line a Windows machine has in place of the switch and *Update now*
+  (`docs/design/worker-windows.md` § Updating by hand): in warning, with the link to this
+  platform's Windows build and its checksum shortened, when its build is not the build the platform
+  carries; muted when it is; and muted, saying so, when the platform carries none. `text` is the
+  whole line, for `title`, and `link` the line split around the link's words, or nil.
+  """
+  @spec windows_line(map()) :: %{
+          tone: :neutral | :warning,
+          text: String.t(),
+          link: nil | %{before: String.t(), label: String.t(), rest: String.t(), href: String.t()}
+        }
+  def windows_line(worker) do
+    case WorkerWindows.release() do
+      nil ->
+        plain("updated by hand · this platform carries no Windows build")
+
+      %{build: build} when build == worker.build ->
+        plain("updated by hand · on this platform's release")
+
+      release ->
+        before = "update to #{release.version} by hand: "
+        label = "download the Windows build"
+        rest = ", sha256 #{WorkerWindows.short_sha(release.sha256)}, and restart the worker"
+
+        %{
+          tone: :warning,
+          text: before <> label <> rest,
+          link: %{before: before, label: label, rest: rest, href: WorkerWindows.download_path()}
+        }
+    end
+  end
+
+  defp plain(text), do: %{tone: :neutral, text: text, link: nil}
+
   # -- the words that end an "update it" line ---------------------------------------------------
 
   @doc """
@@ -193,6 +231,9 @@ defmodule ForgeWeb.WorkerUpdate do
   @spec ending(map(), boolean()) :: String.t()
   def ending(worker, connected) do
     cond do
+      worker.os == :windows ->
+        "update it by hand"
+
       not Updates.permanent?(worker) or is_nil(WorkerImage.release()) ->
         "update it"
 
@@ -251,7 +292,7 @@ defmodule ForgeWeb.WorkerUpdate do
     {:ok,
      %{
        sizes: for({key, label} <- @kinds, bytes = count(kinds[key]), do: {label, size(bytes)}),
-       cleanups: cleanups(report["cleanups"], now),
+       cleanups: cleanups(report["cleanups"], now, worker.os),
        measured: measured(worker, now)
      }}
   end
@@ -264,8 +305,11 @@ defmodule ForgeWeb.WorkerUpdate do
 
   def breakdown(_worker, _now), do: {:note, "not measured yet"}
 
-  defp cleanups(%{} = cleanups, now) do
-    for {key, label} <- @rules do
+  # **A kind a machine cannot have has no cleanup either**: the Nix store is collected on a machine
+  # that has one, and a Windows machine's line would say *not run since boot* of a thing that does
+  # not exist there (`docs/design/worker-windows.md`).
+  defp cleanups(%{} = cleanups, now, os) do
+    for {key, label} <- rules(os) do
       with %{} = record <- cleanups[key],
            %DateTime{} = at <- time_of(record["at"]),
            freed when is_integer(freed) <- count(record["freed"]) do
@@ -276,8 +320,11 @@ defmodule ForgeWeb.WorkerUpdate do
     end
   end
 
-  defp cleanups(_other, _now),
-    do: for({_key, label} <- @rules, do: "#{label}: not run since boot")
+  defp cleanups(_other, _now, os),
+    do: for({_key, label} <- rules(os), do: "#{label}: not run since boot")
+
+  defp rules(:windows), do: Enum.reject(@rules, &match?({"nix_store", _label}, &1))
+  defp rules(_os), do: @rules
 
   defp measured(%{disk_reported_at: %DateTime{} = at}, now),
     do: "measured #{Format.ago_phrase(at, now)}"
@@ -319,6 +366,40 @@ defmodule ForgeWeb.WorkerUpdate do
   The switch, the update line and *Update now*. Nothing on a machine the platform made, nor on a
   node with no release.
   """
+  def update(%{worker: %{os: :windows}} = assigns) do
+    worker = assigns.worker
+
+    assigns =
+      assign(assigns,
+        shown: worker.status != :destroyed and not is_nil(worker.protocol),
+        line: windows_line(worker)
+      )
+
+    ~H"""
+    <div :if={@shown} class="machine-update" id={"update-#{@worker.id}"}>
+      <p
+        id={"update-line-#{@worker.id}"}
+        class={[
+          "machine-line machine-update-line",
+          @line.link && "machine-update-line--wrap",
+          @line.tone == :warning && "text-warning",
+          @line.tone == :neutral && "text-ink-3"
+        ]}
+        title={@line.text}
+      >
+        <span :if={@line.link}>
+          {@line.link.before}<.link
+            href={@line.link.href}
+            id={"update-download-#{@worker.id}"}
+            class="underline"
+          >{@line.link.label}</.link>{@line.link.rest}
+        </span>
+        <span :if={!@line.link}>{@line.text}</span>
+      </p>
+    </div>
+    """
+  end
+
   def update(assigns) do
     worker = assigns.worker
 
@@ -420,6 +501,7 @@ defmodule ForgeWeb.WorkerUpdate do
     case Updates.set_automatic(user, id, on == "true") do
       {:ok, _worker} -> {:ok, nil}
       {:error, :not_found} -> {:error, "That machine is not here."}
+      {:error, :windows} -> {:error, "A Windows machine is updated by hand."}
     end
   end
 

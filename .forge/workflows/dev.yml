@@ -82,6 +82,9 @@ states:
       static: { max: 50 }
       test: { max: 300 }
       check: { max: 30 }
+      # The Windows build of the worker, for a ticket that changes it (`.forge/common.yml`): the zip
+      # lands on the ticket, where the person can download it and run its self test on the PC.
+      windows-build: { max: 5 }
     inputs: [ticket, refinement.md, plan.md, report.md, feedback.md]
     produces: [implementation.md, changeset, screenshots/*]
     outcomes: [done, plan_invalid]

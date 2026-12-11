@@ -8,15 +8,63 @@ defmodule ForgeWorker.Job.Exec do
   identity, the store's keys — out of both, and two copies of it are two lists to keep in step.
   """
 
+  alias ForgeWorker.Host
   alias ForgeWorker.Job.Dir
 
   @inherited ~w(PATH LANG LC_ALL TERM TMPDIR SSL_CERT_FILE NIX_SSL_CERT_FILE NIX_PATH NIX_REMOTE
                 NIX_CONFIG HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy)
 
-  @doc "The worker's variables a job's process may see: the allowlist, where they are set."
+  @doc """
+  The worker's variables a job's process may see: the allowlist, where they are set. **None on
+  Windows**, where the job inherits the logged-in user's own environment whole and the worker's
+  own variables are *unset* instead (`ForgeWorker.Job.Proc.Windows`).
+  """
   @spec inherited_env() :: [{String.t(), String.t()}]
-  def inherited_env,
-    do: for(key <- @inherited, value = ForgeWorker.Config.system_env(key), do: {key, value})
+  def inherited_env do
+    if Host.windows?(),
+      do: [],
+      else: for(key <- @inherited, value = ForgeWorker.Config.system_env(key), do: {key, value})
+  end
+
+  @doc """
+  What tells a job where its own state is. On Linux `HOME`, the job's own `home/`, which is where
+  Claude Code finds `.claude`. **On Windows `HOME` and the profile are the user's** — `TEMP`,
+  `APPDATA`, the NuGet cache and the registry are as they are for the person who is logged in
+  (`docs/design/worker-windows.md`) — and only Claude Code's own state is per job:
+  `CLAUDE_CONFIG_DIR` is the job's `home/.claude`, the same folder `ForgeWorker.Job.Session` reads
+  on Linux, and `CLAUDE_CODE_GIT_BASH_PATH` names the bash Claude Code runs its shell commands in.
+  """
+  @spec home_env(String.t()) :: [{String.t(), String.t()}]
+  def home_env(job_dir) do
+    if Host.windows?() do
+      config = Host.native_path(Path.join(Dir.home_dir(job_dir), ".claude"))
+
+      [{"CLAUDE_CONFIG_DIR", config}] ++
+        case ForgeWorker.Config.bash() do
+          nil -> []
+          bash -> [{"CLAUDE_CODE_GIT_BASH_PATH", Host.native_path(bash)}]
+        end
+    else
+      [{"HOME", Dir.home_dir(job_dir)}]
+    end
+  end
+
+  @doc """
+  How a process is given its secrets: `{secrets_file, secret_env}`. On Linux the file
+  (`write_secrets/2`) and nothing else. **On Windows no file at all**: they ride in the process's
+  environment block, which the port's `:env` carries and no file or argument does
+  (`ForgeWorker.Job.Proc.Windows`), and a file left from an earlier run is removed.
+  """
+  @spec deliver_secrets(String.t(), [{String.t(), String.t()}]) ::
+          {String.t() | nil, [{String.t(), String.t()}]}
+  def deliver_secrets(job_dir, secrets) do
+    if Host.windows?() do
+      remove_secrets(job_dir)
+      {nil, secrets}
+    else
+      {write_secrets(job_dir, secrets), []}
+    end
+  end
 
   # **Every `{:secret, _}` value reaches the process through a file, and only a file**: the
   # credential, the git token and the project's secrets alike (`docs/design/secrets.md`
@@ -108,11 +156,13 @@ defmodule ForgeWorker.Job.Exec do
   What a job is told of its ceiling: `FORGE_MEMORY_MAX`, in bytes, when the slice has one — for an
   agent and a command alike, so a build can size its own parallelism and an agent can tell a
   SIGKILL for what it most likely is (`docs/design/worker-tier.md` § The job slice). Nothing when
-  there is no ceiling, rather than a figure nobody set.
+  there is no ceiling, rather than a figure nobody set — and so **nothing on Windows**, where nothing
+  enforces one (`docs/design/worker-windows.md` § Every guarantee a Linux worker gives that this one does not), whatever the platform sent.
   """
   @spec memory_env(map() | nil) :: [{String.t(), String.t()}]
-  def memory_env(%{memory_max: bytes}) when is_integer(bytes),
-    do: [{"FORGE_MEMORY_MAX", Integer.to_string(bytes)}]
+  def memory_env(%{memory_max: bytes}) when is_integer(bytes) do
+    if ForgeWorker.Host.windows?(), do: [], else: [{"FORGE_MEMORY_MAX", Integer.to_string(bytes)}]
+  end
 
   def memory_env(_slice_opts), do: []
 

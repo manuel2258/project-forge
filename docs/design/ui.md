@@ -1340,6 +1340,9 @@ in words if sent. At the end of the pass, the first item to arrive is drawn.
   job's work**, which merges it onto the new commits and carries on as the job's own outcome
   would have. A merge that clashes is refused in place naming the paths, and the other two stay.
   The ticket page's stuck item says the same, in the same words.
+  **A ticket stuck because a job needs Windows** says so in the same place and names the fix, in the
+  words of § A job waiting for a machine (*needs a Windows machine, and none serves this project: a machine's
+  owner can assign one on Machines*), in the queue and on the ticket's timeline.
   **A job that ran out of budget offers two more words** in the same sheet, *Extend `<state>`*
   above *Run `<state>` again* — the same two forms as on the ticket page, with what was typed kept
   per ticket across a reconnect (`ways-forward`).
@@ -1642,6 +1645,26 @@ wait: nobody has a decision to make. It is drawn only while the job is
 pending, and only the latest reason since the job last started — under its row in Steps and, in the same
 words, in place of the agent's words on the *Now* card (§ Steps); every change stays in the job's own
 event stream, where it is a line like any other.
+
+**A job that needs Windows says so, and what to do** (ticket 101, `worker-windows.md`). Five of its
+reasons are not waits at all and stick the ticket (§ The queue): *needs a Windows machine, and none
+serves this project: a machine's owner can assign one on Machines*; *needs Codex on Windows, and Windows machines
+run only Claude Code: choose Claude Code for this state*; *needs a Windows machine that takes this kind of
+job, and the ones serving this project take other kinds: their owner can change what they accept on
+Machines*; *needs a Windows machine with a newer worker, and the ones serving this project run an older
+one: update it by hand with this platform's Windows build*; and *needs a Windows machine big enough for it,
+and the one serving this project offers less: its owner can change what it offers on Machines* (the
+one serving it, or *the ones*, with several). A **chat step** — a workflow state that is a chat, whose
+ticket is not its to stick — waits with the same words instead of sticking, under a code `no_windows_<why>` (`none`, `codex`, `kind`,
+`protocol`, `too_small`). The real waits are quiet and say who it is waiting
+for: *Waiting for a Windows machine: the one serving this project is busy.*, ending *is not connected.* when
+none is connected, and *takes no job until its tools are fixed.* when what the one that serves it
+reported fails its minimums (`worker-windows.md` § Prerequisites and their minimums); with several
+machines, *the ones serving this project are busy*. The capital and the full stop follow the sentences
+around them and are a deliberate, minor departure from the words the person confirmed (*waiting for a
+Windows machine: the one serving this project is busy*). Each has a `job.waiting` code of its own
+(`windows_busy`, `windows_not_connected` and `windows_tools`, each with a `_many` form for several
+machines), recorded once per reason like every wait.
 
 **A command waiting for its ticket's warm machine says so, on the Tickets and queue row too.** It is
 the one wait whose sentence replaces *waiting for a machine* there: while the ticket's live job is
@@ -2252,6 +2275,9 @@ the person reads one that failed.
   `capacity.md` § Memory describes.
 - **Three figures on one line**: turns, usage in windows (the exact weighted tokens in its title),
   duration.
+- **Where it ran**, where the page names its machine: *machine 4c2e91a0*, and *machine 4c2e91a0 ·
+  windows* when the job's `os` is Windows (`jobs.os`, fixed when the job was created), in all three
+  places the page draws it. A Linux job's line is as it was.
 - **A command's page** (ticket 84, `worker-tier.md` § Looking into a copy), shows under
   its figures its **steps**, in order, each with its duration, the script among them and the uncovered
   time as *other*, so that they add up to the command's time on the machine; the longest is
@@ -2785,7 +2811,18 @@ the whole sentence on hover; its conflict edge is drawn as a merging state's is.
 topology mark — in ink, not the running blue, since a workflow's states are not live — how many
 open tickets rest there (the phone has nowhere else to see it), its job in words (*runs
 triage.md · writes triage.md*), its budget in turns, windows and the time each run may take (`240 turns · 1.5M · 2h`, the engine's two hours where the workflow names none; nothing for a chat step, a command state or a person's), and where it goes on
-which outcome, with approvals and queueing in the link colour. **Types are a segmented switch**
+which outcome, with approvals and queueing in the link colour. **A state whose job runs on Windows says
+so first in the words that say what its job is**, on the map's box and in the phone's flow: *on Windows
+· runs parity.md · writes parity.md* (`WorkflowMap.job/2`, `job_words/2`; the state's `os` resolved
+nearest-first, `workflow-grammar-v1.md` § Operating system). **A command state says it the
+same way when every one of its commands runs on Windows**; when only some do, each of those is marked
+`(Windows)` beside its name and the state is not. **A state with no job is never marked**, whatever
+`defaults` say: a person's step and an end have nothing to place. **The mark stays first in the box**, as
+looked at on the fixture (`bin/look --setup windows`): the box cuts its line at 24 characters, so a Windows
+state's *→ parity.md* is cut and *on Windows · runs parity.md · writes parity.md* is its `<title>` (the
+phone's flow has the whole sentence); the budget line is already full (*20 t · 0.20 windows · 2h*), and a
+mark at the end of the line would be the first thing cut. Commands an agent may invoke are not drawn on this
+view, and ticket 101 does not add them. **Types are a segmented switch**
 with each type's open tickets counted in it, **showing first the ordinary type with the most open
 tickets** (the first alphabetically drew a map of two dots on a project with six tickets of
 another type), each under its name and description, a type that does not parse showing its reason; what
@@ -3554,6 +3591,45 @@ foot says a job is scheduled against what it asked for in memory and cores and a
 a machine takes, and what a job that declares nothing is given. With no template of the viewer's,
 a notice says the platform can make no machine for them and offers **Templates** filled: the one
 state in which nothing will appear by waiting.
+
+**A Windows machine's row** (ticket 101; option A of the workbench page the person chose, with B — a
+tag beside its name — and C — a block with a download button — not chosen) is the same row, with four
+things that differ and **no tag, badge or block of its own**:
+
+- **Windows is in the grey mono line that says where a machine comes from**: *permanent · windows ·
+  bv* — the kind, the operating system, then its projects. A Linux machine's line is as it was.
+- **Its tools are listed beside Claude Code, where and as a row lists a machine's harnesses today**:
+  Git, Git LFS and bash, each by name with the version the machine reported in the muted colour. A tool
+  that is missing, below its minimum or that failed is drawn in danger, and **the row says the machine
+  takes no job and which one**, in danger, `id="worker-<id>-prerequisites"`: *takes no job: git lfs 3.1.4 is
+  below 3.4; install a newer Git for Windows*. The fix is composed per name — Git for Windows for Git, Git
+  LFS and bash; Claude Code to install or to update. **A core limit that failed** reads *the core limit
+  could not be set: <its reason>*. Every value the machine sent is drawn escaped and a value of the wrong
+  type is left out rather than raised on; each tool's version is on one line, clipped with `truncate`, with its
+  whole in `title`. **The *takes no job* line and the update line with its link wrap** instead of being
+  clipped: the look at a phone's width cut them at *install a newer Git for …* and *download the Windows
+  build*, which is the instruction. Each entry's detail is clipped to 120 characters when it is read
+  (`Prerequisites`), so a line is long but not unbounded, and `overflow-wrap: anywhere` keeps a long path
+  inside the row.
+- **Cores are drawn as for any machine**: the limit set on the PC (`FORGE_CORES`) is what the machine
+  reports as its cores, the row's own figure governs the gate, an owner's edit under *Set what it
+  offers* survives a reconnect, and a row that differs from the machine's limit shows the machine's
+  figure in danger as a mismatch is shown today. CPU, RAM and disk meters and the disk breakdown are drawn
+  as for any machine, **without a kind that does not exist there** (no *Nix store 0 B*).
+- **No *Update automatically* and no *Update now*.** One line under the identifiers instead
+  (`WorkerUpdate`): in warning when its build is not the platform's Windows build, *update to 0.32.0 by
+  hand: download the Windows build, sha256 3f9c41…a71e, and restart the worker* — the link to this platform's
+  release's build, the checksum shortened, the whole line in its `title` — and otherwise, muted, *updated by hand · on
+  this platform's release*; on a platform with no Windows build, *updated by hand · this platform carries
+  no Windows build*. The head keeps today's *other build* flag, in warning, which compares a Windows row with the
+  Windows build and not the Linux image's.
+
+**New machine asks nothing new.** The note shown once with the machine's `worker.env` gains a sentence
+for a Windows PC: put the same file beside the Windows worker, downloaded from the link it gives for this
+platform's release when it carries one, and start it as `worker-windows.md` says. The environment is the
+same for both. **Only the owner sees any of this**, as every row is, and **no warning is drawn for a
+Windows machine that serves several projects**: the note is enough (`worker-windows.md` § What a job here
+can reach). All of it is on the phone.
 
 **`managed`** is shown because it is the only thing that differs between a machine the platform may
 destroy and one it may not; the second reads `permanent`, and its row stays until somebody retires
@@ -4339,6 +4415,10 @@ looked.
 ## Not built yet
 
 - **Pages** (ticket 66): what `pages.md` § Not built yet lists is not built here either.
+- **A Windows machine's row** (ticket 101) has been drawn only from fixtures, two Windows rows on the
+  Machines fixture fleet (one idle with Git LFS too old, one busy and a release behind), and never from a
+  real PC's report: what Git, Git LFS and bash print for `--version` on a real machine, and how long a
+  path or a version string is, are `worker-windows.md` § Not verified here.
 - **The way forward and the phone's frame, on a real phone** (ticket 107): what headless Chromium at a
   phone's size checked — the bar's place and size at 412, 375 and 360, the strip following the
   keyboard and not the focus, the dock staying at the foot, the box keeping its caret and its six lines,

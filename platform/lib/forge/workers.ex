@@ -471,10 +471,14 @@ defmodule Forge.Workers do
   # (`runs?/2` reads those two and nothing else of the map, so a new `claude` version or a slow
   # probe is not an arrival). Cores and kinds are left out on purpose: `ready` only ever fills
   # them from nil, and nil is ungated, so filling them can narrow what the machine holds and never
-  # widen it. The protocol is written at the join, before the `ready` (`admit/2`), which is the
-  # gap `docs/design/credentials.md` § How a job picks records.
-  defp gate_offer(%Worker{memory_budget: memory, harness: harness, harnesses: harnesses}),
-    do: {memory, Map.take(harness || %{}, ["driver", "credential"]), offered_drivers(harnesses)}
+  # widen it. **And whether its tools are in order** (`prerequisites_ok?/1`): a Windows machine
+  # whose Git was updated is an arrival, as one that gained memory is. The protocol is written at
+  # the join, before the `ready` (`admit/2`), which is the gap `docs/design/credentials.md`
+  # § How a job picks records.
+  defp gate_offer(%Worker{} = worker) do
+    {worker.memory_budget, Map.take(worker.harness || %{}, ["driver", "credential"]),
+     offered_drivers(worker.harnesses), prerequisites_ok?(worker)}
+  end
 
   defp offered_drivers(nil), do: nil
 
@@ -511,6 +515,16 @@ defmodule Forge.Workers do
 
     attrs = if is_map(harness), do: Map.put(attrs, :harness, harness), else: attrs
     attrs = if offers_list?(harnesses), do: Map.put(attrs, :harnesses, harnesses), else: attrs
+
+    # **The tools a machine needs are overwritten whenever it says them, and only then**: a
+    # `ready` with none, which is every Linux machine's, leaves what the row had — an empty list —
+    # and the gate reads the list only of a Windows machine (`prerequisites_ok?/1`). Anything that
+    # is not a list of well-formed entries is not a report.
+    attrs =
+      case prerequisites_from(report["prerequisites"]) do
+        nil -> attrs
+        list -> Map.put(attrs, :prerequisites, list)
+      end
 
     with {:ok, readied} <- update(worker, attrs) do
       Log.record(readied.id, "ready", :info, offers(readied))
@@ -574,6 +588,44 @@ defmodule Forge.Workers do
   end
 
   defp accepts_from(_accepts), do: nil
+
+  # `ready`'s `prerequisites`, each entry reduced to its five text keys: a column of jsonb is read
+  # by every later mount of the Machines page, so what a machine sent is kept as text and clipped
+  # (`Log.clean/2`), never as whatever it was. A list with an entry that is not a map with a name
+  # is not a report at all and the row keeps what it had. `problem` is one of three words or nil.
+  @problems ~w(missing old failed)
+
+  # At most `@max_prerequisites` entries: the worker names four tools and a core limit, and the
+  # column is read by every later mount of the page, so a list of thousands is cut and not kept.
+  @max_prerequisites 16
+
+  defp prerequisites_from(list) when is_list(list) do
+    entries = list |> Enum.take(@max_prerequisites) |> Enum.map(&prerequisite/1)
+    if Enum.all?(entries, & &1), do: entries
+  end
+
+  defp prerequisites_from(_other), do: nil
+
+  defp prerequisite(%{"name" => name} = entry) do
+    case text(name) do
+      nil ->
+        nil
+
+      name ->
+        %{
+          "name" => name,
+          "version" => text_or_nil(entry["version"]),
+          "minimum" => text_or_nil(entry["minimum"]),
+          "problem" => if(entry["problem"] in @problems, do: entry["problem"]),
+          "detail" => text_or_nil(entry["detail"])
+        }
+    end
+  end
+
+  defp prerequisite(_entry), do: nil
+
+  defp text_or_nil(value) when is_binary(value), do: text(value)
+  defp text_or_nil(_value), do: nil
 
   @doc """
   What a person may pick from for a job in `project_id`: the aliases the harness resolves, the
@@ -677,7 +729,7 @@ defmodule Forge.Workers do
   one the platform can hear from, and its jobs have to reach `sweep_unreachable/0`'s timeout.
   """
   @spec admit(String.t(), map()) ::
-          :ok | {:error, :not_found | :destroyed | {:protocol, integer() | nil}}
+          :ok | {:error, :not_found | :destroyed | {:protocol, integer() | nil} | {:os, term()}}
   def admit(worker_id, payload) when is_map(payload) do
     protocol = protocol_of(payload["protocol"])
 
@@ -690,12 +742,17 @@ defmodule Forge.Workers do
 
       worker ->
         first = first_join?(worker)
+        os = os_of(payload["os"])
 
         {:ok, worker} =
           update(worker, %{
             release: text(payload["release"]),
             build: text(payload["build"]),
-            protocol: protocol
+            protocol: protocol,
+            # **Absent is Linux, and a word nobody knows is not written**: the join is refused
+            # below, so the row keeps what it had and is not made a machine of an operating
+            # system no job can name.
+            os: known_os(os, worker)
           })
 
         # What the machine says of updating itself is kept refused or not: a machine below the
@@ -703,8 +760,46 @@ defmodule Forge.Workers do
         worker = Updates.joined(worker, payload["update"])
 
         if first, do: learn(worker, protocol)
-        if WorkerProtocol.compatible?(protocol), do: :ok, else: refuse(worker, protocol)
+
+        cond do
+          not WorkerProtocol.compatible?(protocol) -> refuse(worker, protocol)
+          os == :error -> refuse_os(worker, payload["os"])
+          true -> :ok
+        end
     end
+  end
+
+  defp known_os({:ok, os}, _worker), do: os
+  defp known_os(:error, %Worker{os: os}), do: os
+
+  # What a machine says it runs: nothing is Linux, as every machine before the word was, and a word
+  # that is not one of the two the grammar takes is an error (`docs/design/worker-channel.md`
+  # § Protocol 20). Never `String.to_existing_atom/1` on what a machine sent.
+  defp os_of(nil), do: {:ok, :linux}
+  defp os_of("linux"), do: {:ok, :linux}
+  defp os_of("windows"), do: {:ok, :windows}
+  defp os_of(_unknown), do: :error
+
+  # A machine that names an operating system this platform has no word for takes nothing: it is
+  # refused at its join, and its row says so. It is not the platform's to destroy, managed or not —
+  # a managed machine is a Linux one the platform made, which cannot say this.
+  defp refuse_os(%Worker{} = worker, value) do
+    said = if is_binary(value), do: inspect(text(value)), else: "something that is not text"
+
+    Logger.warning(
+      "worker #{worker.id} says its operating system is #{said}; this platform knows linux and " <>
+        "windows and refuses it"
+    )
+
+    Log.record(
+      worker.id,
+      "join.refused",
+      :error,
+      "says its operating system is #{said}, and this platform knows linux and windows",
+      once: true
+    )
+
+    {:error, {:os, value}}
   end
 
   # **Only a machine's first join says anything about the image it was made from.** A later one
@@ -885,7 +980,8 @@ defmodule Forge.Workers do
           required(:cores) => non_neg_integer(),
           optional(:project_id) => String.t() | nil,
           optional(:harness) => String.t() | nil,
-          optional(:protocol) => non_neg_integer()
+          optional(:protocol) => non_neg_integer(),
+          optional(:os) => :linux | :windows
         }
 
   @doc """
@@ -1004,7 +1100,7 @@ defmodule Forge.Workers do
   """
   @spec fits?(Worker.t(), demand()) :: boolean()
   def fits?(%Worker{} = worker, demand) do
-    with true <- takes?(worker, demand) do
+    with true <- takes?(worker, demand), true <- prerequisites_ok?(worker) do
       {memory, reserved} = promised(worker.id)
 
       (worker.memory_budget || 0) - memory >= demand.memory and
@@ -1016,9 +1112,32 @@ defmodule Forge.Workers do
   # how big it is. One conjunction for `fits?/2` and `holds_when_empty?/2`, so a gate dimension
   # added to one is in the other.
   defp takes?(%Worker{} = worker, demand) do
-    accepts?(worker, demand.kind) and speaks?(worker, demand[:protocol]) and
-      runs?(worker, demand[:harness])
+    os?(worker, demand[:os]) and accepts?(worker, demand.kind) and
+      speaks?(worker, demand[:protocol]) and runs?(worker, demand[:harness])
   end
+
+  @doc """
+  Whether this worker runs the operating system a job needs: **both ways**, so a `windows` job never
+  reaches a Linux machine and a `linux` job never reaches a Windows one
+  (`docs/design/provisioning.md` § The gate). A demand that names none is Linux, which every job
+  was before the field, and a worker row that says none is Linux too (the column's default).
+  """
+  @spec os?(Worker.t(), :linux | :windows | nil) :: boolean()
+  def os?(%Worker{os: os}, wanted), do: os == (wanted || :linux)
+
+  @doc """
+  Whether the tools a machine needs are in order: no entry of its `ready` report has a problem.
+  **Only a Windows machine is asked**: a Linux machine reports none and its worker is checked by
+  the image it runs on, so an old report left on a row that became Linux is not read. Asked by
+  `fits?/2` and not by `takes?/2`, so a machine whose Git is too old is a machine a job *waits for*
+  (a queue the owner can end) and not a wall that sticks the ticket
+  (`docs/design/worker-windows.md` § Prerequisites and their minimums).
+  """
+  @spec prerequisites_ok?(Worker.t()) :: boolean()
+  def prerequisites_ok?(%Worker{os: :windows, prerequisites: prerequisites}),
+    do: Enum.all?(prerequisites || [], &is_nil(&1["problem"]))
+
+  def prerequisites_ok?(%Worker{}), do: true
 
   # **A worker that has not said how many cores it has is not gated on cores**, for the same
   # reason `accepts?/2` lets a silent worker take anything: nil is *unknown*, not *zero*, and
@@ -1180,7 +1299,7 @@ defmodule Forge.Workers do
     |> Enum.find(fn worker ->
       {memory, cores} = Map.get(claims, worker.id, {0, 0})
 
-      accepts?(worker, demand.kind) and
+      os?(worker, demand[:os]) and accepts?(worker, demand.kind) and
         (worker.memory_budget || 0) - memory >= demand.memory and
         room_for_cores?(worker, cores, demand.cores)
     end)
@@ -1219,6 +1338,12 @@ defmodule Forge.Workers do
       refusal -> refusal
     end
   end
+
+  # **Never a template for Windows**: worker templates make Linux machines only, so a Windows job
+  # is placed on a machine that exists or waits for one, and is stuck with its own reason when the
+  # project has none that could take it (`docs/design/provisioning.md` § The gate).
+  defp make_machine(%{project_id: project_id, os: :windows} = demand) when is_binary(project_id),
+    do: windows_refusal(demand)
 
   defp make_machine(%{project_id: project_id} = demand) when is_binary(project_id) do
     case Provisioning.for_demand(project_id, demand) do
@@ -1279,6 +1404,63 @@ defmodule Forge.Workers do
     from(w in serving(demand[:project_id]), where: w.status != :destroyed)
     |> Repo.all()
     |> Enum.any?(&holds_when_empty?(&1, demand))
+  end
+
+  # Why a Windows job has no machine, in the order that tells its owner the most. A machine that
+  # could take it once empty is a queue (`could_wait?/1`) and the answer is `:at_capacity`;
+  # otherwise: none of the project's machines is Windows (`:none`), the job wants Codex and a
+  # Windows machine runs only Claude Code (`:codex`), none of them takes this kind of job (`:kind`)
+  # or speaks the protocol it needs (`:protocol`), or the Windows machines serving the project
+  # offer less than it needs (`:too_small`): the sentence must name what the owner can change.
+  defp windows_refusal(demand) do
+    if could_wait?(demand) do
+      {:error, :at_capacity}
+    else
+      machines = windows_machines(demand)
+
+      cond do
+        machines == [] ->
+          {:error, {:no_windows, :none}}
+
+        demand[:harness] == "codex" and not Enum.any?(machines, &runs?(&1, "codex")) ->
+          {:error, {:no_windows, :codex}}
+
+        not Enum.any?(machines, &accepts?(&1, demand.kind)) ->
+          {:error, {:no_windows, :kind}}
+
+        not Enum.any?(machines, &speaks?(&1, demand[:protocol])) ->
+          {:error, {:no_windows, :protocol}}
+
+        true ->
+          {:error, {:no_windows, :too_small}}
+      end
+    end
+  end
+
+  defp windows_machines(demand) do
+    from(w in serving(demand[:project_id]), where: w.status != :destroyed and w.os == :windows)
+    |> Repo.all()
+  end
+
+  @doc """
+  What a Windows job is waiting for, for its sentence (`Forge.Jobs.Scheduler`'s `waiting/1`): how
+  many Windows machines serve its project and could take it once empty, and whether they are all
+  `:busy` (one is connected with its tools in order), `:not_connected` (none is connected) or
+  `:tools` (the connected ones take no job until a tool is fixed).
+  """
+  @spec windows_wait(demand()) :: {pos_integer(), :busy | :not_connected | :tools}
+  def windows_wait(demand) do
+    machines = Enum.filter(windows_machines(demand), &holds_when_empty?(&1, demand))
+    connected = Enum.filter(machines, &connected?(&1.id))
+
+    state =
+      cond do
+        connected == [] -> :not_connected
+        Enum.any?(connected, &prerequisites_ok?/1) -> :busy
+        true -> :tools
+      end
+
+    {max(length(machines), 1), state}
   end
 
   # Every dimension of `fits?/2` but the room: a machine that could never speak the job's protocol

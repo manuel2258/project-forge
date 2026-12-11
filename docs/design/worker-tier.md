@@ -60,6 +60,11 @@ permanent machine could hold the job once it is free, the answer is a queue rath
 ticket (`Workers.create_machine/1`). Permanent workers with a template assigned as well is that
 model with burst capacity.
 
+**A permanent machine may be a Windows PC** (ticket 101), which is the one kind of machine that
+shares none of this note's Linux machinery — no systemd slice, no btrfs, no Nix, no 9P archive, no
+self-update. `docs/design/worker-windows.md` is the standard for it; the sections below describe a
+Linux machine, and where a Windows one differs it says so there.
+
 **`docs/design/provisioning.md` keeps the rest exactly as it is, and that is the point.** A
 worker template is a recipe for creating a machine, so a machine nobody created from one simply
 has a null `template_id` and its resources set by the operator rather than copied. No second
@@ -1266,6 +1271,11 @@ keeps the latest one as the channel's registry value and nothing else: no table,
 a machine that is not connected shows no figures at all rather than old ones.
 
 ### Updating a permanent machine (ticket 54)
+
+**None of this applies to a Windows machine** (ticket 101): the platform never sends it an update,
+`Update now` is refused for it and it has no switch, because what is installed here is a NixOS system.
+It is updated by hand from the Windows build that every release carries, and Machines says when it is
+behind (`docs/design/worker-windows.md` § Installing).
 
 **A permanent machine updates itself; a managed one is still replaced.** A machine an owner booted
 (`template_id` null) keeps its disk for ever, and the disk is the point of it — the Nix store,

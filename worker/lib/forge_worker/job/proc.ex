@@ -9,6 +9,10 @@ defmodule ForgeWorker.Job.Proc do
     * `ForgeWorker.Job.Proc.Port` starts the real thing, as `ForgeWorker.Job.Command` always did:
       the wrappers (the start marker, the secrets loader, `nix develop`, the slice), a shell that
       redirects and `exec`s `env -i`, and a port.
+    * `ForgeWorker.Job.Proc.Windows` starts a Windows machine's programs through `forge-job.exe`,
+      which puts each in a Job Object (`docs/design/worker-windows.md`). It is not run by the
+      contract suite, which needs a Windows machine; its `port_spec/2` is held by unit tests and
+      the whole of it by the self test (`ForgeWorker.SelfTest`).
     * `ForgeWorker.Job.Proc.Memory` (test support) runs an Elixir stand-in for a script of
       `ForgeWorker.Programs`, and starts nothing.
 
@@ -63,9 +67,20 @@ defmodule ForgeWorker.Job.Proc do
   @doc "Whether `term` is what `start/1` returns: a port, or the pid of an in-memory process."
   defguard is_handle(term) when is_port(term) or is_pid(term)
 
-  @doc "The implementation in force: the real one, unless a test says otherwise."
+  @doc """
+  The implementation in force: the real one for this machine — `Proc.Windows` on Windows,
+  `Proc.Port` anywhere else — unless a test says otherwise.
+  """
   @spec impl() :: module()
-  def impl, do: ForgeWorker.Config.seam(:proc, ForgeWorker.Job.Proc.Port)
+  def impl do
+    ForgeWorker.Config.seam(
+      :proc,
+      if(ForgeWorker.Host.windows?(),
+        do: ForgeWorker.Job.Proc.Windows,
+        else: ForgeWorker.Job.Proc.Port
+      )
+    )
+  end
 end
 
 defmodule ForgeWorker.Job.Proc.Port do

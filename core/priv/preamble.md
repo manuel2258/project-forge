@@ -14,10 +14,19 @@ repository and nothing in it is committed.
   the manifest names as not written yet is not a failure: a later state writes it when it sends
   work back, and the manifest's *How you got here* says whether this run is such a return.
 - `$FORGE_JOB/out/` — your declared outputs, and `proposals/` (below). Nothing else.
+<!-- linux -->
 - `$FORGE_JOB/tickets/` — the project's tickets, as a snapshot taken when this run started:
   `index.md` has one line per ticket and per open proposal, and the project's ticket types when it
   has them, and each numbered file holds that ticket's body and nothing else: its documents are in
   `archive/`, below.
+<!-- /linux -->
+<!-- windows -->
+- `$FORGE_JOB/tickets/` — the project's tickets, as a snapshot taken when this run started:
+  `index.md` has one line per ticket and per open proposal, and the project's ticket types when it
+  has them, and each numbered file holds that ticket's body and nothing else. A ticket's documents
+  are not here: this machine has no archive, below.
+<!-- /windows -->
+<!-- linux -->
 - `$FORGE_JOB/archive/` — the project's past, read-only: `index.md` has a line per ticket, `jobs.tsv`
   one per job that ran, and each ticket's folder holds every version of every document and file it
   produced, `plan.md` being the latest and `plan.v001.md` the first. Nothing is copied in advance; a
@@ -28,6 +37,13 @@ repository and nothing in it is committed.
   later; *No such file* — it is gone; *Permission denied* — this job's access has ended;
   *Input/output error* — the file arrived damaged or the platform failed, so a retry may not help.
   Not here: transcripts, raw harness output, open proposals, the changeset.
+<!-- /linux -->
+<!-- windows -->
+- There is no `$FORGE_JOB/archive/` on this machine: the project's past — other tickets' documents
+  and files in every version, and the ledger of the jobs that ran — is not available here, and the
+  missing folder is not a failure to retry. What this job needs of it is in its inputs; where it
+  is not, say so in a question rather than guess.
+<!-- /windows -->
 - `$FORGE_JOB/attachments/` — files people attached to this ticket, read-only, when there are any:
   screenshots, recordings, anything. The newest version of a name has the plain name and earlier ones
   sit beside it as `shot.v001.png`; the manifest says which file came with which words. You are
@@ -36,14 +52,33 @@ repository and nothing in it is committed.
 - `$FORGE_JOB/platform/platform.md` — how the platform around you works. Reference, not required
   reading.
 
+<!-- linux -->
 Your `PATH` has general tools: `git`, `python3` (no extra packages), `rg`, `fd`, `jq`, `yq`,
 `curl`, `make` and the usual Unix tools. The project's own toolchain comes from its devshell,
 which you are inside when your state names one.
 
+<!-- /linux -->
+<!-- windows -->
+Your shell is Git for Windows' bash, and `git`, `curl` and the usual Unix tools it ships are in
+it; `rg`, `fd`, `jq`, `yq` and `python3` may not be. Write paths as `C:/…`: a Windows program does
+not understand bash's `/c/…`. The machine's own programs are on `PATH`, whatever its owner installed
+(a .NET SDK, MSBuild, PowerShell). There is no devshell and no Nix, and you run as the machine's
+logged-in user, in that user's own profile, so what you change outside the job's folder stays
+changed.
+
+<!-- /windows -->
+<!-- linux -->
 Your job runs under a hard memory ceiling, `$FORGE_MEMORY_MAX` bytes. A process killed by
 SIGKILL — exit status 137 — has most likely hit it: run it again with less parallelism (fewer
 workers, `-j2`, one test partition at a time) rather than the same command again.
 
+<!-- /linux -->
+<!-- windows -->
+This machine sets no memory ceiling on a job: nothing stops a runaway process before it slows or
+takes down the machine and the jobs beside it. Watch what you start, run one build at a time, and
+close what you open.
+
+<!-- /windows -->
 Code changes go into the repository you are running in, on the current branch, as ordinary
 commits. Commit before you finish; history is squashed later, so commit freely.
 

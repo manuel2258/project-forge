@@ -643,6 +643,42 @@ defmodule ForgeCore.Workflow do
     Resources.resolve([state, defaults && defaults.resources])
   end
 
+  @doc """
+  The operating system a job in `state_name` needs: the state's `os`, then the workflow's
+  `defaults.os`, then `:linux` — which is what every workflow written before the key existed
+  resolves to (`docs/design/workflow-grammar-v1.md` § Operating system).
+
+  Unlike `resources/2` the chain ends here, in a value: Linux is the engine's own default and not
+  the platform's configuration. A state that does not exist resolves as one declaring nothing.
+  """
+  @spec os(t(), state_name()) :: :linux | :windows
+  def os(%__MODULE__{defaults: defaults} = workflow, state_name) do
+    os_of_state(workflow, state_name) || (defaults && defaults.os) || :linux
+  end
+
+  @doc """
+  The operating system a command invoked from `state_name` needs: the command's `os`, then the
+  invoking state's, then the workflow's `defaults.os`, then `:linux` — the order `command_resources/3`
+  walks, nearest first.
+  """
+  @spec command_os(t(), String.t(), state_name()) :: :linux | :windows
+  def command_os(%__MODULE__{defaults: defaults} = workflow, command_name, state_name) do
+    command =
+      case command(workflow, command_name) do
+        %Command{os: os} -> os
+        nil -> nil
+      end
+
+    command || os_of_state(workflow, state_name) || (defaults && defaults.os) || :linux
+  end
+
+  defp os_of_state(workflow, state_name) do
+    case state(workflow, state_name) do
+      %State{os: os} -> os
+      nil -> nil
+    end
+  end
+
   # Two hours: what an agent job's run may take where neither its state nor the workflow's
   # `defaults` says. It was one hour, a node setting no workflow could change
   # (`docs/design/workflow-grammar-v1.md` § Timeout).

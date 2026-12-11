@@ -42,13 +42,13 @@ defmodule ForgeCore.Workflow.Parser do
   @top_keys ~w(version description initial states transitions limits defaults commands schedules
                 release release_files release_notes)
   @state_keys ~w(prompt env model effort harness inputs produces optional outcomes budget on_enter
-                 on_conflict resources timeout invoke exit may_invoke secrets chat opens)
-  @command_keys ~w(run env produces timeout resources secrets keep_build warm_start)
+                 on_conflict resources os timeout invoke exit may_invoke secrets chat opens)
+  @command_keys ~w(run env produces timeout resources os secrets keep_build warm_start)
   @grant_keys ~w(max concurrent)
   @transition_keys ~w(from to when approve max queue)
   @budget_keys ~w(turns tokens cost)
   @limit_keys ~w(ticket_tokens ticket_cost)
-  @defaults_keys ~w(resources timeout)
+  @defaults_keys ~w(resources os timeout)
   @resources_keys ~w(memory cpu)
 
   # Named here rather than left to `unknown_keys/3`, so the message says *why* the key is not
@@ -304,6 +304,7 @@ defmodule ForgeCore.Workflow.Parser do
     {secrets, e6} = string_list(definition, "secrets", path)
     {keep_build, e7} = keep_build(definition, path)
     {warm_start, e8} = warm_start(definition, path)
+    {os, e9} = os(definition, path)
 
     command = %Command{
       name: name,
@@ -313,12 +314,13 @@ defmodule ForgeCore.Workflow.Parser do
       outputs: outputs,
       timeout_ms: timeout_ms,
       resources: resources,
+      os: os,
       secrets: secrets || [],
       keep_build: keep_build,
       warm_start: warm_start
     }
 
-    errors = e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6 ++ e7 ++ e8
+    errors = e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6 ++ e7 ++ e8 ++ e9
     {command, unknown_keys(definition, @command_keys, path) ++ errors}
   end
 
@@ -464,8 +466,11 @@ defmodule ForgeCore.Workflow.Parser do
       defaults when is_map(defaults) ->
         {resources, e1} = resources(defaults, "defaults")
         {timeout_ms, e2} = agent_timeout(defaults, "defaults")
-        errors = unknown_keys(defaults, @defaults_keys, "defaults") ++ e1 ++ e2
-        {if(errors == [], do: %Defaults{resources: resources, timeout_ms: timeout_ms}), errors}
+        {os, e3} = os(defaults, "defaults")
+        errors = unknown_keys(defaults, @defaults_keys, "defaults") ++ e1 ++ e2 ++ e3
+
+        {if(errors == [], do: %Defaults{resources: resources, os: os, timeout_ms: timeout_ms}),
+         errors}
 
       _ ->
         {nil, [Error.new("defaults", "must be a mapping")]}
@@ -514,6 +519,7 @@ defmodule ForgeCore.Workflow.Parser do
     {harness, e18} = harness(definition, path)
     {opens, e19} = optional_string(definition, "opens", path)
     {timeout_ms, e20} = agent_timeout(definition, path)
+    {os, e21} = os(definition, path)
 
     state = %State{
       name: name,
@@ -528,6 +534,7 @@ defmodule ForgeCore.Workflow.Parser do
       outcomes: outcomes,
       budget: budget,
       resources: resources,
+      os: os,
       timeout_ms: timeout_ms,
       on_enter: on_enter,
       invoke: invoke,
@@ -547,7 +554,9 @@ defmodule ForgeCore.Workflow.Parser do
        e4 ++
        e5 ++
        e6 ++
-       e7 ++ e8 ++ e9 ++ e10 ++ e11 ++ e12 ++ e13 ++ e14 ++ e15 ++ e16 ++ e17 ++ e18 ++ e19 ++ e20}
+       e7 ++
+       e8 ++
+       e9 ++ e10 ++ e11 ++ e12 ++ e13 ++ e14 ++ e15 ++ e16 ++ e17 ++ e18 ++ e19 ++ e20 ++ e21}
   end
 
   defp state(name, _definition) do
@@ -736,6 +745,19 @@ defmodule ForgeCore.Workflow.Parser do
 
       _ ->
         {nil, [Error.new(resources_path, "must be a mapping of memory and cpu")]}
+    end
+  end
+
+  # The operating system a job needs: `linux` or `windows`, nil when the key is absent, which
+  # resolves to Linux (`ForgeCore.Workflow.os/2`). Parsed to an atom so nothing downstream
+  # compares strings; a value of any other kind is refused with the person's own words after the
+  # colon (`docs/design/workflow-grammar-v1.md` § Operating system).
+  defp os(definition, path) do
+    case Map.get(definition, "os") do
+      nil -> {nil, []}
+      "linux" -> {:linux, []}
+      "windows" -> {:windows, []}
+      _ -> {nil, [Error.new(Error.join(path, "os"), "`os` must be `linux` or `windows`")]}
     end
   end
 

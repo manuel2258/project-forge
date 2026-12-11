@@ -8,6 +8,9 @@ defmodule ForgeWorker.Config do
 
   @reserve 2 * 1024 * 1024 * 1024
 
+  # The folders Git for Windows puts its tools in beside `bin/`, under its root.
+  @mingw ~w(mingw64 mingw32 clangarm64)
+
   # `config :forge_worker, :test_overlay, ForgeTest.Config` is set in `:test` only (`config/config.exs`),
   # so a release compiles the plain read and does not have the module (`docs/design/testing.md` §
   # No global state). With it, a test sets a value for **its own processes** and a unit test with
@@ -215,9 +218,81 @@ defmodule ForgeWorker.Config do
   @spec socket_headers() :: [{String.t(), String.t()}]
   def socket_headers, do: [{"x-forge-worker-token", token() || ""}]
 
-  @doc "Where job directories and worktrees live on this machine."
+  @doc """
+  Where job directories and worktrees live on this machine: `FORGE_ROOT`, else `/var/lib/forge`,
+  and on a Windows machine `C:/forge/work`, which is where `forge-worker.cmd` points it anyway
+  (`docs/design/worker-windows.md` § Installing).
+  """
   @spec root() :: String.t()
-  def root, do: get(:root, "FORGE_ROOT") || "/var/lib/forge"
+  def root do
+    get(:root, "FORGE_ROOT") ||
+      if(ForgeWorker.Host.windows?(), do: "C:/forge/work", else: "/var/lib/forge")
+  end
+
+  @doc """
+  The bash a `.sh` command and Claude Code's own shell commands run with, on a Windows machine:
+  `FORGE_BASH`, else `bin/bash.exe` under the Git for Windows that `git --exec-path` names
+  (`docs/design/worker-windows.md` § Prerequisites and their minimums). Nil where there is none to be found, and
+  always nil on Linux, where `/bin/sh` is the shell and nothing reads this.
+
+  The answer is remembered (`remember/2`): finding it runs git.
+  """
+  @spec bash() :: String.t() | nil
+  def bash do
+    cond do
+      not ForgeWorker.Host.windows?() ->
+        nil
+
+      configured = get(:bash, "FORGE_BASH") ->
+        configured
+
+      true ->
+        case remembered(:bash, :unknown) do
+          :unknown ->
+            found = bash_from_git(System.find_executable("git"))
+            remember(:bash, found)
+            found
+
+          found ->
+            found
+        end
+    end
+  end
+
+  # `git --exec-path` is `<root>/mingw64/libexec/git-core` on Git for Windows (`<root>/libexec/git-core`
+  # on a 32-bit install), and the bash that came with that git is `<root>/bin/bash.exe`.
+  defp bash_from_git(nil), do: nil
+
+  defp bash_from_git(git) do
+    case System.cmd(git, ["--exec-path"], stderr_to_stdout: true) do
+      {out, 0} -> bash_in_git_root(out)
+      {_out, _status} -> nil
+    end
+  rescue
+    _error in ErlangError -> nil
+  end
+
+  @doc """
+  The `bin/bash.exe` of the Git for Windows whose `git --exec-path` printed `exec_path`: the
+  folder above `libexec/git-core`, with or without the `mingw64` or `mingw32` folder between.
+  Pure, so that it is tested against the text a real machine prints.
+  """
+  @spec bash_in_git_root(String.t()) :: String.t() | nil
+  def bash_in_git_root(exec_path) do
+    text = String.trim(exec_path)
+    parts = text |> String.replace("\\", "/") |> String.split("/", trim: true)
+
+    case Enum.find_index(parts, &(&1 == "libexec")) do
+      nil ->
+        nil
+
+      index ->
+        root = Enum.take(parts, index)
+        root = if List.last(root) in @mingw, do: Enum.drop(root, -1), else: root
+        lead = if String.starts_with?(text, "/"), do: "/", else: ""
+        lead <> Enum.join(root ++ ["bin", "bash.exe"], "/")
+    end
+  end
 
   @doc """
   Memory this machine offers to jobs: what it has, less a reserve for the system and the Nix
@@ -239,6 +314,12 @@ defmodule ForgeWorker.Config do
   # guessing high: the platform then assigns it nothing, which is visible, rather than
   # overcommitting it, which is not.
   defp total_memory do
+    if ForgeWorker.Host.windows?(),
+      do: ForgeWorker.Stats.windows_memory_total(),
+      else: linux_memory()
+  end
+
+  defp linux_memory do
     with {:ok, meminfo} <- File.read("/proc/meminfo"),
          [_line, kb] <- Regex.run(~r/MemTotal:\s+(\d+) kB/, meminfo) do
       String.to_integer(kb) * 1024
@@ -270,12 +351,57 @@ defmodule ForgeWorker.Config do
   """
   @spec cores() :: pos_integer() | nil
   def cores do
-    case get(:cores, "FORGE_CORES") do
-      nil -> online_cores()
-      value when is_integer(value) -> value
-      value -> String.to_integer(value)
+    # A setting that is not a count (`four`, `0`) is not read as one: the machine then reports
+    # what it has, and on Windows `ForgeWorker.Cores` makes it a failed prerequisite, so it takes no
+    # job and its row says why. Raising here, as `String.to_integer/1` did, killed the join.
+    case core_limit() do
+      {:ok, count} -> count
+      _unset_or_unusable -> online_cores()
     end
   end
+
+  @doc """
+  The owner's core limit as a count: `{:ok, n}` for a whole number above zero (a string is
+  trimmed, a hand-edited `worker.env` leaves spaces), `:unset` when nobody said, `:invalid` for
+  anything else. **The one place `FORGE_CORES` is parsed**: `cores/0`, `ForgeWorker.Cores`, the
+  job's process and the self test all read it here.
+  """
+  @spec core_limit() :: {:ok, pos_integer()} | :unset | :invalid
+  def core_limit do
+    case cores_setting() do
+      nil ->
+        :unset
+
+      count when is_integer(count) and count > 0 ->
+        {:ok, count}
+
+      text when is_binary(text) ->
+        case Integer.parse(String.trim(text)) do
+          {count, ""} when count > 0 -> {:ok, count}
+          _not_a_count -> :invalid
+        end
+
+      _other ->
+        :invalid
+    end
+  end
+
+  @doc """
+  Whether a job whose workflow names an `env` is run in that Nix devshell: yes on a Linux worker
+  and never on a Windows one, which has no Nix (`docs/design/worker-windows.md`). A test (or the
+  image) sets `:nix_env` to say otherwise.
+  """
+  @spec nix_env?() :: boolean()
+  def nix_env?, do: get_env(:nix_env, not ForgeWorker.Host.windows?())
+
+  @doc """
+  What the owner set as the core limit (`FORGE_CORES`), as it was written: an integer, a string,
+  or nil for none. `cores/0` falls back to the machine's own count; this does not, because on
+  Windows a limit is something that is *applied* (`ForgeWorker.Cores`), and none set is none to
+  apply.
+  """
+  @spec cores_setting() :: integer() | String.t() | nil
+  def cores_setting, do: get(:cores, "FORGE_CORES")
 
   # `:erlang.system_info(:logical_processors_online)` is what the VM was actually given, which
   # on a machine with an affinity mask is smaller than the socket's count and is the honest
@@ -341,11 +467,16 @@ defmodule ForgeWorker.Config do
 
   @doc """
   Where the cleanups are recorded: under `/run`, which survives a restart of the worker and is
-  gone at a reboot (`ForgeWorker.Disk`).
+  gone at a reboot (`ForgeWorker.Disk`); on Windows, which has no `/run`, in the worker's root.
   """
   @spec cleanups_path() :: String.t()
-  def cleanups_path,
-    do: get(:cleanups_path, "FORGE_CLEANUPS_PATH") || "/run/forge-worker/cleanups.json"
+  def cleanups_path do
+    get(:cleanups_path, "FORGE_CLEANUPS_PATH") ||
+      if(ForgeWorker.Host.windows?(),
+        do: Path.join(root(), "cleanups.json"),
+        else: "/run/forge-worker/cleanups.json"
+      )
+  end
 
   @doc """
   The script the image runs to update the machine (`nix/system-update.sh`), or nil on a worker

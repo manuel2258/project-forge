@@ -63,6 +63,11 @@ defmodule ForgeWeb.WorkerChannel do
            update: Updates.target(Workers.get!(worker_id))
          }}
 
+      # The operating system a machine named is not one this platform knows
+      # (`Workers.admit/2`): the word it sent is on its row's log, not echoed back to it.
+      {:error, {:os, _value}} ->
+        {:error, %{reason: "os"}}
+
       {:error, reason} ->
         {:error, %{reason: to_string(reason)}}
     end

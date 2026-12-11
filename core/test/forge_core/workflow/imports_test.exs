@@ -136,6 +136,64 @@ defmodule ForgeCore.Workflow.ImportsTest do
     end
   end
 
+  # `os` is a value and not a mapping, so it is imported whole at its own key, with the same
+  # precedence as the fields of `resources`: the workflow's own wins, and two libraries are an error.
+  describe "defaults.os" do
+    @windows "defaults:\n  os: windows\n"
+
+    test "a library's arrives, and a command a library declares keeps its own" do
+      files = %{
+        "common.yml" => @common,
+        "win.yml" =>
+          @windows <>
+            "commands:\n  parity: { run: .forge/commands/p.ps1, os: windows, timeout: 10m }\n"
+      }
+
+      yaml = type_with([{"import: [common.yml]", "import: [common.yml, win.yml]"}])
+
+      assert {:ok, workflow, _flat} = load(yaml, files)
+      assert workflow.defaults.os == :windows
+      assert workflow.defaults.resources.cpu == 2
+      assert workflow.commands["parity"].os == :windows
+      assert Workflow.os(workflow, "implementing") == :windows
+    end
+
+    test "the workflow's own wins" do
+      files = %{"common.yml" => @common, "win.yml" => @windows}
+
+      yaml =
+        type_with([
+          {"import: [common.yml]", "import: [common.yml, win.yml]"},
+          {"initial:", "defaults: { os: linux }\ninitial:"}
+        ])
+
+      assert {:ok, workflow, _flat} = load(yaml, files)
+      assert workflow.defaults.os == :linux
+      assert Workflow.os(workflow, "implementing") == :linux
+    end
+
+    test "two libraries setting it is an error, because neither is nearer" do
+      files = %{
+        "common.yml" => @common,
+        "win.yml" => @windows,
+        "lin.yml" => "defaults:\n  os: linux\n"
+      }
+
+      yaml = type_with([{"import: [common.yml]", "import: [common.yml, win.yml, lin.yml]"}])
+
+      assert {:error, errors} = load(yaml, files)
+      assert messages(errors) == [{"lin.yml", "defaults.os", "is also set in win.yml"}]
+    end
+
+    test "a value that is not an operating system is refused at defaults.os" do
+      files = %{"common.yml" => @common, "bad.yml" => "defaults:\n  os: macos\n"}
+      yaml = type_with([{"import: [common.yml]", "import: [common.yml, bad.yml]"}])
+
+      assert {:error, errors} = load(yaml, files)
+      assert [{_file, "defaults.os", "`os` must be `linux` or `windows`"}] = messages(errors)
+    end
+  end
+
   describe "commands" do
     test "one the workflow declares too is an error, not an override" do
       yaml =

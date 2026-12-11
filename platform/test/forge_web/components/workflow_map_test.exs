@@ -724,4 +724,112 @@ defmodule ForgeWeb.WorkflowMapTest do
     assert html =~ ~s(href="/projects/p?state=planning")
     assert html =~ "wf-map-rect--selected"
   end
+
+  # Where a job runs, when that is Windows (`docs/design/ui.md` § Workflow).
+  describe "a state whose job runs on Windows" do
+    @windows """
+    version: 1
+    initial: parity
+    defaults:
+      os: windows
+    commands:
+      build: { run: .forge/commands/build.ps1, timeout: 10m }
+      lint: { run: .forge/commands/lint.sh, os: linux, timeout: 5m }
+      native: { run: .forge/commands/native.exe, timeout: 5m }
+    states:
+      parity:
+        prompt: agents/parity.md
+        inputs: [ticket]
+        produces: [parity.md]
+        budget: { turns: 5, tokens: 20k }
+      plain:
+        prompt: agents/plain.md
+        os: linux
+        inputs: [parity.md]
+        produces: [plain.md]
+        budget: { turns: 5, tokens: 20k }
+      talk:
+        chat: true
+        prompt: agents/talk.md
+        inputs: [plain.md]
+        produces: [talk.md]
+      every:
+        invoke: [build, native]
+        exit: { "0": done, "*": failed }
+      some:
+        invoke: [build, lint]
+        exit: { "0": done, "*": failed }
+      none:
+        os: linux
+        invoke: [lint]
+        exit: { "0": done, "*": failed }
+      f: {}
+    transitions:
+      - { from: parity, to: plain }
+      - { from: plain, to: talk }
+      - { from: talk, to: every }
+      - { from: every, to: some }
+      - { from: some, to: none }
+      - { from: none, to: f }
+      - { from: every, to: f, when: failed }
+      - { from: some, to: f, when: failed }
+      - { from: none, to: f, when: failed }
+    limits: { ticket_tokens: 200k }
+    """
+
+    defp windows_workflow do
+      {:ok, workflow} = Parser.parse(@windows)
+      workflow
+    end
+
+    test "says so first in the words that say what its job is, in the flow" do
+      flow = render_component(&WorkflowMap.flow/1, id: "flow", workflow: windows_workflow())
+
+      assert flow =~ "on Windows · runs parity.md · writes parity.md"
+      assert flow =~ "runs plain.md · writes plain.md"
+      refute flow =~ "on Windows · runs plain.md"
+      assert flow =~ "on Windows · a chat · writes talk.md"
+    end
+
+    test "a command state says it when all its commands do, and marks each when only some do" do
+      flow = render_component(&WorkflowMap.flow/1, id: "flow", workflow: windows_workflow())
+
+      assert flow =~ "on Windows · runs build, native"
+      assert flow =~ "runs build (Windows), lint"
+      refute flow =~ "lint (Windows)"
+      # `os: linux` on the state itself, and a command of its own that is Linux.
+      assert flow =~ ~r/runs lint\s*</
+    end
+
+    test "the map's box begins with it, and its title has the whole sentence" do
+      html = html_of(windows_workflow())
+
+      # The face is cut at 24 characters, which is why the title carries the sentence.
+      assert html =~ "on Windows · parity.md"
+      assert html =~ ~r{<title[^>]*>on Windows · runs parity.md · writes parity.md</title>}
+      refute html =~ "on Windows · plain.md"
+    end
+
+    test "a workflow that names no operating system draws as it always did" do
+      {:ok, workflow} = Parser.parse(String.replace(@windows, "defaults:\n  os: windows\n", ""))
+
+      flow = render_component(&WorkflowMap.flow/1, id: "flow", workflow: workflow)
+      refute flow =~ "Windows"
+      refute html_of(workflow) =~ "Windows"
+    end
+
+    test "WorkflowMap.job/3 without a workflow says nothing of it" do
+      workflow = windows_workflow()
+      assert WorkflowMap.job(workflow.states["parity"]) == "parity.md → parity.md"
+      assert WorkflowMap.job(workflow.states["parity"], nil, workflow) =~ "on Windows · "
+    end
+
+    test "a state with no job is not placed anywhere, whatever the workflow's default says" do
+      workflow = windows_workflow()
+
+      assert WorkflowMap.job(workflow.states["f"], nil, workflow) == "no job"
+      assert WorkflowMap.job_words(workflow.states["f"], nil, workflow) == "no job"
+      refute html_of(workflow) =~ "on Windows · no job"
+    end
+  end
 end

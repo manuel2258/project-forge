@@ -21,6 +21,7 @@ defmodule ForgeCore.Workflow.Command do
     :produces,
     :timeout_ms,
     :resources,
+    :os,
     outputs: [],
     secrets: [],
     keep_build: [],
@@ -36,6 +37,9 @@ defmodule ForgeCore.Workflow.Command do
           outputs: [String.t()],
           timeout_ms: pos_integer() | nil,
           resources: Resources.t() | nil,
+          # The operating system the command runs on: nil means the invoking state's, then the
+          # workflow's `defaults`, then Linux (`ForgeCore.Workflow.command_os/3`).
+          os: :linux | :windows | nil,
           # The project secrets the command's job is handed, by name, whoever invokes it
           # (`docs/design/secrets.md` § The workflow is the access list).
           secrets: [String.t()],

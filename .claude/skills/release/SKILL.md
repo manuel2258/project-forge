@@ -185,7 +185,10 @@ devshell — `nix develop --command bash` for a shell, or prefix a command with
    It refuses a dirty tree or a version the registry already holds, then builds
    `.#worker-image-release` and pushes it with `oras` to `ghcr.io/manuel2258/forge-worker-image:X.Y.Z`
    (refusing a tag that already holds a different digest, and checking the digest it reads back).
-   Only then does it build `.#platform-image`, which is built knowing that image's checksum, and copy
+   It then builds `.#worker-windows` (the Windows worker's zip, `docs/design/worker-windows.md`) and
+   prints the file and its sha256: nothing is pushed for it, the platform image carries it and serves it
+   at `/assets/forge-worker-windows-X.Y.Z.zip`, and a build that fails stops the run before the platform
+   is built. Only then does it build `.#platform-image`, which is built knowing the image's checksum, and copy
    it to the registry with skopeo — no Docker daemon — as `:X.Y.Z`, then copy that to `:latest`
    inside the registry, so both name one digest. The token comes from `GHCR_TOKEN`, else
    `GITHUB_TOKEN`, else `gh auth token`. The build is long; run it in the background and wait for
@@ -211,7 +214,8 @@ devshell — `nix develop --command bash` for a shell, or prefix a command with
    A different digest is a failure: stop and report both.
 
 8. **Nothing to build.** `bin/release` published the worker image at step 6, before the platform,
-   and the platform was built knowing its checksum. Accounts get their snapshot from the platform, on demand;
+   and the platform was built knowing its checksum (the Windows zip needs no publishing of its own: it
+   is inside the platform image). Accounts get their snapshot from the platform, on demand;
    a template naming a fixed snapshot is the operator's, as before. If step 3 said **Required**,
    the new platform refuses old snapshots, and the first job on `latest` in each account starts
    a build (jobs wait with a reason meanwhile).

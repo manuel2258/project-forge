@@ -45,9 +45,11 @@ defmodule ForgeCore.Secret do
   # `DISABLE_AUTOUPDATER` is here because the worker sets it on every harness process
   # (`ForgeWorker.Harness.ClaudeCode.command/3`) to stop a job's Claude Code replacing itself with
   # a build nothing has reported. A secret of that name would be loaded after it and win, which is
-  # the one way a project could turn it back on.
+  # the one way a project could turn it back on. `AWS_BEARER_TOKEN_BEDROCK` is here for the same
+  # reason: the driver unsets it so that a job on a Windows PC does not inherit the user's own
+  # (`ForgeWorker.Harness.ClaudeCode`), and a secret of that name would be loaded after the unset.
   @ours_names ~w(PATH HOME USER LOGNAME SHELL TERM HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY
-                 DISABLE_AUTOUPDATER)
+                 DISABLE_AUTOUPDATER AWS_BEARER_TOKEN_BEDROCK)
 
   @harness_prefixes ~w(
     LD_ DYLD_ BASH_FUNC_ __BASH_FUNC< LC_ DOTNET_ COMPLUS_ COR_ CORECLR_ APPDOMAIN_MANAGER_

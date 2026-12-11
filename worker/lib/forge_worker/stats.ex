@@ -13,6 +13,8 @@ defmodule ForgeWorker.Stats do
   part that touches `/proc` or runs anything.
   """
 
+  alias ForgeWorker.Host
+
   @typedoc "Cumulative busy and total jiffies from `/proc/stat`, or nil when unreadable."
   @type cpu_sample :: {busy :: non_neg_integer(), total :: non_neg_integer()} | nil
 
@@ -24,6 +26,10 @@ defmodule ForgeWorker.Stats do
   """
   @spec sample(String.t(), cpu_sample()) :: {map(), cpu_sample()}
   def sample(root, previous) do
+    if Host.windows?(), do: sample_windows(root, previous), else: sample_linux(root, previous)
+  end
+
+  defp sample_linux(root, previous) do
     cpu = "/proc/stat" |> read() |> parse_cpu()
 
     stats =
@@ -33,6 +39,76 @@ defmodule ForgeWorker.Stats do
       |> Map.merge(root |> df() |> parse_df())
 
     {stats, cpu}
+  end
+
+  # On Windows all of it is one line from the helper (`forge-job.exe stats <dir>`): the CPU times
+  # as `GetSystemTimes` reports them, the memory, and the disk holding `root`. Nothing it could not
+  # read is invented: a helper that fails is a sample with no figures.
+  defp sample_windows(root, previous) do
+    case root |> windows_line() |> parse_windows() do
+      {cpu, figures} -> {Map.put(figures, "cpu", cpu_percent(previous, cpu)) |> drop_nil(), cpu}
+      nil -> {%{}, nil}
+    end
+  end
+
+  defp drop_nil(map), do: map |> Enum.reject(fn {_key, value} -> is_nil(value) end) |> Map.new()
+
+  @doc """
+  The line `forge-job.exe stats <dir>` prints, as the CPU sample and the figures it holds:
+  `{cpu_sample, %{"memory_total", "memory_used", "disk_total", "disk_used"}}`, or nil for text that
+  is not seven whole numbers.
+
+  The seven are `idle kernel user mem_total mem_available disk_total disk_free`, as
+  `GetSystemTimes` (100 ns ticks; **kernel includes idle**, as Windows reports it),
+  `GlobalMemoryStatusEx` and `GetDiskFreeSpaceExW` give them. Busy is kernel plus user less idle;
+  used memory is total less available, and used disk is total less free, as on Linux.
+  """
+  @spec parse_windows(String.t() | nil) :: {cpu_sample(), map()} | nil
+  def parse_windows(nil), do: nil
+
+  def parse_windows(text) do
+    with [line | _rest] <- text |> String.split(["\r\n", "\n"], trim: true),
+         numbers = String.split(line),
+         7 <- length(numbers),
+         ints when is_list(ints) <- parse_ints(numbers) do
+      [idle, kernel, user, mem_total, mem_available, disk_total, disk_free] = ints
+      total = kernel + user
+
+      {{max(total - idle, 0), total},
+       %{
+         "memory_total" => mem_total,
+         "memory_used" => max(mem_total - mem_available, 0),
+         "disk_total" => disk_total,
+         "disk_used" => max(disk_total - disk_free, 0)
+       }}
+    else
+      _not_the_line -> nil
+    end
+  end
+
+  defp parse_ints(words) do
+    ints = Enum.map(words, &Integer.parse/1)
+    if Enum.all?(ints, &match?({_n, ""}, &1)), do: Enum.map(ints, &elem(&1, 0)), else: nil
+  end
+
+  @doc "The memory a Windows machine has, in bytes, from the helper: 0 when it cannot be read."
+  @spec windows_memory_total() :: non_neg_integer()
+  def windows_memory_total do
+    case Host.release_root() |> windows_line() |> parse_windows() do
+      {_cpu, %{"memory_total" => total}} -> total
+      nil -> 0
+    end
+  end
+
+  # Nil when the helper is missing, fails or says nothing: the readers above turn that into no
+  # figures.
+  defp windows_line(dir) do
+    case System.cmd(Host.job_exe(), ["stats", dir], stderr_to_stdout: false) do
+      {out, 0} -> out
+      {_out, _status} -> nil
+    end
+  rescue
+    _error in ErlangError -> nil
   end
 
   @doc """
@@ -127,7 +203,16 @@ defmodule ForgeWorker.Stats do
 
   @doc "Disk used and total for the filesystem holding `root`, or an empty map when unreadable."
   @spec disk(String.t()) :: map()
-  def disk(root), do: root |> df() |> parse_df()
+  def disk(root) do
+    if Host.windows?() do
+      case root |> windows_line() |> parse_windows() do
+        {_cpu, figures} -> Map.take(figures, ["disk_total", "disk_used"])
+        nil -> %{}
+      end
+    else
+      root |> df() |> parse_df()
+    end
+  end
 
   # **`df`, because OTP has no `statfs`.** `:disksup` is the one thing in OTP that knows about
   # filesystems, and it gives a percentage per mount on a polling interval measured in minutes, no

@@ -168,20 +168,21 @@ defmodule Forge.Jobs.Commands do
         env: command.env,
         commit: ticket.workflow_commit,
         branch: ticket.branch,
-        command: %{
-          "name" => command.name,
-          "args" => invocation.args,
-          "run" => command.run,
-          "script" => script,
-          "at" => invocation.at,
-          "timeout_ms" => command.timeout_ms,
-          "produces" => command.produces,
-          "outputs" => command.outputs,
-          "batch" => invocation.batch,
-          "concurrent" => invocation.concurrent,
-          "keep_build" => command.keep_build,
-          "warm_start" => command.warm_start
-        }
+        command:
+          %{
+            "name" => command.name,
+            "args" => invocation.args,
+            "run" => command.run,
+            "at" => invocation.at,
+            "timeout_ms" => command.timeout_ms,
+            "produces" => command.produces,
+            "outputs" => command.outputs,
+            "batch" => invocation.batch,
+            "concurrent" => invocation.concurrent,
+            "keep_build" => command.keep_build,
+            "warm_start" => command.warm_start
+          }
+          |> put_script(script)
       }
 
       :ok = Spec.validate(spec)
@@ -203,10 +204,21 @@ defmodule Forge.Jobs.Commands do
           spec: spec |> Spec.to_json() |> Jason.decode!(),
           memory_max: resources.memory,
           cores: resources.cores,
+          os: Workflow.command_os(workflow, command.name, invocation.state),
           secret_names: command.secrets
         })
       )
     end
+  end
+
+  # **The script's bytes as the repository holds them.** Text goes as `script`, as it always did;
+  # bytes that are not UTF-8 — an `.exe` a Windows command runs (`docs/design/worker-windows.md`
+  # § Scripts by extension) — cannot be a JSON string and go as `script_base64`, which a worker
+  # of protocol 20 reads (`Jobs.protocol_needs/1`). One or the other, never both.
+  defp put_script(command, script) do
+    if String.valid?(script),
+      do: Map.put(command, "script", script),
+      else: Map.put(command, "script_base64", Base.encode64(script))
   end
 
   # A command's attempt counts the ticket's commands: two entered in one batch share a state.

@@ -116,6 +116,151 @@
             mixFodDeps = workerDeps;
           };
 
+          # ---- The Windows worker (docs/design/worker-windows.md) -------------------------------
+          #
+          # **Cross-built on Linux; nothing in this build runs Windows.** The worker's BEAM files are
+          # the same on both systems, so the release is `mix release` with the Windows OTP's own ERTS
+          # and applications (`worker/mix.exs`, `forge_worker_windows`), plus one native helper, plus
+          # the launchers. The Windows OTP is fetched by its hash, and the two version strings below
+          # must be those of `beam.erlang`: a nixpkgs bump that moves OTP stops here, saying so,
+          # rather than shipping BEAM files built by one OTP on another's runtime.
+          windowsOtpVersion = "28.5.0.9";
+          windowsErtsVersion = "16.4.0.8";
+          otpWindows =
+            assert lib.assertMsg (beam.erlang.version == windowsOtpVersion)
+              "flake.nix: beam.erlang is ${beam.erlang.version}; set windowsOtpVersion, windowsErtsVersion and the hash of otp_win64_<version>.zip to match (nix store prefetch-file --unpack <url>)";
+            pkgs.fetchzip {
+              url = "https://github.com/erlang/otp/releases/download/OTP-${windowsOtpVersion}/otp_win64_${windowsOtpVersion}.zip";
+              hash = "sha256-wt9FpAoTdi6G+Iv3ztk75IYHZPq148fbrkz9KXaQHlA=";
+              # The zip has no top directory: `bin`, `erts-X`, `lib` and `releases` are its top level.
+              stripRoot = false;
+            };
+
+          # `forge-job.exe`: the helper that closes a job's process tree (`worker/native/forge_job.c`).
+          # `bin/check` compiles the same file with the same flags, so a helper that does not build
+          # fails the gate and not this.
+          forge-job-exe = pkgs.runCommand "forge-job-exe" { nativeBuildInputs = [ pkgs.zig ]; } ''
+            export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
+            mkdir -p $out
+            zig cc -target x86_64-windows-gnu -O2 -Wall -Wextra -Werror \
+              ${./worker/native}/forge_job.c -o $out/forge-job.exe -lshell32
+          '';
+
+          # **Elixir with the two batch files nixpkgs leaves out.** `mix release` for Windows copies
+          # `elixir.bat` and `iex.bat` from the Elixir it runs in (`lib/elixir/bin` here) into
+          # `releases/<version>/`, and says "skipping" when they are not there: nixpkgs builds Elixir
+          # with `make install`, which installs the Unix scripts only. The release script
+          # (`forge_worker_windows.bat`) calls them for `eval`, `start`, `rpc`, `start_iex` and
+          # `remote`, so a folder without them cannot start or self-test (found by the first real run
+          # on Windows, 0.32.0). They are Elixir's own, from the source this Elixir was built from,
+          # and only the Windows release is built with this one.
+          elixirWithBat = elixir.overrideAttrs (old: {
+            postInstall = (old.postInstall or "") + ''
+              cp bin/elixir.bat bin/iex.bat $out/lib/elixir/bin/
+            '';
+          });
+
+          # The worker as a Mix release for Windows, before the folder is made. Not fixed up
+          # (`dontFixup`): the fixup deletes `bin/*.bat`, which is the whole release here, and wraps
+          # and rewrites for a Linux erlang this release does not have.
+          forge-worker-windows-release = (beam.mixRelease.override { elixir = elixirWithBat; }) {
+            pname = "forge-worker-windows-release";
+            inherit version;
+            src = projectSrc "worker";
+            sourceRoot = "source/worker";
+            mixFodDeps = workerDeps;
+            mixReleaseName = "forge_worker_windows";
+            dontFixup = true;
+            env.FORGE_WINDOWS_ERTS = "${otpWindows}/erts-${windowsErtsVersion}";
+          };
+
+          # What a release publishes of the Windows worker: `forge-worker-windows-X.Y.Z.zip` (one
+          # folder, `forge-worker\`), its `SHA256SUMS` and `release.env`, which the platform is built
+          # reading, as it reads the image's (`FORGE_WORKER_WINDOWS_RELEASE`, `Forge.WorkerWindows`).
+          # **The same build as that release's Linux worker**, by the Linux worker's own build id
+          # (`workerBuild`): one number says which source a machine runs on either system.
+          #
+          # **Built to be reproducible, because the platform states its sha256** (never checked by building
+          # twice): every file's time is fixed, the
+          # names go into the zip sorted and with no extra attributes.
+          forge-worker-windows =
+            let
+              build = workerBuild self.packages.x86_64-linux.forge-worker;
+              zipName = "forge-worker-windows-${version}.zip";
+            in
+            pkgs.runCommand "forge-worker-windows-${version}"
+              {
+                nativeBuildInputs = [ pkgs.zip pkgs.gawk pkgs.gnused pkgs.findutils pkgs.coreutils ];
+                passthru = { inherit build zipName; };
+              }
+              ''
+                mkdir -p stage
+                cp -r ${forge-worker-windows-release} stage/forge-worker
+                chmod -R u+w stage
+                cd stage/forge-worker
+
+                # **What this folder must be, or the build fails.** A release that Mix made from the
+                # Windows OTP and did not stop at a mistake it cannot see: the ERTS the release
+                # script starts is the bundled one, no Linux library came with it, and the pieces a
+                # start needs are there.
+                read -r erts _ < releases/start_erl.data || true
+                [ "$erts" = "${windowsErtsVersion}" ] \
+                  || { echo "release holds ERTS $erts, not ${windowsErtsVersion}" >&2; exit 1; }
+                [ -f erts-${windowsErtsVersion}/bin/erl.exe ] || { echo "no erl.exe in the release" >&2; exit 1; }
+                [ -f bin/forge_worker_windows.bat ] || { echo "no bin/forge_worker_windows.bat" >&2; exit 1; }
+                # **The two files `mix release` skips when its Elixir has no `.bat`** (`elixirWithBat`):
+                # the script calls them, so a folder without them does not start.
+                for bat in elixir.bat iex.bat; do
+                  [ -f releases/${version}/$bat ] \
+                    || { echo "no releases/${version}/$bat: mix release skipped it (elixirWithBat)" >&2; exit 1; }
+                done
+                ls lib/crypto-*/priv/lib/crypto.dll > /dev/null \
+                  || { echo "the release holds no crypto.dll" >&2; exit 1; }
+                shared=$(find . -name '*.so' -o -name '*.so.*')
+                [ -z "$shared" ] || { echo "Linux libraries in the Windows release:" >&2; echo "$shared" >&2; exit 1; }
+
+                # Debug symbols and the debug emulator are most of the OTP zip and no use here.
+                find . -name '*.pdb' -delete
+                rm -f erts-${windowsErtsVersion}/bin/beam.debug.smp.dll
+                # A cookie made at build time would differ from build to build, and nothing reads it
+                # (the worker starts without distribution).
+                rm -f releases/COOKIE
+
+                # **Windows 11 24H2 has no `wmic`**, which the release script runs to name its runtime
+                # configuration file, and a script that cannot makes a name no file can have. The name
+                # only has to be unique.
+                grep -q 'wmic os get localdatetime' bin/forge_worker_windows.bat \
+                  || { echo "the release script no longer calls wmic: look at this patch" >&2; exit 1; }
+                awk '/wmic os get localdatetime/ { print "  set TIMESTAMP=%RANDOM%%RANDOM%%RANDOM%"; next } { print }' \
+                  bin/forge_worker_windows.bat > bin/forge_worker_windows.bat.new
+                mv bin/forge_worker_windows.bat.new bin/forge_worker_windows.bat
+                if grep -rIl wmic bin releases; then echo "wmic is still called" >&2; exit 1; fi
+
+                cp ${forge-job-exe}/forge-job.exe forge-job.exe
+                cp ${./worker/windows/forge-worker.cmd} forge-worker.cmd
+                cp ${./worker/windows/selftest.cmd} selftest.cmd
+                cp ${./worker/windows/README.txt} README.txt
+                printf '%s' '${build}' > BUILD
+                chmod -R u+w .
+
+                # Batch files are read by cmd.exe, which mishandles labels in a file with Unix line ends.
+                find . \( -name '*.bat' -o -name '*.cmd' -o -name README.txt \) -type f \
+                  -exec sed -i 's/\r$//; s/$/\r/' {} +
+
+                cd ..
+                find forge-worker -exec touch -h -d '2000-01-01 00:00:00 UTC' {} +
+                mkdir -p $out
+                find forge-worker -type f | LC_ALL=C sort | TZ=UTC zip -X -9 -q $out/${zipName} -@
+                (cd $out && sha256sum ${zipName} > SHA256SUMS)
+                {
+                  echo "VERSION=${version}"
+                  echo "BUILD=${build}"
+                  echo "SHA256=$(cut -d' ' -f1 $out/SHA256SUMS)"
+                  echo "SIZE=$(stat -c %s $out/${zipName})"
+                  echo "FILE=${zipName}"
+                } > $out/release.env
+              '';
+
           forge = beam.mixRelease {
             pname = "forge";
             inherit version;
@@ -141,6 +286,10 @@
               # what makes building the platform build the image first.
               FORGE_WORKER_IMAGE_RELEASE =
                 "${self.packages.x86_64-linux.worker-image-release}/release.env";
+              # The Windows build of the worker this release carries, read the same way
+              # (`Forge.WorkerWindows`): the platform serves the zip itself, from `postBuild` below.
+              FORGE_WORKER_WINDOWS_RELEASE =
+                "${self.packages.x86_64-linux.worker-windows}/release.env";
               # Which of Lumis's NIFs `rustler_precompiled` asks its cache for: `lumisNif` above.
               LUMIS_USE_LEGACY_ARTIFACTS = "true";
             };
@@ -159,6 +308,12 @@
             # See https://github.com/phoenixframework/phoenix/issues/2690
             postBuild = ''
               mix do deps.loadpaths --no-deps-check, assets.deploy
+              # The Windows worker, beside the platform's own assets and **after** the digest step,
+              # so it keeps the name the Machines page links to (`/assets/forge-worker-windows-X.Y.Z.zip`)
+              # and `phx.digest` never rewrites it. It is public like everything under `assets/`: a
+              # build of the worker is not a secret, and what a machine may do is its owner's token's.
+              cp ${self.packages.x86_64-linux.worker-windows}/${self.packages.x86_64-linux.worker-windows.zipName} \
+                priv/static/assets/
             '';
           };
         in
@@ -171,6 +326,8 @@
             # binaries: on darwin the release itself would not run inside it.
             platform-image = import ./nix/platform-image.nix { inherit pkgs forge version; };
           } // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+            inherit forge-job-exe forge-worker-windows-release;
+            worker-windows = forge-worker-windows;
             worker-image = workerImage pkgs.stdenv.hostPlatform.system;
             worker-image-release = workerImageRelease pkgs.stdenv.hostPlatform.system;
           };
@@ -204,6 +361,9 @@
                 # images only) cannot, and reads the result back with jq.
                 pkgs.oras
                 pkgs.jq
+                # `bin/check` compiles the Windows worker's native helper (`worker/native/forge_job.c`)
+                # for Windows with it, as `.#forge-job-exe` does; nothing in the gate runs the result.
+                pkgs.zig
               ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
                 pkgs.inotify-tools
                 # What `Forge.Provider.LocalVm` shells out to: QEMU boots the machine and

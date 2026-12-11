@@ -109,15 +109,29 @@ defmodule ForgeWorker.Harness.ClaudeCode do
     end
   end
 
+  # The variables that choose which service Claude Code talks to and as whom, other than the two
+  # credentials below, and that a job's own must never be given by the machine. On Linux a job starts
+  # from an empty environment, so none of them is there; on Windows it inherits the logged-in user's,
+  # and a user-level `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_USE_BEDROCK` would send the job's work, with
+  # its credential, somewhere the platform never named. `false` is *absent*: the runner drops it on
+  # Linux and `Proc.Windows` unsets it (`docs/design/worker-windows.md` § The profile, and what a job
+  # is given).
+  @not_inherited ~w(ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS
+                    ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_VERTEX_BASE_URL AWS_BEARER_TOKEN_BEDROCK
+                    CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY)
+
   # Exactly one credential reaches the process, as a secret the runner forwards through the
-  # environment only; the other variable is explicitly absent.
+  # environment only; the other variable, and every other route to a service, is explicitly absent.
   defp credential_env({:api_key, value}),
-    do: [{"ANTHROPIC_API_KEY", {:secret, value}}, {"CLAUDE_CODE_OAUTH_TOKEN", false}]
+    do: [{"ANTHROPIC_API_KEY", {:secret, value}}, {"CLAUDE_CODE_OAUTH_TOKEN", false}] ++ absent()
 
   defp credential_env({:oauth, value}),
-    do: [{"CLAUDE_CODE_OAUTH_TOKEN", {:secret, value}}, {"ANTHROPIC_API_KEY", false}]
+    do: [{"CLAUDE_CODE_OAUTH_TOKEN", {:secret, value}}, {"ANTHROPIC_API_KEY", false}] ++ absent()
 
-  defp credential_env(nil), do: [{"ANTHROPIC_API_KEY", false}, {"CLAUDE_CODE_OAUTH_TOKEN", false}]
+  defp credential_env(nil),
+    do: [{"ANTHROPIC_API_KEY", false}, {"CLAUDE_CODE_OAUTH_TOKEN", false}] ++ absent()
+
+  defp absent, do: Enum.map(@not_inherited, &{&1, false})
 
   defp resolve(fun) when is_function(fun, 0), do: fun.()
   defp resolve(credential), do: credential

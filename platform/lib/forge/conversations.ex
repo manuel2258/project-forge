@@ -137,6 +137,9 @@ defmodule Forge.Conversations do
         harness: Jobs.resolve_harness(Keyword.get(opts, :harness), project.id),
         memory_max: Keyword.fetch!(opts, :memory),
         cores: Keyword.fetch!(opts, :cores),
+        # Always Linux: the new-chat form offers no choice, and a conversation a person opens
+        # follows no workflow whose `os` could say otherwise (`docs/design/worker-windows.md`).
+        os: :linux,
         # Fixed for the life of every process it has, as the model is; a reopened conversation
         # holds these names at their current versions, less any deleted since.
         secret_names: Keyword.fetch!(opts, :secrets)

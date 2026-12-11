@@ -63,6 +63,7 @@ initial: refining
 defaults:
   resources: { memory: 2200MiB, cpu: 1 }
   timeout: 2h                         # optional; how long one run of an agent job may take
+  os: linux                           # optional; linux or windows, linux when nothing names it (§ Resources)
 
 commands:
   build:
@@ -1387,7 +1388,7 @@ path relative to `.forge/`, read at the same commit as the workflow. A library h
 - **Commands are imported whole.** A command name declared by two libraries, or by a library and
   the workflow, is an error: a workflow that needs another build names it differently.
 - **Defaults are imported field by field, and the workflow's own win.** The fields are `resources`
-  (itself imported memory and cpu apart) and `timeout`. Two libraries setting the same field is an
+  (itself imported memory and cpu apart), `timeout` and `os`. Two libraries setting the same field is an
   error.
 - **A state template is used only by a state that names it**, `extends: <template>`, under any
   name of its own. **The keys the state writes replace the template's whole**: a `budget` in the
@@ -1437,6 +1438,58 @@ declared. The figure is chosen, not measured — a floor under which no agent is
 (`worker-tier.md` § A machine whose systemd stops answering). It is one definition, and every
 other place a size enters — the new-chat form, the templates page, the workers page, the job
 row, the worker itself — refuses below the same one.
+
+### Operating system
+
+```yaml
+defaults:
+  os: linux                           # optional; the default is linux
+
+commands:
+  build-vb:
+    run: .forge/commands/build-vb.ps1
+    os: windows
+    timeout: 30m
+
+states:
+  parity:
+    prompt: agents/parity.md
+    os: windows                       # an agent job that runs on a Windows machine
+    inputs: [plan.md]
+    produces: [parity.md]
+    budget: { turns: 60, tokens: 1M }
+```
+
+`os` is `linux` or `windows` and is valid where `resources` is: on a job or command state, on a
+command and under `defaults`. **It resolves nearest-first as `resources` does — the command's, then
+the invoking state's, then `defaults` — and is `linux` when none names it**, so a workflow that names it
+nowhere behaves exactly as it did. `ForgeCore.Workflow.os/2` (a state) and `command_os/3` (a command
+invoked from a state) are the two links; a library's `defaults.os` is merged field by field, as
+`resources` is (§ Imports). A pinned definition with no `os` reads as `linux`
+(`Parser.from_pinned/1`), so every pin that exists is Linux. A command's and a state's `os` is a plain key
+of its own, with no merging beyond the nearest-first chain.
+
+**A job's operating system is fixed when the job is created**, from the ticket's pinned workflow
+(`jobs.os`), and a machine is matched against it, in both directions (`provisioning.md` § The gate).
+A chat a person opens has no state and is always `linux`.
+
+**Three refusals**, each at the path that holds the rule and with the person's words after the colon
+(the repository's `path: message` form):
+
+- any other value: *states.parity: `os` must be `linux` or `windows`* (and the same at `commands.<name>` and
+  `defaults`);
+- **an `env` on a state or command that resolves to Windows**, because a Windows machine has no Nix:
+  *states.parity: an `env` cannot be used with `os: windows`, which has no Nix*; and for a command,
+  *commands.build-vb: an `env` cannot be used with `os: windows`, which has no Nix*, with *(it runs on
+  Windows when `parity` invokes it)* added when it is the state that `invoke`s or `may_invoke`s it, and not the
+  command, that makes it Windows — one error for each such state, so the person knows where to look;
+- **`harness: codex` on a state that resolves to Windows**, because the Windows worker runs Claude
+  Code only: *states.parity: codex does not run on Windows: choose claude_code, or run this state on
+  linux*.
+
+`os` on a human state, which runs no job, is refused as `resources` is. A command's script is started
+by its extension on Windows (`worker-windows.md` § Scripts by extension), which is the worker's rule and
+not the validator's: the validator does not look at an extension.
 
 ## Timeout
 
@@ -1600,7 +1653,10 @@ is never produced; `answers.md` is platform-managed and never declared. **`attac
 - `resources`, where present, is a mapping of `memory` (a byte size of at least 512 MiB) and
   `cpu` (a positive integer), each optional and each falling back through the chain on its own.
   Any other key is an error, and `disk` is rejected with a message saying it is *reserved* rather
-  than unknown, so it does not read as a typo. `defaults`, where present, is a mapping whose keys are `resources` and `timeout`.
+  than unknown, so it does not read as a typo. `defaults`, where present, is a mapping whose keys are `resources`, `timeout` and `os`.
+- `os`, where present on a state, a command or under `defaults`, is `linux` or `windows`; and a state or
+  command that resolves to `windows` has no `env` and, for a state, no `harness: codex` (§ The operating
+  system a job needs).
 - `timeout`, where present on a state or under `defaults`, is a duration (§ Timeout) of at most
   `1000000h`; on a chat step, a command state, a human state or an update step it is an error.
 - A command's `env`, where present, is subject to the same rule as a state's.

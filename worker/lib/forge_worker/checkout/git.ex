@@ -40,6 +40,12 @@ defmodule ForgeWorker.Checkout.Git do
 
   require Logger
 
+  @windows_pins [
+    {"core.autocrlf", "false"},
+    {"core.longpaths", "true"},
+    {"core.quotepath", "false"}
+  ]
+
   # The filters are the ones `git lfs install` writes, on the command line so that a checkout whose
   # own config says something else — a template from before, a seed — is held to these. Nothing here
   # tells git-lfs to skip a download or to forgive one.
@@ -796,15 +802,22 @@ defmodule ForgeWorker.Checkout.Git do
     settings =
       [
         {"lfs.skipdownloaderrors", "false"},
-        {"lfs.fetchinclude", ""},
-        {"lfs.fetchexclude", ""},
         {"lfs.locksverify", "false"}
-      ] ++ pins(url)
+      ] ++ pins(url) ++ host_settings()
 
     with {:ok, _out} <- git(dir, ["lfs", "install", "--local", "--force"], opts),
-         :ok <- config_all(dir, settings, opts) do
+         :ok <- config_all(dir, settings, opts),
+         :ok <- put_values(dir, "lfs.fetchinclude", [""], opts),
+         :ok <- put_values(dir, "lfs.fetchexclude", [""], opts) do
       credential_helper(dir, url, opts)
     end
+  end
+
+  # The checkout's own config, on Windows, for the agent's own git: its commits are not converted
+  # either. (`core.longpaths` and `core.quotepath` are per call, above, and the agent's own git runs
+  # with the user's.)
+  defp host_settings do
+    if ForgeWorker.Host.windows?(), do: [{"core.autocrlf", "false"}], else: []
   end
 
   defp config_all(dir, settings, opts) do
@@ -819,16 +832,70 @@ defmodule ForgeWorker.Checkout.Git do
   # An empty entry first, which resets the list, so nothing configured earlier answers for it.
   defp credential_helper(dir, url, opts) do
     case helper(url) do
-      nil ->
+      nil -> :ok
+      helper -> put_values(dir, "credential.helper", ["", helper], opts)
+    end
+  end
+
+  # **Makes `key` in the checkout's own config hold `values`, in that order, the first of them
+  # empty.** An empty value is what resets a list (`credential.helper`) and what overrides a
+  # `.lfsconfig` (`lfs.fetchinclude`), and `git config key ""` cannot write one on Windows, where
+  # the empty argument is dropped (`Host.no_empty_args!/2`). So git is asked with arguments that
+  # are never empty: whether the entries are already as wanted (they are, on every refresh after
+  # the first, and then nothing is written), the old ones removed, the empty one written as a line
+  # of text, and the rest added by git, which does the quoting of a value that is a script.
+  defp put_values(dir, key, ["" | rest] = values, opts) do
+    expected = Enum.map_join(values, &(&1 <> "\n"))
+
+    case git(dir, ["config", "--local", "--get-all", key], opts) do
+      {:ok, ^expected} ->
         :ok
 
-      helper ->
-        with {:ok, _out} <-
-               git(dir, ["config", "--local", "--replace-all", "credential.helper", ""], opts),
-             {:ok, _out} <-
-               git(dir, ["config", "--local", "--add", "credential.helper", helper], opts) do
-          :ok
+      _other ->
+        with :ok <- unset_all(dir, key, opts),
+             :ok <- append_empty(dir, key, opts) do
+          add_all(dir, key, rest, opts)
         end
+    end
+  end
+
+  # Status 5 is "there is no such key", which is what this is for.
+  defp unset_all(dir, key, opts) do
+    case git(dir, ["config", "--local", "--unset-all", key], opts) do
+      {:ok, _out} -> :ok
+      {:error, {5, _out}} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp add_all(dir, key, values, opts) do
+    Enum.reduce_while(values, :ok, fn value, :ok ->
+      case git(dir, ["config", "--local", "--add", key, value], opts) do
+        {:ok, _out} -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  # `[section]` and `name =` at the end of `.git/config`. **Where it is written is the model of who
+  # may write there**: a Windows job is the worker's own user, so the worker writes the file; on
+  # Linux the tree is the job's (`as` is `setpriv` into its user, and a worker running as root that
+  # opened a path in it could be made to write through a link the job had put there), so the line is
+  # written by `sh` run as that user, from a script that holds no part of the key.
+  defp append_empty(dir, key, opts) do
+    [section, name] = String.split(key, ".", parts: 2)
+
+    if ForgeWorker.Host.windows?() do
+      text = "[#{section}]\n\t#{name} =\n"
+
+      case File.write(Path.join([dir, ".git", "config"]), text, [:append]) do
+        :ok -> :ok
+        {:error, reason} -> {:error, {:config, reason}}
+      end
+    else
+      script = ~S|printf '[%s]\n\t%s =\n' "$1" "$2" >> .git/config|
+
+      with {:ok, _out} <- run(dir, "sh", ["-c", script, "sh", section, name], opts), do: :ok
     end
   end
 
@@ -883,11 +950,13 @@ defmodule ForgeWorker.Checkout.Git do
 
   # `as` is required rather than defaulted: a call that forgot it would be git run as root in a
   # job's tree, which is the one thing this module is careful never to do.
-  defp git(dir, args, opts) do
+  defp git(dir, args, opts), do: run(dir, "git", prefix(Keyword.get(opts, :url)) ++ args, opts)
+
+  defp run(dir, program, args, opts) do
     as = Keyword.fetch!(opts, :as)
 
-    {executable, args} =
-      as.("git", prefix(Keyword.get(opts, :url)) ++ args)
+    {executable, args} = as.(program, args)
+    ForgeWorker.Host.no_empty_args!(executable, args)
 
     env =
       [
@@ -925,7 +994,25 @@ defmodule ForgeWorker.Checkout.Git do
 
     pins = Enum.flat_map(pins(url), fn {key, value} -> ["-c", key <> "=" <> value] end)
 
-    ["-c", "credential.helper="] ++ helper ++ @lfs ++ pins
+    ["-c", "credential.helper="] ++ helper ++ @lfs ++ pins ++ host_pins()
+  end
+
+  @doc """
+  What git is told on every call **on Windows**, and nothing elsewhere: `core.autocrlf=false` (Git
+  for Windows' installer sets it to `true` for the user, and a checkout that converted line endings
+  would hand a job files that are not the ones committed, and commit its own back converted),
+  `core.longpaths=true` (a legacy project's paths pass 260 characters) and `core.quotepath=false`
+  (a name with an umlaut is listed as it is spelt, not as an escaped octal string in quotes).
+  Given as `-c`, so a user's global config and
+  a checkout's own cannot undo them (`docs/design/worker-windows.md` § The profile, and what a job is given).
+  """
+  @spec host_pins() :: [String.t()]
+  def host_pins do
+    if ForgeWorker.Host.windows?() do
+      Enum.flat_map(@windows_pins, fn {key, value} -> ["-c", key <> "=" <> value] end)
+    else
+      []
+    end
   end
 
   # git echoes the remote URL in its errors, and a caller may have put the token in one. The

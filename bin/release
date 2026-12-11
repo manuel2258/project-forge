@@ -219,6 +219,17 @@ else
   say "$worker_repository:$version is already published ($held)"
 fi
 
+# The Windows worker (`docs/design/worker-windows.md`): one zip, built from the same source as the
+# image above and carried by the platform, which is built reading its `release.env`. It is built here
+# first so that a build that fails stops the run before the platform is built, and so that the line
+# the operator sees names the file and its checksum. Nothing is pushed: the platform serves it.
+say "building .#worker-windows"
+windows_dir=$(nix build .#worker-windows --no-link --print-out-paths | tail -1)
+echo "    $windows_dir"
+windows_value() { sed -n "s/^$1=//p" "$windows_dir/release.env"; }
+[ "$(windows_value VERSION)" = "$version" ] || die "the Windows release.env names another version than $version"
+printf '    %s (sha256 %s), carried by the platform image at /assets/\n' "$(windows_value FILE)" "$(windows_value SHA256)"
+
 say "building .#platform-image"
 archive=$(nix build .#platform-image --no-link --print-out-paths | tail -1)
 echo "    $archive"

@@ -23,6 +23,26 @@ shellcheck -x bin/check bin/measure bin/release bin/worker-update bin/e2e-chat b
   platform/priv/git-hooks/* platform/priv/hetzner/*.sh worker/test/support/*.sh nix/codex-update.sh nix/boot-menu.sh nix/system-update.sh nix/worker-health/*.sh nix/worker-health/jobs/*.sh nix/worker-update-boots/*.sh
 shfmt -d -i 2 -ci -sr bin measure .forge/commands platform/priv/git-hooks platform/priv/hetzner worker/test/support nix/codex-update.sh nix/boot-menu.sh nix/system-update.sh nix/worker-health nix/worker-update-boots
 
+# The Windows worker's native helper is compiled for Windows here, with the flags the flake's
+# `forge-job-exe` uses (`flake.nix`), so that a helper that does not build fails the gate and not the
+# release (`docs/design/worker-windows.md`). Nothing runs the result: this machine is not Windows.
+# **Not skipped when `zig` is missing**: the devshell provides it, and a gate that quietly did not
+# compile the file would claim a check nothing made.
+echo "==> forge-job.exe (zig cc, x86_64-windows-gnu)"
+if ! command -v zig > /dev/null; then
+  echo "zig is not on PATH: re-enter nix develop (the flake's devshell provides it)" >&2
+  exit 1
+fi
+zig_tmp="$(mktemp -d)"
+ZIG_GLOBAL_CACHE_DIR="$zig_tmp/global" ZIG_LOCAL_CACHE_DIR="$zig_tmp/local" \
+  zig cc -target x86_64-windows-gnu -O2 -Wall -Wextra -Werror \
+  worker/native/forge_job.c -o "$zig_tmp/forge-job.exe" -lshell32 ||
+  {
+    rm -rf "$zig_tmp"
+    exit 1
+  }
+rm -rf "$zig_tmp"
+
 # A mutation campaign is asked for by a `<project>/test/mutation.flag` (`docs/design/testing.md` §
 # Mutation runner), and a run that finds one runs the campaign in its e2e tier. The file is ignored so
 # that `git add -A` never sweeps one in; a commit that holds one on purpose (`git add -f`, to run a

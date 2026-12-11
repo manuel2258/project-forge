@@ -31,7 +31,7 @@ defmodule ForgeWorker.Job.Dir do
 
   alias ForgeCore.{Document, Proposal, Workflow}
   alias ForgeCore.Job.Spec
-  alias ForgeWorker.Log
+  alias ForgeWorker.{Log, Names}
 
   require Logger
 
@@ -90,7 +90,7 @@ defmodule ForgeWorker.Job.Dir do
     place_session(job_dir, Keyword.get(opts, :session))
 
     Enum.each(spec.inputs, fn input ->
-      path = Path.join(inputs, input.name)
+      path = Names.join!(inputs, input.name, :segment)
       File.write!(path, input.content)
       File.chmod!(path, 0o444)
     end)
@@ -389,15 +389,24 @@ defmodule ForgeWorker.Job.Dir do
     base = Path.expand(dir)
     path = Path.expand(Path.join(base, file))
 
-    if Path.dirname(path) == base do
+    # On Windows the name is also held to Windows' rules, by the join that makes the path
+    # (`ForgeWorker.Names`): a backlog file called `nul.md` is refused, not opened as the device.
+    with {:ok, _joined} <- Names.join(base, file, :segment),
+         true <- Path.dirname(path) == base do
       write_readonly(path, content || "")
     else
-      Log.line(
-        "backlog.unwritten",
-        :warning,
-        "refusing #{inspect(file)}, which leaves the folder",
-        job_id: job_id
-      )
+      {:error, reason} ->
+        Log.line("backlog.unwritten", :warning, "refusing #{inspect(file)}: #{reason}",
+          job_id: job_id
+        )
+
+      false ->
+        Log.line(
+          "backlog.unwritten",
+          :warning,
+          "refusing #{inspect(file)}, which leaves the folder",
+          job_id: job_id
+        )
     end
   end
 
@@ -810,7 +819,7 @@ defmodule ForgeWorker.Job.Dir do
     parsed =
       declared
       |> Enum.filter(&(&1 in written))
-      |> Map.new(fn name -> {name, read_document(Path.join(out, name), owner)} end)
+      |> Map.new(fn name -> {name, read_declared(out, name, owner)} end)
 
     proposals = collect_proposals(Path.join(out, reserved), owner)
 
@@ -828,17 +837,27 @@ defmodule ForgeWorker.Job.Dir do
     }
   end
 
+  # A declared document, read by a path the name is joined into by `Names`: on Windows a declared
+  # `nul.md` is an invalid document with the reason, and the device is never opened.
+  defp read_declared(out, name, owner) do
+    case Names.join(out, name, :segment) do
+      {:ok, path} -> read_document(path, owner)
+      {:error, reason} -> {:error, [reason]}
+    end
+  end
+
   # A page has an entry when `out/<page>/` is a real directory — not a link to one — holding a
   # regular `index.html`. Whose file it is and how big is `stage_groups/4`'s to say, as for any
   # other file of a group; a page whose entry is refused there is refused whole (`Blobs.stage/4`).
   @doc false
   @spec page_entry?(String.t(), String.t()) :: boolean()
   def page_entry?(out, page) do
-    match?({:ok, %File.Stat{type: :directory}}, File.lstat(Path.join(out, page))) and
-      match?(
-        {:ok, %File.Stat{type: :regular}},
-        File.lstat(Path.join([out, page, @page_entry]))
-      )
+    with {:ok, folder} <- Names.join(out, page, :segment),
+         {:ok, %File.Stat{type: :directory}} <- File.lstat(folder) do
+      match?({:ok, %File.Stat{type: :regular}}, File.lstat(Path.join(folder, @page_entry)))
+    else
+      _not_a_page -> false
+    end
   end
 
   @doc """
@@ -876,8 +895,17 @@ defmodule ForgeWorker.Job.Dir do
     out
     |> list_dir()
     |> Kernel.--([Workflow.proposals_dir()])
-    |> Enum.filter(&match?({:ok, %File.Stat{type: :directory}}, File.lstat(Path.join(out, &1))))
+    |> Enum.filter(&real_folder?(out, &1))
     |> Enum.sort()
+  end
+
+  defp real_folder?(out, name) do
+    with {:ok, folder} <- Names.join(out, name, :segment),
+         {:ok, %File.Stat{type: :directory}} <- File.lstat(folder) do
+      true
+    else
+      _not_a_folder -> false
+    end
   end
 
   @doc """
@@ -910,7 +938,10 @@ defmodule ForgeWorker.Job.Dir do
 
     groups
     |> Enum.reduce(%{staged: [], invalid: %{}, n: 0}, fn group, acc ->
-      stage_group(Path.join([job_dir, "out", group]), group, staging, owner, limits, acc)
+      case Names.join(Path.join(job_dir, "out"), group, :segment) do
+        {:ok, dir} -> stage_group(dir, group, staging, owner, limits, acc)
+        {:error, reason} -> refuse(acc, Workflow.member(group, "*"), reason)
+      end
     end)
     |> Map.delete(:n)
   end
@@ -936,7 +967,12 @@ defmodule ForgeWorker.Job.Dir do
   defp stage_entry({file, index}, acc, dir, group, staging, owner, limits) do
     name = Workflow.member(group, file)
 
+    joined = Names.join(dir, file, :segment)
+
     cond do
+      match?({:error, _reason}, joined) ->
+        refuse(acc, name, elem(joined, 1))
+
       not Workflow.valid_name?(file) ->
         refuse(
           acc,
@@ -955,7 +991,7 @@ defmodule ForgeWorker.Job.Dir do
         refuse(acc, name, "is one more than the #{limits.max_files} files a group may keep")
 
       true ->
-        stage_file(Path.join(dir, file), name, staging, owner, limits, acc)
+        stage_file(elem(joined, 1), name, staging, owner, limits, acc)
     end
   end
 
@@ -1103,9 +1139,12 @@ defmodule ForgeWorker.Job.Dir do
 
   # The name first, so a file that could never be recorded is not read at all.
   defp read_output(out, name, owner) do
-    case Workflow.document_name_error(name) do
-      nil -> read_text(Path.join(out, name), owner)
-      reason -> {:error, reason}
+    with nil <- Workflow.document_name_error(name),
+         {:ok, path} <- Names.join(out, name, :segment) do
+      read_text(path, owner)
+    else
+      reason when is_binary(reason) -> {:error, reason}
+      {:error, reason} -> {:error, reason}
     end
   end
 

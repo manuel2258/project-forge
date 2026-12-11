@@ -18,6 +18,77 @@ defmodule Forge.MachinesFixtures do
     worker
   end
 
+  @windows_release %{
+    "version" => "0.32.0",
+    "build" => "winbuild0001",
+    "sha256" => "3f9c41" <> String.duplicate("0", 54) <> "a71e",
+    "size" => "31457280",
+    "file" => "forge-worker-windows-0.32.0.zip"
+  }
+
+  @doc """
+  Tells the platform it carries a Windows build (`Forge.WorkerWindows.release/0`), as a build in
+  Nix does through `FORGE_WORKER_WINDOWS_RELEASE`: its build is `winbuild0001` and its version
+  0.32.0. Pass `nil` for a node that carries none. Set for the calling test's own processes
+  (`ForgeTest.Config`), so it goes with the test.
+  """
+  def put_windows_release(overrides \\ %{}) do
+    release = if overrides == nil, do: nil, else: Map.merge(@windows_release, overrides)
+    ForgeTest.Config.put(:forge, Forge.WorkerWindows, release: release)
+    :ok
+  end
+
+  @doc "What a Windows worker reports of its tools when they are all in order."
+  def windows_tools do
+    [
+      %{"name" => "git", "version" => "2.47.1", "minimum" => "2.47", "problem" => nil},
+      %{"name" => "git lfs", "version" => "3.6.1", "minimum" => "3.4", "problem" => nil},
+      %{"name" => "bash", "version" => "5.2.37", "minimum" => "5.2", "problem" => nil},
+      %{"name" => "claude", "version" => "2.1.100", "minimum" => "2.1", "problem" => nil}
+    ]
+  end
+
+  @doc "`windows_tools/0` with Git LFS below its minimum: the machine takes no job."
+  def windows_tools_lfs_old do
+    for tool <- windows_tools() do
+      if tool["name"] == "git lfs",
+        do: %{tool | "version" => "3.1.4", "problem" => "old"},
+        else: tool
+    end
+  end
+
+  @doc """
+  A Windows PC of `owner`'s as the platform sees one after its worker has joined and said `ready`:
+  permanent, on `build` (default the Windows build `put_windows_release/1` names), with the tools
+  in `:prerequisites` (default all in order). Not connected: a test that needs it connected calls
+  `Forge.Workers.connected/1`. Serves no project until `Forge.Workers.assign/3` or `serve!/2`.
+  """
+  def windows_machine_fixture(owner, opts \\ []) do
+    build = Keyword.get(opts, :build, "winbuild0001")
+    harness = %{"driver" => "claude_code", "name" => "Claude Code", "version" => "2.1.100"}
+
+    worker = machine_fixture(owner, %{managed: false})
+
+    :ok =
+      Workers.admit(worker.id, %{
+        "protocol" => ForgeCore.WorkerProtocol.current(),
+        "os" => "windows",
+        "release" => "0.32.0 (#{build})",
+        "build" => build
+      })
+
+    {:ok, worker} =
+      Workers.ready(worker, %{
+        "memory_budget" => Keyword.get(opts, :memory, 16 * 1024 * 1024 * 1024),
+        "cores" => Keyword.get(opts, :cores, 8),
+        "harness" => Map.put(harness, "credential", "per_job"),
+        "harnesses" => [Map.put(harness, "credential", "per_job")],
+        "prerequisites" => Keyword.get(opts, :prerequisites, windows_tools())
+      })
+
+    worker
+  end
+
   @doc "A template of `owner`'s on the fake provider, assigned to `projects`."
   def template_fixture(owner, attrs \\ %{}, projects \\ []) do
     {:ok, template} =

@@ -18,7 +18,7 @@ defmodule ForgeWorker.Job.Seed do
   copy. Nothing is locked, because the only thing being raced for is a download.
   """
 
-  alias ForgeWorker.{Config, Log, Store, Volume}
+  alias ForgeWorker.{Config, Host, Log, Store, Volume}
 
   require Logger
 
@@ -94,7 +94,25 @@ defmodule ForgeWorker.Job.Seed do
   # the archive recorded — which are whoever made the seed on the platform's host. A checkout
   # owned by a uid that means nothing here is one git refuses to touch as dubiously owned, and
   # the seed is a blob rather than a backup: its contents belong to whoever unpacks it.
+  #
+  # **On Windows `:erl_tar` unpacks it**, which has no `tar` to run and owners of no meaning:
+  # it restores each file's mode and time, names a member by what is in the archive, and refuses a
+  # member that would leave the folder (`:unsafe_path`).
   defp extract(tarball, into) do
+    if Host.windows?(), do: extract_erl(tarball, into), else: extract_tar(tarball, into)
+  end
+
+  defp extract_erl(tarball, into) do
+    case :erl_tar.extract(String.to_charlist(tarball), [
+           :compressed,
+           {:cwd, String.to_charlist(into)}
+         ]) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:tar, :erl_tar, inspect(reason)}}
+    end
+  end
+
+  defp extract_tar(tarball, into) do
     args = ["-xzf", tarball, "--no-same-owner", "-C", into]
 
     case System.cmd("tar", args, stderr_to_stdout: true) do

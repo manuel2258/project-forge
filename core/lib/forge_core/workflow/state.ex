@@ -29,6 +29,7 @@ defmodule ForgeCore.Workflow.State do
     :budget,
     :outcomes,
     :resources,
+    :os,
     :timeout_ms,
     :exit,
     :on_conflict,
@@ -77,6 +78,10 @@ defmodule ForgeCore.Workflow.State do
           # workflow's defaults, then the platform's — `ForgeCore.Workflow.resources/2` walks
           # the part of that chain this project can see.
           resources: Resources.t() | nil,
+          # The operating system this state's job runs on. Nil means the workflow's `defaults`, then
+          # Linux — `ForgeCore.Workflow.os/2` walks the chain (`docs/design/workflow-grammar-v1.md`
+          # § Operating system).
+          os: :linux | :windows | nil,
           # A job state's: how long one run may take, in milliseconds. Nil means the workflow's
           # `defaults`, then `ForgeCore.Workflow.default_timeout_ms/0` — `ForgeCore.Workflow.timeout_ms/2`
           # walks the chain (`docs/design/workflow-grammar-v1.md` § Timeout).

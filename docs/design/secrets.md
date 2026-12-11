@@ -214,7 +214,7 @@ sources, kept apart so each can be checked against its own:
 
 - **Ours**: the prefixes `FORGE_`, `ANTHROPIC_`, `CLAUDE_`, `NODE_`, `BUN_`, `NPM_CONFIG_`,
   `NIX_`, `GIT_`, `SSL_` and `BASH_`, and the names `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
-  `TERM`, `DISABLE_AUTOUPDATER` and the four proxy variables — everything the platform, the
+  `TERM`, `DISABLE_AUTOUPDATER`, `AWS_BEARER_TOKEN_BEDROCK` and the four proxy variables — everything the platform, the
   harness and the worker set or read, and every name the job's environment already carries. The
   worker's suite asserts that `ForgeWorker.Job.Exec`'s allowlist and every name the harness driver
   sets both stay inside it. `DISABLE_AUTOUPDATER` is the driver's

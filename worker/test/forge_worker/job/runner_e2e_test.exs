@@ -295,6 +295,23 @@ defmodule ForgeWorker.Job.RunnerE2ETest do
       end
     end
 
+    # A Windows machine has no 9P mount, so the folder is not made at all and the job starts: the
+    # prompt says the project's past is not available there (`ForgeCore.Prompt.compose/3`). The runner
+    # is not started on the host Linux's own process with the host set to Windows (every path would
+    # be a Windows one), so the decision is asked of the function that makes it.
+    test "is not made on a Windows host, and the job is started without it", context do
+      ForgeTest.Config.put(:forge_worker, :host_os, :windows)
+      job_dir = Path.join(context.root, spec().job_id)
+      File.mkdir_p!(job_dir)
+      state = %{job_dir: job_dir, spec: spec()}
+
+      assert Runner.with_archive(state, [archive: @grant], fn -> :started end) == :started
+
+      refute_received {:mounted, _, _}
+      refute_received {:unmounted, _}
+      refute File.exists?(Path.join(job_dir, "archive"))
+    end
+
     test "is not made for a job with no grant", context do
       pid = run(context, "success")
       assert {:ok, _result} = Runner.await(pid, 30_000)

@@ -7,7 +7,15 @@ defmodule Forge.Tokens.Guard do
   and the chosen projects and tickets from the database, so a member removed from a project, or a
   suspended person, loses a token at the next question.
 
-  A *need* is `{area, :read | :write}`, `:baseline` (every token has it) or `:register_projects`.
+  A *need* is `{area, :read | :write}`, `:baseline` (every token has it), `:register_projects` or
+  `:job` (only a job's token holds it: what `request_access` needs).
+
+  **A job's token is answered here too** (`docs/design/tokens.md` § A job's access). With no grant it
+  holds the read of every area its own project offers and no write; with one it holds what the grant
+  says, **checked through its granter on every use** (`person_id/1`) as a person's token is checked
+  through its owner — so the guard raises for a job's token that reached it without
+  `Forge.Grants.load/1`, rather than answer as though it had no grant. A command's token holds
+  nothing here: it never opens MCP or the API.
   """
 
   import Ecto.Query, only: [from: 2]
@@ -20,13 +28,14 @@ defmodule Forge.Tokens.Guard do
   alias Forge.Tickets.Ticket
   alias Forge.Tokens.{Areas, ChosenProject, ChosenTicket}
 
-  @type need :: Areas.need() | :baseline | :register_projects
+  @type need :: Areas.need() | :baseline | :register_projects | :job
   @type capability :: Access.capability()
   @type target :: Project.t() | Ticket.t()
 
   @doc "A need in words: `tickets: write`, `register projects`."
   @spec words(need()) :: String.t()
   def words(:register_projects), do: "register projects"
+  def words(:job), do: "a job's token"
   def words(:baseline), do: "nothing"
   def words({_area, _level} = need), do: Areas.words(need)
 
@@ -35,7 +44,8 @@ defmodule Forge.Tokens.Guard do
   a refusal says nothing about whether what was asked for exists.
   """
   @spec area(Token.t(), need()) :: :ok | {:error, {:forbidden, need()}}
-  def area(%Token{job_id: job_id}, need) when is_binary(job_id), do: {:error, {:forbidden, need}}
+  def area(%Token{job_id: job_id} = token, need) when is_binary(job_id), do: job_area(token, need)
+  def area(%Token{}, :job), do: {:error, {:forbidden, :job}}
   def area(%Token{}, :baseline), do: :ok
 
   def area(
@@ -51,6 +61,65 @@ defmodule Forge.Tokens.Guard do
     if Areas.allows?(areas, need), do: :ok, else: {:error, {:forbidden, need}}
   end
 
+  defp job_area(token, need) do
+    cond do
+      command?(token) -> {:error, {:forbidden, need}}
+      need in [:baseline, :job] -> :ok
+      need == :register_projects -> {:error, {:forbidden, need}}
+      Areas.allows?(job_areas(token), need) -> :ok
+      true -> {:error, {:forbidden, need}}
+    end
+  end
+
+  @doc """
+  The areas a job's token holds now: every area read and no write before anyone grants it more,
+  the grant's areas once one is in force (`docs/design/tokens.md` § A job's access).
+  """
+  @spec job_areas(Token.t()) :: Areas.t()
+  def job_areas(token) do
+    case grant!(token) do
+      nil -> Areas.all(:read)
+      grant -> grant.areas
+    end
+  end
+
+  defp command?(token), do: job!(token).kind == :command
+
+  defp job!(%Token{job: %Forge.Jobs.Job{} = job}), do: job
+
+  defp job!(%Token{}),
+    do:
+      raise(
+        ArgumentError,
+        "a job's token reached the guard without its job loaded (Forge.Grants.load/1)"
+      )
+
+  defp grant!(%Token{grant: :unloaded}),
+    do:
+      raise(
+        ArgumentError,
+        "a job's token reached the guard without its grant loaded (Forge.Grants.load/1)"
+      )
+
+  defp grant!(%Token{grant: grant}), do: grant
+
+  @doc """
+  The person a token acts as, or nil: a person's token is its owner; a job's is **the person who
+  granted it access**, when one did; a project's is nobody. Whether that person is still active and
+  still a member is asked wherever the answer is used (`projects/1`, `capability/3`).
+  """
+  @spec person_id(Token.t()) :: String.t() | nil
+  def person_id(%Token{owner_id: owner_id}) when is_binary(owner_id), do: owner_id
+
+  def person_id(%Token{job_id: job_id} = token) when is_binary(job_id) do
+    case grant!(token) do
+      %{granter_id: granter_id} -> granter_id
+      nil -> nil
+    end
+  end
+
+  def person_id(%Token{}), do: nil
+
   ## Reach
 
   @doc """
@@ -59,7 +128,7 @@ defmodule Forge.Tokens.Guard do
   project's reaches its own; a ticket token reaches the projects of its tickets.
   """
   @spec projects(Token.t()) :: [Project.t()]
-  def projects(%Token{job_id: job_id}) when is_binary(job_id), do: []
+  def projects(%Token{job_id: job_id} = token) when is_binary(job_id), do: job_projects(token)
 
   def projects(%Token{owner_id: nil, reach: :project, project_id: id}),
     do: Repo.all(from p in Project, where: p.id == ^id)
@@ -75,6 +144,37 @@ defmodule Forge.Tokens.Guard do
       :projects -> Enum.filter(members, &(&1.id in chosen_project_ids(token)))
       :tickets -> Enum.filter(members, &(&1.id in ticket_project_ids(token)))
       :project -> []
+    end
+  end
+
+  # A job's own project, with no grant; with one, the grant's reach among the projects its granter
+  # is a member of now — so the granter leaving the job's own project takes its reads there too,
+  # until someone changes or withdraws the grant (`docs/design/tokens.md` § A job's access).
+  # The `command?/1` short-circuit is an equivalent mutant: a command's token has no grant, so
+  # without it the command would reach only its own project, which is what its git door already
+  # allows it; `area/2` refuses it everywhere else.
+  defp job_projects(token) do
+    if command?(token), do: [], else: job_projects_of(token, grant!(token))
+  end
+
+  defp job_projects_of(token, nil),
+    do: Repo.all(from(p in Project, where: p.id == ^token.project_id))
+
+  defp job_projects_of(token, grant), do: granted_projects(token, grant)
+
+  defp granted_projects(token, grant) do
+    members = member_projects(grant.granter_id)
+
+    case grant.reach do
+      :every_project ->
+        members
+
+      :project ->
+        Enum.filter(members, &(&1.id == token.project_id))
+
+      :projects ->
+        ids = Enum.map(grant.grant_projects, & &1.project_id)
+        Enum.filter(members, &(&1.id in ids))
     end
   end
 
@@ -160,15 +260,28 @@ defmodule Forge.Tokens.Guard do
   defp project_id(%Project{id: id}), do: id
   defp project_id(%Ticket{project_id: id}), do: id
 
-  # A job's token has no capability anywhere: it never opens the API (`area/2` refuses it first).
-  defp capability(%Token{job_id: job_id}, _project_id, _capability) when is_binary(job_id),
-    do: {:error, :forbidden}
+  # A job's token with no grant holds `:use` on its own project, as a project's does, and its areas
+  # are all reads; with a grant it is the granter's own role, so it is never more than the person
+  # (a command's never gets here: `area/2` refuses it first).
+  defp capability(%Token{job_id: job_id} = token, project_id, capability)
+       when is_binary(job_id) do
+    case grant!(token) do
+      nil ->
+        if capability == :use, do: :ok, else: {:error, :forbidden}
+
+      %{granter_id: granter_id} ->
+        person_capability(granter_id, project_id, capability)
+    end
+  end
 
   defp capability(%Token{owner_id: nil}, _project_id, capability),
     do: if(capability == :use, do: :ok, else: {:error, :forbidden})
 
-  defp capability(%Token{owner_id: owner_id}, project_id, capability) do
-    case role(owner_id, project_id) do
+  defp capability(%Token{owner_id: owner_id}, project_id, capability),
+    do: person_capability(owner_id, project_id, capability)
+
+  defp person_capability(person_id, project_id, capability) do
+    case role(person_id, project_id) do
       nil -> {:error, :not_found}
       role -> if capability in Access.capabilities(role), do: :ok, else: {:error, :forbidden}
     end
@@ -191,6 +304,13 @@ defmodule Forge.Tokens.Guard do
   # issued with any git at all, and the changeset refuses to issue one with more. Hiding refs holds
   # a read, but `receive-pack` completes a pack against any object the repository holds, hidden
   # branches included, so no check made after it can say a push reaches nothing it should not.
+  # A job's token: its own branch is a floor (the row's access in its own project), and a grant's git
+  # is added on top where the grant reaches the project, through its granter.
+  def git_access(%Token{job_id: job_id} = token, %Project{} = project) when is_binary(job_id) do
+    floor = if token.project_id == project.id, do: token.git_access, else: :none
+    higher(floor, granted_git(token, project))
+  end
+
   def git_access(%Token{reach: :tickets, git_access: :none}, _project), do: :none
   def git_access(%Token{reach: :tickets}, _project), do: :reader
   def git_access(%Token{owner_id: nil, git_access: access}, _project), do: access
@@ -207,4 +327,34 @@ defmodule Forge.Tokens.Guard do
   end
 
   def git_access(%Token{git_access: access}, _project), do: access
+
+  @git_order [:none, :reader, :branch, :developer, :admin]
+
+  defp higher(a, b), do: Enum.max_by([a, b], &Enum.find_index(@git_order, fn x -> x == &1 end))
+
+  # What a grant's git comes to in `project`: nothing unless the grant reaches it, *admin* only where
+  # the granter is a project admin there (else *developer*), *branch* only for a ticket of the
+  # project (else a reader), and never more than the granter's own role (`:none` for a non-member
+  # is `projects/1`'s: the project is not reached).
+  defp granted_git(token, %Project{id: project_id}) do
+    with %{git_access: access} = grant when access != :none <- grant!(token),
+         true <- Enum.any?(job_projects(token), &(&1.id == project_id)) do
+      granted_git_level(access, grant, project_id)
+    else
+      _none -> :none
+    end
+  end
+
+  defp granted_git_level(:admin, grant, project_id),
+    do: if(role(grant.granter_id, project_id) == :admin, do: :admin, else: :developer)
+
+  defp granted_git_level(:branch, grant, project_id),
+    do: if(branch_ticket_in?(grant, project_id), do: :branch, else: :reader)
+
+  defp granted_git_level(other, _grant, _project_id), do: other
+
+  defp branch_ticket_in?(%{git_ticket_id: ticket_id}, project_id) when is_binary(ticket_id),
+    do: Repo.exists?(from(t in Ticket, where: t.id == ^ticket_id and t.project_id == ^project_id))
+
+  defp branch_ticket_in?(_grant, _project_id), do: false
 end

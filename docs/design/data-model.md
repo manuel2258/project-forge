@@ -251,14 +251,14 @@ project is a null `project_id`, drawn as a project the owner is no longer in); `
 `refs/heads/chat/<uuid>` for a conversation, or the project's default branch for the older
 default-branch token, which no job is ever given), `name`, `git_access` (`none`, `reader`,
 `branch`, `developer`, `admin`), `issued_by_id`,
-`last_used_via` (`git`, `api`, `mcp`, or `archive` for a job's read of `docs/design/archive.md`),
+`last_used_via` (`git`, `api`, `mcp`, or `pages` for a job's use of `/job/pages`; `archive` on a row from before ticket 109, which removed that door),
 `expires_at`, `revoked_at`, `last_used_at`. Answers, approvals
 and proposal decisions have a `token_id` beside `user_id`, exactly one of the two set (a project's
 token), and **a `via_token_id` beside a `user_id`** when a person acted through one of their tokens —
 on every table with that author pair (`answers`, `approvals`, `proposal_decisions`, `attachment_uploads`,
 `attachments`, `ticket_restarts`, `job_extensions`, `ticket_cap_raises`, `page_entries`, and
 `ticket_takeovers` as `via_token_id` and `back_via_token_id`), with a check that a `via_token_id` has
-a person. A job's token has no owner and an expiry, and opens git for its branch.
+a person; a job's token's `via_token_id` is the granter acting through a job (`docs/design/tokens.md` § A job's access), a real row of this table whose delete is restricted. A job's token has no owner and an expiry, and opens git for its branch, and (an agent job's or a conversation's) MCP and the API under the guard.
 Rows are revoked rather than deleted, because they are the audit trail behind the
 `token.issued` and `token.revoked` events.
 
@@ -341,6 +341,29 @@ run rebuilds from the branch and the manifest.
 A snooze is active while `until` is null or later than now; bringing one back sets `until` to now and
 keeps the row so its `choice` can be offered first again. Losing the project, being suspended or ceasing
 to be a node admin deletes the rows; a daily sweep deletes those of items that stopped waiting.
+
+## Asking for access and grants (ticket 109)
+
+Three tables hold what a job asks for and what a person lends it (`docs/design/tokens.md` § A job's
+access):
+
+**`access_requests`** — `job_id`, `reason` (1 to 2000 characters), `reach` (`project`, `projects`,
+`tickets` or `every_project`), `projects` and `tickets` (text arrays, **as the agent wrote them**:
+never resolved), `areas` (jsonb, as a token's), `git_access`, `git_ticket` (text, as written),
+`status` (`open`, `granted`, `refused` or `replaced`), `decided_by_id`, `decided_at`, `comment`,
+`inserted_at`. A partial unique index on `job_id` where `status` is `open`: **one open request per
+job**.
+
+**`access_grants`** — `job_id`, `granter_id` (`on_delete: :delete_all`: a deleted person's grant is
+gone at once, and the events keep the record), `request_id`, `how` (`as_asked`, `changed` or
+`unasked`), `reach` (`project`, `projects` or `every_project`: no ticket reach), `areas`,
+`git_access`, `git_ticket_id`, `ended_at`, `ended_by_id`, `end_reason` (`replaced` or `withdrawn`),
+`inserted_at`. A partial unique index on `job_id` where `ended_at` is null: **one grant in force per
+job**. A grant is not rewritten when its job ends: whether it counts is asked of the job
+(`Forge.Grants.live?/1`).
+
+**`access_grant_projects`** — `grant_id`, `project_id`: the projects of a grant that reaches *chosen
+projects*.
 
 ## Files people attach (ticket 60)
 

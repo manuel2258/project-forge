@@ -1,11 +1,11 @@
 defmodule ForgeWorker.RecordingBind do
   @moduledoc """
-  A `ForgeWorker.Archive.Mount` for the folder of attached files that binds nothing and tells the
-  test that asked what it was asked — for the folders under the root that test registered with
-  `watch/2`, and for no others, which are `Mount.None`'s: a copy. The same routing as
-  `ForgeWorker.RecordingMount`, for the same reason (no test writes the mount to the application
-  environment), and a module of its own because the attached files' mount is chosen by its own
-  setting (`docs/design/attachments.md` § The folder).
+  A `ForgeWorker.Attachments.Mount` for the folder of attached files that binds nothing and tells
+  the test that asked what it was asked — for the folders under the root that test registered with
+  `watch/2`, and for no others, which are `Mount.Copy`'s: a copy. **Routed by a root and not by the
+  application environment**: the tests that use it are `async`, so a mount one test wrote there was
+  taken from another's runner mid-job, and every test's job directory is under a root of its own,
+  which is all the routing there needs (`docs/design/attachments.md` § The folder).
 
   Messages: `{:bound, source, folder}`, `{:refreshed, source, folder}` and `{:unbound, folder}`.
   `watch/2` options: `bind:` what `bind_ro/2` answers (`:ok`), `refresh:` what `refresh/2` answers
@@ -14,9 +14,9 @@ defmodule ForgeWorker.RecordingBind do
   table would say.
   """
 
-  @behaviour ForgeWorker.Archive.Mount
+  @behaviour ForgeWorker.Attachments.Mount
 
-  alias ForgeWorker.Archive.Mount.None
+  alias ForgeWorker.Attachments.Mount.Copy
 
   @table __MODULE__
 
@@ -52,17 +52,21 @@ defmodule ForgeWorker.RecordingBind do
   @doc "Whether `dir` is bound now: `bind_ro/2` answered `:ok` for it and `unmount/1` has not since."
   def bound?(dir), do: :ets.member(@table, {:bound, dir})
 
-  @impl true
-  def serves?(_dir), do: false
+  @doc "Sends `message` to the test that watches the root `dir` is under, if any."
+  def tell(dir, message) do
+    case lookup(dir) do
+      nil -> :ok
+      {pid, _opts} -> send(pid, message)
+    end
 
-  @impl true
-  def mount(_socket, _dir), do: {:error, :not_an_archive_mount}
+    :ok
+  end
 
   @impl true
   def bind_ro(source, dir) do
     case lookup(dir) do
       nil ->
-        None.bind_ro(source, dir)
+        Copy.bind_ro(source, dir)
 
       {pid, opts} ->
         send(pid, {:bound, source, dir})
@@ -82,7 +86,7 @@ defmodule ForgeWorker.RecordingBind do
   def refresh(source, dir) do
     case lookup(dir) do
       nil ->
-        None.refresh(source, dir)
+        Copy.refresh(source, dir)
 
       {pid, opts} ->
         send(pid, {:refreshed, source, dir})
@@ -93,7 +97,7 @@ defmodule ForgeWorker.RecordingBind do
   @impl true
   def shows?(source, dir) do
     case lookup(dir) do
-      nil -> None.shows?(source, dir)
+      nil -> Copy.shows?(source, dir)
       {_pid, opts} -> Keyword.get_lazy(opts, :shows, fn -> bound?(dir) end)
     end
   end
@@ -102,7 +106,7 @@ defmodule ForgeWorker.RecordingBind do
   def unmount(dir) do
     case lookup(dir) do
       nil ->
-        None.unmount(dir)
+        Copy.unmount(dir)
 
       {pid, _opts} ->
         send(pid, {:unbound, dir})

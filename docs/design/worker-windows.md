@@ -30,7 +30,8 @@ of the three fixes has run on a PC yet**; the self test that found them is the c
 ## What it is
 
 - **A permanent machine that says it is Windows.** Its `join` carries `"os": "windows"` and it
-  speaks **worker protocol 20**, the one that brought the field (`worker-channel.md` § Protocol 20).
+  speaks **worker protocol 20** or later, 20 being the one that brought the field (`worker-channel.md`
+  § Protocol 20).
   A platform from before this note refuses it by the protocol range alone (20 against at most 19)
   rather than treating it as a Linux machine and handing it Linux jobs; a core test holds that the
   protocol that brought `os` is above 19.
@@ -269,7 +270,8 @@ do not meet, and `CLAUDE_CODE_GIT_BASH_PATH` names the bash. Nothing of the user
 written.
 
 **A job on Windows is given everything a job on Linux is given** — its credential, its project
-secrets, attachments, its manifest and inputs, the pages URL — **except the archive folder**. The
+secrets, attachments, its manifest and inputs, the pages URL and forge's MCP server (ticket 109, which
+replaced the archive folder a Windows job never had). The
 credential is sealed to the worker as on Linux (`credentials.md` § Delivery to the machine) and
 reaches the harness through its credential function. **Secrets reach a job through its environment
 block**, never through an argument vector or a file: there is no `LoadCredential=` here, and a file
@@ -385,9 +387,10 @@ Written down because the ticket accepts these on the condition that nothing is i
   on different days may see different tools. A state or command with `os: windows` may not declare an
   `env` (§ For a project's author). The first project pins the .NET SDK with `global.json` and its
   scripts check the rest.
-- **No archive.** `$FORGE_JOB/archive/` does not exist and the project's past is not available on this
-  machine, and the job's prompt says so in words (`job-prompt.md`): it is not handed an empty or missing
-  folder without a word.
+- **No archive folder, and none needed.** `$FORGE_JOB/archive/`'s 9P mount was Linux's, and until
+  ticket 109 a job here was told the project's past was not available. Ticket 109 replaced the folder
+  with forge's MCP server for every machine: a job here is configured with it and told of it as a Linux
+  job is (`job-prompt.md`, `worker-channel.md` § Protocol 21).
 - **No isolation between projects**, and no isolation between a job and the worker (§ What a job here can
   reach). **The sealing key is the worker's token, which a job can read**: a credential's sealing
   (`credentials.md` § Delivery) protects logs and crash reports, not a job on this machine.
@@ -494,7 +497,7 @@ formatting with fake checks; the rest need the machine.
   jobs: proposed as its own ticket.
 - **Machine tags** that a job requires, beyond the operating system: proposed.
 - A **memory limit per job**; **isolation** between jobs; a **Windows CI tier**; a **signed** build.
-- **Chats on Windows**, **Codex on Windows**, the archive folder, drawing on the Workflow view the
+- **Chats on Windows**, **Codex on Windows**, drawing on the Workflow view the
   commands an agent may invoke.
 - Windows machines made from a **worker template**, and the platform itself on Windows.
 - **Onboarding the first project**: its `.forge/workflows/`, its skills, agents and memory notes, and
@@ -524,6 +527,9 @@ this on the PC, in this order, and **each item that fails is a reason to send th
 
 Also not verified, and each could surprise:
 
+- **Forge's MCP server from a Windows job**: Claude Code given `--mcp-config` with the path written
+  `C:/…/home/.forge-mcp.json`, reading it, and reaching the server through the machine's proxy (ticket
+  109; the suite holds only the arguments and the file, on Linux).
 - **Console windows**: whether each job's process opens a console window on the user's desktop and takes
   focus from what the user is doing (`forge-job.exe` is a console program).
 - **Long paths**: `core.longpaths=true` and the Erlang runtime's own path handling against a path

@@ -141,7 +141,9 @@ defmodule Forge.Git.Tokens do
     reachable = reachable_project_ids(owner)
 
     found =
-      Repo.all(from t in Ticket, where: t.id in ^ids and t.project_id in ^reachable, select: t.id)
+      Repo.all(
+        from(t in Ticket, where: t.id in ^ids and t.project_id in ^reachable, select: t.id)
+      )
 
     cond do
       ids == [] -> {:error, :no_chosen_tickets}
@@ -323,6 +325,7 @@ defmodule Forge.Git.Tokens do
     with {:ok, token} <- find(secret),
          true <- live?(token),
          true <- owner_active?(token),
+         token = Forge.Grants.load(token),
          true <- reaches?(token, project),
          true <- grants?(Guard.git_access(token, project), needs) do
       touch(token, :git)
@@ -334,12 +337,12 @@ defmodule Forge.Git.Tokens do
 
   def authorise(_secret, _project, _needs), do: :error
 
-  # A job's token names its project directly and never opens the API, so the guard's reach (a
-  # person's memberships, a ticket token's tickets) is not what decides its git; every other token
-  # is the guard's to say.
-  defp reaches?(%Token{job_id: job_id, project_id: project_id}, %Project{id: id})
+  # A job's token names its own project directly and **always** reaches it for git: its own branch
+  # is a floor that a granter leaving the project does not take (`docs/design/tokens.md` § A job's
+  # access). Any other project is the guard's to say, through the grant; so is every other token.
+  defp reaches?(%Token{job_id: job_id, project_id: project_id} = token, %Project{id: id})
        when is_binary(job_id),
-       do: project_id == id
+       do: project_id == id or Guard.project?(token, id)
 
   defp reaches?(token, project), do: Guard.project?(token, project)
 
@@ -360,24 +363,40 @@ defmodule Forge.Git.Tokens do
   Resolves a presented secret to the live token it is, for the JSON API (`door` `:api`) and MCP
   (`:mcp`), with its owner and what it names loaded.
 
-  Only a token nobody's job holds, that is live, whose owner (when a person) is an active account.
-  `:error` for every other reason — unknown, expired, revoked, a job's, a suspended owner — so the 401
-  says nothing about which.
+  Only a token that is live, whose owner (when a person) is an active account, and which is not a
+  **command's**: an agent's and a conversation's open MCP and the API (`docs/design/tokens.md`
+  § A job's access) and come back with their job and the grant in force loaded, **on every request**.
+  `:error` for every other reason — unknown, expired, revoked, a command's, a suspended owner — so
+  the 401 says nothing about which. A job's token is a command's by its job's kind, and not by the
+  shape of its row.
   """
   @spec authenticate(String.t() | nil, :api | :mcp) :: {:ok, Token.t()} | :error
   def authenticate(secret, door) when is_binary(secret) and door in [:api, :mcp] do
     with {:ok, token} <- find(secret),
          true <- live?(token),
-         nil <- token.job_id,
-         true <- owner_active?(token) do
+         true <- owner_active?(token),
+         {:ok, token} <- door_token(token) do
       touch(token, door)
-      {:ok, Repo.preload(token, [:owner, :chosen_projects, :chosen_tickets])}
+      {:ok, token}
     else
       _other -> :error
     end
   end
 
   def authenticate(_secret, _door), do: :error
+
+  defp door_token(%Token{job_id: nil} = token),
+    do: {:ok, Repo.preload(token, [:owner, :chosen_projects, :chosen_tickets])}
+
+  defp door_token(%Token{} = token) do
+    case Forge.Grants.load(token) do
+      %Token{job: %{kind: kind}} = loaded when kind in [:workflow, :chat] ->
+        {:ok, Repo.preload(loaded, [:chosen_projects, :chosen_tickets])}
+
+      _command ->
+        :error
+    end
+  end
 
   # A person's token is the person: a suspended or not yet approved account has none that works.
   defp owner_active?(%Token{owner_id: nil}), do: true
@@ -390,8 +409,8 @@ defmodule Forge.Git.Tokens do
   end
 
   @doc """
-  Resolves a presented secret to a live token **a job holds** — the grant the archive door takes
-  (`docs/design/archive.md`). An operator's token has no job and is refused, as is every other
+  Resolves a presented secret to a live token **a job holds** — what `/job/pages` takes
+  (`docs/design/pages.md`). An operator's token has no job and is refused, as is every other
   failure, identically: `:error`.
   """
   @spec authorise_job(String.t() | nil) :: {:ok, Token.t()} | :error
@@ -399,7 +418,7 @@ defmodule Forge.Git.Tokens do
     with {:ok, token} <- find(secret),
          true <- live?(token),
          true <- is_binary(token.job_id) do
-      touch(token, :archive)
+      touch(token, :pages)
       {:ok, token}
     else
       _other -> :error
@@ -413,7 +432,7 @@ defmodule Forge.Git.Tokens do
   # the belt and braces the moduledoc describes, and no test can make the two disagree.
   defp find(secret) do
     with {:ok, raw} <- Base.url_decode64(secret, padding: false),
-         %Token{} = token <- Repo.one(from t in Token, where: t.token_hash == ^hash(raw)),
+         %Token{} = token <- Repo.one(from(t in Token, where: t.token_hash == ^hash(raw))),
          true <- Plug.Crypto.secure_compare(token.token_hash, hash(raw)) do
       {:ok, token}
     end
@@ -432,9 +451,28 @@ defmodule Forge.Git.Tokens do
   # A job's token also names the ref its own work is kept at when the branch moved under it
   # (`docs/design/outside-work.md` § A job's push): `refs/forge/kept/<its job id>` and no other
   # job's, and the hook never lets it be deleted.
-  def allowed_refs(%Token{git_access: :branch, ref: ref, job_id: job_id}, _project)
-      when is_binary(job_id),
-      do: [ref, "refs/forge/kept/" <> job_id]
+  #
+  # **A grant's git is added on top**: *branch* names one ticket's branch, *developer* every open
+  # ticket's, *admin* those and the default branch where the granter is a project admin — each by
+  # the effective access the guard works out (`Guard.git_access/2`), so a granter who lost a right
+  # takes it from the job at once.
+  def allowed_refs(%Token{job_id: job_id} = token, %Project{} = project)
+      when is_binary(job_id) do
+    own =
+      if token.project_id == project.id and token.git_access == :branch,
+        do: [token.ref, "refs/forge/kept/" <> job_id],
+        else: []
+
+    granted =
+      case Guard.git_access(token, project) do
+        :branch -> granted_branch(token, project)
+        :developer -> open_branches(project)
+        :admin -> open_branches(project) ++ [default_ref(project)]
+        _none -> []
+      end
+
+    Enum.uniq(own ++ granted)
+  end
 
   def allowed_refs(%Token{} = token, project) do
     case Guard.git_access(token, project) do
@@ -445,12 +483,25 @@ defmodule Forge.Git.Tokens do
     end
   end
 
+  defp granted_branch(%Token{grant: %{git_ticket_id: ticket_id}}, %Project{id: id})
+       when is_binary(ticket_id) do
+    Repo.all(
+      from(t in Ticket,
+        where: t.id == ^ticket_id and t.project_id == ^id,
+        select: fragment("'refs/heads/' || ?", t.branch)
+      )
+    )
+  end
+
+  defp granted_branch(_token, _project), do: []
+
   defp open_branches(%Project{id: id}) do
     Repo.all(
-      from t in Ticket,
+      from(t in Ticket,
         where: t.project_id == ^id and t.status in ^Ticket.open_statuses(),
         order_by: t.number,
         select: fragment("'refs/heads/' || ?", t.branch)
+      )
     )
   end
 
@@ -484,19 +535,21 @@ defmodule Forge.Git.Tokens do
   @spec list(Project.t() | User.t()) :: [Token.t()]
   def list(%Project{id: project_id}) do
     Repo.all(
-      from t in Token,
+      from(t in Token,
         where: t.project_id == ^project_id and is_nil(t.job_id),
         order_by: [desc: t.inserted_at, desc: t.id],
         preload: [:issued_by, chosen_tickets: :ticket]
+      )
     )
   end
 
   def list(%User{id: owner_id}) do
     Repo.all(
-      from t in Token,
+      from(t in Token,
         where: t.owner_id == ^owner_id,
         order_by: [desc: t.inserted_at, desc: t.id],
         preload: [:issued_by, chosen_projects: :project, chosen_tickets: :ticket]
+      )
     )
   end
 
@@ -558,14 +611,25 @@ defmodule Forge.Git.Tokens do
   Deletes a job's tokens that expired more than a day ago. Nothing calls this on a timer yet.
 
   A token a person issued is not swept: its row is the audit record, and the author an answer or
-  a version it wrote names (`docs/design/git-hosting.md` § One project token, two doors).
+  a version it wrote names (`docs/design/git-hosting.md` § One project token, two doors). **Nor is
+  the token of a job that was ever granted access**: what it did through the grant names it as
+  `via_token_id` (foreign keys that restrict), and only a granted job's token can be named so.
   """
   @spec sweep() :: non_neg_integer()
   def sweep do
     cutoff = DateTime.add(DateTime.utc_now(:second), -86_400, :second)
 
     {count, _} =
-      Repo.delete_all(from t in Token, where: t.expires_at < ^cutoff and not is_nil(t.job_id))
+      Repo.delete_all(
+        from(t in Token,
+          where:
+            t.expires_at < ^cutoff and not is_nil(t.job_id) and
+              fragment(
+                "NOT EXISTS (SELECT 1 FROM access_grants g WHERE g.job_id = ?)",
+                t.job_id
+              )
+        )
+      )
 
     count
   end

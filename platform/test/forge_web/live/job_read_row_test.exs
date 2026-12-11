@@ -1,7 +1,7 @@
-defmodule ForgeWeb.JobArchiveRowTest do
+defmodule ForgeWeb.JobReadRowTest do
   @moduledoc """
-  The one line the archive adds to an operator page (`docs/design/archive.md` § What is recorded):
-  how many versions the job opened, as a count and nothing else.
+  The one line what a job reads adds to an operator page (`docs/design/tokens.md` § A job's
+  access): how many versions the job opened through MCP, as a count and nothing else.
   """
 
   use ForgeWeb.ConnCase, tier: :integration
@@ -9,7 +9,8 @@ defmodule ForgeWeb.JobArchiveRowTest do
   import Phoenix.LiveViewTest
   import Forge.GitFixtures
 
-  alias Forge.{Archive, Artifacts, Jobs, Projects, Tickets}
+  alias Forge.{Artifacts, Jobs, Projects, Tickets}
+  alias Forge.Jobs.Reads
 
   setup :register_and_log_in_user
 
@@ -32,9 +33,11 @@ defmodule ForgeWeb.JobArchiveRowTest do
     %{project: project, ticket: ticket, job: job}
   end
 
+  defp version_name(_version), do: "<i>plan</i>.md"
+
   defp row(conn, project, ticket, job) do
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}/jobs/#{job.id}")
-    view |> element(".job-archive") |> render()
+    view |> element(".job-read") |> render()
   end
 
   test "reads `nothing opened` before anything is", %{
@@ -45,7 +48,7 @@ defmodule ForgeWeb.JobArchiveRowTest do
   } do
     html = row(conn, project, ticket, job)
 
-    assert html =~ "archive"
+    assert html =~ "read"
     assert html =~ "nothing opened"
   end
 
@@ -65,9 +68,9 @@ defmodule ForgeWeb.JobArchiveRowTest do
           }
         )
 
-      {:ok, v, facts} = Archive.version(project, ticket.number, version.id)
-      Archive.record_read(job, v, facts)
-      Archive.record_read(job, v, facts)
+      facts = %{ticket: ticket.number, artifact: version_name(version)}
+      assert Reads.record(job, version, facts) == :recorded
+      assert Reads.record(job, version, facts) == :seen
     end
 
     html = row(conn, project, ticket, job)
@@ -92,8 +95,7 @@ defmodule ForgeWeb.JobArchiveRowTest do
           }
         )
 
-      {:ok, v, facts} = Archive.version(project, ticket.number, version.id)
-      Archive.record_read(job, v, facts)
+      Reads.record(job, version, %{ticket: ticket.number, artifact: "secret-name-#{n}.md"})
     end
 
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}/jobs/#{job.id}")
@@ -116,8 +118,7 @@ defmodule ForgeWeb.JobArchiveRowTest do
         parse: false
       })
 
-    {:ok, v, facts} = Archive.version(project, ticket.number, version.id)
-    Archive.record_read(job, v, facts)
+    Reads.record(job, version, %{ticket: ticket.number, artifact: "plan.md"})
 
     assert row(conn, project, ticket, job) =~ "1 file opened"
   end

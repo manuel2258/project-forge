@@ -598,19 +598,21 @@ That is the bug being fixed, not a misread of anything new the platform sends, a
 floor would strand tickets on machines that can still do everything else such a job needs. It
 closes when the templates move, as every protocol does.
 
-**Protocol 9 is the project's archive** (`archive.md`). A workflow job and a conversation are
-handed the platform's archive door in the git token they already hold, and the worker mounts the
-folder their prompt describes. A release from before it would start the job without the folder and
-say nothing, so these two kinds need protocol 9 (`Forge.Jobs.protocol/1`), a protocol 4-8 worker keeps
-taking commands — which have no folder — and the minimum stays 4. The change to the platform's
-side is additive; the bump is for the worker.
+**Protocol 9 was the project's archive** (`archive.md`, retired by ticket 109). A workflow job and a
+conversation were handed the platform's archive door in the git token they already held, and the
+worker mounted the folder their prompt described; a release from before it would have started the
+job without the folder and said nothing, so these two kinds needed protocol 9 and a protocol 4-8
+worker kept taking commands. **That need is gone: the worker serves no 9P and mounts nothing for it,
+and protocol 21 asks for the MCP configuration instead** (§ Protocol 21 (ticket 109)); what bound
+the two kinds to 9 is now `mcp: 21` in `Forge.Jobs.protocol_needs/1`.
 
 **Protocol 10 is chat steps** (`docs/design/conversations.md` § A conversation that is a step): the
 job spec gains `step`, the contract of a workflow step run as a conversation — its prompt, inputs,
 documents, outcomes and visit. The worker composes the chat manifest from it, so a protocol 9
 worker would drop the field and tell the agent there is nothing to write: a field the other side
 must act on, hence a bump. `Forge.Jobs.protocol/1` is 10 for a step chat and 9 for any other
-conversation, which needs the archive; the minimum is unchanged.
+conversation, which needed the archive; the minimum is unchanged. (Protocol 21 replaced that
+need with the MCP configuration: § Protocol 21 (ticket 109).)
 
 **`uncommitted` on a turn rides along without a bump.** An older worker never sends it, and an
 older platform builds the `chat.turn` payload key by key (`Conversations.record_turn/2`) and so
@@ -938,6 +940,57 @@ chat is not gated**: its `moving` field gains `jumps`, which an older worker dro
 request is made and applied by the platform, so it works unchanged. The scheduler's *Waiting for a
 newer worker image* reason and the workers page say so as they do for the other numbers.
 
+## Protocol 21 (ticket 109)
+
+Protocol 20 → 21, a breaking change: **there is no archive folder, and every agent is handed forge's
+MCP server**. A worker below 21 would start an agent job or a chat with no server configured and say
+nothing, as one below 9 once did with the folder, so `Forge.Jobs.protocol_needs/1` gains `mcp: 21`
+for `:workflow` and `:chat` jobs, **replacing `archive: 9`**, and a command needs no more than before
+(it is given no MCP and no request), so **`minimum` is unchanged** and a worker at 14 to 20 still
+takes commands. A worker below 21 is given no agent job and no conversation; the scheduler's
+*Waiting for a newer worker image* reason and the workers page say so as for the other numbers. The
+design is `tokens.md` § A job's access and `api-and-ui.md` § MCP; this is the wire. A migration
+(`access_grants`) rides with it.
+
+**A Windows machine (§ Protocol 20) is handed the server as a Linux one is.** It never had the archive
+folder, whose 9P mount is Linux's; the server is HTTP, and the file and arguments the worker writes for
+it do not depend on the host. Both machines of this release speak 21, so the number does not tell them
+apart, and no Windows machine has yet run a job with it (`worker-windows.md` § Not verified here).
+
+- **The archive goes.** The worker has no `archive.ex`, no 9P server, no mount for it and no
+  `FORGE_ARCHIVE`; the platform has no `/archive` door. `attachments/` is still a read-only folder
+  the worker bind-mounts, now by its own module, and the worker's start still unmounts any 9p mount
+  under the jobs root for one release, so that a machine updated in place which holds one from the
+  release before is not met by `Dir.sweep`. `FORGE_ATTACHMENTS` is unchanged.
+- **The MCP configuration, both harnesses.** For an agent job and a chat only:
+  - *Claude Code*: `--mcp-config <path> --strict-mcp-config`. The path is a file the worker writes in
+    the job's home, mode 0600, before the slice hands the home to the job's user, with the server
+    `forge` as an HTTP server at `FORGE_MCP_URL` and the header `Authorization: Bearer <token>`. It
+    holds the literal token, because the job already holds that token in its environment, so the
+    file is read by no one new; expanding `${FORGE_GIT_TOKEN}` in it would keep the secret out of the
+    file, and whether that works under `--mcp-config` is not verified. **Only the path is in argv,
+    never the secret.**
+  - *Codex*: `home/.codex/config.toml` with `[mcp_servers.forge]`, the url, and
+    `bearer_token_env_var = "FORGE_GIT_TOKEN"`, so that no secret is in the file. **Whether the
+    pinned Codex has that key is not verified** (`tokens.md` § Not verified here); no fallback is
+    built, and Codex puts nothing on its command line.
+  - Each driver writes its file once, with the rest of the job directory, and not again on a respawn
+    or a swap: those run in the same home.
+- **The environment gains `FORGE_MCP_URL`** (`<platform>/mcp`) **and `FORGE_API_URL`**
+  (`<platform>/api/v1`), beside `FORGE_PAGES_URL`, from the worker's own `Config.platform_url()`, in
+  `git_env/1` for a job and a chat alike. A machine on the internal network never depends on the
+  public address. A command job gets neither, nor any file.
+- **The spec gains `access` and `access_decision`** (`ForgeCore.Job.Spec`), maps of words the platform
+  composes so that the worker needs no lookup: `access` is `reach`, `may`, `git` and `granted_by`;
+  `access_decision` is `decision`, `granted`, `by` and `comment`. The worker draws them into the
+  manifest and the continuation (`job-prompt.md` § Asking for access) and acts on nothing else in
+  them.
+- **Parking uses no new message.** `request_access` answers the tool and the platform then ends the
+  run with a message the worker already understands: `cancel` for a workflow job (the worker reports
+  `hibernated` with its work pushed and its session kept), `interrupt` for a chat (the turn ends,
+  the process stays). Which outcome that run has is the platform's rule and not the race between
+  the answer and the report (`tokens.md` § A job's access).
+
 ## Protocol 20 (ticket 101)
 
 Protocol 19 → 20, **a breaking change in the sense of § What needs a bump**: a platform that took a
@@ -949,7 +1002,7 @@ still takes every job it did. The design is `worker-windows.md`; this section is
 protocol; a value that is neither is refused with `{:error, {:os, value}}` after the row records the
 protocol it sent, as an unrecorded protocol is. A Linux worker of this release sends `"os": "linux"`.
 **A platform from before 20 refuses a Windows worker by the range alone** — `minimum ≤ P ≤ current`
-with `current` at most 19 against the 20 it sends — and so never treats it as Linux:
+with `current` at most 19 against the 20 or more it sends — and so never treats it as Linux:
 `ForgeCore.WorkerProtocolTest` holds that the protocol that brought `os` is at least 20, so the guarantee cannot be
 lost by renumbering.
 

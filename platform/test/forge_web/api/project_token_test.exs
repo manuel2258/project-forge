@@ -75,9 +75,10 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
       assert one["error"]["reason"] == "unauthorized"
     end
 
-    # The mutation that matters: drop `nil <- token.job_id` from `authenticate/2` and force
-    # the row past the changeset, which refuses the same thing for its own reason.
-    test "a job's token never reaches the API, whatever it is made to hold", ctx do
+    # A job's token reaches the API for reading its own project (`docs/design/tokens.md` § A job's
+    # access) and for nothing more until someone grants it. The mutation that matters: read the
+    # row's own areas for a job's token, which is what a token of any other kind is held to.
+    test "a job's token reads its project and its row's areas never let it write", ctx do
       %{conn: conn, project: project, ticket: ticket} = ctx
       [job | _] = Forge.Jobs.for_ticket(ticket.id)
 
@@ -90,8 +91,13 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
           set: [areas: Forge.Tokens.Areas.all(:write)]
         )
 
-      assert conn |> as(secret) |> get("/api/v1/tickets") |> json_response(401)
-      assert conn |> as(secret) |> get("/api/v1/me") |> json_response(401)
+      assert %{"tickets" => [_]} =
+               conn |> as(secret) |> get("/api/v1/tickets") |> json_response(200)
+
+      assert conn
+             |> as(secret)
+             |> post(ticket_path(project, ticket, "/hold"), %{})
+             |> response(403)
     end
 
     test "the changeset refuses a job's token that opens the API", %{project: project, ticket: t} do
@@ -121,16 +127,16 @@ defmodule ForgeWeb.Api.ProjectTokenTest do
       assert %Token{last_used_via: :api, last_used_at: %DateTime{}} = Repo.get!(Token, row.id)
     end
 
-    # The archive is a third door on a job's token (`docs/design/archive.md`), and the row says so
-    # rather than passing an archive read off as a fetch.
-    test "an archive read marks a job's token used via the archive", ctx do
+    # `/job/pages` is a door of its own on a job's token (`docs/design/pages.md`), and the row says
+    # so rather than passing a page read off as a fetch.
+    test "a read of a page marks a job's token used via pages", ctx do
       %{project: project, ticket: ticket} = ctx
       [job | _] = Forge.Jobs.for_ticket(ticket.id)
       {:ok, secret, row} = Tokens.issue(project, job_id: job.id)
       assert {:ok, _} = Tokens.authorise_job(secret)
       flush_touch()
 
-      assert %Token{last_used_via: :archive, last_used_at: %DateTime{}} =
+      assert %Token{last_used_via: :pages, last_used_at: %DateTime{}} =
                Repo.get!(Token, row.id)
     end
 

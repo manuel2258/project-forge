@@ -12,7 +12,7 @@ as one squashed commit, so there the result is the same as a rebase.
 
 Resolve every conflict by keeping both sides' intent, never by silently discarding one. Read what
 the other side was for before deciding: the manifest names the commits that landed, and
-`$FORGE_JOB/archive/` has the documents of the tickets that wrote them. Re-run whichever part of the
+`list_documents` and `read_document` give the documents of the tickets that wrote them. Re-run whichever part of the
 implementation the resolution touches, so the result still satisfies `refinement.md`'s acceptance
 criteria and not just what merged cleanly.
 

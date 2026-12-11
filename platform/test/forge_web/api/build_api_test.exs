@@ -290,16 +290,20 @@ defmodule ForgeWeb.Api.BuildApiTest do
       end
     end
 
-    test "a running job's token is refused", ctx do
+    # A job's token reads the builds of its own project like any area (`docs/design/tokens.md` § A
+    # job's access); what it may not do is a write, and a command's job none of this.
+    test "a running job's token lists builds as a reader, and a command's job's token is refused",
+         ctx do
       [agent | _] = Forge.Jobs.for_ticket(ctx.ticket.id)
       {:ok, secret, _row} = Tokens.issue(ctx.project, job_id: agent.id)
 
-      assert ctx.conn |> as(secret) |> get(ctx.url <> "/builds") |> json_response(401)
+      assert %{"builds" => [_ | _]} =
+               ctx.conn |> as(secret) |> get(ctx.url <> "/builds") |> json_response(200)
 
-      assert ctx.conn
-             |> as(secret)
-             |> get(ctx.url <> "/builds/#{ctx.kept.id}/folder")
-             |> json_response(401)
+      command = Forge.ForgeFixtures.job_fixture(%{ticket: ctx.ticket, kind: :command})
+      {:ok, command_secret, _row} = Tokens.issue(ctx.project, job_id: command.id)
+
+      assert ctx.conn |> as(command_secret) |> get(ctx.url <> "/builds") |> json_response(401)
     end
 
     test "looking leaves no event", ctx do

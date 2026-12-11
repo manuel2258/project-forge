@@ -177,6 +177,7 @@ defmodule ForgeWeb.ProjectRows do
   def waits(%{kind: :question, ticket: t}), do: "##{t.number} asks you a question"
   def waits(%{kind: :approval, ticket: t}), do: "##{t.number} waits for your approval"
   def waits(%{kind: :review, ticket: t}), do: "##{t.number} waits in #{t.state} for you"
+  def waits(%{kind: :access, ticket: t}), do: "##{t.number} waits for access"
   def waits(%{ticket: %{} = t}), do: "##{t.number} waits on you"
   def waits(_item), do: "something waits on you"
 

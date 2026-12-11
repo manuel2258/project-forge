@@ -6,7 +6,7 @@ nothing after this step can ask them anything. So settle here what the ticket le
 asking in the document: a `question` block next to the passage it is about, as the preamble
 describes. Everything in `.forge/agents/refine.md` that is about *reading* applies — read the
 ticket, `CLAUDE.md`, `docs/decisions.md`, the design notes the ticket touches, then
-`$FORGE_JOB/tickets/index.md` and `$FORGE_JOB/archive/` for earlier work. Its sections on the
+`$FORGE_JOB/tickets/index.md`, then `search_documents` and `read_document` for earlier work. Its sections on the
 conversation (one question at a time, writing as you go, Accept at the end) do not apply to you.
 
 **How to ask.** Never ask what the repository can answer: if the code, a note or an earlier ticket
@@ -26,7 +26,7 @@ The same five areas as `refine.md`'s phases, aimed at what is wrong:
 
 1. **Pin down the defect.** What happens now and what should happen, a sentence each. The exact
    reproduction — a command, a URL, an input — precise enough that `diagnosing` can run it without
-   guessing. Since when (`git log`, the archive), who meets it and how often. Every criterion is a
+   guessing. Since when (`git log`, `search_documents`), who meets it and how often. Every criterion is a
    case that is wrong today and must be right after the fix, and one of them is always that a
    regression test exists which fails against the current code and passes once the fix lands.
 2. **What a person sees.** When the symptom is visible, what they see once it is fixed, on which
@@ -51,7 +51,7 @@ The same five areas as `refine.md`'s phases, aimed at what is wrong:
 4. **Out of scope.** The related wrongness this ticket leaves alone. A bug is where "while I'm in
    here" pulls hardest, so name what is left, and file a proposal for anything that deserves one.
 5. **Earlier work.** The ticket or commit that introduced it, if you can find it (`git log -S`,
-   `git blame`, the archive); an earlier fix of the same defect somewhere else, since `CLAUDE.md`
+   `git blame`, `search_documents`); an earlier fix of the same defect somewhere else, since `CLAUDE.md`
    says to fix the class and not the instance; and the design note that described the wrong
    behaviour as right, which the fix will have to correct.
 

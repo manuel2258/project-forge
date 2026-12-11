@@ -12,7 +12,7 @@ defmodule ForgeWorker.Job.Dir do
       <root>/<job_id>/out/<name>
       <root>/<job_id>/out/proposals/<file> ticket proposals, written by the agent
       <root>/<job_id>/out/<file>           a conversation's documents; see documents/1
-      <root>/<job_id>/archive/             the project's past, a read-only mount (archive.md), or a README
+      <root>/<job_id>/attachments/         the files people attached, read-only (attachments.md)
       <root>/<job_id>/invoke.json          commands an agent asks to run, then removed
       <root>/<job_id>/commands/<n>-<name>.log  a resumed run's command logs, read-only
       <root>/<job_id>/commands/entered-<n>-<name>.log  the logs of the batch it was entered after
@@ -25,7 +25,6 @@ defmodule ForgeWorker.Job.Dir do
       <root>/<job_id>.worker/transcript-<run>.jsonl
       <root>/<job_id>.worker/command.log   a command job's combined output
       <root>/<job_id>.worker/blobs/<n>     a run's groups of files, staged for upload
-      <root>/<job_id>.worker/archive-cache/<ref>  what the job has opened of it, fetched whole
       <root>/<job_id>.worker/fetched/<n>   command logs fetched for a resume, before `commands/`
   """
 
@@ -460,11 +459,10 @@ defmodule ForgeWorker.Job.Dir do
          {:ok, %File.Stat{mtime: mtime}} <- File.stat(path, time: :posix),
          true <- mtime < cutoff do
       # Only this directory's, and only now that it is known to be stale: this runs when any job
-      # ends, and another job's archive on the same machine is live. A mount left by a worker that
-      # was killed would have `rm_rf` walk the archive — a download of everything in it and an
-      # error on every file (`docs/design/archive.md`); the worker's start has already unmounted
-      # those, and this is the second line for one that appeared since.
-      ForgeWorker.Archive.release(path)
+      # ends, and another job's attached files' folder on the same machine is live. A mount left by
+      # a worker that was killed would have `rm_rf` walk it and fail on every file; the worker's
+      # start has already unmounted those, and this is the second line for one that appeared since.
+      ForgeWorker.Attachments.release(path)
       size = ForgeWorker.Disk.size(path)
 
       # Not the bang form: this runs on the path that reports a job's result, and an unlinkable
@@ -500,6 +498,20 @@ defmodule ForgeWorker.Job.Dir do
     # nothing of the job runs to put one there. Kept so that if something ever does, the write
     # fails rather than follows it.
     File.write!(path, content, [:exclusive])
+  end
+
+  @doc """
+  Writes `content` at `path` for the job's user alone: removed first, as `write_new!/2` does, and
+  created empty and closed to everyone else **before** the content is in it, so that the bytes are
+  never in a file another user can open. The job's own user reads it once the slice has handed the
+  directory over; nothing else on the machine can.
+  """
+  @spec write_private!(String.t(), iodata()) :: :ok
+  def write_private!(path, content) do
+    File.rm_rf!(path)
+    File.write!(path, "", [:exclusive])
+    File.chmod!(path, 0o600)
+    File.write!(path, content)
   end
 
   # -- the harness session ----------------------------------------------------------------------

@@ -348,8 +348,8 @@ environment.
 - `Forge.TestOwnerPlug` (the endpoint has it in `:test` only) reads `X-Forge-Test-Owner` and allows
   the request's process the test's database connection and settings. It covers git over HTTP and, by the
   user agent, a browser's requests and its LiveView sockets (§ The legacy list).
-- A task a server starts carries `$callers` (`ForgeWorker.Archive.Server`), and a worker
-  conversation is told who started it (`Conversation.init/1` puts the link in its `$callers`).
+- A task a server starts carries `$callers` (the archive's server did, until ticket 109 removed it),
+  and a worker conversation is told who started it (`Conversation.init/1` puts the link in its `$callers`).
 - The worker link's name is an option (`Link.start_link(name: …)`; the module's name by default), so a
   test starts its own. A test's cleanup kills that test's jobs, filtered by `ForgeTest.Owner.owner/1`,
   not every job under the shared supervisors.
@@ -466,7 +466,7 @@ application environment or a socket in this BEAM, and the Codex driver's tests a
 `codex --version` for a version that `:codex_version` now gives. **The probe does not see a file-system
 access outside a test's own directory, which the guard of the lower tier does**: some of the tests
 it cleared were refused there (the machine's mountinfo, the worker's source tree, the archive's socket
-directory, the list file `du` is given) and went back, each with the reason (`NOTED` in `inventory95.py`
+directory — the archive went with ticket 109 — the list file `du` is given) and went back, each with the reason (`NOTED` in `inventory95.py`
 for the ones the probe saw nothing of).
 
 **What is left, and why** (`docs/design/testing/inventory-95.tsv`, one row for each test that was e2e at the

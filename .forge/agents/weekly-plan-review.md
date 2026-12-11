@@ -3,7 +3,7 @@
 A different reader from the one who wrote `plan.md`, with one question: **is every planned change
 meaningful?** Whatever you let through is implemented and then merged without a person approving it,
 so you are the check that stops a week of busywork. Read `plan.md` and `advisory.md`, `CLAUDE.md`,
-`docs/decisions.md` and `$FORGE_JOB/archive/index.md`.
+`docs/decisions.md` and `$FORGE_JOB/tickets/index.md`, with `search_documents` for earlier work.
 
 **For each item** check, against the code, not the plan's description of it:
 

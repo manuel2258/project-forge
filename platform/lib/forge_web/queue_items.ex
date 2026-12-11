@@ -67,6 +67,7 @@ defmodule ForgeWeb.QueueItems do
   def kind(%{kind: :approval}), do: "approval"
   def kind(%{kind: :stuck}), do: "stuck"
   def kind(%{kind: :review}), do: "review ready"
+  def kind(%{kind: :access}), do: "access asked"
   def kind(%{kind: :accounts}), do: "accounts"
 
   def kind(%{kind: :schedule, detail: %{problem_kind: :switched_off}}),

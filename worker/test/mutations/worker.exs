@@ -35,17 +35,17 @@
   },
   %{
     id: "mount-ignores-the-workers-path",
-    file: "lib/forge_worker/archive/mount.ex",
+    file: "lib/forge_worker/attachments/mount.ex",
     find: ~S|path when is_binary(path) <- ForgeWorker.Config.system_env("PATH"),|,
     replace: ~S|path when is_binary(path) <- nil,|,
-    tests: ["test/forge_worker/archive/mount_e2e_test.exs"]
+    tests: ["test/forge_worker/attachments/mount_e2e_test.exs"]
   },
   %{
-    id: "grant-reads-the-vms-platform-url",
+    id: "urls-read-the-vms-platform-url",
     file: "lib/forge_worker/config.ex",
     find: "          Map.get(vars, env)",
     replace: "          System.get_env(env)",
-    tests: ["test/forge_worker/archive_test.exs"]
+    tests: ["test/forge_worker/config_test.exs"]
   },
   %{
     id: "volume-snapshots-a-plain-directory",
@@ -302,13 +302,6 @@
     find: ~S|{:ok, %{status: 200}} -> :ok|,
     replace: ~S|{:ok, %{}} -> :ok|,
     tests: ["test/forge_worker/store_test.exs"]
-  },
-  %{
-    id: "archive-server-mutations-are-erofs",
-    file: "lib/forge_worker/archive/server.ex",
-    find: ~S|defp dispatch({:mutating, _type}, state), do: error({:error, :erofs}, state)|,
-    replace: ~S|defp dispatch({:mutating, _type}, state), do: error({:error, :enoent}, state)|,
-    tests: ["test/forge_worker/archive/server_test.exs"]
   },
   %{
     id: "memory-budget-never-negative",

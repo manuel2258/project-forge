@@ -3,7 +3,9 @@ defmodule Forge.Actor do
   Who did a thing, as the contexts below `Forge.Operator` take it.
 
   A person is `{:user, id}`, a person acting through one of their tokens is
-  `{:user, id, {:via, token_id, token_name}}` and a project token using the API is
+  `{:user, id, {:via, token_id, token_name}}`, a person through a job or conversation they granted
+  access to is `{:user, id, {:via_job, token_id, job_id, words}}` (`docs/design/tokens.md` § A job's
+  access: `words` is `implementing #2` or `this chat`) and a project token using the API is
   `{:api, id, name}`; the engine itself is `:system`. The name is carried so an event or a version can say who without a lookup,
   and so a token that has since been revoked reads the same.
 
@@ -14,7 +16,8 @@ defmodule Forge.Actor do
   alias Forge.Accounts.User
   alias Forge.Git.Token
 
-  @type via :: {:via, String.t(), String.t()}
+  @type via ::
+          {:via, String.t(), String.t()} | {:via_job, String.t(), String.t(), String.t()}
   @type t ::
           :system
           | {:user, String.t()}
@@ -32,8 +35,18 @@ defmodule Forge.Actor do
       when is_binary(id) and is_binary(tid) and is_binary(name),
       do: actor
 
+  def of({:user, id, {:via_job, tid, job_id, words}} = actor)
+      when is_binary(id) and is_binary(tid) and is_binary(job_id) and is_binary(words),
+      do: actor
+
   def of({:api, id, name} = actor) when is_binary(id) and is_binary(name), do: actor
   def of(%User{id: id}), do: {:user, id}
+
+  # A job's token acts as the person who granted it access, through the job; with no grant in force
+  # it acts as nobody (`Forge.Tokens.Guard.person_id/1`), which its token name says.
+  def of(%Token{job_id: job_id, id: id, grant: %{granter_id: granter_id}, job: %{} = job})
+      when is_binary(job_id) and is_binary(granter_id),
+      do: {:user, granter_id, {:via_job, id, job_id, Forge.Grants.words(job)}}
 
   def of(%Token{id: id, name: name, owner_id: owner_id}) when is_binary(owner_id),
     do: {:user, owner_id, {:via, id, name || "token"}}
@@ -48,7 +61,22 @@ defmodule Forge.Actor do
   def person(who) do
     case of(who) do
       {:user, id, {:via, _tid, _name}} -> {:user, id}
+      {:user, id, {:via_job, _tid, _job, _words}} -> {:user, id}
       other -> other
+    end
+  end
+
+  @doc """
+  The token a person acted through, `{token_id, name}`, whether it is one of theirs (`{:via, …}`) or
+  a job's (`{:via_job, …}`, named by its words): nil for anyone else. For the places that record
+  the token beside the person.
+  """
+  @spec via_token(t() | String.t() | nil) :: {String.t(), String.t()} | nil
+  def via_token(who) do
+    case of(who) do
+      {:user, _id, {:via, tid, name}} -> {tid, name}
+      {:user, _id, {:via_job, tid, _job, words}} -> {tid, words}
+      _other -> nil
     end
   end
 
@@ -63,9 +91,17 @@ defmodule Forge.Actor do
         }
   def columns(who) do
     case of(who) do
-      {:user, id} -> %{user_id: id, token_id: nil, via_token_id: nil}
-      {:user, id, {:via, tid, _name}} -> %{user_id: id, token_id: nil, via_token_id: tid}
-      {:api, id, _name} -> %{user_id: nil, token_id: id, via_token_id: nil}
+      {:user, id} ->
+        %{user_id: id, token_id: nil, via_token_id: nil}
+
+      {:user, id, {:via, tid, _name}} ->
+        %{user_id: id, token_id: nil, via_token_id: tid}
+
+      {:user, id, {:via_job, tid, _job, _words}} ->
+        %{user_id: id, token_id: nil, via_token_id: tid}
+
+      {:api, id, _name} ->
+        %{user_id: nil, token_id: id, via_token_id: nil}
     end
   end
 
@@ -75,6 +111,7 @@ defmodule Forge.Actor do
     case of(who) do
       {:user, id} -> id
       {:user, id, {:via, _tid, _name}} -> id
+      {:user, id, {:via_job, _tid, _job, _words}} -> id
       _other -> nil
     end
   end

@@ -170,6 +170,16 @@ defmodule ForgeWorker.Harness.Codex do
 
   # -- invocation -------------------------------------------------------------------------------
 
+  # Forge's MCP server, in `$CODEX_HOME/config.toml` (`ForgeWorker.Job.Mcp`): its address and the
+  # name of the variable the job's token is in, which Codex reads from the process's environment.
+  # No secret is in the file, nor on the command line. Written once, before the slice hands the
+  # home over; a respawn or a swap runs in the same home.
+  @impl true
+  def prepare(_spec, job_dir, opts) do
+    ForgeWorker.Job.Mcp.write_codex_config(job_dir, Keyword.get(opts, :mcp))
+    :ok
+  end
+
   @impl true
   def command(_spec, job_dir, opts) do
     exe = executable(opts)

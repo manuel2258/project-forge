@@ -84,8 +84,7 @@ defmodule ForgeWorker.Job.RunnerE2ETest do
   in `ForgeWorker.Job.RunnerTest`, on the in-memory process.
 
   **Why end to end.** The command `Proc.Port` builds for a real process: the in-memory process
-  starts nothing, so it has no wrapper to look at; and the archive's own server, which makes a
-  directory and a unix socket in the system's temporary directory, outside the unit tier's.
+  starts nothing, so it has no wrapper to look at.
   """
 
   use ForgeTest.Case, tier: :e2e
@@ -180,107 +179,75 @@ defmodule ForgeWorker.Job.RunnerE2ETest do
     end
   end
 
-  # `docs/design/archive.md` § The worker's side: the folder is there before the harness starts and
-  # gone when the job ends, and a job that is promised one and cannot have it does not start.
-  describe "the archive" do
+  # `docs/design/attachments.md` § The folder: the files people attached are shown before the
+  # harness starts and gone when the job ends, and a job that is promised the folder and cannot have
+  # it does not start.
+  describe "the attached files' folder" do
     setup context do
       # Told of this test's own folders only: the mount is the suite's one, routed by root, and
       # nothing is written to the application environment for another test's runner to read.
-      ForgeWorker.RecordingMount.watch(context.root)
+      ForgeWorker.RecordingBind.watch(context.root)
     end
 
-    @grant %{url: "http://platform.test", token: "secret-token"}
+    test "is bound before the harness starts and released when the job ends", context do
+      spec = spec()
+      folder = Path.join([context.root, spec.job_id, "attachments"])
 
-    test "is mounted before the harness starts and released when the job ends", context do
-      pid = run(context, "success", archive: @grant)
+      pid = run(context, "success", spec: spec, attachments: [])
       assert {:ok, %Result{} = result} = Runner.await(pid, 30_000)
 
-      # Released as the job starts (what an earlier run left), mounted, and released as it ends.
-      folder = Path.join(job_dir(result), "archive")
-
-      assert [{:unmounted, ^folder}, {:mounted, _socket, ^folder}, {:unmounted, ^folder}] =
-               mounts()
-
+      # Released as the job starts (what an earlier run left), bound, and released as it ends.
+      assert [{:unbound, ^folder}, {:bound, _source, ^folder}, {:unbound, ^folder}] = binds()
       assert result.outcome == :converged
     end
 
     # What happened, in order, as this test's mailbox has it: the mount tells only of the folders
-    # under this test's own root (`ForgeWorker.RecordingMount`), so every message here is its own.
-    defp lifecycle do
+    # under this test's own root (`ForgeWorker.RecordingBind`), so every message here is its own.
+    defp binds do
       receive do
-        {:slice_prepared, _} -> [:slice | lifecycle()]
-        {:mounted, _, _folder} -> [:mounted | lifecycle()]
-        {:unmounted, _folder} -> [:unmounted | lifecycle()]
-      after
-        0 -> []
-      end
-    end
-
-    defp mounts do
-      receive do
-        {:mounted, _, _folder} = message -> [message | mounts()]
-        {:unmounted, _folder} = message -> [message | mounts()]
+        {:bound, _, _folder} = message -> [message | binds()]
+        {:unbound, _folder} = message -> [message | binds()]
       after
         0 -> []
       end
     end
 
     # `Slice.Systemd.prepare/1` hands the job directory to the job's user with a recursive `chown`,
-    # which on a directory that already held the mount would walk it and fail on every file.
-    test "is mounted after the slice is made and before it is released, never before", context do
+    # which on a directory that already held the bind would walk it and fail on every file.
+    test "is bound after the slice is made and before it is released, never before", context do
       pid =
         run(context, "success",
           slice: RecordingSlice,
           slice_opts: %{reply_to: self()},
-          archive: @grant
-        )
-
-      assert {:ok, _result} = Runner.await(pid, 30_000)
-      assert lifecycle() == [:slice, :unmounted, :mounted, :unmounted]
-    end
-
-    # The attached files' folder is bound before the archive starts, and the archive's start used to
-    # release it: the harness began on an empty directory (ticket 75). Everything the runner does to
-    # the two mounts comes to this mailbox, in order, before the harness's first event.
-    test "does not take the attached files' folder down when it starts", context do
-      ForgeWorker.RecordingBind.watch(context.root)
-      spec = spec()
-      folder = Path.join([context.root, spec.job_id, "attachments"])
-
-      pid = run(context, "success", spec: spec, archive: @grant, attachments: [])
-      assert {:ok, _result} = Runner.await(pid, 30_000)
-
-      assert bound_at_harness_start(folder) == :bound
-      # And it is released when the job ends, with the archive.
-      refute ForgeWorker.RecordingBind.bound?(folder)
-    end
-
-    # The same reason as the archive's: the slice's recursive `chown` would walk the bind.
-    test "the attached files' folder is bound after the slice is made, never before", context do
-      ForgeWorker.RecordingBind.watch(context.root)
-
-      pid =
-        run(context, "success",
-          slice: RecordingSlice,
-          slice_opts: %{reply_to: self()},
-          archive: @grant,
           attachments: []
         )
 
       assert {:ok, _result} = Runner.await(pid, 30_000)
-      assert lifecycle_with_binds() == [:slice, :unbound, :bound, :unbound]
+      assert lifecycle() == [:slice, :unbound, :bound, :unbound]
     end
 
-    defp lifecycle_with_binds do
+    defp lifecycle do
       receive do
-        {:slice_prepared, _} -> [:slice | lifecycle_with_binds()]
-        {:bound, _, _} -> [:bound | lifecycle_with_binds()]
-        {:unbound, _} -> [:unbound | lifecycle_with_binds()]
-        {:mounted, _, _} -> lifecycle_with_binds()
-        {:unmounted, _} -> lifecycle_with_binds()
+        {:slice_prepared, _} -> [:slice | lifecycle()]
+        {:bound, _, _} -> [:bound | lifecycle()]
+        {:unbound, _} -> [:unbound | lifecycle()]
       after
         0 -> []
       end
+    end
+
+    # Everything the runner does to the mount comes to this mailbox, in order, before the harness's
+    # first event: the folder is a mountpoint when the harness starts.
+    test "is bound when the harness's first event comes", context do
+      spec = spec()
+      folder = Path.join([context.root, spec.job_id, "attachments"])
+
+      pid = run(context, "success", spec: spec, attachments: [])
+      assert {:ok, _result} = Runner.await(pid, 30_000)
+
+      assert bound_at_harness_start(folder) == :bound
+      # And it is released when the job ends.
+      refute ForgeWorker.RecordingBind.bound?(folder)
     end
 
     # What the folder was when the harness's first event came, from the mailbox's order.
@@ -295,34 +262,17 @@ defmodule ForgeWorker.Job.RunnerE2ETest do
       end
     end
 
-    # A Windows machine has no 9P mount, so the folder is not made at all and the job starts: the
-    # prompt says the project's past is not available there (`ForgeCore.Prompt.compose/3`). The runner
-    # is not started on the host Linux's own process with the host set to Windows (every path would
-    # be a Windows one), so the decision is asked of the function that makes it.
-    test "is not made on a Windows host, and the job is started without it", context do
-      ForgeTest.Config.put(:forge_worker, :host_os, :windows)
-      job_dir = Path.join(context.root, spec().job_id)
-      File.mkdir_p!(job_dir)
-      state = %{job_dir: job_dir, spec: spec()}
-
-      assert Runner.with_archive(state, [archive: @grant], fn -> :started end) == :started
-
-      refute_received {:mounted, _, _}
-      refute_received {:unmounted, _}
-      refute File.exists?(Path.join(job_dir, "archive"))
-    end
-
-    test "is not made for a job with no grant", context do
+    test "is not made for a job with no attachments", context do
       pid = run(context, "success")
       assert {:ok, _result} = Runner.await(pid, 30_000)
 
-      refute_received {:mounted, _, _}
-      refute File.exists?(Path.join([context.root, spec().job_id, "archive"]))
+      refute_received {:bound, _, _}
+      refute File.exists?(Path.join([context.root, spec().job_id, "attachments"]))
     end
 
-    test "that cannot be mounted ends the job with nothing started", context do
-      ForgeWorker.RecordingMount.watch(context.root, mount: {:error, :boom})
-      pid = run(context, "success", archive: @grant)
+    test "that cannot be bound ends the job with nothing started", context do
+      ForgeWorker.RecordingBind.watch(context.root, bind: {:error, :boom})
+      pid = run(context, "success", attachments: [])
 
       assert {:ok, result} = Runner.await(pid, 30_000)
       assert result.outcome == :error

@@ -174,7 +174,11 @@ defmodule Forge.TokensTest do
       assert %{git_access: :branch, owner_id: nil} = token
       assert Areas.empty?(token.areas)
       assert token.expires_at
-      assert :error = Tokens.authenticate(secret, :api)
+
+      # A job's token opens the API and MCP now, as a reader of its own project (`docs/design/tokens.md`
+      # § A job's access): the areas of its row stay empty and are not what is read.
+      assert {:ok, %{id: id}} = Tokens.authenticate(secret, :api)
+      assert id == token.id
     end
 
     test "a person's token names only projects the person is a member of" do
@@ -275,7 +279,7 @@ defmodule Forge.TokensTest do
   end
 
   describe "authenticate/2" do
-    test "an unknown, expired, revoked, job's or suspended-owner secret is the same :error" do
+    test "an unknown, expired, revoked, command job's or suspended-owner secret is the same :error" do
       project = project!()
       user = member_fixture(project, :member)
 
@@ -288,7 +292,8 @@ defmodule Forge.TokensTest do
       {:ok, _} = Tokens.revoke(revoked_row.id)
       expire!(expired_row)
 
-      job = job_fixture(%{ticket: ticket_fixture(%{project: project})})
+      # A command has no MCP and no door but git: its token is refused at both of these.
+      job = job_fixture(%{ticket: ticket_fixture(%{project: project}), kind: :command})
       {:ok, jobs, _row} = Tokens.issue(project, job_id: job.id, git: :reader)
 
       Repo.update!(Ecto.Changeset.change(suspended_user, suspended_at: DateTime.utc_now(:second)))

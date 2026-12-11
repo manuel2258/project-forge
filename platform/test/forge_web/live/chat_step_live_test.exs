@@ -750,8 +750,9 @@ defmodule ForgeWeb.ChatStepLiveTest do
     assert talk |> element("#tab-talk") |> render() =~ ~s(data-phx-link="patch")
   end
 
-  # Criterion 7: on a step's Talk the title opens the ticket's details, not the conversation's facts.
-  test "a step's title leads to the ticket's details, which open there", %{
+  # Criterion 7, as ticket 109 changed it: a step's title opens a panel of what the conversation
+  # reaches in forge, and from it the way to the ticket's details, not the conversation's facts.
+  test "a step's title opens its access panel, which leads to the ticket's details", %{
     conn: conn,
     chat: chat,
     project: project,
@@ -760,9 +761,11 @@ defmodule ForgeWeb.ChatStepLiveTest do
     answered(chat, 1, %{"refinement.md" => "# R\n"})
     {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
 
-    path = "/tickets/#{project.name}/#{ticket.number}?details=1"
-    assert view |> element("#top-bar button.ui-top-title") |> render() =~ path
+    assert has_element?(view, "#step-details")
     refute has_element?(view, "#chat-details")
+
+    path = "/tickets/#{project.name}/#{ticket.number}?details=1"
+    assert view |> element("#step-ticket-details") |> render() =~ path
 
     {:ok, page, _html} = live(conn, path)
     assert has_element?(page, "#ticket-details #details-actions")

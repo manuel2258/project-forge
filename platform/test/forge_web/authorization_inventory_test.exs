@@ -190,9 +190,6 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     # A download of a command copy, passed through from the machine that packs it: the stream's own
     # secret, one stream, compared in constant time, never stored (`ForgeWeb.WorkerStreamController`).
     "/worker-streams/:id" => :token,
-    "/archive" => :token,
-    "/archive/tickets/:number" => :token,
-    "/archive/tickets/:number/:ref" => :token,
     # The job's own git token, scoped by its job row: its ticket's pages, or its own chat's.
     "/job/pages" => :token,
     "/job/pages/:name/data" => :token,
@@ -548,6 +545,18 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"queue_live.ex", "way:take"} => :member,
     {"job_live.ex", "way:"} => :local,
     {"job_live.ex", "way:take"} => :member,
+    # Granting access to a job or a conversation (`docs/design/ui.md` § Access, `ForgeWeb.Granting`):
+    # the sheet's own state is the page's (`grant:open`, `grant:change`, `grant:close`) and each
+    # press — a grant, a refusal, a withdrawal — names its job off the wire and resolves it only
+    # for a member of its project (`Forge.Grants.visible_job/2`), then goes through `Forge.Operator`,
+    # which asks again for the person's standing as it is when pressed and holds the grant to what
+    # that person may do themselves.
+    {"queue_live.ex", "grant:"} => :member,
+    {"queue_live.ex", "access:"} => :member,
+    {"job_live.ex", "grant:"} => :member,
+    {"job_live.ex", "access:"} => :member,
+    {"chat_live.ex", "grant:"} => :member,
+    {"chat_live.ex", "access:"} => :member,
     # A text artifact expanded in place (`ForgeWeb.Peek`): it reads the one version the page put
     # in its assigns, never one the event names (it takes no params), on a page whose mount
     # already asked for membership.

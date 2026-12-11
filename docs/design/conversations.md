@@ -178,9 +178,12 @@ the ticket's jobs is handed — a job gets the inputs its state declares, pinned
 created — and it is the point: a conversation is for asking about, or fixing, the work in flight,
 and it should not have to guess which document was the one that mattered.
 
-**It also gets the project's archive**, the same folder a workflow job has and on the same terms
-(`archive.md`): `archive/` beside `tickets/`, live and not pinned, a fresh index on every reopen.
-It holds documents, files and a jobs ledger, and not the transcripts below.
+**It also reads the project's past through MCP**, as a workflow job does and on the same terms
+(`tokens.md` § A job's access; ticket 109 replaced the `archive/` folder of `archive.md`): the
+`forge` MCP server is configured for every turn, with a credential of its own for the chat — its own
+project, read only, live and not pinned. It gives documents, files and a jobs ledger, and not the
+transcripts below. The chat's credential ends when the chat is **closed**, and an idle chat that is
+reopened keeps it and any grant it holds.
 
 **It also gets what already ran.** `history/<state>/<attempt>/` per workflow job of the ticket,
 oldest first: `job.md` — what it was, what it declared, what the engine concluded, what it wrote,
@@ -353,7 +356,7 @@ stays a proposal, scoped to the job that wrote it whichever kind of chat that is
 holds an `index.html` is a page, and any other directory is reported as invalid with why
 (`invalid_pages` on the turn). A ticket chat's page is the ticket's, under the ticket's pages; a
 project chat's is the chat's own, at `/chats/:id/pages/:name`, **read only once the chat has
-ended** as a done ticket's are, and not in the archive. A turn records a new page version only when
+ended** as a done ticket's are, and not among the ticket pages a job reads through MCP. A turn records a new page version only when
 a file was added, removed or changed, and a name the ticket's pinned workflow produces as another
 kind, or one an artifact already holds as another kind, is refused with the reason and listed with
 the unrecorded documents. A conversation reaches the store of its ticket's pages (a project chat,
@@ -461,7 +464,7 @@ ticket chat is given for a refused move.
   documents to write to `out/`, the outcomes and where each leads, that **the person alone
   chooses the outcome and ends the step**, that an `outcome:` in front matter is ignored, and on
   a return visit where it came from and why. The job spec carries it as `step`, so the worker
-  protocol is 10 for a step chat and 9 for any other conversation (the archive's, `archive.md`). There is no § Moving the ticket
+  protocol was 10 for a step chat and 9 for any other conversation (the archive's, `archive.md`); every conversation now needs 21, for its MCP configuration (`worker-channel.md` § Protocol 21). There is no § Moving the ticket
   and `transition.json` is not honoured: `apply_transition_request/2` refuses every request from a
   step chat.
 - **Documents** are recorded as ticket documents, versioned, each turn as in any ticket chat; a
@@ -1213,6 +1216,30 @@ The queue renders it too. A conversation waiting on you with questions in its la
 the same form a job's questions get, free text included, so a chat question can be answered
 without opening the conversation.
 
+## Asking for access (ticket 109)
+
+A conversation may ask for more access with the `request_access` tool, as a job does
+(`tokens.md` § A job's access), and any person may grant a conversation access unasked. What is
+different is the shape of the wait:
+
+- **The agent's turn ends** after the call, and the request waits for a person. A conversation has
+  at most one open request; asking again replaces it.
+- **A request in a chat appears in Talk at the end of the agent's turn**: the agent's reason,
+  *What it asks for*, and **Refuse** and **Review and grant**. The chat is then a queue item
+  waiting on its reader, as any ended turn is (§ In the queue), and its item **shows the request in
+  place of its reply**, as it shows the chat's questions in place of it.
+- **A decision is told to the chat as a turn.** Deciding a chat's request sends the conversation a
+  platform notice — granted or refused, what was granted and the comment — which Talk draws as a
+  notice and not as the decider's words, and which starts a turn, the way a job resumes. Where
+  `Forge.Conversations` has no message authored by the platform, the notice is sent as the decider's
+  message, and `implementation.md` of the ticket says so. An unasked grant, or a withdrawal, tells
+  the chat nothing.
+- **A grant to a chat lasts until the chat is closed**, across idle and reopen.
+- **Access in the chat's details**: the same *Access* section as a job's, with the same sheet
+  (`ui.md` § A chat and § Talk). A step's conversation, which had no details panel, has one that
+  holds Access and the link to the ticket's details, so that a phone can reach *Withdraw*.
+- An act the chat's agent does through a grant is recorded as the granter *via this chat*.
+
 ## References in messages
 
 A conversation's messages are Markdown, and `![alt](name)` and `[text](name)` in them resolve as
@@ -1225,7 +1252,7 @@ referring version: an agent's reply sees what was recorded up to and including i
 (`chat.message`), and a reply still streaming what exists as it is drawn, pinned once its turn is
 recorded. The conversation's own versions are cut by event order, not by the clock, so a later turn
 never changes an earlier message. `archive/<n>/…` reaches another ticket of the project by the
-clock alone.
+clock alone (a name for a file, not a folder: `archive.md` § Also the form of a reference).
 
 ## The page
 

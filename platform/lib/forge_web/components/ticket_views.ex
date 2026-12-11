@@ -43,7 +43,9 @@ defmodule ForgeWeb.TicketViews do
            ticket.milestone_set ticket.moved ticket.branch_updated ticket.base_moved
            ticket.retried job.extended ticket.cap_raised ticket.admitted attachment.added
            attachment.withdrawn ticket.warm_cleared page.published page.data_changed
-           page.outside_access queue.snoozed queue.brought_back)
+           page.outside_access queue.snoozed queue.brought_back
+           access.requested access.granted access.refused access.withdrawn
+           job.waiting_for_access)
 
   @doc """
   Who an event of the ticket's Activity was made by, in the words the product uses: a person by
@@ -329,7 +331,7 @@ defmodule ForgeWeb.TicketViews do
         class="ticket-job-chip"
       >
         <ForgeWeb.Indicators.mark topology={:job} running={@current.status == :running} />
-        {@current.state} #{@current.attempt} · {@current.status}
+        {@current.state} #{@current.attempt} · {wait_words(@current) || @current.status}
       </.link>
     </div>
     """
@@ -740,7 +742,7 @@ defmodule ForgeWeb.TicketViews do
               <.outcome value={@accepted[job.id]["outcome"]} />
               <span class="text-ink-2">→ {@accepted[job.id]["to"]}</span>
             </span>
-            <.job_status :if={!@accepted[job.id]} status={job.status} />
+            <.job_status :if={!@accepted[job.id]} status={job.status} words={wait_words(job)} />
             <span
               :if={@waits[job.id]}
               id={"job-#{job.id}-waiting"}
@@ -771,7 +773,7 @@ defmodule ForgeWeb.TicketViews do
                 value={job.declared_outcome || to_string(job.outcome)}
                 bucket={job.declared_outcome && bucket(job.outcome)}
               />
-              <.job_status :if={is_nil(job.outcome)} status={job.status} />
+              <.job_status :if={is_nil(job.outcome)} status={job.status} words={wait_words(job)} />
               <.ceiling job={job} />
             </span>
             <span id={"job-#{job.id}-harness"} class="ticket-job-harness">
@@ -1132,7 +1134,7 @@ defmodule ForgeWeb.TicketViews do
                   nothing else may draw a job outcome. --%>
             <span class="shrink-0">
               <.outcome :if={job.outcome} value={to_string(job.outcome)} />
-              <.job_status :if={is_nil(job.outcome)} status={job.status} />
+              <.job_status :if={is_nil(job.outcome)} status={job.status} words={wait_words(job)} />
             </span>
             <.ceiling job={job} />
             <span class="shrink-0 text-ink-3" aria-hidden="true">›</span>

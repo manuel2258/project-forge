@@ -25,8 +25,9 @@ defmodule Forge.Queue do
   require Logger
 
   alias Forge.Accounts.User
-  alias Forge.{Artifacts, Conversations, Engine, MergeQueue, Projects, Repo, Tickets}
+  alias Forge.{Artifacts, Conversations, Engine, Grants, MergeQueue, Projects, Repo, Tickets}
   alias Forge.Artifacts.Question
+  alias Forge.Grants.Request
   alias Forge.Jobs.Job
   alias Forge.Tickets.Ticket
   alias ForgeCore.Workflow
@@ -45,7 +46,8 @@ defmodule Forge.Queue do
   reaching through the ticket.
   """
   @type item :: %{
-          kind: :question | :assumption | :approval | :stuck | :review | :chat | :schedule,
+          kind:
+            :question | :assumption | :approval | :stuck | :review | :access | :chat | :schedule,
           ticket: Ticket.t() | nil,
           project: Projects.Project.t(),
           since: DateTime.t(),
@@ -214,8 +216,11 @@ defmodule Forge.Queue do
   @spec for_ticket(Ticket.t()) :: [item()]
   def for_ticket(%Ticket{status: status} = ticket) when status in @open do
     case askable([ticket]) do
-      [] -> []
-      [ticket] -> questions([ticket]) ++ decisions([ticket]) ++ step_items(ticket)
+      [] ->
+        []
+
+      [ticket] ->
+        questions([ticket]) ++ decisions([ticket]) ++ access([ticket]) ++ step_items(ticket)
     end
   end
 
@@ -398,6 +403,7 @@ defmodule Forge.Queue do
       (questions(unheld) ++
          held_assumptions ++
          decisions(unheld) ++
+         access(unheld) ++
          chats(project_ids, ticket) ++
          schedules(project_ids, ticket))
       |> put_refs()
@@ -495,6 +501,37 @@ defmodule Forge.Queue do
     tickets |> Enum.reject(&(&1.id in queued)) |> Enum.flat_map(&ticket_items/1)
   end
 
+  # A job's open request for access (`docs/design/ui.md` § Access): an item for every member of the
+  # job's project, one per request, and the job is parked until a person decides. It is the
+  # request's own wait, so its reference is the request's: a job that asks again is a new item. A
+  # conversation's request is not an item of its own — it is shown in its chat's (`chat_item/1`).
+  defp access(tickets) do
+    by_id = Map.new(tickets, &{&1.id, &1})
+
+    Repo.all(
+      from r in Request,
+        join: j in Job,
+        on: j.id == r.job_id,
+        where: r.status == :open and j.kind == :workflow and j.ticket_id in ^Map.keys(by_id),
+        select: {r, j},
+        order_by: [r.inserted_at, r.id]
+    )
+    |> Enum.filter(fn {_request, job} -> Grants.live?(job) end)
+    |> Enum.map(fn {request, job} ->
+      ticket = Map.fetch!(by_id, job.ticket_id)
+
+      %{
+        kind: :access,
+        ref: "access:#{request.id}",
+        ticket: ticket,
+        project: Projects.get!(ticket.project_id),
+        since: request.inserted_at,
+        question: nil,
+        detail: %{request: request, job_id: job.id, state: job.state, attempt: job.attempt}
+      }
+    end)
+  end
+
   defp oldest_first(items), do: Enum.sort_by(items, & &1.since, DateTime)
 
   # `true` rather than a missing clause, so that the scoped and unscoped reads run the same
@@ -586,7 +623,8 @@ defmodule Forge.Queue do
         text: @lost,
         questions: [],
         reply: Conversations.reply_ref(messages),
-        lost: true
+        lost: true,
+        access: Grants.open_request(chat)
       }
     }
   end
@@ -607,7 +645,8 @@ defmodule Forge.Queue do
         text: last.text,
         questions: Conversations.questions(last),
         reply: Conversations.reply_ref(messages),
-        lost: false
+        lost: false,
+        access: Grants.open_request(chat)
       }
     }
   end

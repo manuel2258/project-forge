@@ -183,6 +183,11 @@ defmodule ForgeWorker.Job.Runner do
         session: Keyword.get(opts, :session)
       )
 
+    # Forge's MCP server, written into the job's home for the harness to read, before the slice
+    # hands the directory to the job's user (`ForgeWorker.Job.Mcp`). A run given no `:mcp` — a
+    # command, a machine with no platform — has none, and an earlier run's file is removed.
+    ForgeWorker.Harness.prepare(harness, spec, job_dir, harness_opts)
+
     # Held, the prompt is composed when the message it opens with arrives, and written then:
     # `prompt.md` is the prompt as the harness was given it, and until then it has been given
     # nothing.
@@ -373,15 +378,13 @@ defmodule ForgeWorker.Job.Runner do
 
         {:noreply,
          with_attachments(state, opts, fn ->
-           with_archive(state, opts, fn ->
-             spawn_harness(
-               state,
-               opts,
-               Keyword.get(opts, :harness_opts, []),
-               {executable, args, secrets_file, secret_env},
-               plain
-             )
-           end)
+           spawn_harness(
+             state,
+             opts,
+             Keyword.get(opts, :harness_opts, []),
+             {executable, args, secrets_file, secret_env},
+             plain
+           )
          end)}
 
       {:error, reason} ->
@@ -389,10 +392,9 @@ defmodule ForgeWorker.Job.Runner do
     end
   end
 
-  # The files people attached, shown read-only at `$FORGE_JOB/attachments/`, in the same place and
-  # for the same reasons as the archive: after the slice has handed the directory to the job's user
-  # (a recursive `chown` would walk a mount), and before the process that reads it. A run given no
-  # `:attachments` — a command, a platform before them — has no folder.
+  # The files people attached, shown read-only at `$FORGE_JOB/attachments/`, after the slice has
+  # handed the directory to the job's user (a recursive `chown` would walk a mount) and before the
+  # process that reads it. A run given no `:attachments` — a platform before them — has no folder.
   defp with_attachments(state, opts, start) do
     case Keyword.get(opts, :attachments) do
       nil ->
@@ -400,36 +402,6 @@ defmodule ForgeWorker.Job.Runner do
 
       _entries ->
         case ForgeWorker.Attachments.start(state.job_dir) do
-          :ok -> start.()
-          {:error, reason} -> conclude_without_starting(state, reason)
-        end
-    end
-  end
-
-  # The project's archive, mounted for the harness to read (`docs/design/archive.md`). **After the
-  # slice is made, and not before**: `Slice.Systemd.prepare/1` hands the job directory to the job's
-  # user with a recursive `chown`, which on a directory holding a read-only mount is a walk through
-  # every file in it and an error on each. Before the process starts, since that is the first
-  # thing that reads it. A job without a grant — a command, or a test — has no folder at all. One
-  # that cannot be made does not start: its prompt promises the folder, and a job that runs without
-  # one would be told something untrue.
-  #
-  # **No folder at all on Windows**, which has no 9P mount: the prompt says the project's past is
-  # not available on this machine (`ForgeCore.Prompt.compose/3` with `os: :windows`), and a folder
-  # that held a README would be a file the agent finds and the prompt does not name.
-  @doc false
-  @spec with_archive(map(), keyword(), (-> term())) :: term()
-  def with_archive(state, opts, start) do
-    if Host.windows?(), do: start.(), else: mount_archive(state, opts, start)
-  end
-
-  defp mount_archive(state, opts, start) do
-    case Keyword.get(opts, :archive) do
-      nil ->
-        start.()
-
-      grant ->
-        case ForgeWorker.Archive.start(state.job_dir, grant, state.spec.job_id) do
           :ok -> start.()
           {:error, reason} -> conclude_without_starting(state, reason)
         end
@@ -888,7 +860,7 @@ defmodule ForgeWorker.Job.Runner do
   defp finish(state, result) do
     File.close(state.transcript)
     if state.slice, do: state.slice.cleanup(state.slice_context)
-    ForgeWorker.Archive.release(state.job_dir)
+    ForgeWorker.Attachments.release(state.job_dir)
 
     result =
       result

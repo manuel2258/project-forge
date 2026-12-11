@@ -634,6 +634,14 @@ defmodule ForgeWeb.WorkScreen do
                 {Forge.Queue.Words.line(event, @me, @addresses)}
               </span>
             </div>
+          <% {:event, %{type: "access." <> _} = event} -> %>
+            <%!-- A job's request for access and what a person did about it, with who first and
+                  *via implementing #2* for what was done through a grant (`docs/design/ui.md` §
+                  Access). The reason and the comment are text, bounded, never opened as markup. --%>
+            <div class="work-act-main work-act-said" data-activity="access">
+              <span class="work-act-who">{access_who(event.actor, @me, @addresses)}</span>
+              <span class="work-act-words"><.clip text={Forge.Events.detail(event)} /></span>
+            </div>
           <% {:event, %{type: "job.swept"} = event} -> %>
             <div class="work-act-main" data-activity="swept">
               <.swept_line days={event.payload["days"]} transcripts={@transcripts} />
@@ -688,6 +696,15 @@ defmodule ForgeWeb.WorkScreen do
     </div>
     """
   end
+
+  # Who did an access act: the agent that asked, *you*, or the person by address.
+  defp access_who(%{"kind" => "job"}, _me, _addresses), do: "the agent"
+  defp access_who(%{"kind" => "user", "id" => me}, me, _addresses), do: "you"
+
+  defp access_who(%{"kind" => "user", "id" => id}, _me, addresses),
+    do: Map.get(addresses, id, "someone")
+
+  defp access_who(_actor, _me, _addresses), do: "forge"
 
   @doc """
   The control that loads the next older page, **and loads it on its own** when the reader reaches

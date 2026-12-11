@@ -12,7 +12,7 @@ defmodule ForgeWorker.Disk do
 
   **A directory is sized without following a link and without leaving its filesystem** —
   `du -s -x -P -B1`. A job owns its own directory and could plant a link to somewhere large or
-  private; `-P` counts the link itself, and `-x` keeps a mount (a job's archive) out of the figure.
+  private; `-P` counts the link itself, and `-x` keeps a mount (a job's attached files) out of the figure.
 
   **A btrfs subvolume is a device of its own to `du`**, and on the image every ticket volume and
   every seed is one, so `du -x` of `volumes/ticket` stops at each and reads about nothing. The two

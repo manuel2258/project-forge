@@ -6,7 +6,8 @@ look at the screenshot of a bug, a chat agent that can see the picture just sent
 new way of showing a file; a person sees names as links, a Docs row, and what `ui.md` § References
 already draws.
 
-`docs/design/archive.md` is what a job may read of the project's *past*; `commands.md` § Groups of
+A job reads the project's *past* through forge's MCP server (`docs/design/tokens.md` § A job's
+access; the folder it replaced is `docs/design/archive.md`); `commands.md` § Groups of
 files is what a *job* produces. This is the third kind of file in the system and the only one a
 person writes.
 
@@ -184,7 +185,7 @@ saves up to 5 GiB of download per build.
 
 **The folder spelling and the manifest are one function.** `Forge.Attachments.pool/1` returns the
 live versions grouped by name with the spelling the folder uses — the newest live version keeps the
-plain name, earlier live ones sit beside it as `stem.v001.ext`, as the archive spells them — and
+plain name, earlier live ones sit beside it as `stem.v001.ext`, as the retired archive folder spelt them — and
 the spec, the prompt's § Attached files and the worker all read that, so the prompt cannot name a
 file the folder does not hold. A withdrawn version is not in it, and the version after a withdrawn
 newest takes the plain name.
@@ -197,7 +198,7 @@ an answer reaches the job that asked.
 
 `$FORGE_JOB/attachments/`, **read-only to the job**. **Two directories, and the split is the safety
 property.** The worker downloads each version once into `<job>.worker/attachment-cache/<version id>`,
-through a `.partial` file whose size and sha256 are checked (as `Archive.Client.fetch` does), in
+through a `.partial` file whose size and sha256 are checked, in
 a directory only it can enter. `<job>.worker/attachments/` holds only the names the pool spells,
 each a link to a cached file, and is what is shown to the job. What is no longer in the pool is
 removed from both, bytes included. A failed download is named to the agent as not received, with
@@ -206,17 +207,16 @@ removed from both, bytes included. A failed download is named to the agent as no
 **Why a mount.** A conversation syncs while its process runs, and the job owns `$FORGE_JOB`: it
 could swap the folder for a link to anywhere between a check and a write. So the worker's directory
 is shown to the job by a **read-only bind mount** at `$FORGE_JOB/attachments/`, and the worker
-writes only where the job cannot reach. The mount is made where the archive's is, by
-`Runner.with_attachments/3` around `with_archive/3`, and released by `Archive.release/1` — **when a
-job ends** (the folder's own `Attachments.start/1` and the start-up sweep release it too):
-`Archive.start/3` releases the archive's own mount and server and not
-this one, which it used to, so that every run with both began on an empty directory (ticket 75).
-Both go through `ForgeWorker.Archive.Mount`, still the one module that runs `mount`, which gains
-`bind_ro/2`, `refresh/2` and `shows?/2` callbacks. It **shares the archive's accepted gap** (a process that
-outlived a killed worker could plant a link where the folder goes before root mounts over it,
-`Archive.start/3`'s comment). **The switch** is `FORGE_ATTACHMENTS=bind`, set on the
-image: without it (a developer's machine, the suite) the worker copies into a plain folder, as the
-archive falls back to a README.
+writes only where the job cannot reach. The mount is made by `Runner.with_attachments/3` and
+released by `Attachments.release/1` — **when a job ends** (the folder's own `Attachments.start/1` and
+the start-up sweep release it too). **Since ticket 109 the attachments' mount stands alone**: the
+archive folder, its 9P server and its start are gone, and the module that runs `mount` for the bind
+is `ForgeWorker.Attachments.Mount` (it was `ForgeWorker.Archive.Mount`, and keeps the `bind_ro/2`,
+`refresh/2` and `shows?/2` callbacks and the application key, now `:attachments_mount`). It
+**keeps an accepted gap the archive's start had named**: a process that outlived a killed worker
+could plant a link where the folder goes before root mounts over it. **The switch** is
+`FORGE_ATTACHMENTS=bind`, set on the image: without it (a developer's machine, the suite) the worker
+copies into a plain folder.
 
 **A name is never a path**, and the worker does not trust the platform's check: each name is
 validated again with `valid_name?`, and one that is not is refused.
@@ -227,8 +227,9 @@ validated again with `valid_name?`, and one that is not is refused.
 file addresses (`ui.md` § Addressable artifact versions); a project chat's by whoever may open that
 chat, at the chat's addresses, never resolved from another chat or a ticket. A node admin who is not
 a member sees none. A job's token reaches the people's files of its own ticket or its own project
-chat and nothing else. A ticket's files are also in the archive for the project's later jobs
-(`archive.md`), as `<n>/attachments/<file>`; a withdrawn one is neither listed nor served.
+chat and nothing else, by default; a ticket's files are also readable by the project's later jobs
+through MCP (`list_documents`, `read_document`: `archive.md` § What the folder became), a withdrawn
+version is neither listed nor served, and a grant may reach further (`tokens.md` § A job's access).
 
 **Bytes are served under the existing rules**: inline only for a raster image, everything else a
 download, `nosniff` and the sandbox policy on every response. An `.html` or `.svg` file never runs
@@ -313,9 +314,8 @@ files over the API only.
 
 - **The bind mount on a real machine.** The suite drives it through a recording double and the
   fallback copies; no kernel has mounted it. Two real machines (tickets 70's and 75's jobs) showed
-  the folder as an empty `root` directory with no mount, which the archive's start was undoing; the
-  suite now holds the bind through the archive's start (`RecordingBind.bound?/1`), and a bind that
-  stays up on a real machine is still unobserved.
+  the folder as an empty `root` directory with no mount, which the archive's start (since removed,
+  ticket 109) was undoing; a bind that stays up on a real machine is still unobserved.
 - **Whether Claude Code and Codex can read an image from the folder.** Neither is observed here;
   Codex has never run against OpenAI. An agent is told where the file is, and what its harness makes
   of the bytes is the harness's.

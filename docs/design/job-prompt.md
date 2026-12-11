@@ -202,7 +202,6 @@ $FORGE_JOB/commands/<n>-<command>.log    # a resumed run's command logs, read-on
 $FORGE_JOB/commands/entered-<n>-<command>.log  # the logs of the batch that sent it here
 $FORGE_JOB/tickets/index.md              # the project's tickets and open proposals, read-only
 $FORGE_JOB/tickets/<number>.md           # one ticket's body
-$FORGE_JOB/archive/                      # the project's past, read-only and live (archive.md)
 $FORGE_JOB/attachments/                  # the files people attached to the ticket or chat, read-only (attachments.md)
 $FORGE_JOB/conversation.md               # a reopened conversation's past, read-only
 $FORGE_JOB/platform/platform.md          # how the platform works, read-only
@@ -222,25 +221,26 @@ a conversation's directory also holds `history/` (`conversations.md` § Context)
 been reopened, `conversation.md` — what was said before this process started, from the spec's
 `replay` (`conversations.md` § Lifetime). `Dir.prepare/3` removes it when the spec carries none.
 
-**On a Windows machine there is no `archive/` and no memory ceiling, and the prompt says so.** The
-preambles' blocks that describe what a Linux machine gives a job — the archive bullet, the tools and
-devshell paragraph, the memory-ceiling paragraph — are each written twice, in `<!-- linux -->…<!--
-/linux -->` and `<!-- windows -->…<!-- /windows -->` markers (`core/priv/preamble.md` and
-`chat-preamble.md`), and `ForgeCore.Prompt.compose/3` and `continuation/4` take `os:` (default
-`:linux`) and keep one, with the markers stripped. A Windows job is told that **there is no
-`$FORGE_JOB/archive/` and the project's past is not available on this machine** — not handed an empty
-or missing folder without a word — that the shell is Git for Windows' bash with paths written
-`C:/…` and the machine's own programs on `PATH`, and that there is no memory ceiling and so no
-`$FORGE_MEMORY_MAX`. **The preamble's hash is the file's**, markers included, so it does not move
-with the host. `core/priv/platform.md` says in a sentence that a Windows machine has no archive.
+**There is no `archive/` folder** (ticket 109; `archive.md` is retired). The project's past is read
+through forge's MCP server, which every agent job and chat is configured with, and the prompt says
+so in a line and says in one sentence that it is live and not pinned, so a document read there is
+cited by version and is not an input anyone approved for this job (§ Asking for access and
+`core/priv/preamble.md`).
 
-`archive/` is `archive.md`: a read-only mount of the project's past, outside the repository like
-the rest of the directory, made after `Dir.prepare/3` and gone with the job — a resume gets a new
-one. The prompt says in one sentence that it is live and not pinned, so a document read there is
-cited by version and is not an input anyone approved for this job.
+**On a Windows machine there is no memory ceiling, and the prompt says so.** The preambles' blocks
+that describe what a Linux machine gives a job — the tools and devshell paragraph, the
+memory-ceiling paragraph — are each written twice, in `<!-- linux -->…<!-- /linux -->` and
+`<!-- windows -->…<!-- /windows -->` markers (`core/priv/preamble.md` and `chat-preamble.md`), and
+`ForgeCore.Prompt.compose/3` and `continuation/4` take `os:` (default `:linux`) and keep one, with
+the markers stripped. A Windows job is told that the shell is Git for Windows' bash with paths
+written `C:/…` and the machine's own programs on `PATH`, and that there is no memory ceiling and so
+no `$FORGE_MEMORY_MAX`. **The preamble's hash is the file's**, markers included, so it does not move
+with the host. Ticket 101 wrote the archive bullet twice as well, the Windows half saying the
+project's past was not available there; ticket 109's MCP server is reached over HTTP on either
+system, so that bullet is one again and a Windows job is told of the server as a Linux one is.
 
 `attachments/` is `attachments.md`: the people's files of the ticket (or of the project chat), a
-read-only bind mount of a directory the worker keeps, made with the archive's and gone with the job.
+read-only bind mount of a directory the worker keeps, made when the run starts and gone with the job.
 The newest live version of a name has the plain name and earlier ones `stem.v001.ext`. It is brought
 up to the pool at the start of every run, and a chat's at the start of every turn.
 
@@ -403,6 +403,39 @@ enters the queue. On answer, the platform writes a new version of the `answers.m
 adds it to the job's inputs, and resumes the same job, same attempt, with the harness session it
 recorded. Front matter written before the block is ignored until the job ends without open
 blocking questions. There is no timeout and no automatic fallback.
+
+## Asking for access (ticket 109)
+
+A job reads its project through forge's MCP server, which the harness is configured with and the
+manifest names, and may ask for more with `request_access` (`tokens.md` § A job's access). Three
+places in the prompt say so, and each is words the platform composes, so the worker needs no lookup
+(`spec.access`, `spec.access_decision`).
+
+- **The preamble** (`core/priv/preamble.md`, `chat-preamble.md`) and `platform.md` say, instead of
+  the folder: the MCP server reads the project live and pinned to nothing, so cite a version; a
+  stored image comes back as an image and any other file as an address to fetch with
+  `$FORGE_GIT_TOKEN` from `$FORGE_API_URL`; `search_documents` finds text across documents and
+  `list_jobs` is the ledger of the jobs that ran; and **`request_access` ends the run**: the job
+  resumes, on the same session, when a person decides, told what was decided. `platform.md` §
+  Referring to artifacts takes the names it cites from `list_documents` and keeps the
+  `archive/<n>/<file>@N` form, which names a file.
+- **The manifest** (`manifest/2` and `chat_manifest/2`) gains **§ What you can reach in forge**: what
+  the job holds when it starts, in the token list's words (*its own project, read only* when no
+  one has granted it more, or the grant's reach, what it may do and git, and who granted it), that
+  the `forge` MCP server is how it reads, and that `request_access` asks for more. A resumed job's
+  tells it how its request was decided, what was granted and the decider's comment (§ Your request
+  for access, below).
+- **The continuation** (`Prompt.continuation/4`) gains **§ Your request for access** when
+  `spec.access_decision` is set: that the request was granted or refused, **what was granted** (and
+  if it is narrower than what was asked, that it is), who decided, and **the decider's comment**,
+  fenced as an answer is: it is a person's text, carried and never interpreted. A job that was not
+  parked for access has no such section. An open request takes precedence over an `invoke.json`
+  written in the same run: the invocations are dropped and the continuation says to invoke again.
+
+A conversation is told a decision as a turn: a message sent in the decider's name and beginning
+`[Access]`, since `Forge.Conversations` has no message authored by the platform, so Talk draws it as
+the decider's (`conversations.md` § Asking for access). An unasked grant, or a withdrawal,
+tells neither a job nor a chat anything until the next run's manifest.
 
 ## Commands
 
@@ -615,8 +648,8 @@ page, says the store is live and pinned to nothing, and says how to use it: `$FO
 `$FORGE_GIT_TOKEN` as a bearer, over `curl` (`GET` all, `GET`/`PUT`/`DELETE` one key as one encoded
 segment), a write naming the `counter` it expects (`null` for a key it expects absent) and a `409`
 that returns the current value and counter to read again, the limits that a `413` names, and that
-a done or cancelled ticket is read only. It also says a page is cloned by copying its files out of
-`archive/` and seeding the store from `<page>@data.json`. A step's pages are named where its
+a done or cancelled ticket is read only. It also says a page is cloned by copying its files out
+(`read_document` for another ticket's) and seeding the store from the data `read_page` returns. A step's pages are named where its
 documents are (`step_documents/2`). A conversation's preamble has the same as § Writing a page.
 
 ## Attached files
@@ -655,7 +688,7 @@ here rather than from a page that silently will not draw it.
 
 The manifest adds one sentence: a screenshot the ticket keeps is shown with
 `![what it shows](screenshots/<file>)`, using the name as the ticket keeps it, drawn as it was when
-the presentation was written. The line names the other forms (`@N`, `@latest`, `archive/<n>/…`) and
+the presentation was written. The line names the other forms (`@N`, `@latest`, `archive/<n>/…`, which names a file and is not a folder) and
 points to `core/priv/platform.md` § Referring to artifacts from Markdown, which has them with
 examples, and links (`[text](plan.md)`), which the line does not mention. The job preamble and the chat preamble point to it in a line.
 

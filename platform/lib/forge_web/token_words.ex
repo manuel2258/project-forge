@@ -37,8 +37,10 @@ defmodule ForgeWeb.TokenWords do
   Read: documents · Git: read every branch · Register projects*. A token that does nothing says
   *nothing*.
   """
-  @spec capability(Token.t(), ctx()) :: String.t()
-  def capability(%Token{} = token, ctx) do
+  @spec capability(Token.t() | map(), ctx()) :: String.t()
+  # Any map with `areas` and `git_access` is worded as a token is: a job's grant too, through
+  # `ForgeWeb.AccessWords`, so that a grant and a token cannot come to say different things.
+  def capability(%{areas: _areas, git_access: _access} = token, ctx) do
     held = Areas.held(token.areas)
 
     parts =
@@ -49,7 +51,7 @@ defmodule ForgeWeb.TokenWords do
       end
 
     git = if token.git_access == :none, do: [], else: ["Git: " <> git(token, ctx)]
-    register = if token.register_projects, do: ["Register projects"], else: []
+    register = if Map.get(token, :register_projects), do: ["Register projects"], else: []
 
     case parts ++ git ++ register do
       [] -> "nothing"
@@ -67,9 +69,12 @@ defmodule ForgeWeb.TokenWords do
   def git(%{git_access: :reader}, _ctx), do: "read every branch"
 
   def git(%{git_access: :branch} = token, ctx) do
-    case Map.get(ctx[:tickets] || %{}, token.ticket_id) do
-      %{number: number} = ticket -> "write ##{number}'s branch" <> in_project(ticket, ctx)
-      nil -> "write #{String.replace_prefix(token.ref || "a branch", "refs/heads/", "")}"
+    case Map.get(ctx[:tickets] || %{}, Map.get(token, :ticket_id)) do
+      %{number: number} = ticket ->
+        "write ##{number}'s branch" <> in_project(ticket, ctx)
+
+      nil ->
+        "write #{String.replace_prefix(Map.get(token, :ref) || "a branch", "refs/heads/", "")}"
     end
   end
 

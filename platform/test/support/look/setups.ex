@@ -58,6 +58,7 @@ defmodule Forge.Look.Setups do
     "takeover" => Forge.Look.Setups.Takeover,
     "explore" => Forge.Look.Setups.Explore,
     "credential_rules" => Forge.Look.Setups.CredentialRules,
+    "access" => Forge.Look.Setups.Access,
     "windows" => Forge.Look.Setups.Windows
   }
 

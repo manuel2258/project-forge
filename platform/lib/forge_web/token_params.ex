@@ -131,6 +131,14 @@ defmodule ForgeWeb.TokenParams do
       else: {:error, "Choose the #{what}."}
   end
 
+  @doc """
+  The areas a form sent, each at a level it has, as `{:ok, %{area => level}}`, or the words for what
+  is wrong. A grant's sheet (`ForgeWeb.GrantParams`) reads its areas with this one function, so a
+  grant and a token cannot disagree about what a level is.
+  """
+  @spec parse_areas(map() | nil) :: {:ok, %{Areas.area() => atom()}} | {:error, String.t()}
+  def parse_areas(sent), do: areas(sent)
+
   # Every area, at a level it has: Decisions is *none* or *write*, and an area the form did not
   # name is *none*. An area that is not one of the seven is a forged key.
   defp areas(nil), do: {:ok, Map.new(@areas, &{&1, :none})}

@@ -240,7 +240,7 @@ defmodule ForgeWeb.Api.HoldMilestonesApiTest do
     assert Repo.get!(Forge.Milestones.Milestone, foreign.id).name == "Theirs"
   end
 
-  test "a write token does it as the API, a read token is refused, a job's is no token", %{
+  test "a write token does it as the API, a read token is refused, a job's holds no write", %{
     conn: conn,
     project: project,
     user: user
@@ -260,7 +260,7 @@ defmodule ForgeWeb.Api.HoldMilestonesApiTest do
 
     job = Forge.ForgeFixtures.job_fixture(%{ticket: ticket, attempt: 2})
     {:ok, job_secret, _} = Tokens.issue(project, job_id: job.id)
-    assert conn |> as(job_secret) |> post(url <> "/release") |> json_response(401)
+    assert conn |> as(job_secret) |> post(url <> "/release") |> json_response(403)
     assert Tickets.get!(ticket.id).held_at
   end
 

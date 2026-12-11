@@ -54,11 +54,12 @@ defmodule ForgeWeb.QueueLive do
   alias Forge.Tickets.{Doing, Past, Views}
   alias ForgeCore.Workflow
 
-  alias ForgeWeb.Components.Snooze
+  alias ForgeWeb.Components.{Access, GrantSheet, Snooze}
 
   alias ForgeWeb.{
     Diff,
     Format,
+    Granting,
     ProjectTickets,
     PushEvents,
     QueueItems,
@@ -101,6 +102,7 @@ defmodule ForgeWeb.QueueLive do
        bring_refusal: nil
      )
      |> ForgeWeb.Operator.Decision.init()
+     |> Granting.init()
      # The queue button's signals reload this page too, so its count moves with the button's —
      # and is the button's, read once (`ForgeWeb.Frame.follow/3`).
      |> ForgeWeb.Frame.follow(&load/1, & &1.assigns.decisions)
@@ -261,6 +263,7 @@ defmodule ForgeWeb.QueueLive do
   defp key(%{kind: :questions, version: version}), do: "questions-#{version.id}"
   defp key(%{kind: :chat, detail: detail}), do: "chat-#{detail.chat_id}"
   defp key(%{kind: :accounts}), do: "accounts"
+  defp key(%{kind: :access, detail: %{request: request}}), do: "access-#{request.id}"
   defp key(%{kind: :schedule, detail: detail}), do: "schedule-#{detail.id}"
   defp key(%{kind: kind, ticket: ticket}), do: "#{kind}-#{ticket.id}"
 
@@ -527,6 +530,12 @@ defmodule ForgeWeb.QueueLive do
     end
   end
 
+  # A job's request: the job's own page is the one place to see all it did, which the item links.
+  defp kind_detail(%{kind: :access, detail: %{job_id: job_id}}, _ctx) do
+    job = Jobs.get!(job_id)
+    %{job: job, grant: Forge.Grants.in_force(job)}
+  end
+
   defp kind_detail(%{kind: :stuck}, ctx) do
     %{
       attempt: attempt(Enum.find(ctx.past, & &1.current), ctx.ticket),
@@ -730,6 +739,12 @@ defmodule ForgeWeb.QueueLive do
   defp dispatch("way:" <> _ = event, params, socket),
     do: {:noreply, WayForward.state(event, params, socket)}
 
+  # A request for access: the sheet (opened, changed, folded, submitted), the word that goes with a
+  # refusal and the refusal itself (`ForgeWeb.Granting`). The job is named by the press and resolved
+  # against the viewer's membership; what is decided moves the pass on in place.
+  defp dispatch("grant:" <> _ = event, params, socket), do: granting(event, params, socket)
+  defp dispatch("access:" <> _ = event, params, socket), do: granting(event, params, socket)
+
   # **The queue approves only through the bar** (`way:take`: an approval's Approve and Reject, a
   # step's Accept, each re-read and checked as on the ticket's page). A *transition* that records an
   # approval or enters a merging state is never taken here, whichever way the event arrives — a row
@@ -780,6 +795,13 @@ defmodule ForgeWeb.QueueLive do
   defp take({:action, event, params}, socket) do
     {:noreply, socket} = deciding(event, params, socket)
     {:noreply, ForgeWeb.Operator.Decision.settle(socket)}
+  end
+
+  defp granting(event, params, socket) do
+    case Granting.handle(event, params, socket) do
+      {:decided, socket} -> {:noreply, socket |> update(:pass, &QueuePass.decide/1) |> load()}
+      {:state, socket} -> {:noreply, socket}
+    end
   end
 
   # An event that decides the item on screen. Taken, the item is decided and the pass moves on in
@@ -915,6 +937,8 @@ defmodule ForgeWeb.QueueLive do
           menu={@snooze_menu}
           last={@last_choice}
           bring_refusal={@bring_refusal}
+          access_error={@access_error}
+          access_words={@access_words}
           now={@now}
         />
         <%!-- Beside the dock, never in it: the card of questions in the dock is a form. --%>
@@ -926,8 +950,10 @@ defmodule ForgeWeb.QueueLive do
         />
       </:composer>
 
-      <:sheet :if={@way && way_offered?(@way)}>
+      <:sheet :if={(@way && way_offered?(@way)) || @grant_sheet}>
+        <GrantSheet.sheet sheet={@grant_sheet} />
         <WayForward.sheet
+          :if={@way && way_offered?(@way)}
           way={@way}
           inputs={@way_inputs}
           open={@decision_open}
@@ -1094,6 +1120,7 @@ defmodule ForgeWeb.QueueLive do
 
   defp row_latest(%{kind: :stuck, detail: %{reason: reason}}) when is_binary(reason), do: reason
   defp row_latest(%{kind: :approval} = item), do: "→ #{item.detail["to"]}"
+  defp row_latest(%{kind: :access, detail: d}), do: "#{d.state} ##{d.attempt} asks for access"
 
   defp row_latest(%{kind: :questions, version: version}),
     do: "#{version.artifact.name} v#{version.version}"
@@ -1150,6 +1177,7 @@ defmodule ForgeWeb.QueueLive do
       <.stuck :if={@item.kind == :stuck} item={@item} detail={@detail} me={@me} />
       <.chat_reply :if={@item.kind == :chat} item={@item} detail={@detail} />
       <.schedule_alert :if={@item.kind == :schedule} item={@item} />
+      <.access_ask :if={@item.kind == :access} item={@item} detail={@detail} />
     </article>
     """
   end
@@ -1512,6 +1540,26 @@ defmodule ForgeWeb.QueueLive do
   attr :item, :map, required: true
   attr :detail, :map, required: true
 
+  # A conversation that asked for access shows the request in place of its reply, as its questions
+  # are (`docs/design/ui.md` § Access).
+  defp chat_reply(%{item: %{detail: %{access: %{}}}} = assigns) do
+    ~H"""
+    <section id="queue-reply" class="queue-block">
+      <Access.request
+        id="queue-access-card"
+        request={@item.detail.access}
+        project={@item.project}
+        grant={nil}
+      />
+      <div class="queue-links">
+        <.link navigate={~p"/chats/#{@item.detail.chat_id}"} class="queue-link">
+          Open the chat ›
+        </.link>
+      </div>
+    </section>
+    """
+  end
+
   defp chat_reply(assigns) do
     ~H"""
     <section id="queue-reply" class="queue-block">
@@ -1545,6 +1593,34 @@ defmodule ForgeWeb.QueueLive do
 
   defp schedule_path(%{project: project, detail: detail}),
     do: ForgeWeb.SchedulesView.path(%{name: project}, detail)
+
+  attr :item, :map, required: true
+  attr :detail, :map, required: true
+
+  # A job's request for access (`docs/design/ui.md` § The queue, § Access): why, in the agent's own
+  # words and as text, what it asks for in the token list's words, and a link to the whole job.
+  defp access_ask(assigns) do
+    ~H"""
+    <section id="queue-access" class="queue-block">
+      <Access.request
+        id="queue-access-card"
+        request={@item.detail.request}
+        project={@item.project}
+        grant={@detail[:grant]}
+      />
+      <div class="queue-links">
+        <.link
+          :if={@detail[:job]}
+          id="queue-access-job"
+          navigate={~p"/tickets/#{@item.project}/#{@item.ticket.number}/jobs/#{@item.detail.job_id}"}
+          class="queue-link"
+        >
+          The whole job ›
+        </.link>
+      </div>
+    </section>
+    """
+  end
 
   attr :item, :map, required: true
 
@@ -1586,6 +1662,8 @@ defmodule ForgeWeb.QueueLive do
   attr :menu, :any, default: nil, doc: "the open snooze menu (`ForgeWeb.Snoozing`), or nil"
   attr :last, :atom, default: nil, doc: "the choice last made for this item"
   attr :bring_refusal, :string, default: nil
+  attr :access_error, :string, default: nil, doc: "what a request's decision was refused with"
+  attr :access_words, :map, default: %{}, doc: "the word typed for each request, by its id"
   attr :now, :any, required: true
 
   # Anything to press or to be told: a way, or a link to where the ticket decides.
@@ -1593,6 +1671,79 @@ defmodule ForgeWeb.QueueLive do
 
   # The foot of the item: Later, and its way on. Questions are the card in its split pane, with
   # Later in the card's own foot beside Send.
+  # A request for access, a job's or a chat's: a word for the job above Later, Refuse and Review and
+  # grant (`docs/design/ui.md` § The queue, § Access). Refuse sends the word as its comment; Review
+  # and grant opens the sheet, which decides it. **The word is the page's, typed or not, and is data to
+  # the job**: it is never read as an instruction by anything here.
+  defp dock(%{item: %{kind: kind, detail: detail}} = assigns)
+       when kind == :access or
+              (kind == :chat and is_map_key(detail, :access) and detail.access != nil) do
+    request = if kind == :access, do: detail.request, else: detail.access
+
+    assigns =
+      assign(assigns,
+        request: request,
+        job_id: if(kind == :access, do: detail.job_id, else: detail.chat_id)
+      )
+
+    ~H"""
+    <div id="queue-dock" class="queue-dock">
+      <.error_note :if={@access_error} id="queue-access-error">{@access_error}</.error_note>
+      <form
+        id="access-word-form"
+        phx-change="access:word"
+        phx-submit="access:refuse"
+        class="access-word"
+      >
+        <input type="hidden" name="job" value={@job_id} />
+        <input type="hidden" name="request" value={@request.id} />
+        <.input
+          id="access-word"
+          name="comment"
+          type="textarea"
+          label="A word to the job"
+          value={@access_words[@request.id]}
+          placeholder="Sent with a refusal"
+          rows="2"
+          maxlength="2000"
+        />
+      </form>
+      <.later item={@item} menu={@menu} last={@last} />
+      <.button
+        id="access-refuse"
+        type="submit"
+        form="access-word-form"
+        variant="outline"
+        fill
+        phx-disable-with="Refusing…"
+      >
+        Refuse
+      </.button>
+      <.button
+        id="access-review"
+        type="button"
+        variant="decision"
+        fill
+        phx-click="grant:open"
+        phx-value-job={@job_id}
+        phx-value-from="request"
+      >
+        Review and grant
+      </.button>
+      <.button
+        :if={@item.kind == :chat}
+        id="access-open-chat"
+        variant="outline"
+        fill
+        chevron
+        navigate={~p"/chats/#{@item.detail.chat_id}"}
+      >
+        Open the chat
+      </.button>
+    </div>
+    """
+  end
+
   defp dock(%{item: %{kind: :questions}} = assigns) do
     ~H"""
     <.split_pane id="queue-pane">
@@ -2006,6 +2157,9 @@ defmodule ForgeWeb.QueueLive do
   defp kind_label(%{kind: :approval} = item),
     do: "approval · #{item.ticket.state} → #{item.detail["to"]}"
 
+  defp kind_label(%{kind: :access} = item),
+    do: "access asked · #{item.detail.state} ##{item.detail.attempt}"
+
   defp kind_label(item), do: QueueItems.kind(item)
 
   defp sentence(%{kind: :questions, questions: [question]}), do: question.text
@@ -2016,6 +2170,12 @@ defmodule ForgeWeb.QueueLive do
 
   # What it said, not what it is: a conversation waiting on you is waiting with its last reply
   # on screen, and that reply is the thing you are deciding about.
+  defp sentence(%{kind: :access, detail: %{request: request}}),
+    do: ForgeWeb.AccessWords.sentence(request)
+
+  defp sentence(%{kind: :chat, detail: %{access: %{} = request}}),
+    do: ForgeWeb.AccessWords.chat_sentence(request)
+
   defp sentence(%{kind: :chat} = item) do
     case item.detail.questions do
       [] -> first_line(item.detail.text)

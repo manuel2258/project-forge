@@ -42,10 +42,20 @@ defmodule Forge.Git.Token do
 
     embeds_one :areas, Forge.Tokens.Areas, on_replace: :update
     field :register_projects, :boolean, default: false
-    field :last_used_via, Ecto.Enum, values: [:git, :api, :mcp, :archive]
+
+    # `:archive` is written by nothing since ticket 109 took the archive door away, and stays in the
+    # list because rows written before it carry it: dropping it would make `Repo.get` raise on them.
+    # Removing it is an equivalent mutant for every test but one that loads such a row.
+    field :last_used_via, Ecto.Enum, values: [:git, :api, :mcp, :archive, :pages]
     field :expires_at, :utc_datetime
     field :revoked_at, :utc_datetime
     field :last_used_at, :utc_datetime
+
+    # A job's token only: the grant in force for its job, loaded **on every request** by
+    # `Forge.Grants.load/1` (never stored on the row, so the row never changes). `:unloaded` is what
+    # a path that forgot to load it holds, and `Forge.Tokens.Guard` raises on it rather than answer
+    # as though the job had no grant (`docs/design/tokens.md` § A job's access).
+    field :grant, :any, virtual: true, default: :unloaded
 
     belongs_to :project, Forge.Projects.Project
     belongs_to :owner, Forge.Accounts.User

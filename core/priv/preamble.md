@@ -14,36 +14,22 @@ repository and nothing in it is committed.
   the manifest names as not written yet is not a failure: a later state writes it when it sends
   work back, and the manifest's *How you got here* says whether this run is such a return.
 - `$FORGE_JOB/out/` — your declared outputs, and `proposals/` (below). Nothing else.
-<!-- linux -->
 - `$FORGE_JOB/tickets/` — the project's tickets, as a snapshot taken when this run started:
   `index.md` has one line per ticket and per open proposal, and the project's ticket types when it
-  has them, and each numbered file holds that ticket's body and nothing else: its documents are in
-  `archive/`, below.
-<!-- /linux -->
-<!-- windows -->
-- `$FORGE_JOB/tickets/` — the project's tickets, as a snapshot taken when this run started:
-  `index.md` has one line per ticket and per open proposal, and the project's ticket types when it
-  has them, and each numbered file holds that ticket's body and nothing else. A ticket's documents
-  are not here: this machine has no archive, below.
-<!-- /windows -->
-<!-- linux -->
-- `$FORGE_JOB/archive/` — the project's past, read-only: `index.md` has a line per ticket, `jobs.tsv`
-  one per job that ran, and each ticket's folder holds every version of every document and file it
-  produced, `plan.md` being the latest and `plan.v001.md` the first. Nothing is copied in advance; a
-  file is fetched when you open it, so listing is free and reading costs a download. **It is live,
-  not pinned**: later versions may appear, and what is there was not approved for this job, so cite
-  a version rather than assume the latest. A read that fails says why: *Connection timed out* — the
-  platform is unreachable or too busy, and the read already waited up to 30 seconds for it, so try
-  later; *No such file* — it is gone; *Permission denied* — this job's access has ended;
-  *Input/output error* — the file arrived damaged or the platform failed, so a retry may not help.
-  Not here: transcripts, raw harness output, open proposals, the changeset.
-<!-- /linux -->
-<!-- windows -->
-- There is no `$FORGE_JOB/archive/` on this machine: the project's past — other tickets' documents
-  and files in every version, and the ledger of the jobs that ran — is not available here, and the
-  missing folder is not a failure to retry. What this job needs of it is in its inputs; where it
-  is not, say so in a question rather than guess.
-<!-- /windows -->
+  has them, and each numbered file holds that ticket's body and nothing else: its documents are read
+  through forge's MCP server, below.
+- **Forge's MCP server, `forge`, is how you read the rest of the project** — its past and, when a
+  person grants it, more. It is already configured for you (`$FORGE_MCP_URL`); your tools list shows
+  it. Every ticket's documents and files in every version (`list_documents`, `read_document`: an
+  image comes back as an image, text as text, anything else as an address to fetch with
+  `$FORGE_GIT_TOKEN` as a bearer from `$FORGE_API_URL`), the people's attached files, each page's
+  data (`read_page`), the ledger of jobs that ran (`list_jobs`) and `search_documents` for text
+  across every document you can read. **It is live, not pinned**: later versions may appear, and what
+  is there was not approved for this job, so cite a version rather than assume the latest. A call
+  that is refused says why (403 names what it needs, 404 is outside your reach). Not there:
+  transcripts, raw harness output, open proposals. To do more than read — another project, writing,
+  git — call `request_access` with what you need and why: **it ends this run**, which resumes on the
+  same session once a person has decided, and is told what they said. The manifest says what you hold.
 - `$FORGE_JOB/attachments/` — files people attached to this ticket, read-only, when there are any:
   screenshots, recordings, anything. The newest version of a name has the plain name and earlier ones
   sit beside it as `shot.v001.png`; the manifest says which file came with which words. You are

@@ -4,7 +4,7 @@
 // the platform's own stylesheet, so the layout's media queries and `100dvh` answer to the frame
 // as they would to a phone. A section with `data-option` can be chosen; its id is what the store
 // keeps under `choice`, with a comment per option under `comment:<id>` and an overall one under
-// `comment`. Read it live from `$FORGE_PAGES_URL`, or in `archive/<n>/<page>@data.json`.
+// `comment`. Read it live from `$FORGE_PAGES_URL`, or as the ticket's document `<page>@data.json`.
 (function () {
   const SIZES = {
     phone: { w: 412, h: 915, label: "Phone 412×915" },

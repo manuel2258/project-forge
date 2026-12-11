@@ -143,6 +143,10 @@ defmodule Forge.CLI do
     "STUCK     #{label(ticket)}  in #{d.state}; choose a transition with forge.transition"
   end
 
+  defp queue_line(%{kind: :access, ticket: ticket, detail: d}) do
+    "ACCESS    #{label(ticket)}  #{d.state} ##{d.attempt} asks: #{ForgeWeb.AccessWords.asked_line(d.request)}"
+  end
+
   defp queue_line(%{kind: :schedule, project: project, detail: d}) do
     "SCHEDULE  #{project.name}  #{d.name}: #{d.reason}"
   end

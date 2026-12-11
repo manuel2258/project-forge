@@ -35,7 +35,7 @@ defmodule ForgeWeb.ChatLive do
 
   alias Forge.Git.Url
   alias ForgeWeb.{ChatViews, Diff, JobStream, TicketViews, Transcript, WayForward, WorkScreen}
-  alias ForgeWeb.Components.StepAccept
+  alias ForgeWeb.Components.{GrantSheet, StepAccept}
   alias ForgeWeb.Operator.Decision
 
   @tabs ~w(talk changes docs activity)
@@ -67,6 +67,7 @@ defmodule ForgeWeb.ChatLive do
        addresses: %{}
      )
      |> Decision.init()
+     |> ForgeWeb.Granting.init()
      |> assign(activity: JobStream.new(chat.id), reach: reach(socket))
      |> ForgeWeb.Capacity.project(project)
      |> open_talk()
@@ -145,7 +146,7 @@ defmodule ForgeWeb.ChatLive do
 
     ids =
       for %{type: type, actor: %{"kind" => "user", "id" => id}} <- JobStream.held(stream),
-          type in Forge.Queue.Words.types(),
+          type in Forge.Queue.Words.types() or String.starts_with?(type, "access."),
           id != me,
           not is_map_key(known, id),
           uniq: true,
@@ -165,6 +166,7 @@ defmodule ForgeWeb.ChatLive do
     socket
     |> assign(
       chat: chat,
+      access: ForgeWeb.Granting.view(chat, project, socket.assigns.current_scope.user),
       docs: docs(chat, project, ticket) ++ attached_docs(socket, chat, project, ticket),
       # What the box is drawn with (the pool's room), and what came with each message, read again
       # whenever the page loads: a file withdrawn since is *withdrawn* where its link was.
@@ -210,6 +212,12 @@ defmodule ForgeWeb.ChatLive do
     |> assign_strip()
     |> fold()
     |> assign_decision()
+  end
+
+  # A grant, a refusal or a withdrawal, then the page is read again.
+  defp access_event(event, params, socket) do
+    {_outcome, socket} = ForgeWeb.Granting.handle(event, params, socket)
+    {:noreply, load(socket)}
   end
 
   # A reload reads what arrived above what each stream holds, rather than the stream again: the
@@ -549,6 +557,14 @@ defmodule ForgeWeb.ChatLive do
 
   def handle_event("way:take", _params, socket), do: {:noreply, socket}
 
+  # Granting access to the conversation, refusing its request and withdrawing a grant
+  # (`ForgeWeb.Granting`): the conversation is named by the press and resolved against the viewer's
+  # membership, then by `Forge.Operator`.
+  def handle_event("grant:" <> _ = event, params, socket), do: access_event(event, params, socket)
+
+  def handle_event("access:" <> _ = event, params, socket),
+    do: access_event(event, params, socket)
+
   def handle_event("way:" <> _ = event, params, socket),
     do: {:noreply, WayForward.state(event, params, socket)}
 
@@ -780,7 +796,6 @@ defmodule ForgeWeb.ChatLive do
       capacity={@capacity}
       title={@title}
       subline={@subline}
-      details_path={details_path(assigns)}
       mark={@step_mark || if(@responding, do: :job)}
       running={@responding}
       context={context(@project, @ticket, @step)}
@@ -802,8 +817,9 @@ defmodule ForgeWeb.ChatLive do
           tab={@tab}
         />
       </:decision>
-      <:details :if={!details_path(assigns)}>
-        <ChatViews.details {assigns} now={@at} />
+      <:details>
+        <ChatViews.step_details :if={@step} {assigns} />
+        <ChatViews.details :if={!@step} {assigns} now={@at} />
       </:details>
 
       <:composer :if={@tab in ["talk", "changes"]}>
@@ -818,8 +834,10 @@ defmodule ForgeWeb.ChatLive do
           refusal={@refusal}
         />
       </:composer>
-      <:sheet :if={@way}>
+      <:sheet :if={@way || @grant_sheet}>
+        <GrantSheet.sheet sheet={@grant_sheet} />
         <WayForward.sheet
+          :if={@way}
           way={@way}
           inputs={@way_inputs}
           open={@decision_open}
@@ -969,13 +987,6 @@ defmodule ForgeWeb.ChatLive do
 
   # The parent, at the top bar's right end: a step's and a project chat's project, a ticket
   # chat's ticket.
-  # A step's conversation is the ticket's own work, so its title opens the ticket's details and not
-  # the conversation's facts (`docs/design/ui.md` § The details).
-  defp details_path(%{step: %{}, project: project, ticket: %{} = ticket}),
-    do: ~p"/tickets/#{project.name}/#{ticket.number}?details=1"
-
-  defp details_path(_assigns), do: nil
-
   defp context(project, _ticket, %{}), do: {project.name, ~p"/projects/#{project.name}"}
   defp context(project, ticket, nil), do: {context_label(project, ticket), back(project, ticket)}
 

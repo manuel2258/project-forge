@@ -203,6 +203,9 @@ defmodule ForgeWeb.ProjectTickets do
 
   defp decision(%{kind: :chat}, _items), do: "Its conversation waits for your reply."
 
+  defp decision(%{kind: :access, detail: detail}, _items),
+    do: "#{detail.state} ##{detail.attempt} asks for access: it waits for your decision."
+
   defp decision(_item, _items), do: "Waits on you."
 
   @doc """

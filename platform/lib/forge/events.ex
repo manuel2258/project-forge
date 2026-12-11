@@ -70,7 +70,7 @@ defmodule Forge.Events do
   defp project_key(attrs), do: attrs[:project_id] || attrs["project_id"]
 
   defp lookup(schema, id) do
-    Repo.one(from r in schema, where: r.id == ^id, select: r.project_id)
+    Repo.one(from(r in schema, where: r.id == ^id, select: r.project_id))
   end
 
   # **Recorded, and not listed.** A job that opens three hundred files writes three hundred of
@@ -87,9 +87,10 @@ defmodule Forge.Events do
   @spec archive_reads(String.t()) :: [Event.t()]
   def archive_reads(job_id) do
     Repo.all(
-      from e in Event,
+      from(e in Event,
         where: e.job_id == ^job_id and e.type == "job.archive_read",
         order_by: e.seq
+      )
     )
   end
 
@@ -101,9 +102,10 @@ defmodule Forge.Events do
   @spec command_step_events_many([String.t()]) :: [Event.t()]
   def command_step_events_many(job_ids) do
     Repo.all(
-      from e in Event,
+      from(e in Event,
         where: e.job_id in ^job_ids and e.type in ["command.step", "command.steps_unrecorded"],
         order_by: e.seq
+      )
     )
   end
 
@@ -114,10 +116,11 @@ defmodule Forge.Events do
   @spec newest_for_ticket(String.t(), pos_integer()) :: [Event.t()]
   def newest_for_ticket(ticket_id, limit) do
     Repo.all(
-      from e in Event,
+      from(e in Event,
         where: e.ticket_id == ^ticket_id and e.type not in ^@unlisted,
         order_by: [desc: e.seq],
         limit: ^limit
+      )
     )
   end
 
@@ -125,7 +128,7 @@ defmodule Forge.Events do
   @spec of_type_for_ticket(String.t(), String.t()) :: [Event.t()]
   def of_type_for_ticket(ticket_id, type) do
     Repo.all(
-      from e in Event, where: e.ticket_id == ^ticket_id and e.type == ^type, order_by: e.seq
+      from(e in Event, where: e.ticket_id == ^ticket_id and e.type == ^type, order_by: e.seq)
     )
   end
 
@@ -138,10 +141,11 @@ defmodule Forge.Events do
   def merge_queue_for_ticket(ticket_id) do
     events =
       Repo.all(
-        from e in Event,
+        from(e in Event,
           where: e.ticket_id == ^ticket_id,
           where: fragment("starts_with(?, 'merge_queue.')", e.type) or e.type == "ticket.merged",
           order_by: e.seq
+        )
       )
 
     if Enum.any?(events, &String.starts_with?(&1.type, "merge_queue.")), do: events, else: []
@@ -155,13 +159,14 @@ defmodule Forge.Events do
   @spec said_for_ticket(String.t(), [String.t()], pos_integer()) :: [Event.t()]
   def said_for_ticket(ticket_id, types, limit) do
     Repo.all(
-      from e in Event,
+      from(e in Event,
         where: e.ticket_id == ^ticket_id and e.type in ^types,
         where:
           e.type != "ticket.admitted" or
             fragment("jsonb_typeof(?->'schedule') = 'object'", e.payload),
         order_by: [desc: e.seq],
         limit: ^limit
+      )
     )
   end
 
@@ -169,7 +174,7 @@ defmodule Forge.Events do
   @spec answered_with_files(String.t()) :: [Event.t()]
   def answered_with_files(ticket_id) do
     Repo.all(
-      from e in Event,
+      from(e in Event,
         where: e.ticket_id == ^ticket_id and e.type == "question.answered",
         where:
           fragment(
@@ -177,6 +182,7 @@ defmodule Forge.Events do
             e.seq
           ),
         order_by: e.seq
+      )
     )
   end
 
@@ -201,7 +207,7 @@ defmodule Forge.Events do
     |> paged(paging)
   end
 
-  defp paged(query, []), do: Repo.all(from e in query, order_by: e.seq)
+  defp paged(query, []), do: Repo.all(from(e in query, order_by: e.seq))
 
   defp paged(query, paging) do
     query = if before = paging[:before], do: from(e in query, where: e.seq < ^before), else: query
@@ -222,10 +228,11 @@ defmodule Forge.Events do
   @spec for_job_types(String.t(), [String.t()], non_neg_integer()) :: [Event.t()]
   def for_job_types(job_id, types, after_seq \\ 0) do
     Repo.all(
-      from e in Event,
+      from(e in Event,
         where: e.job_id == ^job_id and e.type in ^types and e.type not in ^@unlisted,
         where: e.seq > ^after_seq,
         order_by: e.seq
+      )
     )
   end
 
@@ -233,10 +240,11 @@ defmodule Forge.Events do
   @spec latest_for_job(String.t(), String.t()) :: Event.t() | nil
   def latest_for_job(job_id, type) do
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where: e.job_id == ^job_id and e.type == ^type,
         order_by: [desc: e.seq],
         limit: 1
+      )
     )
   end
 
@@ -259,11 +267,12 @@ defmodule Forge.Events do
   @spec entered_state_at(String.t()) :: DateTime.t() | nil
   def entered_state_at(ticket_id) do
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where: e.ticket_id == ^ticket_id and e.type in ^@entering,
         order_by: [desc: e.seq],
         limit: 1,
         select: e.inserted_at
+      )
     )
   end
 
@@ -275,11 +284,12 @@ defmodule Forge.Events do
   @spec latest_text_for_job(String.t()) :: Event.t() | nil
   def latest_text_for_job(job_id) do
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where: e.job_id == ^job_id and e.type == "job.harness.text",
         where: fragment("(? ->> 'parent_tool_use_id') IS NULL", e.payload),
         order_by: [desc: e.seq],
         limit: 1
+      )
     )
   end
 
@@ -293,10 +303,11 @@ defmodule Forge.Events do
   @spec earliest_for_job(String.t(), String.t()) :: Event.t() | nil
   def earliest_for_job(job_id, type) do
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where: e.job_id == ^job_id and e.type == ^type,
         order_by: [asc: e.seq],
         limit: 1
+      )
     )
   end
 
@@ -308,10 +319,11 @@ defmodule Forge.Events do
   @spec jumps_for_ticket(String.t()) :: [Event.t()]
   def jumps_for_ticket(ticket_id) do
     Repo.all(
-      from e in Event,
+      from(e in Event,
         where: e.ticket_id == ^ticket_id and e.type == "transition.taken",
         where: fragment("?->>'jump' = 'true'", e.payload),
         order_by: e.seq
+      )
     )
   end
 
@@ -350,10 +362,11 @@ defmodule Forge.Events do
   @spec latest_for_node(String.t()) :: Event.t() | nil
   def latest_for_node(type) do
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where: e.type == ^type and is_nil(e.ticket_id) and is_nil(e.job_id),
         order_by: [desc: e.seq],
         limit: 1
+      )
     )
   end
 
@@ -361,10 +374,11 @@ defmodule Forge.Events do
   @spec latest_for_ticket(String.t(), String.t()) :: Event.t() | nil
   def latest_for_ticket(ticket_id, type) do
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where: e.ticket_id == ^ticket_id and e.type == ^type,
         order_by: [desc: e.seq],
         limit: 1
+      )
     )
   end
 
@@ -379,10 +393,11 @@ defmodule Forge.Events do
   @spec for_project(String.t(), pos_integer()) :: [Event.t()]
   def for_project(project_id, limit) do
     Repo.all(
-      from e in Event,
+      from(e in Event,
         where: e.project_id == ^project_id and e.type not in ^@unlisted,
         order_by: [desc: e.seq],
         limit: ^limit
+      )
     )
   end
 
@@ -480,6 +495,10 @@ defmodule Forge.Events do
   def subscribe_chats, do: Phoenix.PubSub.subscribe(Forge.PubSub, @chats_topic)
 
   @queue_topic "queue"
+
+  @doc "Tells every queue that something in `project_id` may have changed: a request for access, say."
+  @spec notify_queue(String.t()) :: :ok
+  def notify_queue(project_id), do: queue_changed(project_id)
 
   defp queue_changed(project_id),
     do: Phoenix.PubSub.broadcast(Forge.PubSub, @queue_topic, {:queue_changed, project_id})
@@ -803,6 +822,13 @@ defmodule Forge.Events do
     "kept the work of a job whose branch had moved: #{how} (via #{p["via"]})"
   end
 
+  # A request for access and what a person did about it, in the words the screens use, without who:
+  # the actor is the event's. The agent's reason and the person's comment are text, bounded where the
+  # summary is, and never opened (`docs/design/ui.md` § Access).
+  defp describe(%Event{type: type, payload: p}, bound)
+       when type in ~w(access.requested access.granted access.refused access.withdrawn),
+       do: Forge.Grants.Words.event(type, p, &bounded(&1, 200, bound))
+
   defp describe(%Event{type: "ticket.stopped", payload: %{"state" => state}}, _bound),
     do: "stopped the run in #{state} while on hold; it runs again when released"
 
@@ -1075,6 +1101,16 @@ defmodule Forge.Events do
   # the token's id and name as they were, so a revoked or renamed row reads the same.
   def encode_actor({:user, id, {:via, token_id, name}}),
     do: %{"kind" => "user", "id" => id, "via" => %{"id" => token_id, "name" => name}}
+
+  # A person through a job or conversation they granted access to: the same `via`, with the job it
+  # was, so a page draws *via implementing #2* where a token's reads *via token ci-reader*
+  # (`Forge.Grants`); `name` is the job's words as they were.
+  def encode_actor({:user, id, {:via_job, token_id, job_id, words}}),
+    do: %{
+      "kind" => "user",
+      "id" => id,
+      "via" => %{"id" => token_id, "name" => words, "job_id" => job_id}
+    }
 
   def encode_actor({:job, id}), do: %{"kind" => "job", "id" => id}
 

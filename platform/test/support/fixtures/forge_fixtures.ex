@@ -187,7 +187,7 @@ defmodule Forge.ForgeFixtures do
   def protocol_before_usage(job) do
     job
     |> Forge.Jobs.protocol_needs()
-    |> Keyword.drop([:usage, :attachments, :lfs, :chat, :pages, :lease])
+    |> Keyword.drop([:usage, :mcp, :attachments, :lfs, :chat, :pages, :lease])
     |> Keyword.values()
     |> Enum.max()
   end
@@ -199,7 +199,7 @@ defmodule Forge.ForgeFixtures do
   def protocol_before_attachments(job) do
     job
     |> Forge.Jobs.protocol_needs()
-    |> Keyword.drop([:attachments, :lfs, :chat, :pages, :lease])
+    |> Keyword.drop([:mcp, :attachments, :lfs, :chat, :pages, :lease])
     |> Keyword.values()
     |> Enum.max()
   end

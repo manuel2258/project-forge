@@ -815,8 +815,8 @@ defmodule Forge.CommandsTest do
     # branch, and a release that acts on that without 8's squash loses every turn after the merge
     # (`worker-channel.md` § Versions).
     #
-    # Its archive is the largest of these for a workflow job and a conversation, which is why the
-    # reasons are read apart (`Jobs.protocol_needs/1`): the whole would say 9 for both.
+    # Its MCP server is the largest of these for a workflow job and a conversation, which is why the
+    # reasons are read apart (`Jobs.protocol_needs/1`): the whole would say 20 for both.
     test "asks a command for protocol 2, a workflow job 3 and a conversation 8", context do
       [job] = pending(context.ticket)
       assert Jobs.protocol_needs(job)[:kind] == 3
@@ -829,17 +829,18 @@ defmodule Forge.CommandsTest do
       assert Jobs.protocol_needs(%Job{kind: :chat})[:kind] == 8
     end
 
-    # A command has no archive folder, so a worker without one may run it; the others need 9
-    # (`docs/design/archive.md` § The worker's side).
-    test "asks a workflow job and a conversation for protocol 9, and a command for nothing of it",
+    # A command is handed no MCP server, so a worker without one may run it; the others need 21
+    # (`docs/design/tokens.md` § A job's access).
+    test "asks a workflow job and a conversation for protocol 21, and a command for nothing of it",
          context do
       [job] = pending(context.ticket)
-      assert protocol_before_usage(job) == 9
-      assert protocol_before_usage(%Job{kind: :chat}) == 9
-      assert Jobs.protocol_needs(job)[:archive] == 9
+      assert Jobs.protocol_needs(job)[:mcp] == 21
+      assert Jobs.protocol_needs(%Job{kind: :chat})[:mcp] == 21
+      assert protocol_before_usage(job) == 3
+      assert protocol_before_usage(%Job{kind: :chat}) == 8
 
       [build | _] = pending(implement(context), :command)
-      assert Jobs.protocol_needs(build)[:archive] == 0
+      assert Jobs.protocol_needs(build)[:mcp] == 0
     end
 
     # The scheduler's own demand: a protocol 2 release serving the project is not handed an agent,
@@ -853,9 +854,9 @@ defmodule Forge.CommandsTest do
       assert Jobs.get!(job.id).status == :pending
     end
 
-    # `docs/design/archive.md`: a release from before the archive would start the job without the
-    # folder its prompt describes, so the scheduler gives it neither a workflow job nor a chat.
-    test "the scheduler does not hand an agent to a protocol 8 release, which has no archive",
+    # A release from before protocol 21 would start the job without the MCP server its prompt
+    # describes, so the scheduler gives it neither a workflow job nor a chat.
+    test "the scheduler does not hand an agent to a protocol 8 release, which has no MCP server",
          context do
       [job] = pending(context.ticket)
       _old = FakeWorker.connect(protocol: 8, project: context.project)
@@ -899,11 +900,14 @@ defmodule Forge.CommandsTest do
         # Protocol 17: an agent's push is made with a lease, so that it never removes what someone
         # else pushed meanwhile (`worker-channel.md` § Protocol 17). A command pushes nothing.
         assert Jobs.protocol_needs(each)[:lease] == if(each.kind == :command, do: 0, else: 17)
-        assert Jobs.protocol(each) == if(each.kind == :command, do: 14, else: 17)
+        # Protocol 21: an agent job and a conversation are handed the MCP server, a command none.
+        assert Jobs.protocol_needs(each)[:mcp] == if(each.kind == :command, do: 0, else: 21)
+        assert Jobs.protocol(each) == if(each.kind == :command, do: 14, else: 21)
       end
 
       old = Workers.get!(FakeWorker.connect(protocol: 2, project: context.project).id)
-      new = Workers.get!(FakeWorker.connect(protocol: 17, project: context.project).id)
+      new = Workers.get!(FakeWorker.connect(protocol: 21, project: context.project).id)
+      before_mcp = Workers.get!(FakeWorker.connect(protocol: 20, project: context.project).id)
       before_lease = Workers.get!(FakeWorker.connect(protocol: 16, project: context.project).id)
       before_pages = Workers.get!(FakeWorker.connect(protocol: 15, project: context.project).id)
       before_lfs = Workers.get!(FakeWorker.connect(protocol: 13, project: context.project).id)
@@ -914,6 +918,9 @@ defmodule Forge.CommandsTest do
       command = %{agent | kind: :command, protocol: Jobs.protocol(%Job{kind: :command})}
 
       refute Workers.fits?(old, agent)
+      # A worker of 20 has no MCP server to give: it takes a command and no agent job.
+      refute Workers.fits?(before_mcp, agent)
+      assert Workers.fits?(before_mcp, command)
       refute Workers.fits?(before_lease, agent)
       assert Workers.fits?(before_lease, command)
       refute Workers.fits?(before_files, agent)

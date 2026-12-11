@@ -365,7 +365,7 @@ a file broken. A push carrying a value is § Open.
 **A ticket's command copy is not masked either** (ticket 84, `worker-tier.md` § Looking into a copy).
 Its file content, hashes and downloads are the copy's bytes as they are, to every member and every
 project token: the worker holds no secret value between uses, and masking would change a hash and
-break an archive. A secret a command's script wrote into its tree is readable there, for as long
+break a download. A secret a command's script wrote into its tree is readable there, for as long
 as the copy is kept, by everyone who may read the ticket. **The live lines of a running command are
 masked**, since they are its log: each line on its own, as events are. A value that contains a newline
 is masked in the log file, which is masked whole, and **not** in the live lines, and the line times
@@ -375,15 +375,16 @@ than the log, and it goes with what masking misses.
 **A page's files and a job's writes to a page's store are not masked either** (`pages.md`). A page's
 files are uploaded as a group's are, and a value written to the store is JSON a page will read back:
 rewriting a substring would break the data. The page's files and the store are read by every member
-and, through the archive, by every job and chat of the project — the same § Open as a group's files.
+and, through MCP, by every job and chat of the project — the same § Open as a group's files.
 Nothing looks for a secret in a page.
 
 **People's files are not masked either** (`attachments.md` § Not masked): they are downloaded to the
 machine as uploaded and never uploaded by it, and neither the worker's sync of them nor the bind
 mount that shows them to the job opens the secrets. Nothing looks for a secret in a picture.
 
-**So the archive reads them too** (`archive.md`): a group's files are ticket files, and every job
-and chat of the project can now open them — including one that holds none of the secrets the file
+**So MCP reads them too** (`tokens.md` § A job's access; first the archive folder, `archive.md`): a
+group's files are ticket files, and every job and chat of the project can open them with the read
+every job's token holds — including one that holds none of the secrets the file
 may contain. Commits were already such a channel, and a project's members can already download the
 files; what changes is that an agent can. A value in a group's file is no more protected than a value
 in a commit, and this is the same § Open.

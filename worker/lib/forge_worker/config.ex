@@ -184,9 +184,27 @@ defmodule ForgeWorker.Config do
   under `platform_url/0`, or nil on a worker that has no platform to name.
   """
   @spec pages_url() :: String.t() | nil
-  def pages_url do
+  def pages_url, do: under_platform("/job/pages")
+
+  @doc """
+  The platform's MCP server (`docs/design/api-and-ui.md` § MCP): `/mcp` under `platform_url/0`, or
+  nil on a worker that has no platform to name. The URL is built from the platform's internal
+  address, the one the worker itself dials, so that a machine on an internal network never depends
+  on the public one.
+  """
+  @spec mcp_url() :: String.t() | nil
+  def mcp_url, do: under_platform("/mcp")
+
+  @doc """
+  The platform's JSON API: `/api/v1` under `platform_url/0`, or nil, as `mcp_url/0` is. Named to a
+  job as `$FORGE_API_URL`, which is what an address an MCP answer gives (`api_path`) is relative to.
+  """
+  @spec api_url() :: String.t() | nil
+  def api_url, do: under_platform("/api/v1")
+
+  defp under_platform(path) do
     case platform_url() do
-      url when is_binary(url) -> String.trim_trailing(url, "/") <> "/job/pages"
+      url when is_binary(url) -> String.trim_trailing(url, "/") <> path
       _none -> nil
     end
   end

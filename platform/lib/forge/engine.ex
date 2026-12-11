@@ -141,7 +141,7 @@ defmodule Forge.Engine do
   # ticket on the engine's own authority asks it this way, so a hold and a decision serialise: the
   # one that comes second sees the other.
   defp locked_held?(repo, ticket_id) do
-    repo.one!(from t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE", select: t.held_at) !=
+    repo.one!(from(t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE", select: t.held_at)) !=
       nil
   end
 
@@ -640,7 +640,7 @@ defmodule Forge.Engine do
 
   defp pending_job?(%Ticket{id: id, state: state}) do
     Repo.exists?(
-      from j in Job, where: j.ticket_id == ^id and j.state == ^state and j.status == :pending
+      from(j in Job, where: j.ticket_id == ^id and j.state == ^state and j.status == :pending)
     )
   end
 
@@ -1425,11 +1425,12 @@ defmodule Forge.Engine do
     |> Multi.run(:live, fn repo, _changes ->
       {:ok,
        repo.all(
-         from j in Job,
+         from(j in Job,
            where:
              j.ticket_id == ^ticket.id and j.kind in [:workflow, :command] and
                j.status in @live_job_statuses,
            lock: "FOR UPDATE"
+         )
        )}
     end)
     |> Multi.merge(fn %{locked: locked, live: live} ->
@@ -1451,6 +1452,7 @@ defmodule Forge.Engine do
         set: [status: :finished, outcome: :cancelled, finished_at: now, updated_at: now]
       )
       |> Jobs.Runs.close_all(ids, now)
+      |> Forge.Grants.close_request(:access_closed, ids)
       |> MergeQueue.put_leave(ticket.id, "cancelled")
       |> Events.log(:cancel_event, "ticket.cancelled", actor(user_id), %{
         ticket_id: ticket.id,
@@ -1508,14 +1510,14 @@ defmodule Forge.Engine do
   end
 
   defp lock_stuck(repo, ticket_id) do
-    case repo.one!(from t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE") do
+    case repo.one!(from(t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE")) do
       %Ticket{status: :stuck} = ticket -> {:ok, ticket}
       %Ticket{status: status} -> {:error, {:not_stuck, status}}
     end
   end
 
   defp lock_uncancelled(repo, ticket_id) do
-    case repo.one!(from t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE") do
+    case repo.one!(from(t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE")) do
       %Ticket{status: :cancelled} -> {:error, {:not_open, :cancelled}}
       %Ticket{} = ticket -> {:ok, ticket}
     end
@@ -1523,7 +1525,7 @@ defmodule Forge.Engine do
 
   # The ticket row, locked, if it is still open — active or stuck. `why` names the refusal.
   defp lock_open(repo, ticket_id, why) do
-    case repo.one!(from t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE") do
+    case repo.one!(from(t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE")) do
       %Ticket{status: status} = ticket when Ticket.open?(status) -> {:ok, ticket}
       %Ticket{status: status} -> {:error, {why, status}}
     end
@@ -1720,7 +1722,7 @@ defmodule Forge.Engine do
   end
 
   defp lock_held(repo, ticket_id) do
-    case repo.one!(from t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE") do
+    case repo.one!(from(t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE")) do
       %Ticket{held_at: nil} -> {:error, :not_on_hold}
       %Ticket{status: status} = ticket when Ticket.open?(status) -> {:ok, ticket}
       %Ticket{status: status} -> {:error, {:not_releasable, status}}
@@ -1773,12 +1775,13 @@ defmodule Forge.Engine do
 
     waiting =
       repo.all(
-        from j in Job,
+        from(j in Job,
           where:
             j.ticket_id == ^id and j.kind in [:workflow, :command] and j.status == :pending and
               is_nil(j.started_at),
           order_by: [asc: j.inserted_at],
           lock: "FOR UPDATE"
+        )
       )
 
     case waiting do
@@ -1893,10 +1896,11 @@ defmodule Forge.Engine do
   @spec running?(Ticket.t()) :: boolean()
   def running?(%Ticket{id: id, state: state}) do
     Repo.exists?(
-      from j in Job,
+      from(j in Job,
         where:
           j.ticket_id == ^id and j.state == ^state and j.kind in [:workflow, :command] and
             j.status == :running
+      )
     )
   end
 
@@ -1939,11 +1943,12 @@ defmodule Forge.Engine do
   # The live jobs and commands of the ticket's state, locked.
   defp live_runs(repo, %Ticket{id: id, state: state}) do
     repo.all(
-      from j in Job,
+      from(j in Job,
         where:
           j.ticket_id == ^id and j.state == ^state and j.kind in [:workflow, :command] and
             j.status in @live_job_statuses,
         lock: "FOR UPDATE"
+      )
     )
   end
 
@@ -1964,6 +1969,7 @@ defmodule Forge.Engine do
       set: [status: :finished, outcome: :cancelled, finished_at: now, updated_at: now]
     )
     |> Jobs.Runs.close_all(ids, now)
+    |> Forge.Grants.close_request(:access_closed, ids)
     |> Events.log(:stop_event, "ticket.stopped", actor, %{
       ticket_id: locked.id,
       payload: %{"state" => locked.state, "jobs" => ids}
@@ -2084,6 +2090,7 @@ defmodule Forge.Engine do
   # A token's act, a person's through one included, came in by the API.
   defp token_door?({:api, _id, _name}), do: true
   defp token_door?({:user, _id, {:via, _token_id, _name}}), do: true
+  defp token_door?({:user, _id, {:via_job, _token_id, _job_id, _words}}), do: true
   defp token_door?(_actor), do: false
 
   # The branch head now, or nil where it cannot be read (a take-over does not depend on it: the
@@ -2183,7 +2190,7 @@ defmodule Forge.Engine do
   end
 
   defp lock_taken(repo, ticket_id) do
-    case repo.one!(from t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE") do
+    case repo.one!(from(t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE")) do
       %Ticket{takeover_id: nil} -> {:error, :not_taken_over}
       %Ticket{status: status} = ticket when Ticket.open?(status) -> {:ok, ticket}
       %Ticket{status: status} -> {:error, {:not_releasable, status}}
@@ -2729,7 +2736,7 @@ defmodule Forge.Engine do
     with {:ok, id} <- Ecto.UUID.cast(job_id),
          %Job{} = job <-
            repo.one(
-             from j in Job, where: j.id == ^id and j.ticket_id == ^ticket_id, lock: "FOR UPDATE"
+             from(j in Job, where: j.id == ^id and j.ticket_id == ^ticket_id, lock: "FOR UPDATE")
            ) do
       {:ok, job}
     else
@@ -2986,23 +2993,25 @@ defmodule Forge.Engine do
   # one `again/1` makes up.
   defp own_comment(%Ticket{id: id, state: state}) do
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where:
           e.ticket_id == ^id and e.type == "transition.taken" and
             fragment("?->>'to'", e.payload) == ^state,
         order_by: [desc: e.seq],
         limit: 1,
         select: e.payload["comment"]
+      )
     )
   end
 
   defp arrival(%Ticket{id: id, state: state}) do
     Repo.one(
-      from j in Job,
+      from(j in Job,
         where: j.ticket_id == ^id and j.state == ^state and j.kind == :workflow,
         order_by: [desc: j.attempt],
         limit: 1,
         select: j.spec["entered"]
+      )
     )
   end
 
@@ -3100,20 +3109,22 @@ defmodule Forge.Engine do
   defp engine_rounds(ticket_id) do
     person =
       Repo.one(
-        from e in Event,
+        from(e in Event,
           where:
             e.ticket_id == ^ticket_id and
               e.type in ["transition.taken", "ticket.retried", "merge_queue.entered"] and
               fragment("?->>'kind'", e.actor) == "user",
           select: max(e.seq)
+        )
       ) || 0
 
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where:
           e.ticket_id == ^ticket_id and e.type == "ticket.merge_conflicted" and e.seq > ^person and
             fragment("?->>'by'", e.payload) == "engine",
         select: count()
+      )
     )
   end
 
@@ -3135,7 +3146,7 @@ defmodule Forge.Engine do
       # as a single-process test can tell.
       multi
       |> Multi.run({:queue_lock, System.unique_integer([:positive])}, fn repo, _changes ->
-        {:ok, repo.one!(from t in Ticket, where: t.id == ^ticket.id, lock: "FOR UPDATE")}
+        {:ok, repo.one!(from(t in Ticket, where: t.id == ^ticket.id, lock: "FOR UPDATE"))}
       end)
       |> Multi.merge(fn _changes ->
         decide_merging_edge(Multi.new(), ticket, workflow, transition, outcome)
@@ -3312,17 +3323,19 @@ defmodule Forge.Engine do
   defp taken_out_since_entered?(%Ticket{id: id, state: state}) do
     entered =
       Repo.one(
-        from e in Event,
+        from(e in Event,
           where:
             e.ticket_id == ^id and
               ((e.type == "transition.taken" and fragment("?->>'to'", e.payload) == ^state) or
                  e.type == "ticket.retried"),
           select: max(e.seq)
+        )
       ) || 0
 
     Repo.exists?(
-      from e in Event,
+      from(e in Event,
         where: e.ticket_id == ^id and e.type == "merge_queue.taken_out" and e.seq > ^entered
+      )
     )
   end
 
@@ -3601,9 +3614,10 @@ defmodule Forge.Engine do
 
     latest =
       repo.one(
-        from j in Job,
+        from(j in Job,
           where: j.ticket_id == ^ticket.id and j.state == ^chat.state and j.kind == :chat,
           select: max(j.attempt)
+        )
       )
 
     cond do
@@ -3958,7 +3972,7 @@ defmodule Forge.Engine do
   # now by another writer committing between that read and this lock, which nothing in the suite
   # can open on demand (the same window `cancel/2` documents).
   defp lock_entry(repo, %Entry{} = entry) do
-    ticket = repo.one!(from t in Ticket, where: t.id == ^entry.ticket_id, lock: "FOR UPDATE")
+    ticket = repo.one!(from(t in Ticket, where: t.id == ^entry.ticket_id, lock: "FOR UPDATE"))
     current = repo.get(Entry, entry.id)
 
     cond do
@@ -4064,7 +4078,7 @@ defmodule Forge.Engine do
   def take_out(%Ticket{id: id}, user_id) do
     Multi.new()
     |> Multi.run(:locked, fn repo, _changes ->
-      {:ok, repo.one!(from t in Ticket, where: t.id == ^id, lock: "FOR UPDATE")}
+      {:ok, repo.one!(from(t in Ticket, where: t.id == ^id, lock: "FOR UPDATE"))}
     end)
     |> Multi.run(:entry, fn repo, _changes ->
       case repo.get_by(Entry, ticket_id: id) do
@@ -4299,10 +4313,11 @@ defmodule Forge.Engine do
   defp update_git(%Ticket{id: id} = open) do
     live =
       Repo.exists?(
-        from j in Job,
+        from(j in Job,
           where:
             j.ticket_id == ^id and j.kind in [:workflow, :command] and
               j.status in [:pending, :running, :waiting, :parked]
+        )
       )
 
     if live, do: {:error, :job_live}, else: Forge.Update.run(open)
@@ -4371,7 +4386,7 @@ defmodule Forge.Engine do
   end
 
   defp lock_updating(repo, %Ticket{id: id, state: state}) do
-    case repo.one!(from t in Ticket, where: t.id == ^id, lock: "FOR UPDATE") do
+    case repo.one!(from(t in Ticket, where: t.id == ^id, lock: "FOR UPDATE")) do
       %Ticket{status: :active, state: ^state} = locked ->
         if MergeQueue.queued?(locked), do: {:error, :moved}, else: {:ok, locked}
 
@@ -4623,13 +4638,14 @@ defmodule Forge.Engine do
   # after the transition into the state; the filter keeps that from being something to remember.
   defp named(%Ticket{id: id, state: state}) do
     Repo.one(
-      from e in Event,
+      from(e in Event,
         where:
           e.ticket_id == ^id and e.type == "transition.taken" and
             fragment("?->>'to'", e.payload) == ^state,
         order_by: [desc: e.seq],
         limit: 1,
         select: e.payload
+      )
     )
     |> case do
       %{"changeset" => sha, "changeset_version" => version, "commit_message_version" => message} ->

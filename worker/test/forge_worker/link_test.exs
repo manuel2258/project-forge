@@ -621,6 +621,31 @@ defmodule ForgeWorker.LinkTest do
       {%{"job_id" => ^job_id, "reason" => reason}, _before} = take_push("failed")
       assert reason =~ "not_a_commit"
     end
+
+    # **A command is given no MCP server**, even if its assignment carried a token: forge's MCP
+    # door is for an agent and a chat, and a command's environment is composed by
+    # `Job.Command`, which neither names the two addresses nor writes a config.
+    test "is given no MCP address and no MCP config", context do
+      %{client: client, origin: origin, root: root} = context
+      ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+      ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      job =
+        origin |> command_assignment("#!/bin/sh\necho ran\n") |> put_in(["git", "token"], "tok")
+
+      push(client, @topic, "assign", job)
+
+      # The slice is what the process is given: asserted when it starts, not after the run ends.
+      assert_receive {:slice, slice}
+      refute List.keymember?(slice.env, "FORGE_MCP_URL", 0)
+      refute List.keymember?(slice.env, "FORGE_API_URL", 0)
+
+      refute File.exists?(
+               Path.join([root, "jobs", job["spec"]["job_id"], "home", ".forge-mcp.json"])
+             )
+    end
   end
 
   # `docs/design/worker-tier.md` § The command copy: a command whose definition says its exit status
@@ -2355,8 +2380,8 @@ defmodule ForgeWorker.LinkTest do
   end
 
   # The agent gets the worker's own push credential, because it works in a real clone and may
-  # fetch and push on its own. It is marked `{:secret, _}` at two independent places — here and
-  # in `Conversation.git_env/1` — and this is the first of them.
+  # fetch and push on its own. It is marked `{:secret, _}` in `Link.git_env/1`, which a job and a
+  # conversation both take their environment from.
   #
   # What the mark buys is the route the value takes. A plain value becomes an assignment in the
   # wrapper shell's argv and a `--setenv=NAME=VALUE` on `systemd-run`'s command line, both of
@@ -2403,6 +2428,32 @@ defmodule ForgeWorker.LinkTest do
     {%{"result" => _result}, _events} = take_push("result")
     assert_receive {:slice, slice}
     refute List.keymember?(slice.env, "FORGE_PAGES_URL", 0)
+  end
+
+  # The MCP server and the API are named exactly as the pages' door is, from the same platform
+  # address, and a job without a token is told neither (`ForgeWorker.Job.Mcp.env/0`).
+  test "a job is told where forge's MCP server and API are, and a job with no token is not",
+       context do
+    %{client: client, origin: origin} = context
+    ForgeTest.Config.put(:forge_worker, :slice, RecordingSlice)
+    ForgeTest.Config.put(:forge_worker, :slice_reporter, self())
+
+    connect_and_assert_join(client, @topic, %{}, :ok)
+    assert_push(@topic, "ready", %{})
+
+    job = put_in(assignment(origin), ["git", "token"], "push-secret")
+    push(client, @topic, "assign", job)
+    {%{"result" => _result}, _events} = take_push("result")
+
+    assert_receive {:slice, slice}
+    assert {"FORGE_MCP_URL", "http://platform.test/mcp"} in slice.env
+    assert {"FORGE_API_URL", "http://platform.test/api/v1"} in slice.env
+
+    push(client, @topic, "assign", assignment(origin))
+    {%{"result" => _result}, _events} = take_push("result")
+    assert_receive {:slice, slice}
+    refute List.keymember?(slice.env, "FORGE_MCP_URL", 0)
+    refute List.keymember?(slice.env, "FORGE_API_URL", 0)
   end
 
   test "a job that cannot be prepared is reported as failed, not forgotten", context do
@@ -3619,6 +3670,8 @@ defmodule ForgeWorker.LinkTest do
 
       assert_receive {:slice, slice}
       assert {"FORGE_PAGES_URL", "http://platform.test/job/pages"} in slice.env
+      assert {"FORGE_MCP_URL", "http://platform.test/mcp"} in slice.env
+      assert {"FORGE_API_URL", "http://platform.test/api/v1"} in slice.env
 
       push(client, @topic, "close", %{"job_id" => job["job_id"], "reason" => "done"})
       take_push("hibernated")

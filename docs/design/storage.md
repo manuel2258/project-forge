@@ -159,10 +159,12 @@ deleted, and the staging sweep deletes bytes no act ever claimed.
 operator's door does, and removes it after; it used to read a whole blob into memory, which a 500 MiB
 attachment would make a cost per download. A `put`'s temporary file is removed on failure too.
 
-**The archive is a third door** (`archive.md`): `/archive`, authorised by the job's git token and
-not by a store token, and it reads through `Forge.Artifacts.served/2` like the operator's route
-does, so a large file is fetched from the store into a temporary file and sent, and removed after.
-It lists a version by its id, never by a store key: a key never leaves the platform on this door.
+**The archive was a third door, and is gone** (`archive.md`, retired by ticket 109): `/archive`,
+authorised by the job's git token, is removed. What it served a job is now read through MCP and the
+API's raw download, **authorised by the job's token under the guard** (`tokens.md` § A job's
+access), and both read through `Forge.Artifacts.served/2` like the operator's route does, so a
+large file is fetched from the store into a temporary file and sent, and removed after. A version is
+named by its id and its name, never by a store key: a key never leaves the platform on this door.
 
 **A page's files are a fourth door** (`pages.md`): `/page-files/:token/:file`, which the sandboxed
 frame of a page loads its own script, images and video from. The frame's document has an opaque origin

@@ -1,7 +1,7 @@
 defmodule ForgeWeb.JobPagesController do
   @moduledoc """
   A running job's door to the live store of its ticket's pages (`docs/design/pages.md` § How a
-  running job reaches the store), beside `/archive` and authorised as it is.
+  running job reaches the store), authorised by the job's own token.
 
   **The grant is the job's own git token** (`Forge.Git.Tokens.authorise_job/1`), the one the agent
   already holds as `$FORGE_GIT_TOKEN`. **Which pages it reaches is the token's job row's, never the

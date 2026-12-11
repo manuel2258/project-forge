@@ -506,6 +506,105 @@ defmodule ForgeWeb.GitHttpTest do
     end
   end
 
+  describe "a job granted git over every project" do
+    setup %{project: project, main: main} do
+      user = Forge.AccountsFixtures.user_fixture()
+      join!(project, user, :member)
+
+      other_bare = seeded_repo()
+
+      {:ok, other} =
+        register_owned!(%{
+          name: "other#{System.unique_integer([:positive])}",
+          repo_path: other_bare,
+          default_branch: "main"
+        })
+
+      join!(other, user, :member)
+      {:ok, other_main} = Git.resolve(other_bare, "refs/heads/main")
+      :ok = Git.create_branch(other_bare, "ticket/1", other_main)
+
+      own = ticket_fixture(%{project: project, number: 1, branch: "ticket/1"})
+      theirs = ticket_fixture(%{project: other, number: 1, branch: "ticket/1"})
+
+      job =
+        job_fixture(%{ticket: own})
+        |> Forge.Jobs.Job.progress_changeset(%{
+          status: :running,
+          started_at: DateTime.utc_now(:second)
+        })
+        |> Repo.update!()
+
+      {:ok, secret, _row} = Tokens.issue_for_job(job, own, project)
+
+      {:ok, _grant, nil, _replaced} =
+        Forge.Grants.grant(job, user, %{
+          reach: :every_project,
+          projects: [],
+          areas: Forge.Tokens.Areas.build(%{}),
+          git: :developer,
+          git_ticket_id: nil
+        })
+
+      %{
+        other: other,
+        other_bare: other_bare,
+        own: own,
+        theirs: theirs,
+        job: job,
+        user: user,
+        secret: secret,
+        main: main
+      }
+    end
+
+    # The same name in another project is another branch: the job may add to it by its grant, and
+    # never drop the commits its own job there has pushed (`docs/design/git-hosting.md` § A job
+    # pushes with a lease).
+    test "rewrites its own branch, and not another project's branch of the same name", ctx do
+      %{project: project, other: other, secret: secret} = ctx
+
+      mine = clone!(project, secret, "ticket/1")
+      commit!(mine, "mine.txt", "first")
+      assert {_out, 0} = push(mine, project, secret, "HEAD:refs/heads/ticket/1")
+      {:ok, _out} = Git.run(mine, ["reset", "--quiet", "--hard", "HEAD~1"])
+      commit!(mine, "mine.txt", "rewritten")
+      assert {_out, 0} = force_push(mine, project, secret, "HEAD:refs/heads/ticket/1")
+
+      theirs = clone!(other, secret, "ticket/1")
+      commit!(theirs, "theirs.txt", "first")
+      assert {_out, 0} = push(theirs, other, secret, "HEAD:refs/heads/ticket/1")
+      {:ok, pushed} = Git.resolve(ctx.other_bare, "refs/heads/ticket/1")
+
+      {:ok, _out} = Git.run(theirs, ["reset", "--quiet", "--hard", "HEAD~1"])
+      commit!(theirs, "theirs.txt", "rewritten")
+
+      assert {out, code} = force_push(theirs, other, secret, "HEAD:refs/heads/ticket/1")
+      assert code != 0 and out =~ "must be fast-forward for this credential"
+      assert {:ok, ^pushed} = Git.resolve(ctx.other_bare, "refs/heads/ticket/1")
+    end
+
+    test "a push to its own branch is the job's, and one to another project's is the granter's",
+         ctx do
+      %{project: project, other: other, secret: secret, job: job, user: user} = ctx
+
+      mine = clone!(project, secret, "ticket/1")
+      commit!(mine, "mine.txt", "first")
+      assert {_out, 0} = push(mine, project, secret, "HEAD:refs/heads/ticket/1")
+      assert [%{actor: %{"kind" => "job", "id" => job_id}}] = pushed(ctx.own)
+      assert job_id == job.id
+
+      theirs = clone!(other, secret, "ticket/1")
+      commit!(theirs, "theirs.txt", "first")
+      assert {_out, 0} = push(theirs, other, secret, "HEAD:refs/heads/ticket/1")
+
+      assert [%{actor: %{"kind" => "user", "id" => user_id, "via" => %{"job_id" => via_job}}}] =
+               pushed(ctx.theirs)
+
+      assert user_id == user.id and via_job == job.id
+    end
+  end
+
   # Mirrored over the platform's own git endpoint rather than to a path on disk: a local path
   # exercised neither the transport, the credential, nor `receive-pack` on the far side, and a
   # local path is now refused anyway.

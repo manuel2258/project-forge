@@ -28,9 +28,12 @@ These decisions are settled. They are not to be reopened.
   when the job is assigned with its hash recorded. It is the one input that is not pinned to a
   version, because a generated index has no version to pin. `tickets/` is bodies only, and the
   pinned `inputs/` stay the only approvable input. What a job may *read* is wider: the project's
-  archive — every ticket's documents and files in every version, and a ledger of the jobs that ran —
-  is a live, read-only folder fetched on open and pinned to nothing, because the person who owns the
-  project chose that over handing it all over at every start. See `design/archive.md`.
+  past — every ticket's documents and files in every version, and a ledger of the jobs that ran —
+  is read live through forge's MCP server, fetched when asked and pinned to nothing, because the
+  person who owns the project chose that over handing it all over at every start. *It was a
+  read-only folder, `$FORGE_JOB/archive/`, until ticket 109 replaced the folder with the MCP server
+  and a token a job may ask to widen; see `design/archive.md` (retired) and `design/tokens.md`
+  § A job's access.*
 
 ## Jobs
 
@@ -43,7 +46,7 @@ These decisions are settled. They are not to be reopened.
 - A job commits its work before hibernating, when its state declares a `changeset`. A state
   that declares none has a scratch tree and commits nothing, ever. History is squashed.
 - Resuming the agent's own conversation is an optimisation, never a dependency. Artifacts are the contract.
-- **A page's store is the other thing a job reads live and nothing pins** (as the archive is): the
+- **A page's store is the other thing a job reads live and nothing pins** (as the project's past is, through MCP): the
   keys a page's script and people write are read and written by a running job through its own door
   and are not an input (`design/pages.md`). *This widens "inputs pinned by version" above, and it
   is the second such widening.*
@@ -192,8 +195,9 @@ These decisions are settled. They are not to be reopened.
   secret is readable by every member. Delivered values are masked in what the worker uploads where
   that is easy — the exact value and its JSON-escaped form — and nothing more is claimed. See
   `design/secrets.md`.
-- *MCP is a second door with the API's tokens and areas (ticket 79, 96).* `POST /mcp` takes the JSON API's one kind of token and asks `Forge.Operator` for every write, so a token writes where its areas say, a person's token is the person via the token and a job's token is refused, as at the API; its tool list shows only what the token may call; a foreign `Origin` is refused. Its tools are the ticket operations only, and a token is never in an answer. See `design/api-and-ui.md` § MCP.
+- *MCP is a second door with the API's tokens and areas (ticket 79, 96).* `POST /mcp` takes the JSON API's one kind of token and asks `Forge.Operator` for every write, so a token writes where its areas say and a person's token is the person via the token; *a job's token was refused here, as at the API, until ticket 109 reversed it: an agent job's and a conversation's token now opens MCP and the API, by default its own project read only, and a command's is still refused*; its tool list shows only what the token may call; a foreign `Origin` is refused. Its tools are the ticket operations only, and a token is never in an answer. See `design/api-and-ui.md` § MCP.
 - *One kind of token, fine grained (ticket 96).* A token has an owner (a person or a project), a reach, seven API areas (Tickets, Decisions, Documents, Pages, Build copies, Milestones, Schedules, each none, read or write) and git; it replaces the user token and the project token and cannot be changed after issue. A person's token is never more than the person. See `design/tokens.md`.
+- *A job reads forge through MCP, and may ask for more (ticket 109).* Every agent job and conversation is handed forge's MCP server and its own per-job token, which reaches its own project, read only, and nothing else; **a job or a chat may ask for more** (any area, reach or git a token can have, with a reason) and parks until a person decides, and any person may also grant a job more unasked, or withdraw it. **A grant is its granter's authority lent to one job**: checked on every use against the granter, never past what the granter may do, one at a time, recorded as *the granter via the job*, and ended with the job. Only the project's past moved out of the folder; `attachments/` and the copied folders stay folders. See `design/tokens.md` § A job's access.
 
 See `design/identity.md`.
 
@@ -221,7 +225,7 @@ Settled for the PoC, reversible afterwards on evidence from it (see `poc-plan.md
 - One repository, three Mix projects joined by path dependencies, no umbrella: `forge_core`, `forge`, `forge_worker`.
 - Postgres on the orchestrator. Durable background work is rows in Postgres: a job is a row, `Forge.Jobs.Scheduler` (one GenServer) hands pending ones out, and `Forge.Jobs.recover/0` re-queues on boot the workflow jobs a previous node left running on a machine that is gone, and leaves the rest to their machines' rejoins (`design/worker-channel.md` § A platform restart). *This said "Oban for durable background work"; Oban was never added.*
 - Worker dials out over a Phoenix Channel, authenticated by a per-worker token injected at creation.
-- Git served by the platform over smart HTTP with a per-job short-lived token. No SSH: the operator reaches a repository over the same endpoint, with a token they mint — including an *admin* project token that may fast-forward the default branch, which is what seeds a repository and changes a workflow (`design/git-hosting.md` § One project token, two doors, and § The default-branch token, and what it costs).
+- Git served by the platform over smart HTTP with a per-job short-lived token. No SSH: the operator reaches a repository over the same endpoint, with a token they mint — including an *admin* project token that may fast-forward the default branch, which is what seeds a repository and changes a workflow, and, **since ticket 109, a job's token that a project admin granted git *admin*** (the person chose it knowingly; it reverses *no credential a job holds can move it*) (`design/git-hosting.md` § One project token, two doors, and § The default-branch token, and what it costs).
 - The operator's Claude subscription (OAuth token) funds execution. API key billing remains a configuration choice; the comparison is not run.
 - Job isolation by transient systemd units with memory and CPU limits, a Unix user per job, environment via `nix develop`. *A permanent Windows machine has none of these — no memory ceiling, no user per job, no `nix develop` — and says so (`design/worker-windows.md` § Every guarantee a Linux worker gives that this one does not); it closes a job's process tree with a Job Object instead.*
 - btrfs for copy-on-write worktrees and build directories.

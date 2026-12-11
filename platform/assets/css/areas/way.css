@@ -57,6 +57,30 @@
   .way-foot { flex-shrink: 0; padding: 10px var(--gutter-phone) calc(10px + var(--safe-bottom)); border-top: 1px solid var(--border); background: var(--surface-card); }
   .frame[data-keyboard] .way-foot { padding-bottom: 10px; }
 
+  /* The grant sheet (docs/design/ui.md § Access) is this sheet with a form of its own: the same wrap,
+     scrim, body and foot, so that Grant and Cancel stay in view while the form scrolls inside it. */
+  .grant-title { color: var(--ink); font-size: var(--text-ui); font-weight: 600; }
+  .grant-field { display: flex; min-width: 0; margin: 0; padding: 0; border: 0; flex-direction: column; gap: 8px; }
+  .grant-legend { padding: 0; color: var(--ink-2); font-size: var(--text-small); font-weight: 500; }
+  .grant-hint { margin: 0; color: var(--ink-3); font-size: var(--text-meta); line-height: 1.45; overflow-wrap: anywhere; }
+  .grant-asked { margin-left: 6px; color: var(--accent-text); font-family: var(--font-mono); font-size: var(--text-meta); font-weight: 400; }
+  .grant-projects { display: flex; flex-direction: column; gap: 6px; }
+  .grant-select { display: flex; flex-direction: column; gap: 4px; }
+  .grant-foot { display: flex; gap: 10px; }
+  .grant-foot .ui-btn { flex: 1 1 0%; }
+  .grant-foot #grant-take { flex: 2 1 0%; }
+
+  /* A request, in the queue, in Talk and on the job's page: the agent's words are text, wrapped and
+     never cut, and the figures are one line each (ui.md § Access). */
+  .access-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .access-facts { display: flex; margin: 0; flex-direction: column; gap: 4px; }
+  .access-fact { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .access-fact dt { color: var(--ink-3); font-family: var(--font-mono); font-size: var(--text-eyebrow); letter-spacing: var(--tracking-eyebrow); text-transform: uppercase; }
+  .access-fact dd { margin: 0; color: var(--ink-2); font-size: var(--text-small); line-height: 1.5; overflow-wrap: anywhere; }
+  .access-note { margin: 0; color: var(--ink-3); font-size: var(--text-meta); line-height: 1.45; overflow-wrap: anywhere; }
+  .access-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .access-word { display: flex; flex-direction: column; gap: 4px; }
+
   @media (min-width: 768px) {
     .way-sheet { max-width: 40rem; }
     .way-body, .way-foot { padding-inline: var(--gutter-desk); }

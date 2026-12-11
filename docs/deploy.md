@@ -434,24 +434,27 @@ from, or simply asserting the scheme because Traefik is authoritative for it —
 `config/prod.exs` and a rebuild, not a variable an operator sets. Until somebody wants it enough
 to make that change, the network *is* the control.
 
-**Three of the nine routes are not public.** `/worker`, `/store` and `/archive` are for machines,
+**Two of the nine routes are not public.** `/worker` and `/store` are for machines,
 and with the local-VM provider those machines are on this host. Routing them publicly adds attack
 surface and nothing else. A machine anywhere else — one the Hetzner driver made, or one you run
-yourself (§ A machine you run yourself) — has to reach all three, so route them to the network
+yourself (§ A machine you run yourself) — has to reach both, so route them to the network
 those machines are on rather than to everyone where you can; each is guarded by its own token
-either way, the worker's, a signed store token or the job's.
+either way, the worker's or a signed store token. (`/archive`, which was a third and was
+authorised by the job's token, was removed with the archive folder, ticket 109.) **A job reaches
+`/mcp` and `/api/v1` and `/git` from its machine with its own token**, so those three must be
+reachable from the network the workers are on as well as from the people's.
 
 | Route | Public | What it is |
 |---|---|---|
 | `/`, `/live` | yes | the operator, and the phone. Session cookie, CSRF, CSP |
-| `/api/v1` | yes | bearer tokens, hashed at rest |
+| `/api/v1` | yes | bearer tokens, hashed at rest. A job's own token opens it too (`design/tokens.md` § A job's access) |
+| `/mcp` | yes | forge's MCP server: the same bearer tokens, a foreign `Origin` refused. **What every agent job and conversation reads its project through**, one request per call, in bursts. **Not one of the rate-limited routes** |
 | `/git` | yes | cloning and pushing; HTTP Basic with scoped, expiring tokens |
 | `/auth/oidc/:provider` | yes | starts a login at a configured issuer; no session needed |
 | `/health` | proxy only | liveness. `ok`, to anyone, with no database behind it |
 | `/worker` | **no** | the worker channel |
 | `/store` | **no** | blobs and seeds |
 | `/projects/:name/uploads` | yes | a person's staged file, a raw body of up to 500 MiB: session, CSRF header and membership. **Not one of the rate-limited routes**, and the proxy has to pass such a body (below) |
-| `/archive` | **no** | the project's past, read by every job: one request per file it opens, in bursts (`grep -r` is hundreds in a second). The job's own token authorises it. **Not one of the rate-limited routes** |
 
 **Request bodies are large on two routes.** A person's file is up to 500 MiB (`design/attachments.md`),
 sent as a raw body to `/projects/:name/uploads` and as a `files[]` multipart part to the API's
@@ -468,13 +471,16 @@ are reachable without a session: `/users/log-in`, `/api/v1`, `/git` and `/auth/o
 `rateLimit` middleware on each is the whole fix. `/health` is a fifth and is deliberately left
 out of it — a limiter that drops the liveness probe reports the container dead.
 
-`/archive`, `/worker` and `/store` are not on the list, and the example below keeps them out of
-the limit. They are machine traffic, and `/archive` in particular is read in bursts by every job
-(`design/archive.md`): at the example's twenty a minute, reading a project's two thousand files
-cold would take about an hour and forty minutes. Each is authorised by a bearer token that cannot be guessed, so a
-limit was never standing between anyone and a guess. If you limit `/archive` anyway, the worker waits it
-out — it asks again after the `Retry-After`, for up to thirty seconds of waiting a file, and then the agent
-reads `Connection timed out` — but a `grep -r` will be slow rather than broken.
+`/mcp`, `/worker` and `/store` are not on the list, and the example below keeps them out of
+the limit. `/worker` and `/store` are machine traffic; `/mcp` is read in bursts by every agent job
+and conversation (`design/tokens.md` § A job's access): each call is a request, a job may make
+many in a minute, and at the example's twenty a minute some would be turned away and the agent
+would see a failed tool call. Each is authorised by a bearer token that cannot be guessed, so a
+limit was never standing between anyone and a guess. **`/api/v1` and `/git` are on the list and are
+also what a job reaches** (a file's download address is an `/api/v1` path, and its checkout is `/git`): a
+limit that suits people will cut a job off, so give the workers' network its own router ahead of the
+limited one, or raise the limit to what a job's bursts need. This project has not measured those
+bursts through a real proxy.
 
 `/auth/oidc` earns its place on that list for a reason the others do not share: both legs make
 the node talk to the issuer. `Assent.Strategy.OIDC` re-fetches
@@ -498,7 +504,7 @@ http:
       service: forge
       middlewares: [forge-ratelimit]
       tls: { certResolver: letsencrypt }
-    # Everything else, `/archive`, `/worker`, `/store` and `/health` included, with no limit.
+    # Everything else, `/mcp`, `/worker`, `/store` and `/health` included, with no limit.
     forge:
       rule: "Host(`forge.example.org`)"
       priority: 1
@@ -635,6 +641,21 @@ which are best-effort.
 What changes for a node that is already running, where the change is in what the platform does
 with rows it already has. Newest first.
 
+- **Agents read forge through MCP and may ask for more access, which is a migration and protocol 21,
+  and the archive folder is gone** (`design/tokens.md` § A job's access, `design/archive.md`,
+  `design/worker-channel.md` § Protocol 21, ticket 109). The migration `access_grants` adds three
+  tables (`design/data-model.md`) and runs with the release; a rollback past it drops them and every
+  request and grant. **A worker below 21 is given no workflow job and no conversation**, and
+  commands keep running on it (the minimum stays 4): build a snapshot from this release or
+  `bin/worker-update` each permanent machine **before admitting work**, and until then a ticket
+  waits or sticks for the reasons the entry for 9 below gives. **Nothing mounts `archive/` any more**:
+  the platform's `/archive` route is removed (take it out of a proxy's rules), the image sets no
+  `FORGE_ARCHIVE` and loads no `9p` or `9pnet_fd`, and a worker started on a machine that holds a
+  9p mount from the release before unmounts it once. **A hosted project whose own prompts name
+  `$FORGE_JOB/archive/` must change them** to read through the `forge` MCP server (the release's
+  changelog says so). **Jobs now call `/mcp` and `/api/v1` from their machines, in bursts**: see
+  § Behind a proxy. Not verified here: that proxy limit with a real job.
+
 - **A ticket's copies can be looked into, which is a migration and protocol 18 without a new
   minimum** (`design/worker-tier.md` § Looking into a copy, ticket 84). `jobs.warm_folders`, one
   jsonb column (`design/data-model.md`); the migration runs with the release and a rollback past it
@@ -714,6 +735,7 @@ with rows it already has. Newest first.
   archive's 9, as in the entry below.
 
 - **A workflow job and a conversation are given the project's archive, and need protocol 9**
+  *(retired: protocol 21 replaced the archive folder with MCP, entry above; this is what the node did then)*
   (`design/archive.md`, `design/worker-channel.md` § Versions). Nothing is refused: the minimum
   stays 4, and an older machine still takes every command. But **no workflow job and no
   conversation runs until a machine speaks 9** — and that is every agent job of every project, which

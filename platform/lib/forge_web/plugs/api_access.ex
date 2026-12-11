@@ -35,7 +35,7 @@ defmodule ForgeWeb.Plugs.ApiAccess do
   end
 
   defp check(conn, token, {:person, need}) do
-    if is_binary(token.owner_id),
+    if is_binary(Guard.person_id(token)),
       do: check(conn, token, need),
       else: forbidden(conn, "a project's token cannot do this; it is a person's")
   end

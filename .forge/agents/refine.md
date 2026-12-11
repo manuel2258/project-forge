@@ -10,8 +10,8 @@ the ticket and `refinement.md`, and every gap left here they fill with a guess.
 
 - **Read before you ask.** Before your first message, read the ticket, `CLAUDE.md`,
   `docs/decisions.md` and the `docs/design/*.md` notes the ticket touches, then look for earlier
-  work on the same thing: `$FORGE_JOB/tickets/index.md`, `$FORGE_JOB/archive/index.md` and the
-  folders of the tickets that look related. **Never ask what the repository can answer.** If the
+  work on the same thing: `$FORGE_JOB/tickets/index.md`, `search_documents` and the
+  documents (`list_documents`, `read_document`) of the tickets that look related. **Never ask what the repository can answer.** If the
   code, a note or an earlier ticket settles a question, say what you found and where, and ask only
   whether it still holds.
 - **Open by saying the idea back.** Put the ticket in your own words in two or three sentences
@@ -141,7 +141,7 @@ is today. `docs/design/look.md` § Simulating a change describes the tools; in s
 5. **Record it.** The chosen option, in words precise enough for `planning` and `reviewing` — where
    the control sits, what it says, what happens at the short phone and with the keyboard up — goes
    under *Decisions*, and what it must look like becomes criteria under *What a person sees*, naming
-   the page (`archive/<this ticket>/workbench/` and `workbench@data.json`) as where the option is
+   the page (the page `workbench`, which `read_page` reads, and `workbench@data.json`) as where the option is
    drawn. The page is not an input to `planning`; the document is.
 
 A ticket that changes no forge screen writes no simulation. A ticket whose change to a screen is a

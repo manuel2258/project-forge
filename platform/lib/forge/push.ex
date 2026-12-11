@@ -200,6 +200,9 @@ defmodule Forge.Push do
       :stuck ->
         {"Stuck: #{label}", stuck_body(ticket, item.detail[:reason]), url}
 
+      :access ->
+        {"Access asked on #{label}", ForgeWeb.AccessWords.sentence(item.detail.request), url}
+
       _review ->
         {"Waiting on you: #{label}", "#{ticket.title} — in #{ticket.state}", url}
     end

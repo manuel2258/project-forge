@@ -1173,9 +1173,9 @@ defmodule ForgeWorker.Link do
 
       # The script was the last thing to run in the tree, so the files come back to root and the
       # user goes before a snapshot of it is kept (as `finish/7` does before a template).
-      # Dropping this `leave` (which also releases the archive's mount first, `Slice.leave/2`) changes
-      # nothing under `Slice.Direct`, which every test runs: only a real job user owns the tree, and
-      # only root can make one (`--include root`).
+      # Dropping this `leave` (which also releases the attached files' mount first,
+      # `Slice.leave/2`) changes nothing under `Slice.Direct`, which every test runs: only a real job
+      # user owns the tree, and only root can make one (`--include root`).
       Steps.time(steps, "hand_back", fn -> Slice.leave(user, job_paths(assignment, root)) end)
 
       warm =
@@ -1646,7 +1646,11 @@ defmodule ForgeWorker.Link do
     {harness_opts, session} =
       Session.restore(assignment, job_dir(root, job_id), worktree, harness_opts, harness)
 
-    harness_opts = Credential.put(harness_opts, assignment, harness.driver())
+    harness_opts =
+      harness_opts
+      |> Credential.put(assignment, harness.driver())
+      |> ForgeWorker.Job.Mcp.put(assignment)
+
     secrets = Secrets.from_assignment(assignment)
 
     slice = assignment["slice"] || %{}
@@ -1677,7 +1681,6 @@ defmodule ForgeWorker.Link do
       end,
       wall_clock_ms: assignment["wall_clock_ms"] || :timer.hours(1),
       nix_env: ForgeWorker.Config.nix_env?(),
-      archive: ForgeWorker.Archive.grant(assignment),
       attachments: assignment["attachments"],
       extra_env: ForgeWorker.Config.get_env(:extra_env, []) ++ git_env(assignment)
     )
@@ -1687,14 +1690,20 @@ defmodule ForgeWorker.Link do
   # and credential the worker uses. Marked secret, which is what keeps it out of argv, out of the
   # runner's state and out of the unit's properties: it reaches the process through the file the
   # process loads itself (`ForgeWorker.Job.Exec`).
-  # The pages' door (`docs/design/pages.md`) answers to the same token as the git URL, so it is
-  # named exactly when that is, and the same for either harness: the environment is the worker's.
-  defp git_env(%{"git" => %{"url" => url, "token" => token}}) when is_binary(token),
+  # The pages' door (`docs/design/pages.md`) and forge's MCP server and API
+  # (`ForgeWorker.Job.Mcp`) answer to the same token as the git URL, so they are named exactly when
+  # that is, and the same for either harness: the environment is the worker's. **Only an agent's
+  # job and a conversation are started with this**; a command's environment is composed elsewhere
+  # (`ForgeWorker.Job.Command`) and holds none of it.
+  @doc false
+  @spec git_env(map()) :: [{String.t(), String.t() | {:secret, String.t()}}]
+  def git_env(%{"git" => %{"url" => url, "token" => token}}) when is_binary(token),
     do:
       [{"FORGE_GIT_URL", url}, {"FORGE_GIT_TOKEN", {:secret, token}}] ++
-        if(Config.pages_url(), do: [{"FORGE_PAGES_URL", Config.pages_url()}], else: [])
+        if(Config.pages_url(), do: [{"FORGE_PAGES_URL", Config.pages_url()}], else: []) ++
+        ForgeWorker.Job.Mcp.env()
 
-  defp git_env(_assignment), do: []
+  def git_env(_assignment), do: []
 
   # Equivalent mutant in the second clause: a worktree `Workspace.prepare/3` returned was cloned
   # or reset onto a branch, so it always has a HEAD and nil is never what reaches the prompt.

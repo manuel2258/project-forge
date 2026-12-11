@@ -45,6 +45,7 @@ defmodule Forge.Queue.Words do
   defp item(%{"item" => "review"}), do: "the review"
   defp item(%{"item" => "stuck"}), do: "the stuck ticket"
   defp item(%{"item" => "conversation"}), do: "the conversation"
+  defp item(%{"item" => "access"}), do: "the request for access"
 
   defp item(%{"item" => "questions", "document" => document, "version" => version}),
     do: "the questions on #{document} v#{version}"

@@ -8,6 +8,7 @@ defmodule ForgeWorker.Harness.ClaudeCode do
   @behaviour ForgeWorker.Harness
 
   alias ForgeCore.Job.Spec
+  alias ForgeWorker.Job.Mcp
 
   @excerpt_bytes 4096
 
@@ -33,12 +34,32 @@ defmodule ForgeWorker.Harness.ClaudeCode do
       ["-p", "--output-format", "stream-json", "--verbose"] ++
         mode_args(spec, opts) ++
         ["--permission-mode", "bypassPermissions"] ++
+        mcp_args(job_dir, opts) ++
         model_args(opts) ++ effort_args(opts) ++ resume_args(opts)
 
     credential = resolve(Keyword.get(opts, :credential))
 
     {executable, args,
      [{"FORGE_JOB", job_dir}, {"DISABLE_AUTOUPDATER", "1"} | credential_env(credential)]}
+  end
+
+  # Forge's MCP server, from the file `prepare/3` wrote (`ForgeWorker.Job.Mcp`). **Only the path is
+  # an argument**: the file holds the job's token, and a command line is readable by every user on
+  # the machine. `--strict-mcp-config` makes it the only server the run has, so that no `.mcp.json`
+  # in the project's checkout adds another; it also ends the variadic `--mcp-config` list.
+  defp mcp_args(job_dir, opts) do
+    case Keyword.get(opts, :mcp) do
+      nil -> []
+      _mcp -> ["--mcp-config", Mcp.claude_config_path(job_dir), "--strict-mcp-config"]
+    end
+  end
+
+  # Written once, with the rest of the job directory, and not again on a respawn or a swap: the home
+  # is the same one and the file is the job user's by then.
+  @impl true
+  def prepare(%Spec{}, job_dir, opts) do
+    Mcp.write_claude_config(job_dir, Keyword.get(opts, :mcp))
+    :ok
   end
 
   # **`DISABLE_AUTOUPDATER` belongs to the driver, not to the machine's environment.** Claude Code

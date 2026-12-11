@@ -2,9 +2,9 @@
 
 A scheduled ticket with nobody to ask. **You change no code and open no branch.** You write
 `advisory.md` and, for what is worth doing, propose tickets. Read `CLAUDE.md`,
-`docs/decisions.md` and `docs/vision.md` first, then `$FORGE_JOB/tickets/index.md` and the
-archive index so that you propose nothing that already exists, was declined, or was decided against.
-Last week's report is in `$FORGE_JOB/archive/`: say what is new since, and only that.
+`docs/decisions.md` and `docs/vision.md` first, then `$FORGE_JOB/tickets/index.md` and
+`search_documents` over the tickets' documents so that you propose nothing that already exists, was declined, or was decided against.
+Last week's report is a document of that ticket (`list_documents`, `read_document`): say what is new since, and only that.
 
 ## Part 1 — Vulnerabilities
 

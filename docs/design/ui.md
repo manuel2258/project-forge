@@ -723,8 +723,9 @@ A drop panel that holds a form — a decision's note, a release's note — holds
 ### Sheets
 
 **From the bottom, only for things opened from the bottom**: the project's `+ New` (`21c`), the
-queue's *All* (`13e`), a repository's branch picker (`10b`), and **the way forward's sheet** (ticket
-107, `way-sheet`), which is the exception to the next sentence: it is not a `<dialog>` but a layer
+queue's *All* (`13e`), a repository's branch picker (`10b`), **the way forward's sheet** (ticket
+107, `way-sheet`), which is the exception to the next sentence, and **the grant sheet** (ticket 109,
+below): it is not a `<dialog>` but a layer
 over the frame — a scrim button and a sheet in `.frame-sheet`, `max-height` 88 %, 40rem wide from
 768, its form's actions pinned at its foot — because it has to be drawn by the page that holds the
 bar, patched with it, and keep its draft when the page does. A native `<dialog>` drawn as a bottom sheet, opened with `showModal()` from a
@@ -732,6 +733,17 @@ dispatched event and closed by Escape, a tap on the backdrop, or navigating; foc
 come from the element rather than from code. **It opens with the focus on the sheet itself**
 (`autofocus` on it, out of the tab order), not its first row, which opened wearing the focus ring
 as if already chosen.
+
+**The grant sheet is the second layer sheet** (ticket 109, option C of the `workbench` page,
+`archive/109/workbench/`), and it widens *only for things opened from the bottom* for the reason the
+way forward's did: it is a layer over the frame (`grant-sheet`, in `Layouts.app`'s `:sheet` slot,
+its open state held by the page's server side) and not a `<dialog>`, because it is drawn by the page
+that holds it, patched with it, and has to keep a half-filled draft when the page does (§ A reconnect
+is not a reload). What is particular to it is that it is **one form, the same wherever access is
+granted** — from a request in the queue, from the job page's Access section and from a chat's
+details (§ Access) — so that a person learns it once and the three places cannot drift. Its body
+scrolls inside the sheet and its foot, **Cancel · ◆ Grant**, stays in view while it does, and it
+shares the way sheet's body and foot rules and not a copy of them.
 
 ### The confirm
 
@@ -1169,7 +1181,7 @@ document, the release note, and the two screens that start something — a new t
 conversation, which is where the person who reported this said they lost work. The redesign adds
 boxes, and each new one joins this list or the inventory says why not: a reject note in its panel,
 the composers that start a conversation in place, project settings' one form for model and effort,
-the stepper forms, a bulk decline's shared reason.
+the stepper forms, a bulk decline's shared reason, and the grant sheet's form (`grant-form`, § Access).
 
 **A stream redraws as far back as it was read.** A job's stream, its raw log, a ticket's or a
 conversation's Activity and Talk are read a page at a time, so a rejoin would otherwise start them
@@ -1224,7 +1236,7 @@ decisions being the queue button's count less what this pass decided (§ What th
 
 **One item per screen, oldest first.** An item is **one interruption, not one question**: one job,
 stopped, against one artifact version, carrying N questions; one approval; one stuck ticket; one
-chat waiting on its reader. A job that stops inside a document typically stops with several
+chat waiting on its reader; one job's request for access. A job that stops inside a document typically stops with several
 questions, and one screen per question would turn three decisions into twenty items with
 identical timestamps.
 
@@ -1350,6 +1362,20 @@ in words if sent. At the end of the pass, the first item to arrive is drawn.
   way merges, the item shows what an approval of a change shows — the changeset's size and files
   and the commit message the merge will write — and its way on is **Read the presentation ›**, or
   **Review the changeset ›** when there is none.
+- **An access request** (ticket 109, § Access) is an item for **every member of the job's project**
+  and pushes as a blocking question does; *Later* and the snooze apply to it as to any item (its
+  reference is the request's own, `Forge.Queue`'s). Its eyebrow is *access asked · `<state>` #`<attempt>`*
+  with its waiting time; its sentence says what it asks in words (*The job asks to read sundive and
+  write its documents.*); then *Why, in the agent's words* with the reason, **as text and never
+  markup**, clamped to four lines on a phone with *more*; *The whole job ›*; **What it asks for**,
+  in the token list's own words (*Reaches game, sundive · Write: documents · Read: tickets, pages,
+  build copies, milestones, schedules · Git: read every branch*) with a line on what the job holds
+  now; then the ticket's context card and its past, as every item about a ticket has. **Its dock is
+  a field for a word to the job above *Later · Refuse · ◆ Review and grant***: *Refuse* decides the
+  item and sends the word as its comment, and *Review and grant* opens the grant sheet. A request
+  decided elsewhere while it is drawn stays drawn saying so, and what it offers is refused in words
+  if sent. **A chat's open request** is an item of its chat (below, and § Access), shown in place of
+  the reply as its questions are.
 - **A conversation waiting on its reader** is one whose agent's turn has ended with the person not
   having spoken since (`Forge.Conversations.waiting?/1`): words the agent says mid-turn, before the
   command it runs next, are the conversation working and make no item, count nothing and mark no
@@ -1533,7 +1559,7 @@ and the events.
 **What is snoozed is one wait, named by a reference the server builds** (`Forge.Queue`, the `ref` of
 every item): a document version's questions, an approval or a stuck or review rest *at the moment it
 began* (the ticket's latest state-moving event, so a hold, a release, a usage tick or a retitle never
-changes it), a conversation's waiting reply, a schedule's alert, the node admin's accounts item. The
+changes it), a conversation's waiting reply, an access request, a schedule's alert, the node admin's accounts item. The
 person's own queue resolves the reference, so another project's item, one that stopped waiting and a
 held one are all refused with the same words, *It is no longer waiting on you.* Nobody snoozes or
 brings back for someone else, a node admin included, and no job, token, MCP call or CLI does either:
@@ -2204,7 +2230,7 @@ and the job page draws them the same way. **An event with a form in words is dra
 version written is `wrote commit-message v1 ›`, linked where Docs links that version; a person's
 message is `you: Yes, try it.`; a turn's end is a thin divider, `turn 1`, not a row; the agent's
 words are headed `agent`; a proposal's fate, logged against the job that proposed it, is
-`proposal-1 admitted as #44`, `declined` or `reopened` (review fixes 7, L3). **An update step's events are said the same way**: a visit is its sentence and what became of the pin (*moved forward to `abc1234`; re-pinned from `0123456` to `def5678`*), the engine's re-pin is *workflow re-pinned by the engine, `a` → `b`*, a base that moved *base moved `a` → `b`*, and a conversation's merge *a conversation's work merged as `abc1234`*. **A usage limit is said in its window and reset** — *five-hour limit, resets 14:00 UTC*, *weekly limit,
+`proposal-1 admitted as #44`, `declined` or `reopened` (review fixes 7, L3). **An update step's events are said the same way**: a visit is its sentence and what became of the pin (*moved forward to `abc1234`; re-pinned from `0123456` to `def5678`*), the engine's re-pin is *workflow re-pinned by the engine, `a` → `b`*, a base that moved *base moved `a` → `b`*, and a conversation's merge *a conversation's work merged as `abc1234`*. **Access is said in words too** (ticket 109, § Access): a request, a grant with what it covers and how it was decided, a refusal with its comment, a replacement and a withdrawal, each with who did it, and an act done through a grant reads *Ana · via implementing #2* (*via this chat*). **A usage limit is said in its window and reset** — *five-hour limit, resets 14:00 UTC*, *weekly limit,
 resets Mon 14:00 UTC* for `seven_day`, *usage limit* when the type is unknown, no reset when none was
 given — and **a swap as *moved to another credential***, the same words for every member on a ticket's
 Activity, a job's stream and a chat's Activity, never a credential's id, name or owner. Never a
@@ -2314,6 +2340,9 @@ the person reads one that failed.
   it; **its runs** are listed under the plan, each in windows with the exact weighted tokens in its
   title and its tokens by kind beneath (`120k fresh input · 0 cache write · 3M cache read · 90k
   output`) — a converted run has none and says so.
+- **Access** (ticket 109, § Access), above *This job*: what the job reaches, may do and may push, who
+  granted it and how, **Grant access** or **Change it** for every member and **Withdraw** for the
+  granter and the project's admins; with an open request, what it asks and **Review and grant**.
 - **Extensions**, oldest first, only when the job has any — no empty heading: who, when, the tokens,
   turns and time given (`+6M, +40 turns, +4h`), the cap raise that came with it, and the note drawn as text. Each run in the runs
   list says `extension N` when one started it and `started without its session` when the worker
@@ -2381,6 +2410,110 @@ not report them shows neither, which reads differently from *a fresh clone*. **W
 the machine holding its ticket's warm build, its page says so** — *Waiting for the machine that
 holds this ticket's warm build: up to two minutes, then any machine with room.* — and so does any
 other wait the scheduler has recorded for it (a command's page showed none before).
+
+## Access
+
+Ticket 109, option C of the `workbench` page (`archive/109/workbench/`, the person's choice): **the
+request is summed up where it is met, and the form is always one sheet from the bottom.** What an
+agent may ask for and what a person may lend is `tokens.md` § A job's access; this is how it is
+drawn. A conversation has the same, and what is different for it is said where it is.
+
+### The words
+
+One module (`ForgeWeb.AccessWords`, pure, as `TokenWords` is for the token list) words everything
+below, and generalises `TokenWords`' capability and git sentences so that a grant and a token read
+alike: **Reaches** (*its own project*, the projects chosen, *every project you are in*), **Write:**,
+**Read:** (areas grouped by level, in the token list's words) and **Git:** (*its own branch*, *read
+every branch*, *write one ticket's branch*, *push any open ticket's branch*, *also push main*). *What
+the job holds now* is *Today it reads game only. Granting replaces nothing: it holds no grant yet.* or
+*It holds Bo's grant: …*. Names a job wrote for a project or a ticket are drawn **as it wrote them**,
+tickets as `#12 in sundive`; **every value a job or a person typed — a reason, a project name, a
+refusal's comment — is text through the template and never markup**, and a reason longer than the
+field allows is refused to the agent at its request and never cut on the screen.
+
+### The grant sheet
+
+Opened by **Review and grant** (queue, Talk), **Grant access** and **Change it** (job page, chat
+details). Titled *Grant access to `<state>` #`<attempt>`* (*to this chat* for a chat). One form,
+`grant-form`, in three groups:
+
+- **It reaches** — *its project*, *chosen projects*, *every project*, with a picker of **the
+  decider's own projects**. A grant has no ticket reach: a request that names tickets is drawn in
+  words and marked *asked:* on this row, and is granted as projects or not at all.
+- **There it may** — the seven areas, each *none · read · write* (Decisions *none · write*), with the
+  token form's hints (§ Tokens).
+- **Git: it may** — five rows: *Nothing beyond its own branch*, *Read every branch*, *Write one
+  ticket's branch* (with a select of the open tickets in reach), *Push any open ticket's branch*, and
+  *Also push main*, with its warning that it can merge to main and **that it applies only where the
+  decider is a project admin**.
+
+**No name and no expiry**: the job's end is its expiry, and the sheet says so. The sheet is filled
+**from what was asked** when it is opened from a request, and **every row the decider moves away from
+the request is marked *asked: `<level>`***; from **Grant access** with nothing asked it starts from
+what the job holds now; from **Change it**, from the grant in force. The decider may change a request
+in either direction and is limited only by what they may do themselves.
+
+- **Grant and Cancel sit at the sheet's foot and stay in view while the form scrolls inside the
+  sheet**, on the short phone (375×667) and with the keyboard up as well.
+- **A requested project the decider is not in** is listed by the name the job wrote, unchecked,
+  disabled and marked *you cannot grant this*, **in the same words whether the project exists or
+  not** (`tokens.md` § A job's access): a request reveals nothing about projects the viewer is not
+  in.
+- **A grant past what the decider may do is refused in the sheet**, in words naming what they may
+  not grant, and nothing is granted; the sheet stays as it was.
+- **A half-filled sheet survives a reconnect** (§ A reconnect is not a reload), the form carrying an
+  `id` and a `phx-change` as the token form does; **a second Grant of the same sheet grants once**
+  (a nonce the sheet holds). **A reconnect restores the sheet for the request its form names**, only
+  while that request is still open (decided meanwhile, it opens nothing and says so), and a form that
+  named none stays unasked.
+- **Any grant made while a request is open decides that request**, as asked or as changed.
+
+### In the queue, and in Talk
+
+An access request's item is § The queue › What each kind shows: **Later · Refuse · ◆ Review and
+grant**, a field above for a word to the job (which a refusal sends as its comment). In a chat the
+agent's turn has ended, and **Talk draws the request at the end of that turn**: the agent's reason,
+*What it asks for*, and **Refuse** and **Review and grant** (§ Talk). The chat is then a queue item
+waiting on its reader as any ended turn is, and its item shows the request in place of the reply.
+
+### The job page's Access section
+
+`#job-stand`, **above *This job***, visible to every member who can see the job, in a chat's details
+the same (the sheet of the details on a phone, the right-hand column on a wide screen):
+
+- **Reaches**, **may** (grouped by level, in the token list's words), **git**, and **granted by** —
+  the person, when, and *as it asked*, *changed from what it asked* or *unasked* — with a line saying
+  that what the job does through this is recorded as that person via this job, **and that it ends
+  with the job**. A long value wraps and is never cut.
+- **With no grant** it shows what every job starts with (*game, its own project · Read: everything ·
+  Write: nothing · its own branch*) and **Grant access**. **With an open request** it also shows
+  *asked `<time>` ago, parked until someone decides* with what it asks for and **Review and grant**.
+- **Grant access** and **Change it** are offered to every member; each opens the grant sheet.
+  **Withdraw** (danger, behind the in-place confirm of § The confirm) is offered **only to the
+  granter and the project's admins**, and the next use of the job's credential is refused.
+- **A parked job says why where a waiting job says why it waits**: *waiting for access*, on its page
+  (`#job-wait`), in its step's line and on the ticket, from the one source that says a job waits on
+  questions or on access.
+- **The line a person must be able to read before granting**: while one grant is in force the job
+  holds what that grant says and nothing else through MCP and the API, so *if the granter leaves the
+  job's own project, the job loses its reads there too, until someone changes the grant or withdraws
+  it* is said in the section.
+
+### A chat
+
+A conversation has the same Access section in its details and the same sheet. **A workflow step's
+conversation, which has no details panel of its own, has one that holds Access and the link to the
+ticket's details**, so that a phone can reach *Withdraw*. A grant to a chat lasts until the chat
+closes, across idle and reopen.
+
+### In Activity
+
+The ticket's Activity, and a project chat's, draws **a line for each request, grant (with what it
+covers, and *changed from what it asked* or *unasked*), refusal (with its comment), replacement and
+withdrawal, with who did it**. An act done through a grant reads **`Ana · via implementing #2`**
+(*via this chat* for a conversation), as an act through a token reads *via token*
+(`ForgeWeb.Format.via/1`). These events are kept for good (`storage.md` § Retention); none has the
+token's secret.
 
 ## Chats
 
@@ -2465,7 +2598,9 @@ cores, to every member; linked to the machine's page only for the machine's owne
 machines pages are the owner's (`identity.md` § Workers); none when it holds none — the usage
 lines written out, what it has spent, the secrets it holds by name (*holds `STRIPE_TEST_KEY`*, and
 for one picked when it was opened and deleted since, *`GONE_KEY` was deleted and this conversation
-no longer holds it* in warning, from its latest run — `secrets.md` § Conversations), and **End it**
+no longer holds it* in warning, from its latest run — `secrets.md` § Conversations), **Access**
+(ticket 109, § Access: what the chat reaches now, a request waiting, **Grant access**, **Change it**
+and **Withdraw**), and **End it**
 with its confirm and the ending rule in its words — on an ordinary conversation that has not been
 ended, and never on a workflow step's, which ends with its step or its ticket. Views: Talk · Changes · Docs · Activity.
 
@@ -2499,6 +2634,13 @@ as wide as the person has dragged it (§ Three layouts).
 `15a`. The transcript, pinned to the bottom per § Motion and structure, then from the bottom up:
 the composer, the now line, the plan band, and any open question's card.
 
+- **A request for access is a card at the end of the turn that made it** (ticket 109, § Access): the
+  agent's reason as text, **What it asks for** and **Refuse · Review and grant** (the sheet is the
+  one the details open). It is drawn from the conversation's fold as a role of its own, not a
+  message, so it is there after a reload and on another device; once decided it reads *granted* or
+  *refused* with who and the comment, and the decision reaches the agent as a message sent in the
+  decider's name and beginning `[Access]`, because `Forge.Conversations` has no message authored by
+  the platform: Talk draws it as the decider's (`conversations.md` § Asking for access).
 - **Talk is read ten turns at a time.** It opens on the latest ten, pinned to the bottom, and loads
   the next ten older when the person scrolls to the top, under a quiet *Loading earlier…* line,
   with a button as the fallback; the first turn shows neither. A turn is never split across pages
@@ -4122,9 +4264,9 @@ does not compile; `Forge.References` decides what a name means.
 
 **The forms.** `![alt](screenshots/queue.png)` and `[text](plan.md)` name an artifact as its scope
 keeps it. Followed by `@N` (`queue.png@2`) it is exactly that version, and by `@latest` the newest.
-`archive/<n>/` before any of the three names ticket `<n>` of the same project, the path an agent
-reads under `$FORGE_JOB/archive/` (`archive.md`), with the archive's `queue.v002.png` spelled
-`queue.png@2`. Digits carry no leading zero, the match is exact (no `./`, no case folding, no
+`archive/<n>/` before any of the three names ticket `<n>` of the same project (`archive.md` § Also the
+form of a reference): **a way of naming a file, not a folder** — nothing is mounted for it — whose
+version is spelt `queue.png@2`. Digits carry no leading zero, the match is exact (no `./`, no case folding, no
 URL-encoding), and a name that holds an `@` itself wins over the reading with a version.
 
 **Which version.** A bare name is pinned: the newest version that existed when the referring text
@@ -4415,6 +4557,11 @@ looked.
 ## Not built yet
 
 - **Pages** (ticket 66): what `pages.md` § Not built yet lists is not built here either.
+- **Access, on a real phone** (ticket 109): headless Chromium at a phone's size checks that the grant
+  sheet's **Grant** is under no other element and inside the viewport at 375×667 and with the
+  keyboard up, with the insets and keyboard that headless Chromium can be given. **Not verified:** a real device's keyboard and the visual
+  viewport's numbers over the sheet; the sheet's draft after a real reconnect (not a hard refresh);
+  and a push for a request on a real phone (§ Push follows the queue).
 - **A Windows machine's row** (ticket 101) has been drawn only from fixtures, two Windows rows on the
   Machines fixture fleet (one idle with Git LFS too old, one busy and a release behind), and never from a
   real PC's report: what Git, Git LFS and bash print for `--version` on a real machine, and how long a

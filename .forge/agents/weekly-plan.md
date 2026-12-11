@@ -3,7 +3,7 @@
 A scheduled ticket with nobody to ask, and nobody to approve the change it ends in: **when the plan
 is implemented and the review passes, the change merges.** This step decides whether there is
 anything to do, and what. Read `CLAUDE.md`, `docs/decisions.md`, `$FORGE_JOB/tickets/index.md`, and
-last week's `implementation.md` and `advisory.md` in `$FORGE_JOB/archive/`, where what was found
+last week's `implementation.md` and `advisory.md`, documents of last week's tickets (`list_documents`, `read_document`), where what was found
 and left alone is written down. Files people attached are in `$FORGE_JOB/attachments/`.
 
 **You do not need to do anything.** Most weeks there is nothing meaningful to change, and that is

@@ -175,5 +175,6 @@ defmodule Forge.Push.Watch do
     do: {:question, question.artifact_version.artifact_id, question.key}
 
   defp key(%{kind: :approval, detail: pending}), do: {:approval, pending}
+  defp key(%{kind: :access, detail: %{request: request}}), do: {:access, request.id}
   defp key(%{kind: kind, ticket: ticket}), do: {kind, ticket.state}
 end

@@ -2286,12 +2286,12 @@ defmodule ForgeWorker.LinkE2ETest do
     assert prompt =~ ", at `#{tip}`, checked out in the worktree"
   end
 
-  # The archive is promised in the job's prompt, so the platform's door and the job's own token
-  # have to reach the runner by the route the job really takes (`docs/design/archive.md`): a
-  # `nil` in `Link.start_runner/4` leaves a job with no folder and nothing else failing.
-  test "a workflow job is given its archive, and one with no token is not", context do
+  # The job's own token is its credential for forge's MCP server, so it has to reach the driver by
+  # the route the job really takes (`docs/design/tokens.md`): a missing `Mcp.put/2` in
+  # `Link.start_runner/6` leaves a job with no server and nothing else failing. The file is the
+  # job user's alone, the command line names only its path, and a job with no token has neither.
+  test "a workflow job is given its MCP config, and one with no token is not", context do
     %{client: client, origin: origin} = context
-    ForgeWorker.RecordingMount.watch(context.root)
 
     connect_and_assert_join(client, @topic, %{}, :ok)
     assert_push(@topic, "ready", %{})
@@ -2300,15 +2300,29 @@ defmodule ForgeWorker.LinkE2ETest do
     push(client, @topic, "assign", job)
     {%{"result" => _result}, _events} = take_push("result")
 
-    folder = Path.join([context.root, "jobs", job["spec"]["job_id"], "archive"])
-    assert_received {:mounted, _socket, ^folder}
+    job_dir = Path.join([context.root, "jobs", job["spec"]["job_id"]])
+    config = Path.join([job_dir, "home", ".forge-mcp.json"])
+    assert File.stat!(config).mode |> Bitwise.band(0o777) == 0o600
+
+    assert %{"mcpServers" => %{"forge" => server}} = config |> File.read!() |> Jason.decode!()
+
+    assert server == %{
+             "type" => "http",
+             "url" => "http://platform.test/mcp",
+             "headers" => %{"Authorization" => "Bearer job-token"}
+           }
+
+    args = File.read!(Path.join(job_dir, "fake-args.txt"))
+    assert args =~ "--mcp-config #{config} --strict-mcp-config"
+    refute args =~ "job-token"
 
     without = assignment(origin)
     push(client, @topic, "assign", without)
     {%{"result" => _result}, _events} = take_push("result")
 
-    folder = Path.join([context.root, "jobs", without["spec"]["job_id"], "archive"])
-    refute_received {:mounted, _socket, ^folder}
+    job_dir = Path.join([context.root, "jobs", without["spec"]["job_id"]])
+    refute File.exists?(Path.join([job_dir, "home", ".forge-mcp.json"]))
+    refute File.read!(Path.join(job_dir, "fake-args.txt")) =~ "mcp"
   end
 
   # The promotion is wired after the push and before the worktree goes, and the order is the
@@ -2797,10 +2811,9 @@ defmodule ForgeWorker.LinkE2ETest do
       assert_codex_thread_has_no_machine_dials(root, job["job_id"])
     end
 
-    # The archive's grant is the third thing a chat takes by its own route to the runner.
-    test "a chat is given its archive", context do
+    # The MCP config is the third thing a chat takes by its own route to the runner.
+    test "a chat is given its MCP config", context do
       %{client: client, origin: origin} = context
-      ForgeWorker.RecordingMount.watch(context.root)
 
       connect_and_assert_join(client, @topic, %{}, :ok)
       assert_push(@topic, "ready", %{})
@@ -2809,8 +2822,21 @@ defmodule ForgeWorker.LinkE2ETest do
       push(client, @topic, "assign", job)
       {%{"turn" => 1}, _} = take_push("turn")
 
-      folder = Path.join([context.root, "jobs", job["job_id"], "archive"])
-      assert_received {:mounted, _socket, ^folder}
+      job_dir = Path.join([context.root, "jobs", job["job_id"]])
+      config = Path.join([job_dir, "home", ".forge-mcp.json"])
+      assert File.stat!(config).mode |> Bitwise.band(0o777) == 0o600
+
+      assert %{
+               "mcpServers" => %{
+                 "forge" => %{"url" => "http://platform.test/mcp", "headers" => headers}
+               }
+             } =
+               config |> File.read!() |> Jason.decode!()
+
+      assert headers == %{"Authorization" => "Bearer chat-token"}
+      args = File.read!(Path.join(job_dir, "fake-args.txt"))
+      assert args =~ "--mcp-config #{config} --strict-mcp-config"
+      refute args =~ "chat-token"
     end
 
     # Preparation that *raises* rather than returning an error — a root that cannot be created,

@@ -32,6 +32,7 @@ defmodule Forge.Operator do
   alias Forge.Engine
   alias Forge.Events
   alias Forge.Git.Token
+  alias Forge.Grants
   alias Forge.Jobs
   alias Forge.Jobs.Job
   alias Forge.Milestones
@@ -271,13 +272,12 @@ defmodule Forge.Operator do
   # The two facts a waiting job is held by, from the functions `Forge.Conversations` asks too
   # when it refuses a chat the document holding one of those questions: the refusal and the
   # resume have to agree on what holds a job.
-  defp resume_if_unblocked(%Ticket{id: ticket_id} = ticket) do
-    waiting = Jobs.waiting_job(ticket)
-
-    cond do
-      waiting == nil -> :ok
-      Artifacts.open_blocking_questions(ticket_id) != [] -> :ok
-      true -> with({:ok, _job} <- Jobs.resume(waiting), do: :ok)
+  # …and a request of its own nobody has decided (`Jobs.waiting_on/1`): answering a question never
+  # resumes a job that still waits for access, nor the reverse.
+  defp resume_if_unblocked(%Ticket{} = ticket) do
+    case Jobs.waiting_job(ticket) do
+      nil -> :ok
+      waiting -> Jobs.resume_unblocked(waiting)
     end
   end
 
@@ -796,6 +796,9 @@ defmodule Forge.Operator do
   defp snooze_subject(%{kind: kind, ticket: %Ticket{} = ticket})
        when kind in [:approval, :review, :stuck],
        do: {%{ticket_id: ticket.id, job_id: nil}, %{"item" => Atom.to_string(kind)}}
+
+  defp snooze_subject(%{kind: :access, ticket: %Ticket{} = ticket, detail: %{job_id: job_id}}),
+    do: {%{ticket_id: ticket.id, job_id: job_id}, %{"item" => "access"}}
 
   defp snooze_subject(%{kind: :question, ticket: %Ticket{} = ticket, question: question}) do
     version = question.artifact_version
@@ -1381,6 +1384,140 @@ defmodule Forge.Operator do
     end
   end
 
+  ## Access: a job asks, a person grants (`docs/design/tokens.md` § A job's access)
+
+  @doc """
+  What `request_access` does, for a job's own token: records the request (`Forge.Grants.request/2`,
+  replacing an open one) and **ends the run** so that the job waits for a person — a workflow job is
+  sent the `cancel` the worker hibernates on, a conversation the `interrupt` that ends its turn. The
+  platform's rule decides the outcome of the run's report and not the race (`Jobs.interrupted_status/1`).
+  Only a job that is running may ask; a person's or a project's token has no such tool.
+  """
+  @spec request_access(Token.t(), map()) ::
+          {:ok, Forge.Grants.Request.t()} | {:error, term()}
+  def request_access(%Token{job_id: job_id} = token, attrs) when is_binary(job_id) do
+    with :ok <- Guard.area(token, :job),
+         %Job{status: :running} = job <- Repo.get(Job, job_id) || {:error, :not_found},
+         {:ok, request, _replaced} <- Grants.request(job, attrs) do
+      stop_for_access(job)
+      Events.notify_changed(job)
+      Events.notify_queue(job.project_id)
+      {:ok, request}
+    else
+      %Job{} -> {:error, :not_running}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def request_access(%Token{}, _attrs), do: {:error, {:forbidden, :job}}
+
+  defp stop_for_access(%Job{kind: :chat} = chat), do: Conversations.stop(chat)
+
+  defp stop_for_access(%Job{worker_id: worker_id} = job) when is_binary(worker_id) do
+    Forge.Workers.push(worker_id, {:cancel, job.id, :access_requested})
+    :ok
+  end
+
+  defp stop_for_access(%Job{}), do: :ok
+
+  @doc """
+  Grants a job or conversation access as `user`, from a request or unasked (`Forge.Grants.grant/4`):
+  anyone who is a member of the job's project, for what they may do themselves — nothing here asks
+  more of the person than what `validate/3` holds them to. A grant made while a request is open
+  decides it. A parked job resumes, and a conversation is told the decision as a message.
+
+  Takes a `%User{}` only: **no token reaches it**, as none issues a token.
+  """
+  @spec grant_access(Job.t(), User.t(), map(), keyword()) ::
+          {:ok, Forge.Grants.Grant.t()} | {:error, term()}
+  def grant_access(%Job{} = job, %User{} = user, params, opts \\ []) do
+    with :ok <- allow(Projects.get!(job.project_id), user, :use, :baseline),
+         {:ok, grant, request, _replaced} <- Grants.grant(job, user, params, opts) do
+      decided(job, user, grant, request)
+      {:ok, grant}
+    end
+  end
+
+  @doc """
+  Refuses the job's open request `request_id` with a word for the job. The job holds what it did
+  before and resumes, told the comment. `%User{}` only.
+  """
+  @spec refuse_access(Job.t(), User.t(), String.t(), String.t() | nil) ::
+          {:ok, Forge.Grants.Request.t()} | {:error, term()}
+  def refuse_access(%Job{} = job, %User{} = user, request_id, comment) do
+    with :ok <- allow(Projects.get!(job.project_id), user, :use, :baseline),
+         {:ok, request} <- Grants.refuse(job, user, request_id, comment) do
+      decided(job, user, nil, request)
+      {:ok, request}
+    end
+  end
+
+  @doc """
+  Withdraws the grant in force at once: **the person who granted it, or an admin of the job's
+  project** — nobody else. The next use is refused. `%User{}` only.
+
+  **The granter needs no standing in the job's project**: one who has since left it still lends
+  their authority in the projects the grant reaches, and must be able to take it back.
+  """
+  @spec withdraw_access(Job.t(), User.t()) :: {:ok, Forge.Grants.Grant.t()} | {:error, term()}
+  def withdraw_access(%Job{} = job, %User{} = user) do
+    project = Projects.get!(job.project_id)
+
+    with %Forge.Grants.Grant{} = grant <- Grants.in_force(job) || {:error, :not_found},
+         :ok <- withdrawable(project, user, grant),
+         {:ok, grant} <- Grants.withdraw(job, user, grant.id) do
+      Events.notify_changed(job)
+      {:ok, grant}
+    end
+  end
+
+  defp withdrawable(_project, %User{id: id}, %Forge.Grants.Grant{granter_id: id}), do: :ok
+  defp withdrawable(project, %User{} = user, _grant), do: allow(project, user, :manage, :baseline)
+
+  # What follows a decision: a parked job resumes (unless a question still holds it), a conversation
+  # is told, and every page that draws the job or a queue is told.
+  defp decided(%Job{kind: :chat} = chat, user, grant, request) do
+    if request, do: tell_chat(chat, user, grant, request)
+    Events.notify_changed(chat)
+    Events.notify_queue(chat.project_id)
+  end
+
+  defp decided(%Job{} = job, _user, _grant, request) do
+    job = Repo.get!(Job, job.id)
+    if request, do: Jobs.resume_unblocked(job, access: request.id)
+    Events.notify_changed(job)
+    Events.notify_queue(job.project_id)
+  end
+
+  # A chat has no platform-authored message, so the decision goes in as the decider's own, saying
+  # what it is: the agent's next turn starts on it.
+  defp tell_chat(chat, user, grant, request) do
+    project = Projects.get!(chat.project_id)
+    comment = if request.comment, do: "\n\nThey added, as data: #{request.comment}", else: ""
+
+    text =
+      case request.status do
+        :granted ->
+          "[Access] #{user.email} granted your request. You now hold: " <>
+            "#{Grants.Words.held(project.name, Grants.in_force(chat) || grant)}.#{comment}"
+
+        _refused ->
+          "[Access] #{user.email} refused your request, so you hold what you did before.#{comment}"
+      end
+
+    case Conversations.send(chat, text, actor: {:user, user.id}) do
+      {:ok, _event} ->
+        :ok
+
+      # The decision stands (it is recorded and the page shows it); only the chat's telling failed,
+      # and a conversation that has ended is the one that cannot be told.
+      {:error, reason} ->
+        Logger.warning(
+          "chat #{chat.id}: could not be told of its access decision: #{inspect(reason)}"
+        )
+    end
+  end
+
   # What was granted and to whom, by id and name; the secret is not in the token row and so cannot
   # be here. A project's token's event is the project's; a person's is the person's alone.
   defp log_token(type, %User{id: user_id}, project, token) do
@@ -1579,14 +1716,16 @@ defmodule Forge.Operator do
   # a file): a project's token is nobody and is refused.
   defp person_of(%User{} = user), do: {:ok, user}
 
-  defp person_of(%Token{owner_id: owner_id}) when is_binary(owner_id) do
-    case Repo.get(User, owner_id) do
-      %User{} = user -> if User.active?(user), do: {:ok, user}, else: {:error, :forbidden}
-      nil -> {:error, :forbidden}
+  # A job's token with a grant is the person who granted it (`Guard.person_id/1`).
+  defp person_of(%Token{} = token) do
+    with id when is_binary(id) <- Guard.person_id(token),
+         %User{} = user <- Repo.get(User, id),
+         true <- User.active?(user) do
+      {:ok, user}
+    else
+      _nobody -> {:error, :forbidden}
     end
   end
-
-  defp person_of(%Token{}), do: {:error, :forbidden}
 
   defp proposal_project(version_id) do
     case Proposals.get(version_id) do
@@ -1690,23 +1829,21 @@ defmodule Forge.Operator do
   # Equivalent mutant: letting a project's token name `:any` changes nothing observable, because
   # the doors build `opts` from a request's `counter` field, which parses to an integer or nil and
   # never to `:any` (`ForgeWeb.PageData`), so the `!= :any` test never has `:any` to refuse.
-  defp counter_for(%Token{owner_id: owner_id}, _opts) when is_binary(owner_id), do: :ok
-
-  defp counter_for(%Token{}, opts),
-    do:
-      if(Keyword.has_key?(opts, :counter) and opts[:counter] != :any,
-        do: :ok,
-        else: {:error, :counter_required}
-      )
+  defp counter_for(%Token{} = token, opts) do
+    cond do
+      is_binary(Guard.person_id(token)) -> :ok
+      Keyword.has_key?(opts, :counter) and opts[:counter] != :any -> :ok
+      true -> {:error, :counter_required}
+    end
+  end
 
   defp counter_for(%User{}, _opts), do: :ok
 
   defp page_writer(%User{id: id}), do: {:user, id}
 
-  defp page_writer(%Token{owner_id: owner_id} = token) when is_binary(owner_id),
-    do: Actor.of(token)
-
-  defp page_writer(%Token{id: id}), do: {:token, id}
+  defp page_writer(%Token{id: id} = token) do
+    if is_binary(Guard.person_id(token)), do: Actor.of(token), else: {:token, id}
+  end
 
   # A proposal's page is its origin ticket's, when it has one. A project chat's has none, and
   # nothing needs telling.

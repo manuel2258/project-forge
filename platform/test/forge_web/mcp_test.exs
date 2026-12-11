@@ -2,7 +2,7 @@ defmodule ForgeWeb.McpTest do
   @moduledoc """
   The MCP endpoint (`docs/design/api-and-ui.md` § MCP): stateless JSON-RPC over `POST /mcp`, a
   second door to the API's operations with the API's bearers and areas (`docs/design/tokens.md`). A
-  refusal is the API's, in the API's words and status; a job's token is no token; a page in a browser may not
+  refusal is the API's, in the API's words and status; a command's token is no token; a page in a browser may not
   drive it; nothing it says contains a token; and what comes back says it is data.
 
   The numbers are ticket 79's acceptance criteria.
@@ -23,7 +23,7 @@ defmodule ForgeWeb.McpTest do
             read_document get_change list_pages read_page open_ticket take_over hand_back
             write_document answer_question decide move_ticket run_again stop_run keep_job_work
             hold release cancel restore write_page_key get_command_steps list_builds
-            list_build_folder read_build_file download_build)
+            list_build_folder read_build_file download_build search_documents list_jobs)
 
   setup %{conn: conn} do
     repo = seeded_repo()
@@ -133,7 +133,7 @@ defmodule ForgeWeb.McpTest do
   end
 
   describe "who may call (criteria 18, 33)" do
-    test "no bearer, an unknown one and a job's own token are 401", %{
+    test "no bearer, an unknown one and a command's token are 401", %{
       conn: conn,
       project: project
     } do
@@ -141,20 +141,13 @@ defmodule ForgeWeb.McpTest do
       assert conn |> post("/mcp", Jason.encode!(body)) |> json_response(401)
       assert conn |> as("nope") |> post("/mcp", Jason.encode!(body)) |> json_response(401)
 
+      # A command's token is a job's, and the one job token MCP still refuses: a command has no MCP
+      # (`docs/design/tokens.md` § A job's access). An agent's and a chat's open it
+      # (`ForgeWeb.JobAccessTest`).
       ticket = ticket_fixture(%{project: project})
-      job = job_fixture(%{ticket: ticket})
+      command = job_fixture(%{ticket: ticket, kind: :command})
+      {:ok, secret, _row} = Tokens.issue_for_job(command, ticket, project)
 
-      {:ok, secret, _row} =
-        Tokens.issue(project,
-          name: "job",
-          ref: "refs/heads/ticket/1",
-          job_id: job.id,
-          ticket_id: ticket.id
-        )
-
-      # A job's token is issued without API access (the changeset refuses one with it), so this
-      # pins that it is refused, not which of the two rules did it: `Tokens.authenticate/2`
-      # also refuses any token carrying a `job_id`.
       assert conn |> as(secret) |> post("/mcp", Jason.encode!(body)) |> json_response(401)
     end
 
@@ -216,7 +209,7 @@ defmodule ForgeWeb.McpTest do
       assert %{"result" => %{"tools" => listed}} = rpc(conn, only_documents, "tools/list")
 
       assert listed |> Enum.map(& &1["name"]) |> Enum.sort() ==
-               ~w(get_project list_documents list_projects list_tickets read_document whoami)
+               ~w(get_project list_documents list_projects list_tickets read_document search_documents whoami)
 
       refute "get_ticket" in Enum.map(listed, & &1["name"])
 
@@ -336,6 +329,102 @@ defmodule ForgeWeb.McpTest do
                })
 
       assert nul =~ "not text"
+    end
+  end
+
+  describe "search_documents and list_jobs, the archive's two readings (criteria 4, 5)" do
+    setup %{project: project} do
+      one = ticket_fixture(%{project: project, number: 1, title: "First"})
+      two = ticket_fixture(%{project: project, number: 2, title: "Second"})
+
+      for {ticket, text} <- [{one, "the needle of one"}, {two, "the needle of two"}] do
+        {:ok, _version} =
+          Forge.Artifacts.record_version(ticket.id, "notes.md", :document, :system, %{
+            content: text,
+            parse: false
+          })
+      end
+
+      %{one: one, two: two}
+    end
+
+    defp ticket_token(project, ticket) do
+      opts = [name: "one", reach: :tickets, tickets: [ticket.id], api: :read, git: :reader]
+      {:ok, secret, _row} = Tokens.issue(project, opts)
+      secret
+    end
+
+    defp numbers(conn, secret, args) do
+      assert {:ok, %{"matches" => matches}} = tool(conn, secret, "search_documents", args)
+      matches |> Enum.map(& &1["number"]) |> Enum.sort()
+    end
+
+    test "a project's token searches its tickets' documents, and one ticket when named", ctx do
+      %{conn: conn, read: read} = ctx
+
+      assert numbers(conn, read, %{"query" => "NEEDLE"}) == [1, 2]
+      assert numbers(conn, read, %{"query" => "needle", "number" => 2}) == [2]
+
+      assert {:ok, %{"matches" => [match]}} =
+               tool(conn, read, "search_documents", %{"query" => "of two"})
+
+      assert %{"project" => name, "document" => "notes.md", "line" => 1} = match
+      assert name == ctx.project.name
+    end
+
+    test "a ticket token searches the tickets it names and no others", ctx do
+      %{conn: conn, project: project, one: one} = ctx
+
+      secret = ticket_token(project, one)
+
+      assert numbers(conn, secret, %{"query" => "needle"}) == [1]
+      assert numbers(conn, secret, %{"query" => "needle", "number" => 2}) == []
+    end
+
+    test "a query and a limit outside their bounds are refused, never cut", ctx do
+      %{conn: conn, read: read} = ctx
+
+      for args <- [
+            %{"query" => "n"},
+            %{"query" => String.duplicate("n", 201)},
+            %{"query" => "needle", "limit" => 0},
+            %{"query" => "needle", "limit" => 201}
+          ] do
+        assert {:error, %{"status" => 400}} = tool(conn, read, "search_documents", args)
+      end
+    end
+
+    test "the ledger lists a project's jobs, a ticket's when named, and pages", ctx do
+      %{conn: conn, read: read, project: project, one: one, two: two} = ctx
+      job_fixture(%{ticket: one})
+      job_fixture(%{ticket: two})
+      job_fixture(%{ticket: two, attempt: 2})
+      args = %{"project" => project.name}
+
+      assert {:ok, %{"total" => 3, "jobs" => jobs, "columns" => columns}} =
+               tool(conn, read, "list_jobs", args)
+
+      assert length(jobs) == 3 and "state" in columns and "extension_seconds" in columns
+      assert {:ok, %{"total" => 2}} = tool(conn, read, "list_jobs", Map.put(args, "number", 2))
+
+      assert {:ok, %{"total" => 3, "jobs" => [_], "offset" => 1}} =
+               tool(conn, read, "list_jobs", Map.merge(args, %{"offset" => 1, "limit" => 1}))
+
+      assert {:error, %{"status" => 400}} =
+               tool(conn, read, "list_jobs", Map.put(args, "limit", 0))
+    end
+
+    test "a ticket token does not see the project's whole ledger", ctx do
+      %{conn: conn, project: project, one: one} = ctx
+      job_fixture(%{ticket: one})
+
+      secret = ticket_token(project, one)
+
+      assert {:error, %{"status" => 404}} =
+               tool(conn, secret, "list_jobs", %{"project" => project.name})
+
+      assert {:ok, %{"total" => 1}} =
+               tool(conn, secret, "list_jobs", %{"project" => project.name, "number" => 1})
     end
   end
 

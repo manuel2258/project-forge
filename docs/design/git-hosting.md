@@ -110,7 +110,8 @@ What the wrapper does set:
 | `REMOTE_USER` | `forge-job-<job id>`; becomes the reflog identity |
 | `REMOTE_ADDR`, `SERVER_PROTOCOL`, `GATEWAY_INTERFACE`, `SERVER_SOFTWARE` | CGI hygiene |
 | `FORGE_ALLOWED_REFS` | the refs this credential may write, space-separated, e.g. `refs/heads/ticket/12` (a developer's is every open ticket's branch) |
-| `FORGE_NO_REWRITE` | `1` for a token whose access **in this project** is developer or admin (a person's *admin* is a developer where they are not a project admin), which may not rewrite any branch; otherwise unset |
+| `FORGE_NO_REWRITE` | `1` for a token whose **effective** access **in this project** is developer or admin (a person's *admin* is a developer where they are not a project admin; a job's effective access is its grant's, `tokens.md` § A job's access), which may not rewrite any branch except those in `FORGE_REWRITABLE_REFS`; otherwise unset |
+| `FORGE_REWRITABLE_REFS` | the refs a token under `FORGE_NO_REWRITE` may still rewrite: a job's own ticket branch, so that a job holding a *developer* grant can still squash its own work (ticket 109); otherwise unset |
 | `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n` | only for a ticket token: `transfer.hideRefs` `refs`, then `!refs/heads/<default>` and `!refs/heads/<branch>` for each chosen ticket (a ticket token's git is read-only, so only upload-pack serves it), and `uploadpack.allow{Tip,Reachable,Any}SHA1InWant=false` |
 | `FORGE_TOKEN_ID`, `FORGE_TICKET_ID`, `FORGE_PROJECT` | identity for the hook's messages |
 | `FORGE_INTERNAL` | **`nil`**, always |
@@ -131,9 +132,12 @@ url-safe base64, stored as a sha256 hash, looked up by hash so no secret is ever
   `refs/heads/ticket/<n>` for a ticket's job, `refs/heads/chat/<uuid>` for a conversation, or the
   project's own default branch for the token an operator mints by hand (§ Issuing a token). A job
   is never issued the third.
-- **A second use.** The same token, held by a job, opens its project's archive
-  (`docs/design/archive.md`): `Forge.Git.Tokens.authorise_job/1` accepts a live token that carries
-  a `job_id`, and the project is the row's. An operator's token has no job and is refused there.
+- **More than git.** The same token, held by an agent job or a conversation, opens forge's MCP
+  server and the JSON API as well (ticket 109, `tokens.md` § A job's access): by default its own
+  project, read only, and more where a person granted it. It no longer opens a folder (the archive of
+  `archive.md` is retired). `Forge.Git.Tokens.authorise_job/1`, which `/job/pages` asks, accepts a live
+  token that carries a `job_id` and touches `:pages`. A command job's token opens git for its branch
+  and nothing else.
 - **Lifetime.** Absolute `expires_at`, the job's time limit (`Forge.Jobs.timeout_ms/1`) plus a margin. Absolute rather than
   computed from `inserted_at`, because a waiting job may legitimately need a longer one.
 - **Issuance.** `Forge.Jobs.assign/2`, immediately before the job is handed to a worker — the
@@ -149,7 +153,9 @@ url-safe base64, stored as a sha256 hash, looked up by hash so no secret is ever
 - **Revocation.** When the job finishes or fails, and when it is requeued because its worker was
   lost, retired or rejoined without it (`Jobs.requeue/2`) — the next run is issued its own, and
   the old one would otherwise outlive a partitioned machine by the job's whole time limit. A
-  waiting job keeps its token; a resumed one is issued a fresh one. Rows are kept rather than deleted: they are the audit trail. (A job's token logs no event of its
+  waiting job keeps its token; a resumed one is issued a fresh one. **A job parked because it asked
+  for access** (ticket 109) is the exception: the run that asked has ended, so its token is revoked
+  with it and the resumed run is issued its own (`tokens.md` § A job's access). Rows are kept rather than deleted: they are the audit trail. (A job's token logs no event of its
   own; `token.issued` and `token.revoked` are logged for the tokens a person issues and revokes.)
 
 The username in the Basic credential is ignored; the convention is `forge:<token>` so the URL form
@@ -208,8 +214,10 @@ operator sees a mirror that stopped working rather than a mirror that was never 
 write to `ticket/<n>`) and the CGI strips from every
   request it serves, or a credential whose `FORGE_ALLOWED_REFS` (space-separated; the list
   `Tokens.allowed_refs/2` computes) names it — an *admin* project token or an old default-branch
-  token, which only an operator can mint. So the default branch is
-  fast-forward-only by construction, and no credential a job holds can move it.
+  token, which only an operator can mint, **or a job's token granted *admin* by a project admin**
+  (§ The default-branch token). So the default branch is fast-forward-only by construction, and no
+  credential a job holds can move it *unless a project admin granted it* — which is the one way, and
+  it is a person's authority lent to one job.
 - Any other branch must be a member of the credential's `FORGE_ALLOWED_REFS` (one ref for a job or a
   single-ticket token, every open ticket's branch for a developer's; or be written by the
   platform's own `FORGE_INTERNAL` push), and must be `refs/heads/ticket/<number>` or
@@ -217,7 +225,7 @@ write to `ticket/<n>`) and the CGI strips from every
   a glob in the enforcement point would hand out the namespace. One branch per ticket or
   conversation, enforced rather than assumed.
 - A push with an empty `FORGE_ALLOWED_REFS` and no `FORGE_INTERNAL` writes nothing.
-- A developer's or admin's credential (`FORGE_NO_REWRITE=1`) is fast-forward only on every branch it may write, ticket branches included — a job may be working on one, and a rewrite would drop its commits. Only the platform's own `FORGE_INTERNAL` pushes are exempt, and none sets both.
+- A developer's or admin's credential (`FORGE_NO_REWRITE=1`) is fast-forward only on every branch it may write, ticket branches included — a job may be working on one, and a rewrite would drop its commits — **except the refs `FORGE_REWRITABLE_REFS` names**: a job's own ticket branch, which a job holding a *developer* grant may still squash or amend, since no one else is writing it. Only the platform's own `FORGE_INTERNAL` pushes are exempt from both, and none sets both. `pre-receive` reads the variable, and `Hooks.install` rewrites the hook on existing repositories at boot as for every hook.
 
 - **A branch a push leaves behind must not point at an LFS object forge does not hold** (§ Git
   LFS, *Verification*). It is checked last, after every ref has passed the rules above, and for
@@ -238,7 +246,9 @@ path with a git error the agent cannot act on.
 and the default branch from none.** A job's token, and a single-ticket token, may rewrite the
 branch they are scoped to. A *developer* or *admin* project token is a second writer of a branch a
 job may be working on, and a rewrite would drop that job's commits, so it is fast-forward only
-everywhere (`FORGE_NO_REWRITE`, § Hooks, § The environment). The ticket branch is otherwise scratch space, and the record that matters is not the ref: it is the
+everywhere (`FORGE_NO_REWRITE`, § Hooks, § The environment); **a job's own branch is the exception
+for a job that holds a *developer* or *admin* grant, which is fast-forward only on every other
+branch it writes and keeps its right to rewrite its own** (`FORGE_REWRITABLE_REFS`). The ticket branch is otherwise scratch space, and the record that matters is not the ref: it is the
 `changeset` artifact version, which pins `git:<sha>` in the database and is what an approval
 attaches to. A ref moving does not move an approval.
 
@@ -946,11 +956,12 @@ What of the old section still holds (`tokens.md` has the rest):
 - **Name**, required, at most 60 characters: the "who" in every audit line. A token that allows
   nothing is refused (`tokens.md` § The model).
 - **Who issued it** is recorded (`issued_by_id`, nilified when the user goes). **Last used**, and
-  through which door (`last_used_via`: `git`, `api` or `mcp`; `archive` on a job's token).
+  through which door (`last_used_via`: `git`, `api`, `mcp` or `pages` on a job's token; `archive` on a row from before ticket 109).
 - **A job's token is not one of these.** It has a `job_id`, git access *reader* or *one ticket's
-  branch* and no area; `Forge.Git.Tokens.authenticate/2` refuses any token with a `job_id`, and the
-  changeset refuses one that opens the API: both say so, so neither is the only thing standing between
-  a running job and the API.
+  branch* and no area, and the changeset refuses one that opens the API **by its own row**. Since
+  ticket 109 `Forge.Git.Tokens.authenticate/2` accepts the token of an agent job or a conversation
+  and lets the guard decide what it may do (`tokens.md` § A job's access); a command job's is still
+  refused there, by the job's kind, and neither check is the only thing between a command and the API.
 - **Sweeping** deletes only a job's expired tokens. A hand-minted row is an audit record and the
   author of what it wrote.
 - It cannot mint a job-scoped token, and revocation from the UI is refused for a token a job holds:
@@ -975,11 +986,19 @@ and no page offers it as one.
 
 It is a real weakening and worth stating as one. The property used to be *no credential that
 reaches the network can move the default branch*. It is now *no credential a job holds can move
-it, and one minted for it can, fast-forward only*. What keeps the change bounded:
+it, unless a project admin granted that job git *admin*, and one minted for it can, fast-forward
+only* (ticket 109, which reversed the earlier *no credential a job holds*; the person chose it
+knowingly). What keeps the change bounded:
 
-- **It is a separate mint, never a widening of an existing one.** `Tokens.issue_for_job/3` mints
-  a ticket's branch or a conversation's and nothing else, so no job credential can acquire this
-  scope, and a leaked one still cannot reach the default branch.
+- **A job's own mint is never a widening.** `Tokens.issue_for_job/3` mints a ticket's branch or a
+  conversation's and nothing else, so the credential a job is issued still cannot reach the default
+  branch, and a leaked one with no grant cannot either. **What a job may do beyond its branch is a
+  grant, not its token** (`tokens.md` § A job's access): git *admin* is granted by a person, applies
+  **only where that person is a project admin** (elsewhere it is *developer*, as a person's token's
+  *admin* is), is checked against the granter on every push, and is gone when the job ends or a
+  person withdraws it.
+- **A grant's push is recorded as the granter via the job**, and fast-forward only in the hook as
+  any other (the clause is shared with the platform's own merge).
 - **Fast-forward only, in the hook.** The clause is shared with the platform's own merge, so a
   token cannot rewrite history the merge could not.
 - **The same TTL and the same audit as every other token.** It expires, it is revocable from the

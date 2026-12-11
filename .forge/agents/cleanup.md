@@ -12,8 +12,8 @@ latest version is the criteria, above `report.md`. Files people attached are in
 ## Choosing the work
 
 - **Look at what changed lately, and at what was never looked at.** `git log --since='30 days ago'
-  --stat`, then the largest and most-churned modules. Read `$FORGE_JOB/archive/index.md` and
-  `$FORGE_JOB/tickets/index.md` so that you do not redo, or undo, what a ticket decided.
+  --stat`, then the largest and most-churned modules. Read `$FORGE_JOB/tickets/index.md`, and
+  search the tickets' documents (`search_documents`) so that you do not redo, or undo, what a ticket decided.
 - **Look for**: duplicated logic (count both ways before claiming it removed), functions and
   modules that do several things, dead code (grep every caller, including tests, templates and
   `.forge/`), stale or contradicting comments, swallowed errors, validate-then-act guards that use

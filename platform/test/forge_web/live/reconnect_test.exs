@@ -900,7 +900,10 @@ defmodule ForgeWeb.ReconnectTest do
             # (`docs/design/ui.md` § Milestones).
             {"components/milestones_view.ex", "milestones:create"},
             {"components/milestones_view.ex", "milestones:update"},
-            {"components/ticket_views.ex", "retitle"}
+            {"components/ticket_views.ex", "retitle"},
+            # The word typed for a refusal on a request for access, held per request
+            # (`ForgeWeb.Granting`): it survives a reconnect like the rest.
+            {"live/queue_live.ex", "access:refuse"}
           ] do
         assert site in recovering, "#{inspect(site)} is not in the scan at all"
       end

@@ -103,19 +103,11 @@ if config_env() != :test do
     other -> raise ~s(FORGE_SLICE must be "systemd" or "direct", got #{inspect(other)})
   end
 
-  # Where a job's archive folder comes from (docs/design/archive.md § The worker's side). The image
-  # says `9p`; unset, a job's archive is a README saying there is none on this machine.
-  case System.get_env("FORGE_ARCHIVE") do
-    "9p" -> config :forge_worker, archive_mount: ForgeWorker.Archive.Mount.NineP
-    nil -> :ok
-    other -> raise ~s(FORGE_ARCHIVE must be "9p", got #{inspect(other)})
-  end
-
   # How the files people attached are shown to a job (docs/design/attachments.md § The folder). The
   # image says `bind`: a read-only bind mount of a directory the job cannot write to. Unset, they
   # are copied into a plain folder, which a job could write to.
   case System.get_env("FORGE_ATTACHMENTS") do
-    "bind" -> config :forge_worker, attachments_mount: ForgeWorker.Archive.Mount.NineP
+    "bind" -> config :forge_worker, attachments_mount: ForgeWorker.Attachments.Mount.Bind
     nil -> :ok
     other -> raise ~s(FORGE_ATTACHMENTS must be "bind", got #{inspect(other)})
   end

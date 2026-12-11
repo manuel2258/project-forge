@@ -37,7 +37,7 @@ defmodule Forge.Git.Http do
   #
   # `HTTP_GIT_PROTOCOL` is what a web server hands `http-backend` for the client's `Git-Protocol`
   # header, which it turns into `GIT_PROTOCOL`: nothing here sets it, and nothing inherited may.
-  @cleared ~w(FORGE_INTERNAL FORGE_ALLOWED_REF FORGE_ALLOWED_REFS FORGE_NO_REWRITE FORGE_TOKEN_ID FORGE_TICKET_ID FORGE_PROJECT
+  @cleared ~w(FORGE_INTERNAL FORGE_ALLOWED_REF FORGE_ALLOWED_REFS FORGE_NO_REWRITE FORGE_REWRITABLE_REFS FORGE_TOKEN_ID FORGE_TICKET_ID FORGE_PROJECT
               FORGE_GIT_TOKEN FORGE_GIT_URL HTTP_GIT_PROTOCOL)
 
   # What a ticket token's repository answers to, and no more (`docs/design/tokens.md` § Git): the
@@ -167,6 +167,9 @@ defmodule Forge.Git.Http do
           # By the access the token has **in this project** (`Guard.git_access/2`), not the one it
           # was issued with: a person's *admin* is a developer where they are not a project admin.
           {"FORGE_NO_REWRITE", if(access in [:developer, :admin], do: "1")},
+          # A job granted *developer* or *admin* still rewrites its own branch (it squashes), which
+          # no_rewrite alone would forbid; any other credential names none.
+          {"FORGE_REWRITABLE_REFS", rewritable(token, project)},
           {"FORGE_TOKEN_ID", token.id},
           {"FORGE_TICKET_ID", token.ticket_id},
           {"FORGE_PROJECT", project.name}
@@ -325,6 +328,15 @@ defmodule Forge.Git.Http do
     end
   end
 
+  # Its own branch **of its own project**: another project's `ticket/<n>` is a different branch
+  # with the same name, which a grant of *developer* over every project lets the job push to but
+  # never lets it rewrite (the project is checked before the ref, as `allowed_refs/2` does).
+  defp rewritable(%Token{job_id: job_id, ref: ref, project_id: own}, %{id: own})
+       when is_binary(job_id),
+       do: ref
+
+  defp rewritable(%Token{}, _project), do: nil
+
   defp actor(%Token{job_id: nil}), do: :system
   defp actor(%Token{job_id: job_id}), do: {:job, job_id}
 
@@ -354,7 +366,7 @@ defmodule Forge.Git.Http do
         %{id: ticket_id} <- [
           Forge.Repo.get_by(Forge.Tickets.Ticket, project_id: project.id, number: number)
         ] do
-      Forge.Events.append("branch.pushed", pusher(token), %{
+      Forge.Events.append("branch.pushed", pusher(token, ref, project), %{
         ticket_id: ticket_id,
         payload: %{"ref" => ref, "from" => if(old == @zeros, do: nil, else: old), "to" => new}
       })
@@ -378,9 +390,23 @@ defmodule Forge.Git.Http do
 
   # A project token is named, so the event says which; a person's token is the person via the token
   # (`docs/design/tokens.md` § Who did it); a job's own token is the job.
-  defp pusher(%Token{job_id: job_id}) when is_binary(job_id), do: {:job, job_id}
-  defp pusher(%Token{owner_id: owner_id} = token) when is_binary(owner_id), do: Actor.of(token)
-  defp pusher(%Token{id: id, name: name}), do: {:api, id, name || "token"}
+  # A job's push to its own ref is the job's; a push to any other ref it could only make by a
+  # grant, and is the granter via the job (`docs/design/tokens.md` § A job's access).
+  # "Its own ref" is the ref of its own project: the same name in another project is a push made by
+  # the grant.
+  defp pusher(%Token{job_id: job_id, ref: own, project_id: own_project} = token, ref, project)
+       when is_binary(job_id) do
+    own? = ref == own and project.id == own_project
+
+    if own? or not is_binary(Forge.Tokens.Guard.person_id(token)),
+      do: {:job, job_id},
+      else: Actor.of(token)
+  end
+
+  defp pusher(%Token{owner_id: owner_id} = token, _ref, _project) when is_binary(owner_id),
+    do: Actor.of(token)
+
+  defp pusher(%Token{id: id, name: name}, _ref, _project), do: {:api, id, name || "token"}
 
   @doc """
   The ref commands `{old, new, ref}` at the start of a receive-pack request body in the file `path`,

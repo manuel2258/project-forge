@@ -175,6 +175,44 @@ defmodule Forge.TokenGuardTest do
       assert {:error, :forbidden} = Guard.permit(token, project, {:tickets, :write}, :manage)
     end
 
+    # A job's token with a grant is its granter's own role, never more: a member lends `:use`,
+    # and `:manage` is an admin's.
+    test "a granted job's token holds the granter's role in the project, no more", ctx do
+      %{project: project, ticket: ticket, admin: admin, member: member} = ctx
+
+      running = %{status: :running, started_at: DateTime.utc_now(:second)}
+
+      job =
+        %{ticket: ticket, attempt: 7}
+        |> job_fixture()
+        |> Forge.Jobs.Job.progress_changeset(running)
+        |> Repo.update!()
+
+      {:ok, _secret, row} = Tokens.issue_for_job(job, ticket, project)
+      areas = Areas.build(%{tickets: :write})
+
+      grant = fn who ->
+        {:ok, _grant, nil, _replaced} =
+          Forge.Grants.grant(job, who, %{
+            reach: :project,
+            projects: [],
+            areas: areas,
+            git: :none,
+            git_ticket_id: nil
+          })
+
+        Forge.Grants.load(Repo.get!(Forge.Git.Token, row.id))
+      end
+
+      lent_by_member = grant.(member)
+      assert :ok = Guard.permit(lent_by_member, project, {:tickets, :write}, :use)
+      need = {:tickets, :write}
+      assert {:error, :forbidden} = Guard.permit(lent_by_member, project, need, :manage)
+
+      lent_by_admin = grant.(admin)
+      assert :ok = Guard.permit(lent_by_admin, project, {:tickets, :write}, :manage)
+    end
+
     test "a ticket token stops reaching its ticket when the person leaves the ticket's project",
          ctx do
       %{ticket: ticket, admin: admin, project: project} = ctx

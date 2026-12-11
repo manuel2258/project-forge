@@ -43,7 +43,7 @@ reconciled the two sides, and that is the whole of this round:
   each resolution it describes is a claim to check against that diff.
 - **The question each resolution has to answer** is whether it keeps both sides' intent, or quietly
   drops one side's behaviour. Read what the other side was for, in the commits the rebase named and
-  the archive's documents of the tickets that wrote them, before deciding.
+  the documents of the tickets that wrote them (`list_documents`, `read_document`), before deciding.
 - **Correctness and security over the resolutions**, on this job's model, always. The mutation
   lens only over tests the rebase touched, and the third lens only if it touched a note or a
   comment that asserts something, as for any later round (§ The lenses).
@@ -190,10 +190,11 @@ comparison, not a judgement.**
   with a right answer the picture shows. It runs **whenever the diff touches
   `platform/lib/forge_web/` or `platform/assets/`** (the web layer, which is also what
   `dev.yml` and `bug.yml` say needs screenshots), and:
-  - reads the files `implementation.md`'s `## Screenshots` list names, from
-    `$FORGE_JOB/archive/<ticket>/screenshots/`, **and no others there**: a name an earlier round
-    kept and this round did not is still on the ticket, and the archive does not say which job
-    wrote which version, so the list is what tells a current picture from a leftover;
+  - reads the files `implementation.md`'s `## Screenshots` list names, with `read_document` on this
+    ticket (it returns an image as an image; the name is `screenshots/<file>`), **and no others
+    there**: a name an earlier round kept and this round did not is still on the ticket, and
+    `list_documents` does not say which job wrote which version, so the list is what tells a
+    current picture from a leftover;
   - judges each against `docs/design/ui.md` and the "What a person sees" criteria, and draws every
     picture it rejects beside its finding in `report.md` with `![what is wrong](screenshots/<name>)`;
   - reports a web change with **neither screenshots nor a reason** in `implementation.md` as a

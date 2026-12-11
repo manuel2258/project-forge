@@ -252,15 +252,6 @@ defmodule ForgeWeb.Router do
     post "/:id", WorkerStreamController, :create
   end
 
-  # The worker's door to the project's archive. No session: the job's own git token authorises it,
-  # and only for the project that token was minted for (`docs/design/archive.md` § The door and
-  # its grant). `GET` and nothing else.
-  scope "/archive", ForgeWeb do
-    get "/", ArchiveController, :root
-    get "/tickets/:number", ArchiveController, :ticket
-    get "/tickets/:number/:ref", ArchiveController, :show
-  end
-
   # A running job's door to the live store of its ticket's pages (`docs/design/pages.md` § How a
   # running job reaches the store).
   # No session: the job's own git token authorises it, the scope is the token's job row's and never

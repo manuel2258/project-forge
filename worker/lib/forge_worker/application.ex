@@ -38,9 +38,12 @@ defmodule ForgeWorker.Application do
         ForgeWorker.Update
       ] ++ link()
 
-    # A worker that was killed left its jobs' archives mounted; nothing may walk a job directory
-    # under one (`docs/design/archive.md` § The worker's side).
-    ForgeWorker.Archive.sweep(Path.join(ForgeWorker.Config.root(), "jobs"))
+    # A worker that was killed left its jobs' attached-files folders mounted; nothing may walk a job
+    # directory under one. And for one release: a 9p mount of the retired archive, which a machine
+    # updated in place can still hold from the release before (`Attachments.Mount.unmount_nine_p/2`).
+    jobs_root = Path.join(ForgeWorker.Config.root(), "jobs")
+    ForgeWorker.Attachments.Mount.unmount_nine_p(jobs_root)
+    ForgeWorker.Attachments.sweep(jobs_root)
 
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options

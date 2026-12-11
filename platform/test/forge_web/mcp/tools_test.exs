@@ -48,6 +48,26 @@ defmodule ForgeWeb.Mcp.ToolsTest do
     "restore" => {:post, "/api/v1/tickets/:project/:number/restore"}
   }
 
+  # The tools that are no API route's twin: what they need is written here, once.
+  @only_mcp %{
+    "search_documents" => {:documents, :read},
+    "list_jobs" => {:tickets, :read},
+    "request_access" => :job
+  }
+
+  defp job_scope(kind, grant \\ nil) do
+    %Scope{
+      token: %Token{
+        id: "t",
+        job_id: "j",
+        job: %Forge.Jobs.Job{id: "j", kind: kind},
+        grant: grant,
+        reach: :project,
+        areas: Areas.build(%{})
+      }
+    }
+  end
+
   defp scope(areas) do
     %Scope{
       token: %Token{id: "t", owner_id: "u", reach: :every_project, areas: Areas.build(areas)}
@@ -60,11 +80,32 @@ defmodule ForgeWeb.Mcp.ToolsTest do
     routes = ForgeWeb.TokenRoutes.all()
     needs = Tools.needs()
 
-    assert needs |> Map.keys() |> Enum.sort() == @twins |> Map.keys() |> Enum.sort()
+    assert needs |> Map.keys() |> Enum.sort() ==
+             (Map.keys(@twins) ++ Map.keys(@only_mcp)) |> Enum.sort()
 
     for {tool, route} <- @twins do
       assert needs[tool] == routes[route].need, tool
     end
+
+    for {tool, need} <- @only_mcp, do: assert(needs[tool] == need, tool)
+  end
+
+  # The one tool only a job's token is offered, and a command's job has no token at the doors.
+  test "request_access is offered to a job's token and to no other" do
+    assert "request_access" in names(job_scope(:workflow))
+    assert "request_access" in names(job_scope(:chat))
+    refute "request_access" in names(scope(Map.new(Areas.areas(), &{&1, :write})))
+    assert names(job_scope(:command)) == []
+  end
+
+  test "a job's token is offered the reading tools before a grant and a write tool after one" do
+    before = names(job_scope(:workflow))
+    assert "list_tickets" in before and "read_document" in before and "search_documents" in before
+    refute "write_document" in before
+    refute "decide" in before
+
+    granted = %Forge.Grants.Grant{areas: Areas.build(%{documents: :write})}
+    assert "write_document" in names(job_scope(:workflow, granted))
   end
 
   test "a token with no area is offered the baseline's tools and no more" do
@@ -91,6 +132,7 @@ defmodule ForgeWeb.Mcp.ToolsTest do
 
   test "a token holding every area is offered every tool" do
     all = for area <- Areas.areas(), into: %{}, do: {area, :write}
-    assert names(scope(all)) |> Enum.sort() == Enum.sort(Map.keys(@twins))
+    offered = Enum.sort(Map.keys(@twins) ++ ["list_jobs", "search_documents"])
+    assert names(scope(all)) |> Enum.sort() == offered
   end
 end

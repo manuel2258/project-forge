@@ -23,6 +23,7 @@ defmodule Forge.Jobs do
     Engine,
     Events,
     Git,
+    Grants,
     Pages,
     Projects,
     Proposals,
@@ -55,7 +56,10 @@ defmodule Forge.Jobs do
   @secrets_protocol 6
   @optional_outputs_protocol 7
   @merge_protocol 8
-  @archive_protocol 9
+  # A workflow job and a conversation are given forge's MCP server and a credential of its own for it,
+  # and may ask for more (`docs/design/worker-channel.md` § Protocol 21). It replaced the archive
+  # folder, which was protocol 9.
+  @mcp_protocol 21
 
   # A worker counts weighted tokens during the run and reports `usage`, which the platform now
   # records instead of a dollar figure; one that does not would run a job uncapped. Every kind of
@@ -746,6 +750,7 @@ defmodule Forge.Jobs do
            |> put_secrets(secrets),
          :ok <- Workers.push(worker.id, {:assign, assignment}) do
       {:ok, _worker} = Workers.busy(worker)
+      :ok = Grants.mark_told(started.id)
       log_backlog(started, assignment)
       log_secrets(started, secrets)
       {:ok, started}
@@ -989,10 +994,10 @@ defmodule Forge.Jobs do
     before 8 acts on that without being able to squash a merge that is still open — the turn dies
     on `reset --soft` and every turn after it does too, which is a trap a chat could not reach
     while nothing told it the branch (ticket 11, `docs/design/worker-channel.md` § Versions).
-  - **A workflow job and a conversation need protocol 9**, which mounts their archive
-    (`docs/design/archive.md`): a release from before it starts the job without the folder and says
-    nothing, and the prompt tells the agent it is there. A command has no folder and asks nothing
-    more.
+  - **A workflow job and a conversation need protocol 21**, which configures forge's MCP server for
+    their harness (`docs/design/worker-channel.md` § Protocol 21): a release from before it starts the
+    job with no way to read the project's past, and the prompt tells the agent it is there. A command
+    has no MCP and asks nothing more.
   - **A chat step needs protocol 10**: the spec's `step` is the contract the worker renders into
     the manifest, and an older worker drops the field and tells the agent there is nothing to
     write (`docs/design/worker-channel.md` § Versions).
@@ -1026,7 +1031,7 @@ defmodule Forge.Jobs do
       kind: kind_protocol(job),
       secrets: secrets_protocol(job),
       outputs: outputs_protocol(job),
-      archive: archive_protocol(job),
+      mcp: mcp_protocol(job),
       attachments: attachments_protocol(job),
       lfs: @lfs_protocol,
       chat: chat_protocol(job),
@@ -1078,8 +1083,8 @@ defmodule Forge.Jobs do
 
   defp extension_protocol(%Job{}), do: 0
 
-  defp archive_protocol(%Job{kind: kind}) when kind in [:workflow, :chat], do: @archive_protocol
-  defp archive_protocol(%Job{}), do: 0
+  defp mcp_protocol(%Job{kind: kind}) when kind in [:workflow, :chat], do: @mcp_protocol
+  defp mcp_protocol(%Job{}), do: 0
 
   # Not only the jobs whose pool has a file in it now: it can have one by the time the run starts,
   # and a worker that dropped it would run on without a word.
@@ -1608,6 +1613,8 @@ defmodule Forge.Jobs do
       step: if(Job.step?(job), do: step_of(job, ticket))
     }
 
+    spec = put_access(spec, job)
+
     spec = if Job.step?(job), do: begin_step(spec), else: spec
 
     :ok = Spec.validate(spec)
@@ -1632,7 +1639,7 @@ defmodule Forge.Jobs do
         budget: Map.put(stored.budget, :timeout_ms, timeout)
     }
 
-    spec = spec |> put_extension(job) |> lower_budget(job, ticket)
+    spec = spec |> put_extension(job) |> lower_budget(job, ticket) |> put_access(job)
     {results, _logs} = Commands.results(job)
     {entered, _logs} = Commands.entered(job)
 
@@ -1662,6 +1669,26 @@ defmodule Forge.Jobs do
 
         %{spec | inputs: spec.inputs ++ [answers]}
     end
+  end
+
+  # **What the run is told it can reach in forge**, and how its request was decided: filled at
+  # assignment from the grant in force and the request a person decided that no run has been told of
+  # (`Grants.decision_for_spec/1`), never stored (`docs/design/tokens.md` § A job's access). A command is given neither.
+  defp put_access(%Spec{} = spec, %Job{} = job) do
+    project = Projects.get!(job.project_id)
+    grant = Grants.in_force(job)
+
+    decision =
+      with %Forge.Grants.Request{} = request <- Grants.decision_for_spec(job) do
+        %{
+          "decision" => Atom.to_string(request.status),
+          "granted" => Grants.Words.held(project.name, grant),
+          "by" => request.decided_by && request.decided_by.email,
+          "comment" => request.comment
+        }
+      end
+
+    %{spec | access: Grants.Words.access(project.name, grant), access_decision: decision}
   end
 
   # **What the ticket was told about work done outside forge** (`docs/design/outside-work.md` § What
@@ -2434,23 +2461,65 @@ defmodule Forge.Jobs do
       # A conversation never sends one: it ends by hibernating, because it has no outcome to
       # report. One arriving anyway is a worker the platform does not understand, and recording
       # it would run the whole workflow follow-up over a job with no outcome for it to act on.
-      job.kind == :chat -> {:error, :not_a_workflow_job}
+      job.kind == :chat ->
+        {:error, :not_a_workflow_job}
+
       # The worker re-sends a result until it is acked, so the platform has to be able to
       # hear the same one twice. Keyed by the job: a job is recorded once. Not "is it running":
       # a worker that rejoins before its result is acked has the job re-queued under it
       # (`WorkerChannel.reconcile/2`), and the result that follows is still the run's answer.
-      recorded?(job) -> settle_recorded(job, result)
+      recorded?(job) ->
+        settle_recorded(job, result)
+
       # A command's result is its exit status and its log (`docs/design/commands.md`).
-      job.kind == :command -> Commands.complete(job, ticket, result)
-      # An agent that asked for commands: the run is over and the job is not.
-      result.status == :parked -> park(job, ticket, result)
-      # Before a failed resume: a resume refused by the limit never got going either, and must
-      # keep the session it will resume once there is a credential to resume it on.
-      stopped_by_limit(result) -> requeue_limited(job, ticket, result, swapped?)
-      resume_failed?(job, result) -> requeue_fresh(job, ticket, result)
-      true -> record_and_follow_up(job, ticket, result)
+      job.kind == :command ->
+        Commands.complete(job, ticket, result)
+
+      true ->
+        complete_run(job, ticket, result, swapped?)
     end
   end
+
+  # What a run's result comes to once it is known to be a workflow job's first hearing of it.
+  defp complete_run(job, ticket, result, swapped?) do
+    cond do
+      # A request for access beats whatever else the run reported — its outputs are not read, and
+      # the commands it asked to run are dropped — because the run ended to wait for a person.
+      # **Not a run whose branch moved under it**: that run's kept work is named by the stop
+      # below, and a park that recorded nothing of it would leave the ticket unaware and the
+      # resumed run on a branch that does not hold its edits.
+      access_open?(job) and result.branch_moved == nil ->
+        complete_for_access(job, ticket, result)
+
+      # An agent that asked for commands: the run is over and the job is not.
+      result.status == :parked ->
+        park(job, ticket, result)
+
+      # Before a failed resume: a resume refused by the limit never got going either, and must
+      # keep the session it will resume once there is a credential to resume it on.
+      stopped_by_limit(result) ->
+        requeue_limited(job, ticket, result, swapped?)
+
+      resume_failed?(job, result) ->
+        requeue_fresh(job, ticket, result)
+
+      true ->
+        record_and_follow_up(job, ticket, result)
+    end
+  end
+
+  defp access_open?(%Job{kind: :workflow, status: status} = job)
+       when status in [:running, :waiting],
+       do: Grants.open_request(job) != nil
+
+  defp access_open?(%Job{}), do: false
+
+  # Heard again while parked for the request: already recorded. Heard from the run that asked:
+  # parked.
+  defp complete_for_access(%Job{status: :waiting}, _ticket, _result),
+    do: {:error, :already_recorded}
+
+  defp complete_for_access(%Job{} = job, ticket, result), do: park_for_access(job, ticket, result)
 
   # **A run that ended with no outcome of its own and met a moved branch finishes `:cancelled`.**
   # A park or a question has no outcome yet, and the job's row refuses `finished` without one
@@ -2529,6 +2598,8 @@ defmodule Forge.Jobs do
         do: multi,
         else: Credentials.put_renew(multi, job, result.harness["credential_return"])
     end)
+    # A run a limit stopped may never have read what it was told of a decision: told again.
+    |> Grants.untell(job.id)
     |> Runs.close(job.id, DateTime.utc_now(:second), figure,
       resumed: Runs.resumed(result.harness)
     )
@@ -2683,6 +2754,64 @@ defmodule Forge.Jobs do
     end
   end
 
+  # The run is recorded as any run is — its cost, its turns, its session, its transcript — and nothing
+  # it wrote is collected: it is not done. The job waits for a person to decide its request, with no
+  # machine, and the decision resumes it (`Forge.Operator.grant_access/4`).
+  defp park_for_access(job, ticket, %Result{} = result) do
+    figure = Runs.figure(result.harness)
+
+    Multi.new()
+    |> Multi.run(:running, fn repo, _changes ->
+      case repo.one!(from j in Job, where: j.id == ^job.id, lock: "FOR UPDATE", select: j.status) do
+        # **The request is read under the lock a decision takes**: one decided since the run's
+        # report was read has already found the job running, and resumed nothing. Parked now it
+        # would wait for a request nobody can decide; it goes back to the queue, and the resume
+        # tells it how the request was decided.
+        :running -> {:ok, if(Grants.open_request(job), do: :asked, else: :decided)}
+        _recorded -> {:error, :already_recorded}
+      end
+    end)
+    |> put_transcript(ticket, job, result)
+    |> Multi.update(:job, fn %{running: asked} ->
+      status = if asked == :asked, do: :waiting, else: :pending
+      Job.progress_changeset(job, Map.put(accounting(job, result), :status, status))
+    end)
+    |> Credentials.put_renew(job, result.harness["credential_return"])
+    |> Runs.close(job.id, DateTime.utc_now(:second), figure,
+      resumed: Runs.resumed(result.harness)
+    )
+    |> Tickets.put_progress(:ticket_cost, ticket, %{usage: ticket.usage + figure.usage})
+    |> Multi.merge(fn
+      %{running: :asked} ->
+        Events.log(Multi.new(), :event, "job.waiting_for_access", {:job, job.id}, %{
+          ticket_id: ticket.id,
+          job_id: job.id,
+          payload: %{"result" => result_payload(result)}
+        })
+
+      %{running: :decided} ->
+        Events.log(Multi.new(), :event, "job.interrupted", :system, %{
+          ticket_id: ticket.id,
+          job_id: job.id,
+          payload: %{"reason" => "access_decided"}
+        })
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{job: job}} ->
+        Tokens.revoke_for_job(job.id)
+        Workers.release(job.worker_id)
+        Events.notify_changed(job)
+        {:ok, job}
+
+      {:error, :running, :already_recorded, _changes} ->
+        {:error, :already_recorded}
+
+      {:error, step, reason, _changes} ->
+        {:error, {step, reason}}
+    end
+  end
+
   # A run starts with `job.started` (`mark_started/3`) and parks at most once, so a `job.parked`
   # later than the latest start is this run's, already recorded.
   defp unparked_run(repo, job_id) do
@@ -2793,7 +2922,7 @@ defmodule Forge.Jobs do
     # needs the cancel to commit between two statements of this process — so `settled/2`'s own
     # tests are what cover what happens next.
     |> Multi.run(:still_live, fn repo, _changes ->
-      case repo.one!(from j in Job, where: j.id == ^job.id, lock: "FOR UPDATE", select: j.status) do
+      case repo.one!(from(j in Job, where: j.id == ^job.id, lock: "FOR UPDATE", select: j.status)) do
         :finished -> {:error, :finished}
         status -> {:ok, status}
       end
@@ -3441,12 +3570,54 @@ defmodule Forge.Jobs do
     end
   end
 
+  @doc """
+  What a waiting job waits for, in the order they are said: `:questions` (an open blocking question
+  on its ticket) and `:access` (a request of its own that nobody has decided). The one source of
+  *waiting for access* on every page (`docs/design/ui.md` § The job page).
+  """
+  @spec waiting_on(Job.t()) :: [:questions | :access]
+  def waiting_on(%Job{status: :waiting} = job) do
+    questions =
+      if Artifacts.open_blocking_questions(job.ticket_id) != [], do: [:questions], else: []
+
+    access = if Grants.open_request(job), do: [:access], else: []
+    questions ++ access
+  end
+
+  def waiting_on(%Job{}), do: []
+
+  @doc """
+  Resumes a waiting job when nothing holds it any more — no blocking question open on its ticket and
+  no request of its own undecided (`waiting_on/1`) — and leaves it alone otherwise. What answering a
+  question and deciding a request both call, so that neither resumes a job the other still holds.
+  """
+  @spec resume_unblocked(Job.t(), keyword()) :: :ok | {:error, term()}
+  def resume_unblocked(job, opts \\ [])
+
+  def resume_unblocked(%Job{status: :waiting} = job, opts) do
+    if waiting_on(job) == [] do
+      with {:ok, _job} <- resume(job, opts), do: :ok
+    else
+      :ok
+    end
+  end
+
+  def resume_unblocked(%Job{}, _opts), do: :ok
+
   @doc "Resumes a waiting job once its blocking questions are answered: back to pending."
-  @spec resume(Job.t()) :: {:ok, Job.t()} | {:error, term()}
-  def resume(%Job{status: :waiting} = job) do
+  @spec resume(Job.t(), keyword()) :: {:ok, Job.t()} | {:error, term()}
+  def resume(job, opts \\ [])
+
+  def resume(%Job{status: :waiting} = job, opts) do
+    payload = if access = opts[:access], do: %{"access" => access}, else: %{}
+
     Multi.new()
     |> Multi.update(:job, Job.progress_changeset(job, %{status: :pending}))
-    |> Events.log(:event, "job.resumed", :system, %{ticket_id: job.ticket_id, job_id: job.id})
+    |> Events.log(:event, "job.resumed", :system, %{
+      ticket_id: job.ticket_id,
+      job_id: job.id,
+      payload: payload
+    })
     |> Repo.transaction()
     |> case do
       {:ok, %{job: job}} -> {:ok, job}
@@ -3489,9 +3660,45 @@ defmodule Forge.Jobs do
       is_binary(kept) and job.kind == :workflow ->
         complete(job_id, kept_result(result, kept))
 
+      # **The run stopped because it asked for access** (`Forge.Operator.request_access/2` cancels
+      # it, so the worker reports it hibernated, not finished): the same park as a result's, which
+      # keeps the session, the spend and the turns and lets the machine go. Without it the resume
+      # had no session to resume on and the run's tokens counted against neither the job nor the
+      # ticket's cap. **Whether the request is still open does not matter**: a person who decided it
+      # before this report arrived has resumed nothing (the job was still running), and the park
+      # sends it back to the queue told how it was decided (`park_for_access/3`).
+      access_stop?(job, result) ->
+        park_for_access(job, job.ticket_id && Tickets.get!(job.ticket_id), access_result(result))
+
       true ->
         hibernate_running(job, commit, reason, result)
     end
+  end
+
+  defp access_stop?(%Job{kind: :workflow, status: :running} = job, %{} = result),
+    do: map_size(result) > 0 and asked_in_this_run?(job)
+
+  defp access_stop?(%Job{}, _result), do: false
+
+  # Whether the run that is running asked for access: an `access.requested` after the run's
+  # `job.started`, in the one sequence the events keep, whether or not the request has been decided
+  # since. A request of an earlier run is before this run's start, and so is not this run's.
+  defp asked_in_this_run?(%Job{id: id}) do
+    latest = fn type ->
+      Repo.one(from e in Event, where: e.job_id == ^id and e.type == ^type, select: max(e.seq))
+    end
+
+    case {latest.("access.requested"), latest.("job.started")} do
+      {nil, _started} -> false
+      {asked, started} -> asked > (started || 0)
+    end
+  end
+
+  # The report of a run that was stopped as the figures it carried: finished with no outcome of its
+  # own, as `kept_result/2` does, which is what `park_for_access/3` records.
+  defp access_result(result) do
+    base = Result.from_map(Map.put(result, "status", "finished"))
+    %{base | status: :finished, outcome: nil, killed: nil, commit: nil, branch_moved: nil}
   end
 
   # What the pause would have reported had it ended: the run's own figures, no outcome of its own
@@ -3524,7 +3731,7 @@ defmodule Forge.Jobs do
     returned = get_in(result || %{}, ["harness", "credential_return"])
 
     Multi.new()
-    |> Multi.update(:job, Job.progress_changeset(job, %{status: interrupted_status(job)}))
+    |> put_interrupted(job)
     |> Credentials.put_renew(job, returned)
     |> Runs.close(job.id, DateTime.utc_now(:second), nil, release_extension: true)
     |> Events.log(:event, "job.hibernated", {:job, job.id}, %{
@@ -3562,7 +3769,7 @@ defmodule Forge.Jobs do
     job = get!(job_id)
 
     Multi.new()
-    |> Multi.update(:job, Job.progress_changeset(job, %{status: interrupted_status(job)}))
+    |> put_interrupted(job)
     |> Runs.close(job.id, DateTime.utc_now(:second), nil, release_extension: true)
     |> Events.log(:event, "job.interrupted", :system, %{
       ticket_id: job.ticket_id,
@@ -3628,7 +3835,7 @@ defmodule Forge.Jobs do
     Enum.each(jobs, fn job ->
       {:ok, %{job: interrupted}} =
         Multi.new()
-        |> Multi.update(:job, Job.progress_changeset(job, %{status: interrupted_status(job)}))
+        |> put_interrupted(job)
         |> Runs.close(job.id, DateTime.utc_now(:second), nil, release_extension: true)
         |> Events.log(:event, "job.interrupted", :system, %{
           ticket_id: job.ticket_id,
@@ -3654,9 +3861,29 @@ defmodule Forge.Jobs do
   `Workers.promised/1`, so a conversation without its machine neither schedules itself nor counts
   against a worker.
   """
-  @spec interrupted_status(Job.t()) :: :pending | :hibernated
+  @spec interrupted_status(Job.t()) :: :pending | :hibernated | :waiting
   def interrupted_status(%Job{kind: :chat}), do: :hibernated
-  def interrupted_status(%Job{}), do: :pending
+
+  # **A workflow job whose run ended while it had a request for access open is waiting for it**, not
+  # queued: the platform's rule decides, and not the race between the run's report and the request
+  # (`docs/design/tokens.md` § A job's access). This is the one place that chooses `:waiting` over
+  # `:pending` for it; `Operator.grant_access/4` and `refuse_access/3` resume it.
+  def interrupted_status(%Job{} = job),
+    do: if(Grants.open_request(job), do: :waiting, else: :pending)
+
+  # Sets what a run's ending makes of the job (`interrupted_status/1`) **under the job's row lock**:
+  # a person's decision of its request takes the same lock, so the request is read as it is when
+  # the status is written and not as it was before. Read before, a decision that landed between
+  # left a job `:waiting` for a request nobody could now decide, and nothing resumed it.
+  defp put_interrupted(multi, %Job{id: id} = job) do
+    multi
+    |> Multi.run(:interrupted_lock, fn repo, _changes ->
+      {:ok, repo.one!(from j in Job, where: j.id == ^id, lock: "FOR UPDATE", select: j.id)}
+    end)
+    |> Multi.update(:job, fn _changes ->
+      Job.progress_changeset(job, %{status: interrupted_status(job)})
+    end)
+  end
 
   # -- filesystem -----------------------------------------------------------------------------
 

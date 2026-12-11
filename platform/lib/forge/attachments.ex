@@ -197,10 +197,11 @@ defmodule Forge.Attachments do
 
     mine =
       Repo.all(
-        from u in Upload,
+        from(u in Upload,
           where: u.id in ^uuids(ids) and u.project_id == ^project_id,
           where: ^owner,
           select: {u.id, u.key}
+        )
       )
 
     remove_staged(mine)
@@ -215,7 +216,7 @@ defmodule Forge.Attachments do
     # an act claimed in between is gone from the table already, its version is live, and its bytes
     # are the version's now (`docs/design/attachments.md` § Staging, claiming and the sweep).
     {count, deleted} =
-      Repo.delete_all(from u in Upload, where: u.id in ^ids, select: {u.id, u.key})
+      Repo.delete_all(from(u in Upload, where: u.id in ^ids, select: {u.id, u.key}))
 
     Enum.each(deleted, fn {_id, key} -> Storage.delete(key) end)
     count
@@ -240,7 +241,7 @@ defmodule Forge.Attachments do
     cutoff = DateTime.add(now, -stage_ttl_ms(), :millisecond)
 
     stale =
-      Repo.all(from u in Upload, where: u.inserted_at < ^cutoff, select: {u.id, u.key})
+      Repo.all(from(u in Upload, where: u.inserted_at < ^cutoff, select: {u.id, u.key}))
 
     {remove_staged(stale), sweep_withdrawn()}
   end
@@ -250,11 +251,12 @@ defmodule Forge.Attachments do
   def sweep_withdrawn do
     keys =
       Repo.all(
-        from a in Attachment,
+        from(a in Attachment,
           join: v in Version,
           on: v.id == a.artifact_version_id,
           where: not is_nil(a.withdrawn_at),
           select: v.blob_uri
+        )
       )
 
     Enum.count(keys, fn uri ->
@@ -274,7 +276,7 @@ defmodule Forge.Attachments do
   with the types of event the act writes.
   """
   @spec mark() :: integer()
-  def mark, do: Repo.one(from e in Event, select: coalesce(max(e.seq), 0))
+  def mark, do: Repo.one(from(e in Event, select: coalesce(max(e.seq), 0)))
 
   @doc """
   Claims the batch's staged uploads into `pool`, **inside the caller's transaction**
@@ -331,10 +333,10 @@ defmodule Forge.Attachments do
   @doc "The project a pool's ticket or conversation is in."
   @spec project_of(pool()) :: String.t() | nil
   def project_of({:ticket, id}),
-    do: Repo.one(from t in Ticket, where: t.id == ^id, select: t.project_id)
+    do: Repo.one(from(t in Ticket, where: t.id == ^id, select: t.project_id))
 
   def project_of({:job, id}),
-    do: Repo.one(from j in Job, where: j.id == ^id, select: j.project_id)
+    do: Repo.one(from(j in Job, where: j.id == ^id, select: j.project_id))
 
   @doc """
   What a **whole** request would be refused for, before its act runs: `:ok`, or `{:error,
@@ -396,10 +398,10 @@ defmodule Forge.Attachments do
   # suite: dropping `FOR UPDATE` changes nothing it can observe, because the sandbox gives every test
   # one connection and the race needs two committing between each other's count and insert.
   defp lock_pool({:ticket, id}),
-    do: Repo.one!(from t in Ticket, where: t.id == ^id, lock: "FOR UPDATE", select: t.project_id)
+    do: Repo.one!(from(t in Ticket, where: t.id == ^id, lock: "FOR UPDATE", select: t.project_id))
 
   defp lock_pool({:job, id}),
-    do: Repo.one!(from j in Job, where: j.id == ^id, lock: "FOR UPDATE", select: j.project_id)
+    do: Repo.one!(from(j in Job, where: j.id == ^id, lock: "FOR UPDATE", select: j.project_id))
 
   # Locked so a staged file is claimed once, by whichever of two claims reaches it first. Equivalent
   # mutant in the suite, for the reason `lock_pool/1` gives: it needs two connections.
@@ -528,11 +530,12 @@ defmodule Forge.Attachments do
   defp anchor_seq({:events_after, after_seq, types}, pool, added) do
     found =
       Repo.one(
-        from e in Event,
+        from(e in Event,
           where: e.seq > ^after_seq and e.seq < ^added.seq and e.type in ^types,
           where: e.actor == ^added.actor,
           where: ^pool_events(pool),
           select: min(e.seq)
+        )
       )
 
     {:event, found || added.seq}
@@ -591,13 +594,14 @@ defmodule Forge.Attachments do
   def pool(pool) do
     rows =
       Repo.all(
-        from a in Attachment,
+        from(a in Attachment,
           join: v in Version,
           on: v.id == a.artifact_version_id,
           where: ^pool_clause(pool),
           where: is_nil(a.withdrawn_at),
           order_by: [a.name, v.version],
           select: %{attachment: a, version: v}
+        )
       )
 
     rows
@@ -610,7 +614,7 @@ defmodule Forge.Attachments do
         file = file_name(name)
 
         %{
-          file: if(v.version == newest, do: file, else: Forge.Archive.versioned(file, v.version)),
+          file: if(v.version == newest, do: file, else: versioned(file, v.version)),
           name: name,
           version: v.version,
           version_id: v.id,
@@ -634,10 +638,11 @@ defmodule Forge.Attachments do
   defp counts(repo, pool) do
     {files, bytes} =
       repo.one(
-        from a in Attachment,
+        from(a in Attachment,
           where: ^pool_clause(pool),
           where: is_nil(a.withdrawn_at) and not is_nil(a.artifact_version_id),
           select: {count(a.id), coalesce(sum(a.size), 0)}
+        )
       )
 
     {files, to_integer(bytes)}
@@ -651,9 +656,10 @@ defmodule Forge.Attachments do
   def all(pool),
     do:
       Repo.all(
-        from a in Attachment,
+        from(a in Attachment,
           where: ^pool_clause(pool),
           order_by: [desc: a.inserted_at, desc: a.id]
+        )
       )
 
   @doc "The files not received in the pool, for the manifest's `not_received` list."
@@ -661,16 +667,17 @@ defmodule Forge.Attachments do
   def not_received(pool),
     do:
       Repo.all(
-        from a in Attachment,
+        from(a in Attachment,
           where: ^pool_clause(pool),
           where: is_nil(a.artifact_version_id),
           order_by: [a.inserted_at, a.id]
+        )
       )
 
   @doc "The attachment row of an artifact version, or nil when it is not a person's file."
   @spec for_version(String.t()) :: Attachment.t() | nil
   def for_version(version_id),
-    do: Repo.one(from a in Attachment, where: a.artifact_version_id == ^version_id)
+    do: Repo.one(from(a in Attachment, where: a.artifact_version_id == ^version_id))
 
   @doc "Rows by artifact version id, for the pages that draw many versions at once."
   @spec for_versions([String.t()]) :: %{String.t() => Attachment.t()}
@@ -961,6 +968,20 @@ defmodule Forge.Attachments do
     {files, for(%Attachment{artifact_version_id: nil} = a <- rows, do: a.original_name)}
   end
 
+  @pad 3
+
+  @doc """
+  `plan.md` at version 2 is `plan.v002.md`; a name with no extension is `ticket.v001`. How an older
+  version of a file sits beside the newest in `$FORGE_JOB/attachments/` (`docs/design/attachments.md`).
+  """
+  @spec versioned(String.t(), pos_integer()) :: String.t()
+  def versioned(name, version) do
+    ext = Path.extname(name)
+    stem = String.slice(name, 0, byte_size(name) - byte_size(ext))
+    number = version |> Integer.to_string() |> String.pad_leading(@pad, "0")
+    stem <> ".v" <> number <> ext
+  end
+
   # -- withdrawing -------------------------------------------------------------------------------
 
   @doc """
@@ -1015,13 +1036,14 @@ defmodule Forge.Attachments do
   # `lock_pool/1` gives.
   defp withdrawable(pool, name, which) do
     base =
-      from a in Attachment,
+      from(a in Attachment,
         join: v in Version,
         on: v.id == a.artifact_version_id,
         where: ^pool_clause(pool),
         where: a.name == ^name and is_nil(a.withdrawn_at),
         lock: "FOR UPDATE",
         select: {a, v.version}
+      )
 
     base
     |> restrict(which)
@@ -1059,21 +1081,22 @@ defmodule Forge.Attachments do
           "name" => hd(rows).name,
           "versions" =>
             Repo.all(
-              from v in Version,
+              from(v in Version,
                 where: v.id in ^Enum.map(rows, & &1.artifact_version_id),
                 select: v.version,
                 order_by: v.version
+              )
             ),
           "reason" => reason
         }
       })
 
-    {:ok, Repo.all(from a in Attachment, where: a.id in ^ids, order_by: a.inserted_at)}
+    {:ok, Repo.all(from(a in Attachment, where: a.id in ^ids, order_by: a.inserted_at))}
   end
 
   defp delete_bytes(rows) do
     versions =
-      Repo.all(from v in Version, where: v.id in ^Enum.map(rows, & &1.artifact_version_id))
+      Repo.all(from(v in Version, where: v.id in ^Enum.map(rows, & &1.artifact_version_id)))
 
     Enum.each(versions, fn v ->
       with {:ok, key} <- Storage.key_from_uri(v.blob_uri),

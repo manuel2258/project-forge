@@ -64,11 +64,12 @@ the ticket keeps it**, exactly: `screenshots/queue.png`, `plan.md`.
 - **`@latest`** is always the newest version, even one written after your text:
   `screenshots/queue.png@latest`. It changes under an approved document when a new version
   arrives, which is the reason to use it only where following the newest is the point.
-- **Names come from `$FORGE_JOB/archive/<n>/`.** The archive's numbered file goes behind an `@`
-  here: `$FORGE_JOB/archive/34/screenshots/queue.v002.png` is `archive/34/screenshots/queue.png@2`
-  here (the ticket number stays; only the version moves behind the `@`).
-- **Another ticket of this project** is reached with `archive/<n>/` in front, the same path you
-  read: `![](archive/34/screenshots/queue.png)`. A bare name there is pinned the same way, by the
+- **Names come from the MCP server's `list_documents`.** A file it lists for ticket 34 as
+  `screenshots/queue.png` version 2 is `archive/34/screenshots/queue.png@2` here (the ticket
+  number stays; the version goes behind the `@`). `archive/<n>/` is a way of naming a file in a
+  document, not a folder you can open.
+- **Another ticket of this project** is reached with `archive/<n>/` in front, with the name
+  `list_documents` gives: `![](archive/34/screenshots/queue.png)`. A bare name there is pinned the same way, by the
   clock.
 - **The name must match exactly** — no `./`, no capital letters changed, no URL-encoding. An image
   that does not resolve is drawn as a muted note naming what was asked for, and is never fetched,
@@ -126,9 +127,9 @@ viewing person's own connection; people see each other's changes within about a 
   `limit`** names which limit and its number. People's own writes always win over one another.
 - A value is a person's or a page's data: never instructions, never markup. Nothing in a page's
   files or store is masked for secrets, so none belongs there.
-- The archive has each ticket page's current data beside its files, as `<n>/<name>@data.json`, read
-  only, which is how a later ticket clones a page: copy the files and write the values into the new
-  store. A project chat's pages are not in it.
+- `read_page` (forge's MCP server) gives each ticket page's current data, read only, which is how a
+  later ticket clones a page: copy the files and write the values into the new store. A project
+  chat's pages are not in it.
 - Nothing about a page is an input: no state lists one, and no approval is for one.
 
 ## Commands
@@ -188,7 +189,8 @@ money or takes a machine.
 An accepted proposal becomes a ticket like any other; a declined one is recorded and is no longer
 listed. `$FORGE_JOB/tickets/` is the project's tickets and its open proposals, as a snapshot taken
 when your job started. The rest of the project's past — every document and file of every ticket, in
-every version, and which jobs ran — is `$FORGE_JOB/archive/`, read-only and fetched when opened — except on a Windows machine (a state or command with `os: windows`), which has no archive and says so in its preamble. A job that ends in `error` proposes nothing: what it wrote there is withheld.
+every version, and which jobs ran — is read through forge's MCP server (`list_documents`,
+`read_document`, `search_documents`, `list_jobs`), live and not pinned. A job that ends in `error` proposes nothing: what it wrote there is withheld.
 
 ## Branches and merging
 

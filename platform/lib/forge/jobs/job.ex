@@ -94,7 +94,7 @@ defmodule Forge.Jobs.Job do
     belongs_to :resume_from, __MODULE__
 
     # The person's *Run again* that made this job, or released it from hold, so an attempt a person
-    # restarted is told from one a transition sent back (`docs/design/archive.md` § jobs.tsv).
+    # restarted is told from one a transition sent back (`docs/design/archive.md` § The ledger).
     belongs_to :restart, Forge.Tickets.Restart
     belongs_to :worker, Forge.Workers.Worker
     # What pays for it: the credential it picked from its project's pool at its first start, and

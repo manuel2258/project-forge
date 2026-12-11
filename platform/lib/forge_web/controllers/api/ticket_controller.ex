@@ -407,12 +407,19 @@ defmodule ForgeWeb.Api.TicketController do
          %{} = version <- Enum.find(Artifacts.versions(ticket.id, name), &(&1.version == n)),
          nil <- Artifacts.commit(version),
          %Plug.Conn{} = sent <- ForgeWeb.ArtifactBytes.send_version(conn, name, version) do
+      # What a job downloaded is recorded as what it opened, once per version.
+      record_read(Reach.actor(conn), ticket, name, version)
       sent
     else
       sha when is_binary(sha) -> {:error, :not_a_file}
       _absent -> {:error, :not_found}
     end
   end
+
+  defp record_read(%{job: %Forge.Jobs.Job{} = job}, ticket, name, version),
+    do: Forge.Jobs.Reads.record(job, version, %{ticket: ticket.number, artifact: name})
+
+  defp record_read(_token, _ticket, _name, _version), do: :ok
 
   defp requested_version(ticket_id, name, nil) do
     case Artifacts.latest(ticket_id, name) do

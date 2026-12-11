@@ -103,6 +103,10 @@ defmodule Forge.Pages.Bursts do
     end
   end
 
+  defp actor(%{"kind" => "user", "id" => id, "via" => %{"id" => tid, "job_id" => job_id} = via})
+       when is_binary(job_id),
+       do: {:user, id, {:via_job, tid, job_id, via["name"] || "a job"}}
+
   defp actor(%{"kind" => "user", "id" => id, "via" => %{"id" => tid, "name" => name}}),
     do: {:user, id, {:via, tid, name || "token"}}
 

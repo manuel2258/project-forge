@@ -2,14 +2,9 @@
 # in this VM, before anything loads the module.
 ForgeTest.Mutation.apply_from_env!()
 
-# The archive's mount is the recording one for every test, once and for good: it routes by the
-# root a test registers and treats every other folder as `Mount.None` does, so no test writes the
-# mount to the application environment (`ForgeWorker.RecordingMount`).
-ForgeWorker.RecordingMount.start()
-Application.put_env(:forge_worker, :archive_mount, ForgeWorker.RecordingMount)
-
-# The attached files' folder is chosen by a setting of its own, and routed the same way
-# (`ForgeWorker.RecordingBind`).
+# The attached files' mount is the recording one for every test, once and for good: it routes by the
+# root a test registers and treats every other folder as `Mount.Copy` does, so no test writes the
+# mount to the application environment (`ForgeWorker.RecordingBind`).
 ForgeWorker.RecordingBind.start()
 Application.put_env(:forge_worker, :attachments_mount, ForgeWorker.RecordingBind)
 

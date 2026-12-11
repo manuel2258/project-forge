@@ -84,8 +84,8 @@ defmodule Forge.GitTokensTest do
     assert Repo.get!(Token, row.id).revoked_at == then
   end
 
-  # `docs/design/archive.md` § The door and its grant: the archive is opened by a job's token and
-  # by no other, and by one that is still alive.
+  # `/job/pages` is opened by a job's token and by no other, and by one that is still alive
+  # (`docs/design/pages.md`).
   describe "authorise_job" do
     test "accepts a live token a job holds", %{project: project, job_a: job} do
       {:ok, secret, row} = Tokens.issue(project, job_id: job.id)

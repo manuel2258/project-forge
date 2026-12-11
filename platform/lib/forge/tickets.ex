@@ -535,6 +535,7 @@ defmodule Forge.Tickets do
   defp admission_via(via, _actor) when via in ["page", "api", "mcp"], do: via
   defp admission_via(_unsaid, {:api, _id, _name}), do: "api"
   defp admission_via(_unsaid, {:user, _id, {:via, _token_id, _name}}), do: "api"
+  defp admission_via(_unsaid, {:user, _id, {:via_job, _token_id, _job_id, _words}}), do: "api"
   defp admission_via(_unsaid, _actor), do: "page"
 
   # A ticket a schedule admitted says which, and the time it was due (`docs/design/schedules.md`).

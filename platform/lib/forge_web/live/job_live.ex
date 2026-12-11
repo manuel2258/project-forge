@@ -34,7 +34,7 @@ defmodule ForgeWeb.JobLive do
   import ForgeWeb.UI.Data, only: [eyebrow: 1, fact_list: 1]
   import ForgeWeb.UI.Forms, only: [segmented: 1]
 
-  alias Forge.{Archive, Artifacts, Events, Jobs, Tickets}
+  alias Forge.{Artifacts, Events, Jobs, Tickets}
   alias Forge.Events.Stream
   alias Forge.Jobs.{Memory, Runs}
 
@@ -44,6 +44,7 @@ defmodule ForgeWeb.JobLive do
     Diff,
     FileType,
     Format,
+    Granting,
     JobStream,
     Markdown,
     TicketViews,
@@ -51,6 +52,7 @@ defmodule ForgeWeb.JobLive do
     WorkScreen
   }
 
+  alias ForgeWeb.Components.{Access, GrantSheet}
   alias ForgeWeb.Operator.{Decision, Drafts, Ways}
 
   @panes ~w(stream manifest wrote)
@@ -93,6 +95,7 @@ defmodule ForgeWeb.JobLive do
        drafts: Drafts.init()
      )
      |> Decision.init()
+     |> Granting.init()
      |> ForgeWeb.Capacity.project(project)
      |> load()
      |> open_streams()
@@ -123,7 +126,9 @@ defmodule ForgeWeb.JobLive do
           MapSet.new(pages, & &1.name)
         ),
       refusals: Jobs.refusals(job),
-      archive_reads: Archive.reads(job.id),
+      reads: Jobs.Reads.count(job.id),
+      access: Granting.view(job, project, socket.assigns.current_scope.user),
+      waiting_on: Jobs.waiting_on(job),
       runs: Runs.for_job(job.id),
       # The viewer's own credentials' names, and the runs a usage limit ended: what each run says it
       # ran on and how it stopped (`docs/design/ui.md` § The job page, ticket 105).
@@ -316,10 +321,10 @@ defmodule ForgeWeb.JobLive do
 
   # Only a count: a title or a file name from another ticket never reaches this layout. The events
   # behind the count are left out of every list of events (`Forge.Events.archive_reads/1` reads
-  # them), so no row of the stream names a file either (`docs/design/archive.md` § What is recorded).
-  defp archive_line(0), do: "nothing opened"
-  defp archive_line(1), do: "1 file opened"
-  defp archive_line(count), do: "#{count} files opened"
+  # them), so no row of the stream names a file either (`docs/design/tokens.md` § A job's access).
+  defp read_line(0), do: "nothing opened"
+  defp read_line(1), do: "1 file opened"
+  defp read_line(count), do: "#{count} files opened"
 
   # The runs a usage limit ended, by id, from the `run_id` each `job.rate_limited` names: a run from
   # before the field carries none and so is not said to have been limited.
@@ -513,6 +518,18 @@ defmodule ForgeWeb.JobLive do
   def handle_event("way:" <> _ = event, params, socket),
     do: {:noreply, WayForward.state(event, params, socket)}
 
+  # Granting access, withdrawing a grant and refusing a request (`ForgeWeb.Granting`): the job is
+  # named by the press and resolved against the viewer's membership, then by `Forge.Operator`.
+  def handle_event("grant:" <> _ = event, params, socket), do: access_event(event, params, socket)
+
+  def handle_event("access:" <> _ = event, params, socket),
+    do: access_event(event, params, socket)
+
+  defp access_event(event, params, socket) do
+    {_outcome, socket} = Granting.handle(event, params, socket)
+    {:noreply, reload(socket)}
+  end
+
   defp hold_for_stop(%{held_at: nil} = ticket, user), do: Forge.Operator.hold(ticket, user)
   defp hold_for_stop(ticket, _user), do: {:ok, ticket}
 
@@ -670,12 +687,14 @@ defmodule ForgeWeb.JobLive do
         <div :if={@live} class="ticket-dock ticket-dock--chip">
           <.link id="job-chip" navigate={job_path(@project, @ticket, @live)} class="ticket-job-chip">
             <ForgeWeb.Indicators.mark topology={:job} running={@live.status == :running} />
-            {@live.state} #{@live.attempt} · {@live.status}
+            {@live.state} #{@live.attempt} · {wait_words(@live) || @live.status}
           </.link>
         </div>
       </:composer>
-      <:sheet :if={way_bar?(assigns)}>
+      <:sheet :if={way_bar?(assigns) or @grant_sheet}>
+        <GrantSheet.sheet sheet={@grant_sheet} />
         <WayForward.sheet
+          :if={way_bar?(assigns)}
           way={@way}
           inputs={@way_inputs}
           open={@decision_open}
@@ -776,6 +795,10 @@ defmodule ForgeWeb.JobLive do
         <%!-- Only when memory was the trouble, so it is seen without opening the stream
               (`docs/design/capacity.md` § Memory, which a job holds rather than spends). --%>
         <p :if={@memory} id="job-memory" class="job-memory">{Memory.words(@memory)}</p>
+
+        <%!-- A job parked for a person's decision on its request says so where a job waiting on
+              anything else says why (`docs/design/ui.md` § Access). --%>
+        <p :if={:access in @waiting_on} id="job-wait" class="job-caption">waiting for access</p>
       </header>
 
       <section id="job-stand" class="job-stand" aria-label="Where it stands">
@@ -891,6 +914,19 @@ defmodule ForgeWeb.JobLive do
           </div>
         </div>
 
+        <Access.section
+          :if={@access}
+          job={@job}
+          project={@project.name}
+          grant={@access.grant}
+          request={@access.request}
+          me={@current_scope.user.id}
+          admin={@access.admin}
+          words={@access.words}
+          error={@access_error}
+          now={@now}
+        />
+
         <div class="job-stand-facts">
           <.eyebrow>This job</.eyebrow>
           <.fact_list id="job-facts" dense>
@@ -930,8 +966,8 @@ defmodule ForgeWeb.JobLive do
               </span>
             </:fact>
             <:fact label="environment">{@spec.env || "none"}</:fact>
-            <:fact label="archive">
-              <span class="job-archive">{archive_line(@archive_reads)}</span>
+            <:fact label="read">
+              <span class="job-read">{read_line(@reads)}</span>
             </:fact>
             <:fact :if={@job.harness_session_id} label="session">
               {@job.harness_session_id}

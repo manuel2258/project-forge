@@ -108,12 +108,13 @@ defmodule Forge.ChatStepTest do
     assert Jobs.live?(ticket.id, "refining")
   end
 
-  test "a step needs protocol 10 and another conversation 9", %{project: project, chat: chat} do
+  test "a step needs protocol 10 and another conversation 8", %{project: project, chat: chat} do
     assert protocol_before_usage(chat) == 10
-    # The kind alone, since the archive asks 9 of every conversation and would hide a step's ask.
+
+    # The kind alone, since the MCP server asks 21 of every conversation and would hide a step's ask.
     assert Jobs.protocol_needs(chat)[:kind] == 10
     {:ok, plain} = Conversations.open(project, "hello")
-    assert protocol_before_usage(plain) == 9
+    assert protocol_before_usage(plain) == 8
     assert Jobs.protocol_needs(plain)[:kind] == 8
   end
 

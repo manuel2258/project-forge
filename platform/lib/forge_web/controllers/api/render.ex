@@ -178,6 +178,8 @@ defmodule ForgeWeb.Api.Render do
   is not kept. The projects and tickets a reach names are read now; one the owner has left is not
   drawn, because it counts for nothing.
   """
+  def token(%Forge.Git.Token{job_id: job_id} = token) when is_binary(job_id), do: job_token(token)
+
   def token(%Forge.Git.Token{} = token) do
     token = Forge.Repo.preload(token, chosen_projects: :project, chosen_tickets: :ticket)
 
@@ -193,6 +195,48 @@ defmodule ForgeWeb.Api.Render do
       expires_at: token.expires_at
     }
   end
+
+  # A job's token as `whoami` says it: what the job holds **now** — the projects it reaches by name,
+  # each area, the git it has in its own project — and the grant in force and the request waiting,
+  # in words and never a secret (`docs/design/tokens.md` § A job's access).
+  defp job_token(%Forge.Git.Token{job: job, grant: grant} = token) do
+    project = Forge.Projects.get!(token.project_id)
+
+    %{
+      id: token.id,
+      name: token.name,
+      owner: %{kind: "job", job: Forge.Grants.words(job), project: project.name},
+      reach: %{
+        kind: "projects",
+        projects: token |> Forge.Tokens.Guard.projects() |> Enum.map(& &1.name) |> Enum.sort()
+      },
+      areas:
+        Map.new(Forge.Tokens.Areas.areas(), fn area ->
+          {area, Forge.Tokens.Areas.level(Forge.Tokens.Guard.job_areas(token), area)}
+        end),
+      register_projects: false,
+      git: Forge.Tokens.Guard.git_access(token, project),
+      expires_at: token.expires_at,
+      grant: job_grant(grant),
+      request: job_request(Forge.Grants.open_request(job))
+    }
+  end
+
+  defp job_grant(nil), do: nil
+
+  defp job_grant(grant) do
+    %{
+      granted_by: grant.granter.email,
+      how: grant.how,
+      reach: grant.reach,
+      git: grant.git_access
+    }
+  end
+
+  defp job_request(nil), do: nil
+
+  defp job_request(request),
+    do: %{id: request.id, reason: request.reason, asked_at: request.inserted_at}
 
   defp token_owner_kind(%{owner_id: owner_id}) when is_binary(owner_id),
     do: %{kind: "person", id: owner_id}
@@ -655,9 +699,36 @@ defmodule ForgeWeb.Api.Render do
       kind: kind,
       since: since,
       question: item.question && question(item.question),
-      detail: item.detail
+      detail: queue_detail(item.detail)
     }
     |> Map.merge(queue_subject(item.ticket, project_name))
+  end
+
+  # A request for access is a struct in the queue's item and plain words in the API: the job asked
+  # for these names as it wrote them, which is all a client gets of them.
+  defp queue_detail(%{request: %Forge.Grants.Request{} = request} = detail),
+    do: %{detail | request: access_request(request)}
+
+  defp queue_detail(%{access: %Forge.Grants.Request{} = request} = detail),
+    do: %{detail | access: access_request(request)}
+
+  defp queue_detail(%{access: nil} = detail), do: detail
+  defp queue_detail(detail), do: detail
+
+  @doc "A job's request for access as the API serves it."
+  def access_request(%Forge.Grants.Request{} = request) do
+    %{
+      id: request.id,
+      status: request.status,
+      reason: request.reason,
+      reach: request.reach,
+      projects: request.projects,
+      tickets: request.tickets,
+      areas: request.areas,
+      git: request.git_access,
+      git_ticket: request.git_ticket,
+      asked_at: request.inserted_at
+    }
   end
 
   defp option(option), do: Map.take(option, [:label, :detail, :recommended])

@@ -42,13 +42,14 @@ of it has run with a real agent on a real PC**: its § Not built, and not verifi
 not. It is a migration and a worker protocol bump (17).
 
 `docs/design/worker-windows.md` is the standard for a permanent worker on a Windows PC: a machine that
-reports `os: windows` at protocol 20, a job's `os` in the workflow (a state, a command or `defaults`,
+reports `os: windows` at protocol 20 or later, a job's `os` in the workflow (a state, a command or `defaults`,
 `linux` when nothing names it) that places it only there, Git for Windows' bash and Claude Code only,
 run in the logged-in user's session with a Job Object closing each job's tree, scripts started by
 their extension, names checked with Windows' rules by `ForgeWorker.Names`, the prerequisites and the
 core limit it reports, an update by hand from the Windows build every release carries, a self test
 (`selftest.cmd`), and **every guarantee a Linux worker gives that it does not** (no memory ceiling, no
-user per job, no Nix, no archive, a token every job can read). **It is built** (ticket 101), a
+user per job, no Nix, a token every job can read; it had no archive either, and since ticket 109 is handed
+forge's MCP server as a Linux machine is). **It is built** (ticket 101), a
 migration and worker protocol 20, and **almost none of it has run on Windows** (one self test of the 0.32.0 build on a Windows 10 PC found three defects, now fixed and not yet re-run: the release's `elixir.bat`, a log file Git's bash could not write, an empty argument Windows drops): its § Not verified here is the
 checklist for a first real PC. `docs/decisions.md` carries a line beside its Nix and systemd rules
 pointing to it.
@@ -124,12 +125,18 @@ which holds the grammar half. **It is built**, `resources` on a *command* includ
 driver has created and destroyed real Hetzner machines; none has yet connected to a platform and
 run a job.
 
-`docs/design/archive.md` is the standard for what a job may read of the project's past: every
-ticket's documents and files in every version and a ledger of the jobs that ran, as a read-only
-folder `$FORGE_JOB/archive/` that the worker serves over 9P and mounts, fetched when a file is
-opened and pinned to nothing. **It is built** to the platform's door and the worker's server, with
-the 9P messages spoken to the socket from the suite; the kernel mount itself needs a machine and has
-not run here (its § Not verified here).
+`docs/design/archive.md` is the retired note of the folder `$FORGE_JOB/archive/` (ticket 24), and what
+it keeps: the Markdown reference form `archive/<n>/<file>`, the job ledger's columns and the
+`job.archive_read` record. **Ticket 109 replaced the folder with forge's MCP server**: every agent job
+and conversation is handed it with its own per-job token (`$FORGE_GIT_TOKEN`), which reaches its own
+project, read only, and opens MCP and the JSON API as well as git; the worker serves no 9P and
+mounts nothing for it, and the platform has no `/archive` door. A job or a chat may **ask for more**
+(`request_access`, which parks it until a person decides), and any person may grant more unasked: a
+grant is its granter's authority lent to that one job, checked on every use, never past the
+granter, one at a time, recorded as *the granter via the job* and ended with the job
+(`docs/design/tokens.md` § A job's access). A grant of git *admin* by a project admin lets a job move
+the default branch (`docs/design/git-hosting.md` § The default-branch token). It is a migration and
+worker protocol 21; its *Not verified here* is in `tokens.md`.
 
 `docs/design/ticket-types.md` is the standard for ticket types: one workflow per type in
 `.forge/workflows/<type>.yml`, chosen at admission with no default, libraries of commands,
@@ -295,10 +302,9 @@ port that changes each run.
 (`worker/test/test_helper.exs`), not ExUnit's 100 ms, which a busy machine overran on `LinkTest`'s
 wait for `ready`. A timing a test asserts is driven by the test (`start_check` is sent by it, a
 clock is a function it holds). A test that leaves a harness running has it killed before its
-directory is removed (`ForgeWorker.Fixtures.reap/1`), and no test writes the archive mount to the
-application environment, which concurrent tests share: `test_helper.exs` sets the routing mount
-once, and it answers each test for the root that test registers
-(`ForgeWorker.RecordingMount.watch/2`).
+directory is removed (`ForgeWorker.Fixtures.reap/1`), and no test writes the attached files' mount to
+the application environment, which concurrent tests share: `test_helper.exs` sets the recording one
+once (`ForgeWorker.RecordingBind`), and it answers each test for the root that test registers.
 
 The platform suite runs `git lfs` and `flock`, which the devshell provides (`git-lfs`, `util-linux`):
 the LFS tests fail rather than skip without them, so re-enter `nix develop` after the flake changes.
@@ -320,7 +326,7 @@ relaxes a check — the suite runs against a real database either way.
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
 `installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs` and
 `sim_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
-UI ticket. Their 48 tests (23, 7, 2, 15 and 1: counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
+UI ticket. Their 49 tests (23, 7, 2, 16 and 1: ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
 chromedriver pool's size to the first; ticket 86 counted 29 in the first three) start a Chromium each, in the e2e tier, except that one,
 which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The

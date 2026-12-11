@@ -67,5 +67,9 @@ defmodule Forge.Accounts.Scope do
   def for_token(%Forge.Git.Token{owner: %User{} = owner} = token),
     do: %__MODULE__{user: owner, token: token}
 
+  # A job's token with a grant in force acts as the person who granted it (`Forge.Tokens.Guard.person_id/1`).
+  def for_token(%Forge.Git.Token{grant: %{granter: %User{} = granter}} = token),
+    do: %__MODULE__{user: granter, token: token}
+
   def for_token(%Forge.Git.Token{} = token), do: %__MODULE__{token: token}
 end

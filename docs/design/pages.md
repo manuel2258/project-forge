@@ -19,7 +19,7 @@ does; read them before relying on a sentence below.
   alike; nothing about them names a harness.
 - **Recorded as rows of its own over blobs it already knows how to keep.** Each file is a blob
   artifact `<page>/<file>`, written by `Artifacts.put_version/7` exactly as a group's member is, so
-  serving, the archive's `<n>/<page>/<file>` and `decisions.md`'s three artifact kinds all stay as
+  serving, a page's files read through MCP and `decisions.md`'s three artifact kinds all stay as
   they are. A page's *store* is not an artifact.
 - **Versioned.** A job's publish always makes a new page version. A chat turn makes one only when a
   file was added, removed or changed: a file whose sha256 equals that of the latest version of
@@ -81,8 +81,8 @@ holds the read-only rule and the limits.
 - **A store may exist before its page has a version**, because a clone seeds data while its files are
   still in `out/`. A job may write the store of a page that has a row or of one its own state
   declares as `name@`; a chat may write any valid page name; a token or a person only an existing
-  page. Docs and the archive list only pages that have a version.
-- **Live and pinned to nothing**, as the archive is (`decisions.md`): a store is not an input, and no
+  page. Docs and a job's MCP listing show only pages that have a version.
+- **Live and pinned to nothing**, as the project's past is (`decisions.md`): a store is not an input, and no
   document version is ever made of it.
 
 ## Who may write, and where the guard lives
@@ -96,8 +96,10 @@ token or the job row.
 
 ## How a running job reaches the store
 
-Through `/job/pages`, a door beside `/archive`, authorised the same way — the per-job git token
-through `Git.Tokens.authorise_job/1`, which the agent already holds as `$FORGE_GIT_TOKEN`. The worker
+Through `/job/pages`, a door of its own, authorised by the per-job git token
+through `Git.Tokens.authorise_job/1`, which the agent already holds as `$FORGE_GIT_TOKEN`. (A job
+may also **read** a page's data through MCP, § Reading a page's data, which is the token's Pages
+*read*; `/job/pages` is how it writes.) The worker
 adds `FORGE_PAGES_URL` (its `Config.platform_url()` plus `/job/pages`) to the agent's environment in
 `git_env/1`, in `link.ex` and `conversation.ex`, so it is the same for both harnesses.
 
@@ -111,7 +113,7 @@ adds `FORGE_PAGES_URL` (its `Config.platform_url()` plus `/job/pages`) to the ag
   process. Nothing a job holds reaches another ticket's store.
 - **Answers:** `409 changed` with the current value and counter (or null); `409 read_only` with the
   reason; `413 limit` with the limit's name and its maximum; `404` for a page or key that does not
-  exist; every token failure `401`, as on `/archive`.
+  exist; every token failure `401`.
 - The same data over the JSON API, for a token (Pages *read* or *write*, `tokens.md`): `/api/v1/tickets/:project/:number/pages[/
   :name/data[/:key]]` (`api-and-ui.md`); `GET` is a token read, `PUT` and `DELETE` a token write,
   recorded under the token. The API has no chat routes.
@@ -228,13 +230,16 @@ keys, since forty edits to one field are forty changes. A burst's `key_count` is
 named keys and an upper bound after them. A value holding a NUL, or a key or a page name over 255
 bytes, is refused, never stored (`jsonb` and `varchar(255)` would raise).
 
-## The archive
+## Reading a page's data
 
-`Forge.Archive.ticket/2` appends one inline `<page>@data.json` per page that has a version, holding
-`{page, version, files, keys: {key: value}}` — values only, no writer or counter (`archive.md`
-§ Layout). **Cloning a page is a job's or a chat's work, not forge's**: copy the files out of
-`archive/<n>/<page>/` and seed the new store from that file. A project chat's page is not in the
-archive. The data file is read only and reaches the project's own jobs and chats as the archive does.
+A job reads another ticket's page through forge's MCP server (ticket 109, which retired the archive
+folder's `<page>@data.json`): `read_page` returns a page's store, every key with its value and
+counter (or one key), and a page's files are documents named `<page>/<file>`, read with
+`read_document`. **Cloning a page is a job's or a chat's work, not
+forge's**: read the files out and seed the new store from that data. A project chat's page is not
+a ticket's, so a job does not reach it this way. The data is read only here and **live, not
+pinned**, bounded by the store's 4 MiB limit, and reaches a job's own project by default
+(`tokens.md` § A job's access: Pages *read*).
 
 ## What it does not defend, said plainly
 
@@ -244,7 +249,7 @@ archive. The data file is read only and reaches the project's own jobs and chats
   and a key name are text wherever forge shows them, and a long name is cut with the whole in its
   `title`.
 - **There is no table of a page's data in forge's screens** (out of scope 7): the data is seen
-  through the page, the archive and the API.
+  through the page, MCP and the API.
 - **The sandbox is the whole defence against a page's script.** If it failed, a page would run in
   the viewer's session and could approve and merge, mint tokens, add members and read every project
   the viewer reaches — and the agent that writes it is steered by ticket text, attachments and
@@ -272,7 +277,7 @@ Grammar and validator (`name@`, `optional`, `opens`, chat steps), the spec's `pa
 § Pages and the chat preamble, worker protocol 16; the worker's staging, upload skipping and
 `FORGE_PAGES_URL`; the migration and `Forge.Pages` with its limits, counters, read-only rule and
 burst sweeper; recording of a job's and a chat's pages; `/job/pages`, the API routes, the signed
-`/page-files` door with its headers and ranges, and the archive's `<page>@data.json`; `PageLive`,
+`/page-files` door with its headers and ranges; `PageLive`,
 the `PageFrame` hook and `forge-page.js`; the Docs row, *Wrote*, the decision pin and the queue
 links; and a `bin/look` setup, `pages`. Each has tests in the suite, and
 `test/forge/look/sandbox_pages_browser_test.exs` drives Chromium: a hostile page's script tries each way

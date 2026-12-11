@@ -136,11 +136,11 @@ defmodule ForgeWeb.Api.WarmBuildApiTest do
       assert Tickets.get!(ctx.ticket.id).warm_epoch == 0
     end
 
-    test "a job's own token is no token", ctx do
+    test "a job's own token reads and is refused this write", ctx do
       [agent | _] = Forge.Jobs.for_ticket(ctx.ticket.id)
       {:ok, secret, _row} = Tokens.issue(ctx.project, job_id: agent.id)
 
-      assert ctx.conn |> as(secret) |> post(ctx.url <> "/clear-warm-build") |> json_response(401)
+      assert ctx.conn |> as(secret) |> post(ctx.url <> "/clear-warm-build") |> json_response(403)
       assert Tickets.get!(ctx.ticket.id).warm_epoch == 0
     end
 

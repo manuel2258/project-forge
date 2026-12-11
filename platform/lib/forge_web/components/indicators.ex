@@ -207,6 +207,10 @@ defmodule ForgeWeb.Indicators do
   """
   attr :status, :atom, required: true
 
+  attr :words, :string,
+    default: nil,
+    doc: "what to say instead of the status: *waiting for access* (`wait_words/1`)"
+
   def job_status(assigns) do
     ~H"""
     <span class={
@@ -219,8 +223,24 @@ defmodule ForgeWeb.Indicators do
         @status not in [:running, :waiting, :parked] && "opacity-70"
       ]
     }>
-      {@status}
+      {@words || @status}
     </span>
     """
   end
+
+  @doc """
+  What a waiting job waits for, when it is a request for access: *waiting for access*, or *waiting
+  for answers and access* when a question holds it too (`Forge.Jobs.waiting_on/1`, the one source).
+  Nil for any other job, which says its status.
+  """
+  @spec wait_words(map()) :: String.t() | nil
+  def wait_words(%{status: :waiting} = job) do
+    case Forge.Jobs.waiting_on(job) do
+      [:access] -> "waiting for access"
+      [:questions, :access] -> "waiting for answers and access"
+      _other -> nil
+    end
+  end
+
+  def wait_words(_job), do: nil
 end

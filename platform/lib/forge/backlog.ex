@@ -8,9 +8,9 @@ defmodule Forge.Backlog do
 
   Three rules it exists to keep:
 
-  **Bodies only here; the artifacts are in the archive.** `tickets/` hands over a ticket's body and
+  **Bodies only here; the artifacts are read through MCP.** `tickets/` hands over a ticket's body and
   nothing else: another ticket's `plan.md` is reasoning at versions this job did not pin, so it is
-  not an input anyone approved for this job. It can be read from `$FORGE_JOB/archive/`, which is
+  not an input anyone approved for this job. It can be read through forge's MCP server, which is
   live and says so (`docs/design/archive.md`). A body says what the work is, which is all that
   duplicate suppression needs.
 

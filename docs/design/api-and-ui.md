@@ -187,12 +187,16 @@ with 400, 401, 403, 404, 409 or 422. No envelope, no HATEOAS, no versioning beyo
 
 `POST /mcp` is a second door to the same operations as § JSON API (ticket 79,
 `design/outside-work.md`), for an agent that has no other instructions: forge describes itself to it,
-so the description cannot go stale against the forge serving it. It is **stateless JSON-RPC 2.0
+so the description cannot go stale against the forge serving it. **It is also the server every agent
+job and conversation is handed** (ticket 109): how an agent reads its project, in place of the
+folder `design/archive.md` retired, and how it asks for more. It is **stateless JSON-RPC 2.0
 over HTTP** (the MCP "streamable HTTP" transport without a session and without a stream): one
 request, one JSON response.
 
 - **Same tokens, same areas.** `ForgeWeb.Plugs.McpOrigin` runs first, then `ForgeWeb.Plugs.ApiAuth` (door
-  `mcp`): any token, and a job's own token is 401 as at the API. **Each tool needs what its API twin
+  `mcp`): any token, **and the token of an agent job or a conversation** (`design/tokens.md`
+  § A job's access); a *command* job's token is 401, as at the API. A job's token holds its own
+  project, read only, until a person grants it more, and a write is a 403 as any token's. **Each tool needs what its API twin
   does** (`design/tokens.md`): `tools/list` shows a token only the tools it may call — a courtesy so
   an agent does not plan around tools sure to refuse it — and a call to one that is not listed, or a
   tool whose area the token lacks, is the API's 403 naming the area and level (`tickets: write`)
@@ -207,7 +211,9 @@ request, one JSON response.
   `2025-03-26`, `2025-06-18` or `2025-11-25`, else the newest; with the `tools` capability and
   `instructions`, which walk through the whole flow (open a ticket as outside work, or take one over;
   fetch `git_url` with a token that has git access as the password; push fast-forward to `ticket/<n>`; hand back to a
-  step; watch; decide). `notifications/*` is 202 with no body, `ping` is `{}`, `tools/list` and
+  step; watch; decide). **For a job's token** they say instead how to read the project (live, not
+  pinned: cite a version), that a stored file comes back by kind, that `search_documents` and
+  `list_jobs` exist, and that `request_access` asks for more and ends the run until a person decides. `notifications/*` is 202 with no body, `ping` is `{}`, `tools/list` and
   `tools/call` are the rest. A batch is -32600, an unknown method -32601, an unknown tool or
   arguments that are not an object -32602. A body that is not JSON never reaches the endpoint: it is
   Phoenix's own 400 from the body parser.
@@ -222,6 +228,30 @@ request, one JSON response.
   `move_ticket` (to a state, as `POST …/transition`), `run_again`, `stop_run`, `keep_job_work`,
   `hold`, `release`, `cancel`, `restore`, `write_page_key`. Project settings, milestones, schedules,
   tokens, the queue and conversations are not tools: they need areas no tool is made for, or no token can do them at all.
+- **Reading the project's past** (ticket 109, replacing the archive folder): **`read_document`**
+  returns a stored file **by kind**, for a version that has a blob: an image (PNG, JPEG, GIF or
+  WebP, at most 5 MiB) as an MCP `image` content block the agent can see; valid UTF-8 up to 1 MiB as
+  text (over 256 KiB cut, with `truncated: true` and the address); anything else as an address,
+  given twice: `url`, as `download_build` builds it, and **`api_path`**, relative to
+  `$FORGE_API_URL`, which the worker sets so that a machine on the internal network never depends on the
+  public address. The download is `GET /api/v1/tickets/:p/:n/artifacts/:name/:version/raw` with the
+  caller's own token, which a job's token opens (`download_build` gains `api_path` too). A job's
+  read of a document or file is recorded as `job.archive_read`, once per version, as the raw GET
+  records it (`design/archive.md` § What is recorded), and **a withdrawn attachment version is never
+  served to a job**. **`search_documents`** (Documents *read*) takes `query` (2 to 200 characters),
+  optional `project` and `number`, `all_versions` (default false: each document's latest version) and
+  `limit` (default 50, at most 200), and returns each match's project, number, name, version, line
+  number and the line, cut at 300 characters: a case-insensitive search over inline text versions
+  only, scoped by the token's reach. **`list_jobs`** (Tickets *read*) takes `project`, optional
+  `number`, `offset` and `limit` (default 500, at most 2000), and returns `columns` (the names, in the
+  order `jobs.tsv` had, `design/archive.md` § The ledger), `jobs` as objects with those keys (null
+  where the file said `n/a`) and `total`. Each is bounded because a harness truncates long tool
+  output.
+- **Asking for more** (ticket 109): **`request_access`** exists for a job's token alone (need
+  `:job`: no other token lists it, and the test of the needs allows this one tool without an API
+  twin). It records what the agent asks for and why, parks the job, and is decided by a person
+  (`design/tokens.md` § A job's access). `whoami` for a job's token says its reach, its areas, its git,
+  its grant and its open request.
 - **Looking into a copy** (ticket 84): `get_command_steps`, `list_builds`, `list_build_folder` and `read_build_file`
   (facts, hash and text up to 1 MiB) are reading tools with the API's answers and error codes
   (`machine_not_answering` 504, `machine_not_connected` 503 with `explorable_until`, `machine_outdated`

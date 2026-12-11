@@ -181,7 +181,18 @@ defmodule ForgeCore.Job.Spec do
     # Nil for every other job.
     # The worker composes the manifest's § This step from it, which is why a worker has to speak
     # protocol 10 to be given one.
-    step: nil
+    step: nil,
+    # What this job reaches through forge's MCP server when it starts, in words the platform
+    # composed so that the worker needs no lookup, string keys: `reach`, `may`, `git` and, once a
+    # person granted it more, `granted_by` (`docs/design/tokens.md` § A job's access). Filled at
+    # run time and never stored. Nil for a command, which is given no MCP, and for a run built
+    # before the key existed, whose manifest then says only that the server is there.
+    access: nil,
+    # How a person decided the job's request for access, which a run that was parked for it reads
+    # when it resumes, string keys: `decision` (`"granted"` or `"refused"`), `granted` (what it
+    # holds now, in words), `by` and `comment`. Filled at run time and never stored; nil for every
+    # run that was not parked on a request.
+    access_decision: nil
   ]
 
   @workflow_keys [
@@ -214,6 +225,8 @@ defmodule ForgeCore.Job.Spec do
           pages: [%{String.t() => term()}] | nil,
           step: %{String.t() => term()} | nil,
           extension: %{String.t() => term()} | nil,
+          access: %{String.t() => String.t() | nil} | nil,
+          access_decision: %{String.t() => String.t() | nil} | nil,
           ticket:
             %{number: pos_integer(), title: String.t(), ticket_type: String.t() | nil} | nil,
           state: String.t() | nil,
@@ -395,7 +408,9 @@ defmodule ForgeCore.Job.Spec do
       attachments: attachments_from_map(get.(:attachments)),
       pages: pages_from_map(get.(:pages)),
       step: step_from_map(get.(:step)),
-      extension: extension_from_map(get.(:extension))
+      extension: extension_from_map(get.(:extension)),
+      access: words_from_map(get.(:access), ~w(reach may git granted_by)),
+      access_decision: words_from_map(get.(:access_decision), ~w(decision granted by comment))
     }
   end
 
@@ -428,6 +443,11 @@ defmodule ForgeCore.Job.Spec do
     }
 
   # String keys whichever way it arrived, for the reason `moving` is.
+  # String keys whichever way it arrived, for the reason `moving` is: the manifest reads them by
+  # string.
+  defp words_from_map(nil, _keys), do: nil
+  defp words_from_map(map, keys), do: Map.new(keys, fn key -> {key, nested(map, key)} end)
+
   defp extension_from_map(nil), do: nil
 
   defp extension_from_map(map) do

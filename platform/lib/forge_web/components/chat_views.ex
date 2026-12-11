@@ -21,8 +21,8 @@ defmodule ForgeWeb.ChatViews do
 
   alias Forge.{Events, Jobs}
   alias ForgeCore.Workflow.Resources
-  alias ForgeWeb.{Actions, Diff, FileType, Format, Transcript, WorkScreen}
-  alias ForgeWeb.Components.StepAccept
+  alias ForgeWeb.{AccessWords, Actions, Diff, FileType, Format, Transcript, WorkScreen}
+  alias ForgeWeb.Components.{Access, StepAccept}
   alias ForgeWeb.Operator.Actions, as: OperatorActions
 
   # -- the details -----------------------------------------------------------------------------
@@ -79,6 +79,8 @@ defmodule ForgeWeb.ChatViews do
         </:fact>
       </.fact_list>
 
+      <.access_section :if={@access} {assigns} />
+
       <%!-- Only when memory was the trouble (`docs/design/capacity.md` § Memory, which a job
             holds rather than spends). --%>
       <p :if={@memory} id="chat-memory" class="text-sm/[1.5] text-warning">
@@ -118,6 +120,51 @@ defmodule ForgeWeb.ChatViews do
           {if @live, do: "It holds a worker until it ends or goes idle. "}If you end it, {ForgeWeb.Conversations.ending_rule()}; going idle does not. Ending is final: it takes no more messages.
         </p>
       </section>
+    </div>
+    """
+  end
+
+  # What the conversation reaches in forge: the same section the job page draws, with the same
+  # sheet (`docs/design/ui.md` § Access › A chat).
+  defp access_section(assigns) do
+    ~H"""
+    <Access.section
+      id="chat-access"
+      job={@chat}
+      project={@project.name}
+      grant={@access.grant}
+      request={@access.request}
+      me={@viewer.id}
+      admin={@access.admin}
+      words={@access.words}
+      error={@access_error}
+      now={@at}
+    />
+    """
+  end
+
+  @doc """
+  A workflow step's conversation has no facts of its own, the ticket's being its details
+  (`docs/design/ui.md` § The details): its panel holds what it reaches in forge, so that a phone can
+  reach *Withdraw*, and the way to the ticket's details.
+  """
+  def step_details(assigns) do
+    ~H"""
+    <div id="step-details" class="chat-details">
+      <div>
+        <p class="chat-details-title">{@title}</p>
+        <p class="chat-details-sub">{about(@project, @ticket)}</p>
+      </div>
+
+      <.access_section :if={@access} {assigns} />
+
+      <.link
+        id="step-ticket-details"
+        navigate={~p"/tickets/#{@project.name}/#{@ticket.number}?details=1"}
+        class="queue-link"
+      >
+        The ticket's details ›
+      </.link>
     </div>
     """
   end
@@ -223,6 +270,46 @@ defmodule ForgeWeb.ChatViews do
       </ol>
 
       <p :if={@messages == []} class="text-sm text-ink-3">Nothing said yet.</p>
+
+      <%!-- A request for access is drawn at the end of the turn that made it: the agent's reason,
+            what it asks for, and the two ways to decide it (`docs/design/ui.md` § Access). --%>
+      <section
+        :if={@access && @access.request}
+        id="talk-access"
+        class="mt-4 flex flex-col gap-3 border-t border-line pt-4"
+      >
+        <.eyebrow tone="accent">{AccessWords.chat_sentence(@access.request)}</.eyebrow>
+        <Access.request
+          id="talk-access-card"
+          request={@access.request}
+          project={@project.name}
+          grant={@access.grant}
+        />
+        <div class="access-acts">
+          <.button
+            id="talk-access-refuse"
+            type="button"
+            variant="outline"
+            phx-click="access:refuse"
+            phx-value-job={@chat_id}
+            phx-value-request={@access.request.id}
+            phx-disable-with="Refusing…"
+          >
+            Refuse
+          </.button>
+          <.button
+            id="talk-access-review"
+            type="button"
+            variant="decision"
+            phx-click="grant:open"
+            phx-value-job={@chat_id}
+            phx-value-from="request"
+          >
+            Review and grant
+          </.button>
+        </div>
+        <.error_note :if={@access_error} id="talk-access-error">{@access_error}</.error_note>
+      </section>
 
       <%!-- The person's message was the last word, or the agent's reply was cut off before its turn
             ended, and its machine went before a reply came. Quiet:

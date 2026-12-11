@@ -152,14 +152,14 @@ defmodule ForgeWorker.Slice do
   @doc """
   Gives `paths` back and removes the job's user.
 
-  **The archive goes first, from here and not from each caller**: a `chown -R` of a job directory
-  that still holds the archive's mount walks the mount, which fetches every file in it and fails on
-  a read-only filesystem (`docs/design/archive.md` § The worker's side). Three places end a job,
-  and this is the one thing all three call.
+  **The attached files' mount goes first, from here and not from each caller**: a `chown -R` of a
+  job directory that still holds a mount walks the mount, and fails on a read-only filesystem
+  (`docs/design/attachments.md` § The folder). Three places end a job, and this is the one thing
+  all three call.
   """
   @spec leave(user(), [String.t()]) :: :ok
   def leave({slice, owner}, paths) do
-    Enum.each(paths, &ForgeWorker.Archive.release/1)
+    Enum.each(paths, &ForgeWorker.Attachments.release/1)
     slice.leave(owner, paths)
   end
 

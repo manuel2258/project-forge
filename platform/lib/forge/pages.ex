@@ -696,6 +696,9 @@ defmodule Forge.Pages do
   defp writer_columns({:user, id, {:via, tid, _name}}),
     do: %{user_id: id, job_id: nil, token_id: nil, via_token_id: tid}
 
+  defp writer_columns({:user, id, {:via_job, tid, _job_id, _words}}),
+    do: %{user_id: id, job_id: nil, token_id: nil, via_token_id: tid}
+
   defp writer_columns({:job, id}),
     do: %{user_id: nil, job_id: id, token_id: nil, via_token_id: nil}
 
@@ -708,6 +711,7 @@ defmodule Forge.Pages do
   # one of their tokens.
   defp writer_key({:api, id, _name}), do: writer_key({:token, id})
   defp writer_key({:user, id, {:via, _tid, _name}}), do: writer_key({:user, id})
+  defp writer_key({:user, id, {:via_job, _tid, _job_id, _words}}), do: writer_key({:user, id})
   defp writer_key({kind, id}), do: "#{kind}:#{id}"
 
   # What a burst, and the event it becomes, says of its writer: a person, a job and the state it
@@ -716,6 +720,13 @@ defmodule Forge.Pages do
 
   defp writer_map({:user, id, {:via, tid, name}}),
     do: %{"kind" => "user", "id" => id, "via" => %{"id" => tid, "name" => name}}
+
+  defp writer_map({:user, id, {:via_job, tid, job_id, words}}),
+    do: %{
+      "kind" => "user",
+      "id" => id,
+      "via" => %{"id" => tid, "name" => words, "job_id" => job_id}
+    }
 
   defp writer_map({:job, id}),
     do: %{

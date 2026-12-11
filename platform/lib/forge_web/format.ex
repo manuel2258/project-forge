@@ -25,6 +25,12 @@ defmodule ForgeWeb.Format do
   and for everyone else.
   """
   @spec via(map() | nil) :: String.t() | nil
+  # Through a job or conversation they granted access to: *via implementing #2*, *via this chat*
+  # (`docs/design/tokens.md` § A job's access).
+  def via(%{"kind" => "user", "via" => %{"name" => name, "job_id" => job_id}})
+      when is_binary(name) and is_binary(job_id),
+      do: "via " <> name
+
   def via(%{"kind" => "user", "via" => %{"name" => name}}) when is_binary(name),
     do: "via token " <> name
 

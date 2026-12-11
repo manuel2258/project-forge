@@ -21,7 +21,7 @@ defmodule ForgeWorker.Attachments do
   """
 
   alias ForgeCore.Workflow
-  alias ForgeWorker.Archive.Mount
+  alias ForgeWorker.Attachments.Mount
   alias ForgeWorker.{Config, Host, Log, Names, Store}
   alias ForgeWorker.Job.Dir
 
@@ -257,12 +257,12 @@ defmodule ForgeWorker.Attachments do
     File.mkdir_p!(folder)
     File.mkdir_p!(source_dir(job_dir))
 
-    Mount.attachments_impl().bind_ro(source_dir(job_dir), folder)
+    Mount.impl().bind_ro(source_dir(job_dir), folder)
   end
 
   @doc "Makes a conversation's folder show what was just synced: a copy is made again."
   @spec refresh(Path.t()) :: :ok | {:error, term()}
-  def refresh(job_dir), do: Mount.attachments_impl().refresh(source_dir(job_dir), dir(job_dir))
+  def refresh(job_dir), do: Mount.impl().refresh(source_dir(job_dir), dir(job_dir))
 
   @doc """
   Whether the job's folder shows what the worker's directory holds now (`Mount.shows?/2`): the check
@@ -271,12 +271,12 @@ defmodule ForgeWorker.Attachments do
   """
   @spec shows?(Path.t()) :: boolean()
   def shows?(job_dir),
-    do: Mount.attachments_impl().shows?(source_dir(job_dir), dir(job_dir))
+    do: Mount.impl().shows?(source_dir(job_dir), dir(job_dir))
 
   @doc "Unmounts the folder. Idempotent."
   @spec release(Path.t()) :: :ok
   def release(job_dir) do
-    case Mount.attachments_impl().unmount(dir(job_dir)) do
+    case Mount.impl().unmount(dir(job_dir)) do
       :ok -> :ok
       {:error, reason} -> Logger.warning("could not unmount #{dir(job_dir)}: #{inspect(reason)}")
     end
@@ -290,7 +290,7 @@ defmodule ForgeWorker.Attachments do
   """
   @spec sweep(Path.t(), String.t() | nil) :: non_neg_integer()
   def sweep(root, mountinfo \\ nil) do
-    case mountinfo || read_mountinfo() do
+    case mountinfo || Mount.read_mountinfo() do
       nil ->
         0
 
@@ -300,14 +300,7 @@ defmodule ForgeWorker.Attachments do
         text
         |> Mount.mountpoints()
         |> Enum.filter(&(String.starts_with?(&1, prefix) and Path.basename(&1) == "attachments"))
-        |> Enum.count(fn mountpoint -> Mount.attachments_impl().unmount(mountpoint) == :ok end)
-    end
-  end
-
-  defp read_mountinfo do
-    case File.read("/proc/self/mountinfo") do
-      {:ok, text} -> text
-      {:error, _reason} -> nil
+        |> Enum.count(fn mountpoint -> Mount.impl().unmount(mountpoint) == :ok end)
     end
   end
 end

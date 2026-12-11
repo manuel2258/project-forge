@@ -469,6 +469,16 @@ defmodule ForgeWeb.Api.FallbackController do
   def call(conn, {:error, {:bad_request, detail}}),
     do: error(conn, :bad_request, "bad_request", detail)
 
+  # A job asked for access when it was not running: only a run can ask, and the answer ends it.
+  def call(conn, {:error, :not_running}),
+    do:
+      error(
+        conn,
+        :conflict,
+        "not_running",
+        "access is asked for by a run that is going, and this job is not running"
+      )
+
   # Anything not mapped above is a platform fault, not a client error: log it, say nothing
   # about it to the client.
   def call(conn, {:error, reason}) do
@@ -489,6 +499,7 @@ defmodule ForgeWeb.Api.FallbackController do
   defp holder({:api, _id, name}), do: "the token #{name}"
   defp holder({:user, id}), do: "user #{id}"
   defp holder({:user, id, {:via, _token_id, name}}), do: "user #{id} via the token #{name}"
+  defp holder({:user, id, {:via_job, _token_id, _job_id, words}}), do: "user #{id} via #{words}"
   defp holder(_gone), do: "someone no longer here"
 
   defp limit_words(limit) when limit in [:file_bytes, :per_act, :pool_files, :pool_bytes],

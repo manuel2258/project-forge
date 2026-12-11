@@ -123,6 +123,9 @@ long Markdown text, for Steps' text and its cut (`ui.md` § Steps); `schedules` 
 `spare-pro` following `spare`, a ruleset followed by nothing, a 55-character and a 100-character name,
 a chat/job split and a second user with nothing, for the You rows' Follows and *now* line and the
 Credential rules page (`ui.md` § Credential rules).
+`access` — `game#41`'s running job asking for more with a long hostile reason and two projects nobody in `game` is in,
+`game#42`'s holding what an admin granted unasked, `game#43`'s holding nothing, and a conversation asking to read another project,
+for the queue's item, the grant sheet, the job page's Access section and a chat's details and Talk (`ui.md` § Access).
 **Never a project secret's value** in
 a setup: nothing masks a picture (`secrets.md`, which this leaves as written).
 
@@ -297,10 +300,10 @@ reads the result.
   state a "What a person sees" criterion describes at phone width (desktop too where the layout
   differs). No cap, and told to photograph what changed, not the platform.
 - `implementation.md` lists the ones its run kept under `## Screenshots`. **Only the list counts**:
-  a name an earlier round kept and this one did not is still on the ticket and the archive does not
-  say which job wrote which version, so the list is what tells a current picture from a leftover.
+  a name an earlier round kept and this one did not is still on the ticket and nothing it can read
+  says which job wrote which version, so the list is what tells a current picture from a leftover.
 - `reviewing` has a fifth lens, *Screenshots*, on `sonnet` (`agents/review.md` § The lenses). It
-  reads the listed pictures from `$FORGE_JOB/archive/<ticket>/screenshots/` and judges them against
+  reads the listed pictures through forge's MCP server (`read_document`, which returns a stored image as an image) from the ticket's `screenshots/` and judges them against
   `ui.md` and the criteria; a rejection is a finding and sends the ticket back, drawn beside the
   finding with `![](screenshots/<name>)`. From round two a screenshot finding is only a criterion
   unmet, a `ui.md` rule broken or screenshots missing with no reason, and the lens runs only if the

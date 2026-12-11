@@ -97,14 +97,17 @@ defmodule Forge.Jobs.Runs do
   boolean (`resumed/1` reads it from a result). `release_extension: true` clears the run's
   `extension_id`, for a run the platform took back with no result: its machine was lost or never
   reached, it hibernated, or the harness refused its session. The extension was not delivered by it, and the next
-  run is its first (`Forge.Jobs.Extensions.first_run?/1`).
+  run is its first (`Forge.Jobs.Extensions.first_run?/1`). **It also lets go of the decision of an
+  access request the run was told** (`Forge.Grants.untell/2`), which the next run is told again.
   """
   @spec close(Multi.t(), String.t(), DateTime.t(), figure() | nil, keyword()) :: Multi.t()
   def close(multi, job_id, now, figure \\ nil, opts \\ [])
 
   def close(multi, job_id, now, nil, opts),
     do:
-      Multi.update_all(multi, :close_run, open_runs(job_id),
+      multi
+      |> untell(job_id, opts)
+      |> Multi.update_all(:close_run, open_runs(job_id),
         set: [finished_at: now] ++ resumed_set(opts)
       )
 
@@ -126,6 +129,15 @@ defmodule Forge.Jobs.Runs do
       ] ++
         [inc: [usage: usage]]
     )
+  end
+
+  # A run the platform took back with no result (`release_extension: true`) was not known to have
+  # read what it was told of a decision, so the next is told it again (`Forge.Grants.untell/2`).
+  # Before the run is closed, which is how the request finds it.
+  defp untell(multi, job_id, opts) do
+    if Keyword.get(opts, :release_extension, false),
+      do: Forge.Grants.untell(multi, job_id),
+      else: multi
   end
 
   # `resumed` is written only when the caller knows: a result that said nothing leaves the run's

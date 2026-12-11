@@ -21,7 +21,9 @@ defmodule ForgeCore.WorkerProtocol do
   (`worker-channel.md` § Protocol 19). **20 is when a machine learned to say what operating system it
   is** (`os` in its join) and what its tools are (`prerequisites`): a platform from before refuses a
   Windows worker by the range alone, 20 against at most 19, rather than counting it a Linux machine and
-  handing it Linux jobs (`worker-channel.md` § Protocol 20, `docs/design/worker-windows.md`).
+  handing it Linux jobs (`worker-channel.md` § Protocol 20, `docs/design/worker-windows.md`). **21 is
+  when a machine learned to hand an agent forge's MCP server** in place of the archive folder, which
+  only an agent job and a conversation ask of it (`worker-channel.md` § Protocol 21).
   """
 
   @path Path.join(__DIR__, "../../priv/worker_protocol")

@@ -133,7 +133,21 @@ defmodule ForgeWorker.Harness do
   @doc "An interrupt of the turn in flight: the bytes to write, and the new state."
   @callback interrupt(String.t(), state()) :: {iodata(), state()}
 
-  @optional_callbacks init: 1, handle_line: 2, send_message: 2, interrupt: 2
+  @doc """
+  Writes what the harness reads from the job's `HOME` before the slice hands the directory to the
+  job's user: forge's MCP server, when `opts` carry `:mcp` (`ForgeWorker.Job.Mcp`). Called by the
+  runner once the job directory is prepared. Optional: a driver with nothing to write has none.
+  """
+  @callback prepare(Spec.t(), String.t(), opts()) :: :ok
+
+  @optional_callbacks init: 1, handle_line: 2, send_message: 2, interrupt: 2, prepare: 3
+
+  @doc "Lets `module` write its files into `job_dir` (`c:prepare/3`), if it has any to write."
+  @spec prepare(module(), Spec.t(), String.t(), opts()) :: :ok
+  def prepare(module, spec, job_dir, opts) do
+    Code.ensure_loaded(module)
+    if function_exported?(module, :prepare, 3), do: module.prepare(spec, job_dir, opts), else: :ok
+  end
 
   @doc "Whether `module` keeps a conversation of its own with the process."
   @spec stateful?(module()) :: boolean()

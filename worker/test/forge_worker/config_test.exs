@@ -50,6 +50,28 @@ defmodule ForgeWorker.ConfigTest do
     assert Config.socket_uri() == "ws://platform.test:4000/worker/websocket?worker_id=w-1"
   end
 
+  # The MCP server and the JSON API are named to a job from the platform address the worker itself
+  # dials (its internal one), so a machine on an internal network never depends on a public URL.
+  test "the MCP server, the API and the pages' door are under the platform's own address" do
+    assert Config.mcp_url() == "https://forge.example:8443/mcp"
+    assert Config.api_url() == "https://forge.example:8443/api/v1"
+    assert Config.pages_url() == "https://forge.example:8443/job/pages"
+
+    ForgeTest.Config.put(:forge_worker, :platform_url, "http://platform.test:4000/")
+    assert Config.mcp_url() == "http://platform.test:4000/mcp"
+    assert Config.api_url() == "http://platform.test:4000/api/v1"
+
+    # The environment the worker was started with says one, or nothing.
+    ForgeTest.Config.delete(:forge_worker, :platform_url)
+    ForgeTest.Config.put(:forge_worker, :system_env, %{"FORGE_PLATFORM_URL" => "http://env.test"})
+    assert Config.mcp_url() == "http://env.test/mcp"
+    assert Config.api_url() == "http://env.test/api/v1"
+
+    ForgeTest.Config.put(:forge_worker, :system_env, %{})
+    assert Config.mcp_url() == nil
+    assert Config.api_url() == nil
+  end
+
   # `x-forge-worker-token` rather than `authorization`, and that is not a matter of taste:
   # Phoenix's socket transport forwards only `x-` prefixed headers to `connect/3` — that is
   # what `:x_headers` in the endpoint's `connect_info` means — so a worker that sent this as

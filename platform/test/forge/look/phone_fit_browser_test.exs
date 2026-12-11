@@ -808,6 +808,35 @@ defmodule Forge.Look.PhoneFitBrowserTest do
     ])
   end
 
+  # The grant sheet (`docs/design/ui.md` § Access, ticket 109) is long — reach, seven areas, five rows of
+  # git — and its **Grant** is in a foot that stays in sight: under no other element and inside the
+  # window at an iPhone SE's height, and still when the keyboard has taken half of it.
+  test "the grant sheet's Grant stays in reach on a short phone and with the keyboard up", %{
+    token: token
+  } do
+    reachable = fn session ->
+      assert tappable(session, "#grant-take") == "tappable",
+             inspect(placed(session, ["#grant-take", "#grant-sheet", ".way-foot"]))
+
+      [[_top, bottom, left, right]] = placed(session, ["#grant-take"])["#grant-take"]
+      window = Look.script(session, "return [innerHeight, innerWidth]")
+      assert bottom <= hd(window)
+      assert left >= 0 and right <= List.last(window)
+    end
+
+    look(Setups.Access.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :queue",
+      ~s|wait "#access-review"|,
+      &settle/1,
+      ~s|click "#access-review"|,
+      ~s|wait "#grant-take"|,
+      reachable,
+      fn session -> size(session, @keyboard) end,
+      reachable
+    ])
+  end
+
   # The moved-button guard ignores a press on a button that moved in the last half second
   # (`assets/js/moved_guard.js`), and a page that has just loaded has moved some.
   defp settle(_session) do

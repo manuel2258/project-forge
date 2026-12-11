@@ -627,18 +627,19 @@ What that comes to (taking a ticket out of the merge queue is `member`, as appro
   unclassified route (the table is `test/support/token_routes.ex`), and the area test drives each
   entry against a token lacking exactly its area. MCP's tools carry the same needs and a test says
   they equal their API twin's.
-- **`/mcp`** is `member`, and the same door as the JSON API's tickets: `ApiAuth` (a job's token is
-  refused, 401), an `Origin` the platform does not own refused (403), then per tool the API's own
+- **`/mcp`** is `member`, and the same door as the JSON API's tickets: `ApiAuth` (a command job's
+  token is refused, 401; an agent job's and a conversation's opens it, and is checked through its
+  granter on every use, `tokens.md` § A job's access), an `Origin` the platform does not own refused (403), then per tool the API's own
   rule — each tool needs its area (`tokens.md` § The areas), a ticket out of the token's reach is a 404 — and
   `Forge.Operator` for every write (`api-and-ui.md` § MCP). It is not a route of the API's token
   table (`test/support/token_routes.ex` lists `/api/v1`); `ForgeWeb.McpTest` drives each class.
-- **`token`** is six: `/git`, `/store/*key`, `/archive`, `/job/pages` and `/worker-streams/:id` —
-  `/archive` and `/job/pages` authorised by the per-job git token (`Git.Tokens.authorise_job/1`),
+- **`token`** is five: `/git`, `/store/*key`, `/job/pages` and `/worker-streams/:id` — and the
+  worker socket. (`/archive` was one until ticket 109 removed the door.) `/job/pages` is authorised by the per-job git token (`Git.Tokens.authorise_job/1`),
   `/job/pages` refusing a command's job and taking its scope from the token's job row and never from
   the path (`pages.md`), and `/worker-streams/:id` a copy's download, authorised by the one stream's
-  own secret, compared in constant time (`ForgeWeb.WorkerStreamController`) — and the worker socket.
+  own secret, compared in constant time (`ForgeWeb.WorkerStreamController`).
   None of them carries a person. (The count was three and left `/archive` out, then five and left
-  `/worker-streams/:id` out; all six are named now.) The LiveView socket is not one of them: it carries the session, and every route behind
+  `/worker-streams/:id` out; `/archive` is gone, and all five are named now.) The LiveView socket is not one of them: it carries the session, and every route behind
   it sits in a `live_session` whose `on_mount` checks it.
 - **`/page-files/:token/:file`** is `token` by a signed path, **bound to the viewer**: it carries no
   session (the sandboxed frame sends none) and `PageFileController` re-checks the viewer's reach to the

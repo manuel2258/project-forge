@@ -376,6 +376,24 @@ defmodule Forge.Git.BackendContract do
         assert {:ok, [%{subject: "one two words"}]} = Git.log(repo, base, "main")
       end
 
+      test "a subject and an author that are not UTF-8 are read as text, with U+FFFD", %{
+        repo: repo,
+        base: base
+      } do
+        # Not `commit/3`: git converts a Latin-1 message to UTF-8 when it writes one
+        # (`GitFixtures.raw_commit_to/4`).
+        sha = GitFixtures.raw_commit_to(repo, "main", "Pr\xFCfung roh", "M\xFCller")
+
+        assert {:ok, [%{sha: ^sha, subject: "Pr\uFFFDfung roh", author: "M\uFFFDller", at: at}]} =
+                 Git.log(repo, base, "main")
+
+        assert at.year >= 2023
+
+        assert {:ok,
+                %{commits: [%{sha: ^sha, subject: "Pr\uFFFDfung roh", author: "M\uFFFDller"} | _]}} =
+                 Git.history(repo, "main", 0, 5)
+      end
+
       test "commits_since and log say when a revision is not there", %{repo: repo, base: base} do
         assert {:error, {_, _}} = Git.commits_since(repo, base, "nope")
         assert {:error, {_, _}} = Git.commits_since(repo, "nope", "main")

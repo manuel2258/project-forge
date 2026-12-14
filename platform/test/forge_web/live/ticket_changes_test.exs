@@ -1235,6 +1235,20 @@ defmodule ForgeWeb.TicketChangesTest do
     end
   end
 
+  test "Commits draws a subject and an author that are not UTF-8 as text", context do
+    %{conn: conn, bare: bare, ticket: ticket} = context
+    raw_commit_to(bare, ticket.branch, "Pr\xFCfung roh", "M\xFCller")
+
+    {:ok, view, dead} = live(conn, ticket_page(context) <> "?tab=changes&sub=commits")
+
+    # A socket JSON-encodes what a view renders and raises on a byte that is not UTF-8, which
+    # takes the connection's every LiveView with it; `LiveViewTest` does not go through it.
+    assert String.valid?(dead)
+    assert String.valid?(render(view))
+    assert has_element?(view, "#changes-commits #commits", "Pr\uFFFDfung roh")
+    assert has_element?(view, "#changes-commits #commits", "M\uFFFDller")
+  end
+
   # The review page was folded into Changes; its address is gone, not redirected
   # (`docs/design/ui.md` § Not found).
   test "the review page's address is not found", context do

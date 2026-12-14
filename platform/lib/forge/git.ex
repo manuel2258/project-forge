@@ -22,7 +22,11 @@ defmodule Forge.Git do
 
   @type repo :: String.t()
   @type sha :: String.t()
-  @typedoc "A commit as a list of them shows it: the author is the name git recorded, as written."
+  @typedoc """
+  A commit as a list of them shows it. Subject and author are made text at the source
+  (`ForgeCore.Document.printable/1`), as a path is made printable: bytes that are not UTF-8 show as
+  U+FFFD.
+  """
   @type commit :: Forge.Git.Backend.commit()
   @type arg :: Cli.arg()
 

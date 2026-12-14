@@ -84,6 +84,16 @@ defmodule Forge.IntegratingJobTest do
     assert Jobs.spec(job).integration == %{"default_branch" => "main"}
   end
 
+  test "is told a merge whose subject is not UTF-8 as text", context do
+    %{project: project, bare: bare, ticket: ticket, job: job} = context
+    raw = raw_commit_to(bare, "main", "Pr\xFCfung roh", "M\xFCller")
+    {:ok, token, _row} = Tokens.issue_for_job(job, ticket, project)
+
+    merges = Jobs.assignment(job, ticket, project, token)["spec"]["integration"]["merges"]
+
+    assert [%{"sha" => ^raw, "subject" => "Pr\uFFFDfung roh"} | _older] = merges
+  end
+
   # Twenty by name and the rest counted: a ticket that sat for a busy month is not handed a
   # manifest that is mostly a log.
   # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.

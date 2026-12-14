@@ -154,6 +154,24 @@ defmodule ForgeCore.DocumentTest do
     end
   end
 
+  describe "printable/1" do
+    test "replaces each run of bytes that is not UTF-8, and each NUL, with U+FFFD" do
+      assert Document.printable("' Pr\xFCfung") == "' Pr\uFFFDfung"
+      assert Document.printable("a\0b\0") == "a\uFFFDb\uFFFD"
+      # A truncated sequence is one replacement, not one per byte.
+      assert Document.printable("\xE2\x92") == "\uFFFD"
+    end
+
+    test "leaves text as it was, and what it gives is always text" do
+      text = "# Plan\n\nDo the thing — carefully, Prüfung.\n"
+      assert Document.printable(text) == text
+      assert Document.printable("") == ""
+
+      for raw <- ["\xFF\0\xC3", <<0>>, "ok\xE2\x82", "\xF0\x9F\x98"],
+          do: assert(Document.text?(Document.printable(raw)))
+    end
+  end
+
   # Not a parse rule — the parser reads bytes — but what JSON and a text column can carry. A
   # document that is not text fails the whole message or transaction it rides in, so it is
   # refused where it is read instead.

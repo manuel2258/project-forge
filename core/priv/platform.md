@@ -43,6 +43,10 @@ read. An input written only on such a return is absent the first time and named 
 
 `changeset` is not a file: it is the diff of the branch's commits, recorded as a commit id.
 
+Text the platform hands you from the repository (the `changeset` diff, commit subjects, a state's
+prompt) shows each run of bytes that is not UTF-8, and each NUL, as �; the files in your checkout are as
+committed.
+
 A person can **approve** an exact version. That is what authorises a merge, and it is why nothing
 in this product says "approve whatever is latest".
 

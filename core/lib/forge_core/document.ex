@@ -51,6 +51,19 @@ defmodule ForgeCore.Document do
   @spec text?(term()) :: boolean()
   def text?(raw), do: is_binary(raw) and String.valid?(raw) and not String.contains?(raw, <<0>>)
 
+  @doc """
+  `raw` as text: each run of bytes that is not valid UTF-8 is replaced with U+FFFD
+  (`String.replace_invalid/1`), and so is each NUL, so `text?(printable(raw))` always holds and
+  text that was already `text?/1` comes back unchanged.
+
+  It is for bytes read out of a repository on their way to JSON or Postgres — a diff, a commit's
+  subject, a prompt file — which the repository does not promise are text. The repository itself
+  is never changed; a job's checkout keeps the real bytes.
+  """
+  @spec printable(binary()) :: String.t()
+  def printable(raw) when is_binary(raw),
+    do: raw |> String.replace_invalid() |> String.replace(<<0>>, "�")
+
   @max_bytes 1024 * 1024
 
   @doc """

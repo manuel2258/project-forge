@@ -212,11 +212,12 @@ defmodule Forge.Jobs.Commands do
   end
 
   # **The script's bytes as the repository holds them.** Text goes as `script`, as it always did;
-  # bytes that are not UTF-8 — an `.exe` a Windows command runs (`docs/design/worker-windows.md`
-  # § Scripts by extension) — cannot be a JSON string and go as `script_base64`, which a worker
-  # of protocol 20 reads (`Jobs.protocol_needs/1`). One or the other, never both.
+  # bytes that are not text — an `.exe` a Windows command runs (`docs/design/worker-windows.md`
+  # § Scripts by extension), or a script with a NUL in it, which is valid UTF-8 and which a jsonb
+  # value cannot hold — cannot be a JSON string and go as `script_base64`, which a worker of
+  # protocol 20 reads (`Jobs.protocol_needs/1`). One or the other, never both.
   defp put_script(command, script) do
-    if String.valid?(script),
+    if ForgeCore.Document.text?(script),
       do: Map.put(command, "script", script),
       else: Map.put(command, "script_base64", Base.encode64(script))
   end

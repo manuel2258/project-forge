@@ -1166,8 +1166,11 @@ Getting these wrong makes the UI lie. They are acceptance criteria, not preferen
   `git diff` line either way; it holds wherever a change is drawn, which is a ticket's and a
   chat's Changes and a repository commit. A *path* that is not UTF-8 is a different answer — it is
   made printable rather than withheld, because a change whose file list is missing is not a map
-  (`Forge.Git.printable_path/1`). The file list above the patch is never truncated: it is the map
-  of the change. Dollars do not appear here either — the Changes view is the surface where they
+  (`Forge.Git.printable_path/1`). So is a commit's *subject* and *author* — made text rather than withheld:
+  `Forge.Git.log/4` and `history/5` replace each run of bytes that is not UTF-8 with U+FFFD at the
+  source (`ForgeCore.Document.printable/1`), so a commit another tool wrote in Latin-1 shows its �
+  and never reaches a page, an event or a spec as bytes. The file list above the patch is never
+  truncated: it is the map of the change. Dollars do not appear here either — the Changes view is the surface where they
   are most tempting and least useful.
 
 ## A reconnect is not a reload
@@ -3381,7 +3384,8 @@ picker does — a row patches the address and the sheet closes — and nothing h
 deletes or merges one. Moving branch drops the open file and the history's path.
 
 - **Commits** (`10a`) is the branch's own history, newest first, thirty to a page, each row the
-  subject, then the short sha, **the author** and the age, opening the commit. **Newer and Older are
+  subject, then the short sha, **the author** and the age, opening the commit (a subject or author
+  that is not UTF-8 shows with a � in place of each run of bad bytes). **Newer and Older are
   a fixed foot**, with the range between them (`1–30`). Thirty because a repository with thousands
   of commits must never load them all, and paging because every commit still has to be reachable.
   The page is by position (`--skip`), not by a cursor: a commit landing between two loads shifts

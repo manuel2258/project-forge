@@ -472,7 +472,7 @@ defmodule Forge.Artifacts do
     printable(first) <> "[… #{gone} bytes cut, of #{size} …]\n" <> printable(last)
   end
 
-  defp printable(bytes), do: bytes |> String.replace_invalid() |> String.replace(<<0>>, "\uFFFD")
+  defp printable(bytes), do: Document.printable(bytes)
 
   defp key(uri) do
     case Storage.key_from_uri(uri) do

@@ -739,8 +739,8 @@ defmodule Forge.Git.Memory do
 
     %{
       sha: commit.sha,
-      subject: subject(commit.message),
-      author: name,
+      subject: ForgeCore.Document.printable(subject(commit.message)),
+      author: ForgeCore.Document.printable(name),
       at: DateTime.from_unix!(time)
     }
   end

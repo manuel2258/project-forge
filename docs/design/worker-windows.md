@@ -167,7 +167,7 @@ A command's `run:` script is started **by its extension** and nothing is guessed
 | anything else | not started: the command ends with *cannot start `run.py` on Windows: the extension `.py` is not one of .sh, .ps1, .cmd, .bat, .exe* |
 
 The script is written into the command's directory as `command<.ext>` before it runs, as on Linux,
-and a script that is not UTF-8 (an `.exe`) reaches the worker as `script_base64` in the spec
+and a script that is not text — not UTF-8 (an `.exe`), or with a NUL in it — reaches the worker as `script_base64` in the spec
 (`worker-channel.md` § Protocol 20) and is decoded. **The reason is said before any process is
 started**, so a command refused for its extension has no half-made state.
 

@@ -32,6 +32,9 @@ defmodule Forge.JobsOsTest do
     tool:
       run: .forge/commands/tool.exe
       timeout: 5m
+    utf16:
+      run: .forge/commands/utf16.ps1
+      timeout: 5m
   states:
     parity:
       prompt: agents/implement.md
@@ -43,7 +46,7 @@ defmodule Forge.JobsOsTest do
       produces: [verification.md]
       budget: { turns: 20, tokens: 400k }
     checking:
-      invoke: [build, lint, tool]
+      invoke: [build, lint, tool, utf16]
       exit: { 0: done, "*": checks_failed }
     review_ready: {}
   transitions:
@@ -88,6 +91,9 @@ defmodule Forge.JobsOsTest do
   """
 
   @binary <<0xFF, 0xFE, 0x00, 0x01, 0x80>>
+  # Valid UTF-8 with a NUL between the letters, as a script saved as UTF-16 without a byte-order
+  # mark reads: a NUL is a character, and one a jsonb value cannot hold.
+  @with_nul "e\0c\0h\0o\0"
 
   defp admitted(workflow) do
     {:ok, project} =
@@ -98,7 +104,8 @@ defmodule Forge.JobsOsTest do
             ".forge/workflow.yml" => workflow,
             ".forge/commands/build.ps1" => "Write-Host build\n",
             ".forge/commands/lint.sh" => "#!/bin/sh\nexit 0\n",
-            ".forge/commands/tool.exe" => @binary
+            ".forge/commands/tool.exe" => @binary,
+            ".forge/commands/utf16.ps1" => @with_nul
           })
       })
 
@@ -176,6 +183,17 @@ defmodule Forge.JobsOsTest do
       assert job.spec["command"]["script_base64"] == Base.encode64(@binary)
       refute Map.has_key?(job.spec["command"], "script")
       assert Jobs.protocol_needs(job)[:script] == 20
+    end
+  end
+
+  describe "a command script with a NUL in it" do
+    test "goes as base64, because jsonb cannot hold a NUL, and the command is created" do
+      %{ticket: ticket} = admitted(@windows_by_default)
+
+      job = command(ticket, "utf16", "checking")
+
+      assert job.spec["command"]["script_base64"] == Base.encode64(@with_nul)
+      refute Map.has_key?(job.spec["command"], "script")
     end
   end
 

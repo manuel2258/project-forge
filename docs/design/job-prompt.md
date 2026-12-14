@@ -9,7 +9,8 @@ questions. The interface is files, not tools, so any harness with a filesystem c
    every project. States the contract below. Its hash is part of the job spec.
 2. **Project state prompt.** The file named by `prompt` in the workflow, e.g.
    `.forge/agents/refine.md`. Says what this kind of document is and how the project wants it
-   written. Read at the pinned commit.
+   written. Read at the pinned commit, with each run of bytes that is not UTF-8, and each NUL, replaced by
+   U+FFFD (a prompt is a file in the repository and need not be text).
 3. **Job manifest.** Rendered from the spec as assigned — the immutable one, with `answers.md`
    appended once there are answers and the cost budget perhaps lowered (`capacity.md` § Spend
    caps) and, for a run an extension reopened, with that extension's figures as the base the budget
@@ -264,10 +265,14 @@ spec keeps the input's name, its `version` (the head commit the job was created 
 (the ticket's base commit as the job was created), and the diff of those two commits is computed
 when the job is handed to a machine (`Forge.Jobs.assignment_for/4`) and sent in the assignment, as it
 always was — so what the job reads is the diff of the same two commits, one that a later push cannot
-change. The text is made valid first (invalid UTF-8 becomes U+FFFD, a NUL too), where it used to
-raise in the spec's JSON at creation (ticket 112). A diff git refuses is an error the assignment
-answers as its other refusals, and the job goes back to the queue. An input a row from before kept
-its content for is handed as stored.
+change. **Each run of its bytes that is not UTF-8, and each NUL, is one U+FFFD**
+(`ForgeCore.Document.printable/1`; ticket 112): the assignment is JSON, which refuses both, and the
+diff used to raise in the spec's JSON at creation and roll back the move into the state. A Latin-1
+source file's lines read with a � in them, and the checkout has the file as committed. A diff git
+refuses is an error the assignment answers as its other refusals, and the job goes back to the queue.
+An input a row from before kept its content for is handed as stored. A commit's subject, wherever the
+platform tells a job of commits, is made printable the same way (in `Forge.Git.log/4`, which also does
+it for the author).
 
 ## The contract, as the preamble states it
 

@@ -429,6 +429,29 @@ defmodule Forge.ChatStepTest do
     assert spec["prompt"] == Conversations.step_kickoff()
   end
 
+  test "a step's prompt that is not UTF-8 is handed over as text, not a failed assignment", ctx do
+    %{user: user} = ctx
+
+    {:ok, project} =
+      register_owned!(%{
+        name: "latin-#{System.unique_integer([:positive])}",
+        repo_path:
+          seeded_repo(%{
+            ".forge/workflow.yml" => @workflow,
+            ".forge/agents/refine.md" => "Pr\xFCfe es\0.\n"
+          })
+      })
+
+    funded!(project)
+    join!(project, user)
+    {:ok, ticket} = Tickets.admit(project, %{title: "Latin"}, {:user, user.id})
+    [chat] = Jobs.step_chats_for_ticket(ticket.id)
+
+    assignment = Forge.FakeWorker.assign(chat, Forge.FakeWorker.connect())
+
+    assert assignment["spec"]["step"]["prompt"] == "Pr\uFFFDfe es\uFFFD.\n"
+  end
+
   test "an older visit cannot be accepted once the ticket has come back to the step", %{
     ticket: ticket,
     user: user,

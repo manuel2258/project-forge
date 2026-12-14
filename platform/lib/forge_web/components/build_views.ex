@@ -31,9 +31,7 @@ defmodule ForgeWeb.BuildViews do
   as the replacement character too, so what reaches the template is always text.
   """
   @spec shown(term()) :: String.t()
-  def shown(bytes) when is_binary(bytes) do
-    bytes |> String.replace_invalid() |> String.replace(<<0>>, "�")
-  end
+  def shown(bytes) when is_binary(bytes), do: ForgeCore.Document.printable(bytes)
 
   def shown(nil), do: ""
 

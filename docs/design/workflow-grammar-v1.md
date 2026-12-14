@@ -247,7 +247,9 @@ ticket. A loop is how a later state sends work back with its reasons, so the rea
 readable on the way back round — and absent on the way in.
 
 **Produces** are the artifacts the job must write. `changeset` is reserved and means the diff
-of the job's branch against the ticket's base. A name ending `/*` is a group of files (below),
+of the job's branch against the ticket's base. As an input it is that diff with anything that is not
+UTF-8, and each NUL, replaced by U+FFFD, as a command's log is: a spec is JSON, and a Latin-1 file in
+a diff would otherwise raise at the move into the state (`ForgeCore.Document.printable/1`). A name ending `/*` is a group of files (below),
 and a name ending `!` is a presentation (below). Every other name is a document the job writes to
 the platform's artifact store. A job that finishes without producing a document or the changeset
 it declared has outcome `error`.

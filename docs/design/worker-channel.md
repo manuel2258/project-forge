@@ -1022,7 +1022,8 @@ gate) and the screens draw each entry escaped (`ui.md` § The machines view). Th
 Windows worker has no `nix_store`.
 
 **The spec's `command` gains `script_base64`**: the script's bytes, base64, **for a script that is not
-valid UTF-8** (an `.exe`), with `script` then absent. `Forge.Jobs.Commands.insert/4` puts it when
+text** — not valid UTF-8 (an `.exe`) or holding a NUL, which valid UTF-8 allows and a jsonb value
+cannot — with `script` then absent. `Forge.Jobs.Commands.insert/4` puts it when
 `Git.show` returns such bytes. `ForgeCore.Job.Spec` validates it as base64. **`Forge.Jobs.protocol_needs/1`
 asks 20 of a job whose `os` is `windows` and of one whose spec carries `script_base64`**, so a Linux
 machine of protocol 14 to 19 is never handed a binary script it would try to write as text; a Windows

@@ -160,6 +160,18 @@ defmodule Forge.UpdateFlowTest do
     end
   end
 
+  describe "a commit on the default branch that is not UTF-8" do
+    test "is listed as text, and the move is not rolled back", %{bare: bare, ticket: ticket} do
+      main = raw_commit_to(bare, "main", "Pr\xFCfung roh", "M\xFCller")
+
+      # The first run: a retry would find the branch current and list nothing.
+      ticket = finish!(ticket)
+
+      assert ticket.state == "review_ready"
+      assert [%{"sha" => ^main, "subject" => "Pr\uFFFDfung roh"}] = visit(ticket)["merges"]
+    end
+  end
+
   describe "its own commits, and a clean merge" do
     # Why end to end: the real git command line, or a wait the guard sees; to be converted or kept.
     @tag tier: :e2e

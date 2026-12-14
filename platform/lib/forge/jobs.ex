@@ -41,6 +41,7 @@ defmodule Forge.Jobs do
   alias Forge.Projects.Project
   alias Forge.Tickets.Ticket
   alias Forge.Workers.Worker
+  alias ForgeCore.Document
   alias ForgeCore.Job.{Result, Spec}
   alias ForgeCore.Job.Spec.Input
   alias ForgeCore.{Prompt, Workflow}
@@ -346,7 +347,7 @@ defmodule Forge.Jobs do
     repo_path = Projects.repo_path(project)
     job_id = Ecto.UUID.generate()
 
-    with {:ok, prompt} <- Git.show(repo_path, ticket.workflow_commit, ".forge/" <> state.prompt),
+    with {:ok, prompt} <- read_prompt(repo_path, ticket.workflow_commit, state.prompt),
          {:ok, inputs, absent} <- inputs(repo, ticket, repo_path, workflow, state) do
       {:ok,
        %Spec{
@@ -1249,7 +1250,7 @@ defmodule Forge.Jobs do
   end
 
   # **The `changeset` input's diff, taken now**, from the commit and the base its stored input names
-  # (`input/4`). Made valid text first, as `Artifacts.printable/1` makes a log: the spec goes out as
+  # (`input/4`). Made valid text first (`ForgeCore.Document.printable/1`, as a log is): the spec goes out as
   # JSON, which raw bytes would raise in, at hand-out instead of at creation — the site ticket 112
   # names, moved. An input that holds its content already (a row made before the diff was left out)
   # is handed as stored. A diff git refuses is an error `assign/2` answers as it does its other refusals.
@@ -1260,7 +1261,7 @@ defmodule Forge.Jobs do
       %Input{name: "changeset", content: nil, base: base} = input, {:ok, done}
       when is_binary(base) ->
         case Git.diff(repo_path, base, input.version) do
-          {:ok, diff} -> {:cont, {:ok, [%{input | content: printable_diff(diff)} | done]}}
+          {:ok, diff} -> {:cont, {:ok, [%{input | content: Document.printable(diff)} | done]}}
           {:error, reason} -> {:halt, {:error, {:changeset_diff, reason}}}
         end
 
@@ -1272,9 +1273,6 @@ defmodule Forge.Jobs do
       {:error, _reason} = error -> error
     end
   end
-
-  defp printable_diff(diff),
-    do: diff |> String.replace_invalid() |> String.replace(<<0>>, "\uFFFD")
 
   # Where the run's harness session goes, one file per upload under a prefix of its own — a
   # conversation uploads after every turn — with a token that lives as long as the run may
@@ -1610,10 +1608,18 @@ defmodule Forge.Jobs do
   defp step_prompt(%Ticket{} = ticket, %State{prompt: prompt}) do
     repo_path = ticket.project_id |> Projects.get!() |> Projects.repo_path()
 
-    case Git.show(repo_path, ticket.workflow_commit, ".forge/" <> prompt) do
+    case read_prompt(repo_path, ticket.workflow_commit, prompt) do
       {:ok, text} -> text
       {:error, _reason} -> ""
     end
+  end
+
+  # A state's prompt as the spec carries it: a prompt is a file in the repository and need not be
+  # text, and one that is not would otherwise fail the query that looks for an earlier job with
+  # the same prompt, or the encode of the spec, and with it every move into the state.
+  defp read_prompt(repo_path, workflow_commit, prompt) do
+    with {:ok, text} <- Git.show(repo_path, workflow_commit, ".forge/" <> prompt),
+         do: {:ok, Document.printable(text)}
   end
 
   # The stored spec never changes; answers given since are appended at run time, the keys already

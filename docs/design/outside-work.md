@@ -54,7 +54,8 @@ The row records who (a person or a token, as an approval's author is), through w
    - the same step of a stuck ticket that `retryable?/1` accepts: `retry/3`.
    - the same step otherwise: the hold is released as `release/2` releases it, replaying what waited.
 
-`commits` is `git log F..head`, at most 20 `{sha, subject}` and a `more` count, where `F` is the
+`commits` is `git log F..head`, at most 20 `{sha, subject}` (the subject made printable: bytes that are
+not UTF-8 show as U+FFFD) and a `more` count, where `F` is the
 latest changeset's commit **when a job recorded it** and it descends from the head the take-over saw
 (a job let finish is not counted as the person's), and that head otherwise. A version a hand-back
 itself wrote, refused afterwards and tried again, is not a job's, so the retry counts the commits

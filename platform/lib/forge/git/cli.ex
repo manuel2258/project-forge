@@ -997,7 +997,11 @@ defmodule Forge.Git.Cli do
     end
   end
 
-  @typedoc "A commit as a list of them shows it: the author is the name git recorded, as written."
+  @typedoc """
+  A commit as a list of them shows it. Subject and author are made text at the source
+  (`ForgeCore.Document.printable/1`), as a path is made printable: bytes that are not UTF-8 show as
+  U+FFFD.
+  """
   @type commit :: %{sha: sha(), subject: String.t(), author: String.t(), at: DateTime.t()}
 
   @doc """
@@ -1053,7 +1057,16 @@ defmodule Forge.Git.Cli do
     with [sha, time, author, subject] <- String.split(line, "\x1f", parts: 4),
          {seconds, ""} <- Integer.parse(time),
          {:ok, at} <- DateTime.from_unix(seconds) do
-      [%{sha: sha, subject: subject, author: author, at: at}]
+      # A commit's message is whatever bytes its writer put there: git converts it to UTF-8 only
+      # when the commit records its encoding. Every caller draws it or writes it to JSON.
+      [
+        %{
+          sha: sha,
+          subject: ForgeCore.Document.printable(subject),
+          author: ForgeCore.Document.printable(author),
+          at: at
+        }
+      ]
     else
       _other -> []
     end

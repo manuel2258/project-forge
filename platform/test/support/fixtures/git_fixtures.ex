@@ -241,6 +241,43 @@ defmodule Forge.GitFixtures do
   end
 
   @doc """
+  A commit on `branch` of `repo`, over its head and with its tree, whose **subject and author are
+  exactly the bytes given** — Latin-1, say — and returns the new head.
+
+  Not `commit_to/4`: `git commit` and `commit-tree` read a message that is not UTF-8 as Latin-1 and
+  convert it before they write it, so a commit made through them is never raw. A raw one is what
+  another tool writes (an import, libgit2, JGit, an old git), and git takes it as it is from
+  `hash-object -t commit`, which is how this writes it. In memory a commit's bytes are stored as
+  given already.
+  """
+  def raw_commit_to(repo, branch, subject, author) do
+    case Git.backend(repo) do
+      Git.Cli ->
+        raw_commit_cli(repo, branch, subject, author)
+
+      _memory ->
+        Forge.Git.Memory.commit_files(repo, branch, %{}, message: subject, author: author)
+    end
+  end
+
+  defp raw_commit_cli(repo, branch, subject, author) do
+    {:ok, parent} = Git.resolve(repo, "refs/heads/" <> branch)
+    {:ok, tree} = Git.run(repo, ["rev-parse", {:data, parent <> "^{tree}"}])
+    ident = author <> " <t@example.invalid> 1700000000 +0000"
+
+    object =
+      "tree #{String.trim(tree)}\nparent #{parent}\nauthor #{ident}\ncommitter #{ident}\n\n" <>
+        subject <> "\n"
+
+    file = Path.join(tmp_dir("raw-commit"), "commit")
+    File.write!(file, object)
+    {:ok, sha} = Git.run(repo, ["hash-object", "-t", "commit", "-w", {:data, file}])
+    sha = String.trim(sha)
+    {:ok, _out} = Git.run(repo, ["update-ref", "refs/heads/" <> branch, sha])
+    sha
+  end
+
+  @doc """
   `commit_to/4` the way a job pushes: a clone, a commit and a push as the platform pushes — past the
   hooks that keep everyone else off a protected branch, but through them: `pre-receive` judges it and
   `post-receive` mirrors it. For a test of what a hook does with a push, which `commit_to/4`'s

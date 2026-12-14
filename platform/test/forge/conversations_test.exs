@@ -26,6 +26,26 @@ defmodule Forge.ConversationsTest do
     %{project: project}
   end
 
+  # An archive row of a ticket or a project chat, as the daily run leaves one: packed.
+  defp archive!(project, subject) do
+    {key, id} =
+      case subject do
+        [ticket: ticket] -> {:ticket_id, ticket.id}
+        [chat: chat] -> {:job_id, chat.id}
+      end
+
+    Forge.Repo.insert!(
+      struct(
+        Forge.Archiving.Archive,
+        [
+          project_id: project.id,
+          pack_key: "pack/#{id}/1.tar.zst",
+          archived_at: DateTime.utc_now(:second)
+        ] ++ [{key, id}]
+      )
+    )
+  end
+
   # **Who ended it, and who brought it back.** Both events recorded `:system` while the caller
   # that authorised the person was holding them — the same shape `project.model_set` had, and the
   # same module already showed the fix in `chat.opened`. A member can end another member's
@@ -236,6 +256,20 @@ defmodule Forge.ConversationsTest do
 
       assert Git.resolve(repo, "refs/heads/chat/" <> chat.id) ==
                Git.resolve(repo, "refs/heads/" <> ticket.branch)
+    end
+
+    test "a packed ticket's chat cannot be opened, and one is opened again once it is unpacked",
+         %{
+           project: project
+         } do
+      {:ok, ticket} = Tickets.admit(project, %{title: "Persist scores"}, :system)
+      archive = archive!(project, ticket: ticket)
+
+      assert Conversations.open(project, "why did it fail?", ticket: ticket) == {:error, :packed}
+      assert Jobs.chats_for_ticket(ticket.id) == []
+
+      archive |> Ecto.Changeset.change(state: :unpacked) |> Forge.Repo.update!()
+      assert {:ok, _chat} = Conversations.open(project, "why did it fail?", ticket: ticket)
     end
 
     # The opening message is the first turn's prompt, and it is in the log rather than on the
@@ -3292,6 +3326,31 @@ defmodule Forge.ConversationsTest do
 
       assert Conversations.sendable(Repo, Jobs.get!(chat.id)) == {:error, :ended}
       refute Conversations.sendable?(Jobs.get!(chat.id))
+    end
+
+    test "a conversation whose ticket or own files are packed is not sendable until unpacked", %{
+      project: project
+    } do
+      {:ok, ticket} = Tickets.admit(project, %{title: "Persist scores"}, :system)
+      {:ok, on_ticket} = Conversations.open(project, "why?", ticket: ticket)
+      alone = chat_fixture(%{project: project})
+      {:ok, _released} = Conversations.ended(alone, nil, "idle")
+      assert Conversations.sendable(Repo, Jobs.get!(on_ticket.id)) == :ok
+      assert Conversations.sendable(Repo, Jobs.get!(alone.id)) == :ok
+
+      ticket_archive = archive!(project, ticket: ticket)
+      chat_archive = archive!(project, chat: alone)
+
+      assert Conversations.sendable(Repo, Jobs.get!(on_ticket.id)) == {:error, :packed}
+      assert Conversations.sendable(Repo, Jobs.get!(alone.id)) == {:error, :packed}
+      refute Conversations.sendable?(Jobs.get!(alone.id))
+      assert {:error, :packed} = Conversations.send(Jobs.get!(alone.id), "hello again")
+
+      for archive <- [ticket_archive, chat_archive],
+          do: archive |> Ecto.Changeset.change(state: :unpacked) |> Repo.update!()
+
+      assert Conversations.sendable(Repo, Jobs.get!(on_ticket.id)) == :ok
+      assert Conversations.sendable(Repo, Jobs.get!(alone.id)) == :ok
     end
 
     test "a release that is lost, or has said nothing, reads as a lost reply", %{chat: chat} do

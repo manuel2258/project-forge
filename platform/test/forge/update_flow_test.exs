@@ -657,7 +657,7 @@ defmodule Forge.UpdateFlowTest do
   describe "the job an edge out of the step makes" do
     @tag workflow: [job: true]
     test "is made on the moved base: its changeset is the ticket's own change", context do
-      %{bare: bare, ticket: ticket} = context
+      %{bare: bare, ticket: ticket, project: project} = context
       own_commit!(context)
       commit_to(bare, "main", %{"from-main.txt" => "main's\n"}, "Merge ticket/9: Other")
 
@@ -668,11 +668,68 @@ defmodule Forge.UpdateFlowTest do
       job =
         ticket.id |> Jobs.for_ticket() |> Enum.filter(&(&1.state == "building")) |> List.last()
 
-      assert %{content: diff} = Enum.find(Jobs.spec(job).inputs, &(&1.name == "changeset"))
+      {:ok, token, _row} = Tokens.issue_for_job(job, ticket, project)
+
+      assert %{content: nil, base: base} =
+               Enum.find(Jobs.spec(job).inputs, &(&1.name == "changeset"))
+
+      assert base == ticket.base_commit
+
+      handed = Jobs.assignment(job, ticket, project, token)["spec"]["inputs"]
+      assert %{"content" => diff} = Enum.find(handed, &(&1["name"] == "changeset"))
 
       assert diff =~ "feature.txt"
       refute diff =~ "from-main.txt"
       assert head(bare, ticket) != ticket.base_commit
+    end
+  end
+
+  describe "the diff a job is handed" do
+    @tag workflow: [job: true]
+    test "is taken from the base the job was made on, whatever the ticket's base is by then",
+         context do
+      %{bare: bare, ticket: ticket, project: project} = context
+      own_commit!(context)
+      ticket = finish!(ticket)
+
+      job =
+        ticket.id |> Jobs.for_ticket() |> Enum.filter(&(&1.state == "building")) |> List.last()
+
+      made_on = ticket.base_commit
+
+      # An update step moves the ticket's base after this job was made and before it is handed out.
+      ticket
+      |> Forge.Tickets.Ticket.base_changeset(%{base_commit: head(bare, ticket)})
+      |> Repo.update!()
+
+      moved = Tickets.get!(ticket.id)
+      assert moved.base_commit != made_on
+
+      assert %{base: ^made_on, content: nil} =
+               Enum.find(Jobs.spec(job).inputs, &(&1.name == "changeset"))
+
+      handed = Jobs.assignment(job, moved, project, "token")["spec"]["inputs"]
+
+      assert %{"content" => diff, "base" => ^made_on} =
+               Enum.find(handed, &(&1["name"] == "changeset"))
+
+      assert diff =~ "feature.txt"
+    end
+
+    @tag workflow: [job: true]
+    test "is made valid text, so a Latin-1 file creates the job and is handed with U+FFFD",
+         context do
+      %{ticket: ticket, project: project} = context
+      own_commit!(context, "latin.txt", <<"caf", 0xE9, "\n">>)
+      ticket = finish!(ticket)
+
+      job =
+        ticket.id |> Jobs.for_ticket() |> Enum.filter(&(&1.state == "building")) |> List.last()
+
+      handed = Jobs.assignment(job, ticket, project, "token")["spec"]["inputs"]
+      assert %{"content" => diff} = Enum.find(handed, &(&1["name"] == "changeset"))
+      assert String.valid?(diff)
+      assert diff =~ "caf\uFFFD"
     end
   end
 

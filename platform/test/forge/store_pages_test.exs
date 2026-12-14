@@ -764,6 +764,42 @@ defmodule Forge.StorePagesTest do
     end
   end
 
+  # `docs/design/storage.md` § Retention and archiving: what a job is told of its page's files does
+  # not change when the archive takes one — the size is the archive's record of it — and a file that
+  # is merely missing, which the archive never touched, is told as unknown.
+  describe "the spec's view of a page whose file the archive took" do
+    setup %{job: job, ticket: ticket} do
+      {:ok, _} =
+        publish!(job, {:ticket, ticket.id}, %{"form/index.html" => upload!(job, "i", "hello")})
+
+      version = Enum.find(Repo.all(Pages.Version), &Map.has_key?(&1.files, "index.html"))
+      stored = Repo.get!(Artifacts.Version, version.files["index.html"])
+      {:ok, key} = Storage.key_from_uri(stored.blob_uri)
+      %{key: key}
+    end
+
+    defp size_told(ticket) do
+      [%{"files" => %{"index.html" => %{"size" => size}}}] = Pages.manifest({:ticket, ticket.id})
+      size
+    end
+
+    test "keeps its size, packed or removed", %{ticket: ticket, key: key} do
+      Forge.ArchivedFixtures.take!(ticket, key, :packed)
+      assert size_told(ticket) == 5
+
+      # The same entry, read once more as removed: the size is the archive's whichever way it went.
+      from(e in Forge.Archiving.Entry, where: e.key == ^key)
+      |> Repo.update_all(set: [state: :removed])
+
+      assert size_told(ticket) == 5
+    end
+
+    test "a file that is only missing from the store has no size", %{ticket: ticket, key: key} do
+      :ok = Storage.delete(key)
+      assert size_told(ticket) == nil
+    end
+  end
+
   describe "a declared page that was not kept" do
     defp converged(blobs) do
       %ForgeCore.Job.Result{

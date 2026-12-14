@@ -235,6 +235,10 @@ version is neither listed nor served, and a grant may reach further (`tokens.md`
 download, `nosniff` and the sandbox policy on every response. An `.html` or `.svg` file never runs
 on a forge page.
 
+**A file the archive has taken answers as one.** A packed file is a `409 packed` and a removed one a
+`410 removed`, in words in the browser and as JSON in the API, never a bare *not found*; the Docs row
+says which (`ui.md` § Docs).
+
 **References resolve as they do** (`ui.md` § References): `![alt](attachments/shot.png)` is drawn by
 the existing code in a ticket's text, its documents and its chats — and now in a project chat, for
 that chat's own files, where it used to say *chats keep no images*. A non-raster file there is *not
@@ -265,9 +269,22 @@ may have quoted it in a reply, a document, a commit or a transcript, and a machi
 it may hold it until that job's directory goes. Withdrawing stops the file going further; it does
 not recall what was read.
 
-**This is the one way the bytes of a blob an act claimed leave the store.** The staging sweep deletes
-only what no act ever claimed, and, for a delete that failed after a commit, the bytes of a version
-already withdrawn. Nothing a job produced can be withdrawn.
+**This is the one way a person takes the bytes of a blob an act claimed out of the store.** The staging
+sweep deletes only what no act ever claimed, and, for a delete that failed after a commit, the bytes of a
+version already withdrawn. Nothing a job produced can be withdrawn. **The archive also takes bytes**
+(`storage.md` § Retention and archiving): thirty days after a ticket is done, a file attached to it is
+packed if it is text and removed if it is not, and **that is not a withdrawal** — no `withdrawn`
+columns are set, the row says *packed* or *removed* where a withdrawn one says *withdrawn*, and unpacking
+the ticket gives a packed attachment back for seven days.
+
+**Withdrawing a file the archive holds.** A **removed** file has no bytes left, and withdrawing it
+records the withdrawal and nothing else. A **packed** file is withdrawn all the same: the pack is a
+file that is never rewritten in place, so `Forge.Archiving.note_withdrawn/1` marks its archive
+`repack`, an unpack does not restore the withdrawn key, and the next daily run builds a pack without
+it (the old one is deleted once the new is checked). Until then the pack still holds its bytes; **a
+withdrawn file is gone from every door at once, and from the pack within a day**. The pool's byte count
+(`tickets.blob_bytes`, `storage.md` § Sizes) grows by an attachment's size when it is claimed and falls
+when a file that is in the store is withdrawn.
 
 ## Not masked
 

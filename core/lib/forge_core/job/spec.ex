@@ -264,16 +264,20 @@ defmodule ForgeCore.Job.Spec do
   defmodule Input do
     @moduledoc """
     One pinned input: an artifact name, the version consumed, and its content. For the
-    `changeset` input the version is the head commit the diff was taken at.
+    `changeset` input the version is the head commit the diff was taken at and `base` is the
+    commit it was taken from: **the stored spec keeps the two and no diff** (`content` is nil),
+    and the platform computes the diff from them when the job is handed to a worker
+    (`docs/design/job-prompt.md` § The ticket's base). `base` is nil for every other input.
     """
 
     @enforce_keys [:name, :version, :content]
-    defstruct [:name, :version, :content]
+    defstruct [:name, :version, :content, :base]
 
     @type t :: %__MODULE__{
             name: String.t(),
             version: pos_integer() | String.t(),
-            content: String.t()
+            content: String.t() | nil,
+            base: String.t() | nil
           }
   end
 
@@ -630,7 +634,8 @@ defmodule ForgeCore.Job.Spec do
     %Input{
       name: nested(map, :name),
       version: nested(map, :version),
-      content: nested(map, :content)
+      content: nested(map, :content),
+      base: nested(map, :base)
     }
   end
 

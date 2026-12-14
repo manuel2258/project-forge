@@ -64,7 +64,8 @@ defmodule ForgeWeb.WayForward do
     * `:transitions`, `:jumps`, `:retry`, `:extend`, `:room`, `:human_state`, `:queue` (the
       merge-queue place), `:questions` (`{blocking, assumed}`), `:step`, `:takeover`,
       `:hand_steps`, `:moved`, `:changeset`, `:diff`, `:past` (the ticket's steps with their runs,
-      which the queue holds: a way then says how often what it starts has run)
+      which the queue holds: a way then says how often what it starts has run), `:archive`
+      (`Forge.Archiving.summary/1`: a jump out of a packed done ticket says it unpacks it)
 
   Missing keys are the same as nothing. Returns `%{key, waits, forward, ways, others, links,
   talk, head, warning}`: `ways` is every way with the forward one first, `others` the jumps
@@ -125,7 +126,8 @@ defmodule ForgeWeb.WayForward do
       moved: nil,
       past: nil,
       changeset: nil,
-      diff: nil
+      diff: nil,
+      archive: nil
     }
   end
 
@@ -448,11 +450,18 @@ defmodule ForgeWeb.WayForward do
 
   defp jump_detail(i, %{merges: true}) do
     "merges, approving the changeset#{version_of(i.changeset)} in your name" <>
-      stat(i.diff) <> " · no transition leads here"
+      stat(i.diff) <> " · no transition leads here" <> unpacks(i)
   end
 
   defp jump_detail(i, %{to: to}),
-    do: ForgeWeb.TicketViews.leads(i.workflow, to) <> "; no transition leads here"
+    do: ForgeWeb.TicketViews.leads(i.workflow, to) <> "; no transition leads here" <> unpacks(i)
+
+  # Reopening a done ticket that is packed unpacks it first, by the same person (`Forge.Operator`):
+  # the way says so, with the facts the Unpack dialog gives (`ForgeWeb.ArchiveViews`).
+  defp unpacks(%{ticket: %{status: :done}, archive: %{state: :packed} = archive}),
+    do: ". " <> ForgeWeb.ArchiveViews.unpack_note(archive, DateTime.utc_now())
+
+  defp unpacks(_inputs), do: ""
 
   defp version_of(%{version: version}), do: " v#{version}"
   defp version_of(_none), do: ""

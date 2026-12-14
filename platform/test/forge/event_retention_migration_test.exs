@@ -1,7 +1,7 @@
 defmodule Forge.EventRetentionMigrationTest do
   @moduledoc """
   What `EventRetention` and `CompactEvents` do to a node that is already running
-  (`docs/design/storage.md` § Retention): the `thinking_tokens` notices of every job gone, the first
+  (`docs/design/storage.md` § Retention and archiving): the `thinking_tokens` notices of every job gone, the first
   sweep run at the period configured, the node's record of it, and the table the size of what it
   kept. Checked against a database rolled back to before it and filled the way an old node's would
   be — the pattern `Forge.HoldsMilestonesBackfillTest` set, outside the sandbox for the reason

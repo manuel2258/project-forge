@@ -35,6 +35,7 @@ defmodule Forge.RuntimeConfigTest do
   # suite decide what this reads, and two of them are exactly what is under test. `SSL_CERT_FILE`
   # is in the list because the mailer reads it for its trust anchors and a devshell sets it.
   @cleared ~w(FORGE_HTTP_IP PORT PHX_HOST FORGE_VAPID_PUBLIC_KEY SSL_CERT_FILE
+              FORGE_ARCHIVE_DAYS FORGE_HARNESS_RETENTION_DAYS
               FORGE_MAX_WORKERS FORGE_LFS_MAX_OBJECT_BYTES FORGE_MAIL_FROM FORGE_MAIL_FROM_NAME
               ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
               FORGE_CLAUDE_EXECUTABLE FORGE_CLAUDE_MODEL FORGE_CLAUDE_EFFORT
@@ -171,6 +172,31 @@ defmodule Forge.RuntimeConfigTest do
 
     set("FORGE_LFS_MAX_OBJECT_BYTES", "4096")
     assert get_in(release(), [:forge, Forge.Jobs])[:lfs_max_object_bytes] == 4096
+  end
+
+  # Archiving (`docs/design/storage.md` § Retention and archiving): the number of days is one
+  # variable, and the one it replaces stops the release rather than being read as something else.
+  describe "archiving" do
+    defp archive_days, do: get_in(release(), [:forge, Forge.Archiving])
+
+    test "FORGE_ARCHIVE_DAYS sets the days and unset sets nothing" do
+      assert archive_days() == nil
+
+      set("FORGE_ARCHIVE_DAYS", "45")
+      assert archive_days()[:days] == 45
+    end
+
+    test "a number of days that is not one is refused at boot rather than ignored" do
+      for bad <- ["0", "-3", "x", "30.5", "30 days"] do
+        set("FORGE_ARCHIVE_DAYS", bad)
+        assert_raise RuntimeError, ~r/FORGE_ARCHIVE_DAYS must be a whole number/, &archive_days/0
+      end
+    end
+
+    test "FORGE_HARNESS_RETENTION_DAYS stops the release and names what replaces it" do
+      set("FORGE_HARNESS_RETENTION_DAYS", "30")
+      assert_raise RuntimeError, ~r/FORGE_ARCHIVE_DAYS/, &archive_days/0
+    end
   end
 
   describe "mail" do

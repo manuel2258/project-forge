@@ -878,12 +878,45 @@ defmodule Forge.Engine do
   def choose(%Ticket{} = ticket, user_id, to, opts) do
     workflow = Tickets.workflow(ticket)
 
+    with {:ok, route} <- chosen(ticket, workflow, to, opts) do
+      follow_route(route, ticket, workflow, user_id, to, opts)
+    end
+  end
+
+  @doc """
+  What `choose/4` asks before it writes anything, without writing: `:ok` for a request it would go on
+  to take, the refusal it would answer otherwise. For a caller that must do something first which
+  would be wrong for a request that is refused anyway (`Forge.Operator.transition/4` unpacks a
+  reopened ticket). It does not see what the move itself meets inside its transaction — a conflict
+  on reopening, a merge that cannot be made — so a `:ok` is not a promise.
+  """
+  @spec check_choose(Ticket.t(), String.t(), keyword()) :: :ok | {:error, term()}
+  def check_choose(%Ticket{status: :cancelled}, _to, _opts),
+    do: {:error, {:not_active, :cancelled}}
+
+  def check_choose(%Ticket{pending_transition: %{}}, _to, _opts), do: {:error, :pending_approval}
+
+  def check_choose(%Ticket{} = ticket, to, opts) do
+    workflow = Tickets.workflow(ticket)
+
+    with {:ok, route} <- chosen(ticket, workflow, to, opts) do
+      case route do
+        {:edge, transition} ->
+          approving(workflow, transition, Keyword.get(opts, :approving, true))
+
+        :jump ->
+          :ok
+      end
+    end
+  end
+
+  defp chosen(ticket, workflow, to, opts) do
     with :ok <- not_queued(ticket),
          :ok <- not_updating(ticket, workflow),
          :ok <- no_live_job(ticket),
          {:ok, route} <- route(ticket, workflow, to, opts),
          :ok <- kind_asked(route, to, Keyword.get(opts, :jump)) do
-      follow_route(route, ticket, workflow, user_id, to, opts)
+      {:ok, route}
     end
   end
 

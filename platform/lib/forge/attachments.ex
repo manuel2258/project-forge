@@ -386,6 +386,7 @@ defmodule Forge.Attachments do
 
     with :ok <- whole(batch, refused),
          {:ok, written} <- write_versions(pool, actor, taken),
+         :ok <- count_bytes(pool, written),
          {:ok, added_event} <-
            log_added(pool, actor, written, refused, batch.not_received, kind, job_id) do
       seq = anchor_seq(anchor, pool, added_event)
@@ -488,6 +489,11 @@ defmodule Forge.Attachments do
       {:ok, written} -> {:ok, Enum.reverse(written)}
       error -> error
     end
+  end
+
+  # The pool's subject now holds these files (`docs/design/storage.md` § Retention and archiving).
+  defp count_bytes(pool, written) do
+    Forge.Archiving.add_to(subject_of(pool), written |> Enum.map(& &1.upload.size) |> Enum.sum())
   end
 
   defp log_added(pool, actor, written, refused, failed, kind, job_id) do
@@ -1018,7 +1024,7 @@ defmodule Forge.Attachments do
       end)
 
     with {:ok, rows} <- result do
-      delete_bytes(rows)
+      delete_bytes(pool, rows)
       {:ok, rows}
     end
   end
@@ -1094,13 +1100,19 @@ defmodule Forge.Attachments do
     {:ok, Repo.all(from(a in Attachment, where: a.id in ^ids, order_by: a.inserted_at))}
   end
 
-  defp delete_bytes(rows) do
+  # **A file the archive packed has nothing to delete that a reader can reach**: its raw bytes are in
+  # a pack, and are put back by an unpack. The archive is told, so that its next run builds a pack
+  # without the file and an unpack in between does not restore it (`docs/design/attachments.md`).
+  # One the archive already removed has nothing left at all.
+  defp delete_bytes(pool, rows) do
+    sizes = Map.new(rows, &{&1.artifact_version_id, &1.size})
+
     versions =
       Repo.all(from(v in Version, where: v.id in ^Enum.map(rows, & &1.artifact_version_id)))
 
     Enum.each(versions, fn v ->
       with {:ok, key} <- Storage.key_from_uri(v.blob_uri),
-           :ok <- Storage.delete(key) do
+           :ok <- delete_one(pool, key, sizes[v.id]) do
         :ok
       else
         reason ->
@@ -1110,6 +1122,26 @@ defmodule Forge.Attachments do
       end
     end)
   end
+
+  defp delete_one(pool, key, size) do
+    case Forge.Archiving.note_withdrawn(key) do
+      # Equivalent mutant: without this arm `stat` and `delete` of the absent key answer `:ok` too, and
+      # `present?` is false so nothing is uncounted; it only saves two store calls.
+      :removed ->
+        :ok
+
+      _packed_or_none ->
+        present? = match?({:ok, _info}, Storage.stat(key))
+
+        with :ok <- Storage.delete(key), do: uncount(pool, present? and is_integer(size), size)
+    end
+  end
+
+  defp uncount(pool, true, size), do: Forge.Archiving.add_to(subject_of(pool), -size)
+  defp uncount(_pool, false, _size), do: :ok
+
+  defp subject_of({:ticket, id}), do: {:ticket, id}
+  defp subject_of({:job, id}), do: {:chat, id}
 
   @doc "Whether a person may withdraw this file: the attacher or an admin of its project."
   @spec withdrawable_by?(Scope.t() | nil, User.t() | nil, Attachment.t()) :: boolean()

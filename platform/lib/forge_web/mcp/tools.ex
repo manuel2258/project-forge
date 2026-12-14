@@ -573,6 +573,13 @@ defmodule ForgeWeb.Mcp.Tools do
         &restore/2
       ),
       tool(
+        "unpack_ticket",
+        {:tickets, :write},
+        ticket_schema(%{}, []),
+        "Unpacks an archived ticket: its files that were packed are put back and stay readable for seven days. Answers how many files and bytes came back and until when; `not_archived` for a ticket nothing was packed of. A job's own token is read only: ask for more with `request_access`.",
+        &unpack_ticket/2
+      ),
+      tool(
         "write_page_key",
         {:pages, :write},
         ticket_schema(
@@ -1038,6 +1045,13 @@ defmodule ForgeWeb.Mcp.Tools do
   defp release(scope, args), do: write(scope, args, &Operator.release(&1, &2, via: :mcp))
   defp cancel(scope, args), do: write(scope, args, &Operator.cancel/2)
   defp restore(scope, args), do: write(scope, args, &Operator.restore/2)
+
+  defp unpack_ticket(scope, args) do
+    on_ticket(scope, args, fn ticket, _project ->
+      with {:ok, unpacked} <- Operator.unpack(ticket, actor(scope)),
+           do: {:ok, Render.unpacked(unpacked)}
+    end)
+  end
 
   defp write_page_key(scope, %{"name" => name, "key" => key} = args) do
     on_ticket(scope, args, fn ticket, _project ->

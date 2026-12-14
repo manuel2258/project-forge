@@ -16,7 +16,7 @@ defmodule ForgeWeb.WorkScreen do
   import ForgeWeb.UI.Data, only: [eyebrow: 1]
 
   alias Forge.Artifacts
-  alias ForgeWeb.{FileType, Peek}
+  alias ForgeWeb.{ArchiveViews, FileType, Peek}
 
   @doc """
   The object's views as the frame takes them, from `{key, label, count | nil}` in order: each
@@ -137,10 +137,17 @@ defmodule ForgeWeb.WorkScreen do
       </details>
       <span :if={@doc.latest.body} class="work-doc-version">v{@doc.latest.version}</span>
 
+      <%!-- A file the archive took is not read in place and has no link to its bytes: its row says
+            what became of it, and where to go for the button (`ForgeWeb.ArchiveViews`). --%>
+      <div :if={@doc[:archived]} class="work-doc-row">
+        <.doc_name entry={@doc} now={@now} />
+        <span class="work-doc-version-inline">v{@doc.latest.version}</span>
+      </div>
+
       <%!-- A file expands where it is when it is text, and opens at its address when it is not;
             a page opens on a screen of its own. --%>
       <Peek.peek
-        :if={!@doc.latest.body and peeks?(@doc)}
+        :if={!@doc.latest.body and !@doc[:archived] and peeks?(@doc)}
         id={Peek.id("docs-peek", @doc.name)}
         where={@doc.where}
         name={@doc.name}
@@ -152,7 +159,7 @@ defmodule ForgeWeb.WorkScreen do
         <span class="work-doc-version-inline">v{@doc.latest.version}</span>
       </Peek.peek>
       <.link
-        :if={!@doc.latest.body and not peeks?(@doc)}
+        :if={!@doc.latest.body and !@doc[:archived] and not peeks?(@doc)}
         href={@doc.latest.href}
         class="work-doc-row"
       >
@@ -335,13 +342,18 @@ defmodule ForgeWeb.WorkScreen do
               name breaks, which is how a long artifact name has always read (criterion 22; a
               page's name is text and cut, criterion 26 of ticket 66). --%>
         <span
-          :if={@entry[:attached] || @entry.kind == :page}
+          :if={(@entry[:attached] || @entry.kind == :page) && !@entry[:archived]}
           class="min-w-0 work-doc-name-cut"
           title={@entry.name}
         >
           {@entry.name}
         </span>
-        <span :if={!(@entry[:attached] || @entry.kind == :page)} class="min-w-0 break-all">
+        <%!-- An archived row's name wraps, whoever's file it is (`docs/design/ui.md` § The details): the
+              words under it are what the row is for. --%>
+        <span
+          :if={!(@entry[:attached] || @entry.kind == :page) || @entry[:archived]}
+          class="min-w-0 break-all"
+        >
           {@entry.name}
         </span>
       </span>
@@ -350,6 +362,7 @@ defmodule ForgeWeb.WorkScreen do
       </span>
       <%!-- The icon already says this to a screen reader; said again it is said twice. --%>
       <span :if={@entry.type == :apk} class="work-doc-meta" aria-hidden="true">Android app</span>
+      <ArchiveViews.row_words :if={@entry[:archived]} archived={@entry.archived} />
     </span>
     <span class="work-doc-mark">
       <span :if={@entry.kind == :presentation} class="text-ink-3">view only</span>
@@ -363,7 +376,7 @@ defmodule ForgeWeb.WorkScreen do
   @doc """
   One entry of the Docs view: `%{name, kind, type, latest, earlier, approvable, approved}`, from an
   artifact and the versions of it to show, oldest first. `type` is `ForgeWeb.FileType.of/1`'s.
-  `latest` is `%{version, href, author, at, body}`, where a document's body is
+  `latest` is `%{version, href, author, at, body, key}`, where a document's body is
   `ForgeWeb.FileType.render_document/3`'s and a blob's or a presentation's is nil. `earlier` is
   the versions before it, newest first, and the approval fields are about the latest. `href`
   gives a version number's address, and `approvable` is the page's to say: where approval is
@@ -394,7 +407,9 @@ defmodule ForgeWeb.WorkScreen do
         body:
           if(artifact.kind == :document,
             do: FileType.render_document(artifact.name, latest, scope)
-          )
+          ),
+        # Where its bytes are in the store, which the archive's mark is looked up by.
+        key: ArchiveViews.key_of(latest)
       },
       earlier:
         for version <- versions |> Enum.drop(-1) |> Enum.reverse() do
@@ -485,7 +500,7 @@ defmodule ForgeWeb.WorkScreen do
   # What the harness says about itself rather than about the work: Claude Code turns every
   # `system` message into one of these. Recorded, hidden behind their count, and **swept like the
   # rest of a finished job's stream** (`docs/design/ui.md` § Motion and structure,
-  # `docs/design/storage.md` § Retention). `thinking_tokens`, which alone could outnumber everything
+  # `docs/design/storage.md` § Retention and archiving). `thinking_tokens`, which alone could outnumber everything
   # else in a job, is not recorded at all.
   @telemetry ["job.harness.notice"]
 
@@ -644,7 +659,7 @@ defmodule ForgeWeb.WorkScreen do
             </div>
           <% {:event, %{type: "job.swept"} = event} -> %>
             <div class="work-act-main" data-activity="swept">
-              <.swept_line days={event.payload["days"]} transcripts={@transcripts} />
+              <.swept_line event={event} transcripts={@transcripts} />
             </div>
           <% {:event, %{type: "artifact.version_written", payload: %{"artifact" => name, "version" => v}}} -> %>
             <div class="work-act-main work-act-said" data-activity="wrote">
@@ -755,55 +770,85 @@ defmodule ForgeWeb.WorkScreen do
   end
 
   @doc """
-  The transcript files of a job that was swept, as `{label, href}` for `swept_line/1`: one per run,
-  each at the exact version's address on the route that serves it — the ticket's for a workflow
-  job, the conversation's own for a conversation (`docs/design/storage.md` § Retention). `[]` for a
-  job nobody swept, which draws no line, and for a swept one that has no transcript, which says
-  so. Reads nothing for a job with no `job.swept` event but that one.
+  The transcript files of a job that was swept, as `{label, href, archived}` for `swept_line/1`: one
+  per run, each at the exact version's address on the route that serves it — the ticket's for a
+  workflow job, the conversation's own for a conversation (`docs/design/storage.md` § Retention and archiving).
+  `archived` is nil for a transcript that can be read, and for one the archive took
+  `%{state, at, href, noun}` (`ForgeWeb.ArchiveViews.archived/3`): packed, with the page that has the
+  Unpack button, or removed. `[]` for a job nobody swept, which draws no line, and for a swept one
+  that has no transcript, which says so. Reads nothing for a job with no `job.swept` event but that
+  one.
   """
-  @spec transcript_links(map(), map(), map() | nil) :: [{String.t(), String.t()}]
+  @spec transcript_links(map(), map(), map() | nil) :: [{String.t(), String.t(), map() | nil}]
   def transcript_links(job, project, ticket) do
     if Forge.Events.latest_for_job(job.id, "job.swept") do
-      {scope, name, base} =
+      {scope, name, base, unpack} =
         case job do
-          %{kind: :chat} ->
+          %{kind: :chat, ticket_id: nil} ->
             {{:job, job.id}, "transcript-chat.jsonl",
-             "/chats/#{job.id}/artifacts/transcript-chat.jsonl"}
+             "/chats/#{job.id}/artifacts/transcript-chat.jsonl", {"/chats/#{job.id}", "chat"}}
+
+          # A conversation on a ticket is archived and unpacked with the ticket: the chat's page has
+          # no Unpack, so the way back is the ticket's.
+          %{kind: :chat} ->
+            ticket = ticket || Forge.Tickets.get!(job.ticket_id)
+
+            {{:job, job.id}, "transcript-chat.jsonl",
+             "/chats/#{job.id}/artifacts/transcript-chat.jsonl",
+             {"/tickets/#{project.name}/#{ticket.number}", "ticket"}}
 
           job ->
             name = "transcript-#{job.state}-#{job.attempt}.jsonl"
-            {ticket.id, name, "/tickets/#{project.name}/#{ticket.number}/artifacts/#{name}"}
+            page = "/tickets/#{project.name}/#{ticket.number}"
+            {ticket.id, name, "#{page}/artifacts/#{name}", {page, "ticket"}}
         end
 
       versions = Forge.Artifacts.versions(scope, name)
+      {page, noun} = unpack
 
       for {version, n} <- Enum.with_index(versions, 1) do
-        {if(length(versions) == 1, do: "transcript", else: "transcript, run #{n}"),
-         "#{base}/#{version.version}"}
+        {transcript_label(length(versions), n), "#{base}/#{version.version}",
+         ArchiveViews.archived(version, page <> "?details=archive", noun)}
       end
     else
       []
     end
   end
 
+  defp transcript_label(1, _n), do: "transcript"
+  defp transcript_label(_count, n), do: "transcript, run #{n}"
+
   @doc """
-  The line a swept job draws at its newest end, after what was kept (`docs/design/storage.md` § Retention): what
-  was removed and when, and a link to each of its transcript files — or that none was recorded.
-  `transcripts` is `transcript_links/3`'s `{label, href}`.
+  The line a swept job draws at its newest end, after what was kept (`docs/design/storage.md` § Retention and archiving): what
+  was removed and when, and a link to each of its transcript files — or that none was recorded, or
+  that the archive took it (*packed · unpack the ticket to read it*). `event` is the job's
+  `job.swept`: the retention sweep's says *N days after this job ended*, and the archive's says it
+  was done when the ticket was archived. `transcripts` is `transcript_links/3`'s.
   """
-  attr :days, :any, required: true, doc: "how many days after the job ended its stream was swept"
+  attr :event, :map, required: true, doc: "the job's `job.swept` event"
   attr :transcripts, :list, default: []
 
   def swept_line(assigns) do
+    noun = if assigns.event.ticket_id, do: "ticket", else: "chat"
+    assigns = assign(assigns, noun: noun, on: ArchiveViews.long(assigns.event.inserted_at))
+
     ~H"""
     <p class="job-dim" data-swept>
-      Tool calls and harness notices were removed {@days} days after this job ended.
+      <span :if={@event.payload["archived"]}>
+        Tool calls and harness notices were removed when the {@noun} was archived on {@on}.
+      </span>
+      <span :if={!@event.payload["archived"]}>
+        Tool calls and harness notices were removed {@event.payload["days"]} days after this job ended.
+      </span>
       <span :if={@transcripts == []}>No transcript of it was recorded.</span>
       <span :if={@transcripts != []}>
         Its transcript:
-        <.link :for={{label, href} <- @transcripts} href={href} class="underline" download>
-          {label}
-        </.link>
+        <span :for={{label, href, archived} <- @transcripts}>
+          <.link :if={!archived} href={href} class="underline" download>
+            {label}
+          </.link>
+          <span :if={archived}>{label}: <ArchiveViews.row_words archived={archived} /></span>
+        </span>
       </span>
     </p>
     """

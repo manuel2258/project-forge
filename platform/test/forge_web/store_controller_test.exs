@@ -4,7 +4,9 @@ defmodule ForgeWeb.StoreControllerTest do
 
   use ForgeWeb.ConnCase, tier: :integration
 
-  alias Forge.Storage
+  import Forge.ForgeFixtures
+
+  alias Forge.{ArchivedFixtures, Repo, Storage}
   alias Forge.Storage.Token
 
   # In a header, never the query string: a URL reaches every proxy log between the worker and
@@ -181,6 +183,53 @@ defmodule ForgeWeb.StoreControllerTest do
       conn = get(with_token(conn, Token.sign(:get, "job/J1/x")), ~p"/store/job/J1/x")
 
       assert %{"error" => %{"reason" => "invalid_key"}} = json_response(conn, 400)
+    end
+  end
+
+  # What the archive took out of the store is answered in words, never as a missing object
+  # (`docs/design/storage.md` § Retention and archiving).
+  describe "a key the archive took" do
+    setup do
+      ticket = ticket_fixture()
+      job = job_fixture(%{ticket: ticket})
+      %{ticket: ticket, job: job, key: Storage.Key.job(job.id, "transcript-1.jsonl")}
+    end
+
+    test "is a 409 packed, and a 410 removed, with the reason the worker reads", ctx do
+      %{conn: conn, ticket: ticket, key: key} = ctx
+
+      {:ok, _info} = Storage.put(key, "text")
+      ArchivedFixtures.take!(ticket, key, :packed)
+
+      packed = get(with_token(conn, Token.sign(:get, key)), ~p"/store/#{key}")
+      assert %{"error" => %{"reason" => "packed"}} = json_response(packed, 409)
+
+      removed_key = Storage.Key.job(Ecto.UUID.generate(), "build.zip")
+      ArchivedFixtures.take!(ticket, removed_key, :removed)
+
+      removed =
+        get(with_token(build_conn(), Token.sign(:get, removed_key)), ~p"/store/#{removed_key}")
+
+      assert %{"error" => %{"reason" => "removed"}} = json_response(removed, 410)
+    end
+  end
+
+  # **The one door every job's blob comes through** adds its size to what its subject holds.
+  describe "the size a put adds" do
+    test "goes to the ticket of the job that wrote it", %{conn: conn} do
+      ticket = ticket_fixture()
+      job = job_fixture(%{ticket: ticket})
+      ticket |> Ecto.Changeset.change(blob_bytes: 10) |> Repo.update!()
+      key = Storage.Key.job(job.id, "out.txt")
+
+      conn =
+        conn
+        |> put_req_header("content-type", "application/octet-stream")
+        |> with_token(Token.sign(:put, key))
+        |> put(~p"/store/#{key}", "12345")
+
+      assert %{"size" => 5} = json_response(conn, 200)
+      assert Repo.get!(Forge.Tickets.Ticket, ticket.id).blob_bytes == 15
     end
   end
 

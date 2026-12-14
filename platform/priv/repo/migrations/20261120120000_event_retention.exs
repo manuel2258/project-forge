@@ -78,9 +78,10 @@ defmodule Forge.Repo.Migrations.EventRetention do
 
     flush()
 
-    # Through `Forge.Events.Retention`, as the sweep reads it, so a test that configures its own
-    # period for the migration (it runs from a task of that test) is heard.
-    days = Forge.Events.Retention.days()
+    # Read from the configuration this module's sweep was read from, which the archive has since
+    # replaced: a migration must not call application code that moves. A test that configures its
+    # own period for the migration (it runs from a task of that test) is heard.
+    days = Forge.Config.get_env(Forge.Events.Retention, []) |> Keyword.get(:days, 30)
     cutoff = DateTime.utc_now() |> DateTime.add(-days * 86_400) |> DateTime.to_naive()
 
     %{rows: [[thinking]]} =

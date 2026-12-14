@@ -31,12 +31,14 @@ defmodule ForgeWeb.Mcp.Files do
   }
 
   @typedoc "The answer's data, and the content blocks that go beside its text."
-  @type read :: {:ok, map(), [map()]} | {:error, :not_found}
+  @type read :: {:ok, map(), [map()]} | {:error, :not_found | ForgeWeb.Archived.gone()}
 
   @doc """
   `version` of `name` on ticket `number` of `project`, read by kind. A version with text in the
   database, a commit, and a file whose bytes are gone (a withdrawn attachment) are as they have
-  always been: the first is the API's shape, the second the commit, the last `:not_found`.
+  always been: the first is the API's shape, the second the commit, the last `:not_found`. **A file
+  the archive took is not a missing one**: it is `{:error, {:packed | :removed, at}}`, which the
+  tool answers as 409 or 410 in words that name `unpack_ticket` (`ForgeWeb.Archived`).
   """
   @spec read(Version.t(), String.t(), pos_integer(), String.t()) :: read()
   def read(%Version{blob_uri: "store:" <> _rest = uri} = version, name, number, project) do
@@ -51,6 +53,10 @@ defmodule ForgeWeb.Mcp.Files do
     do: {:ok, Render.version(version, name), []}
 
   defp found({:ok, _} = ok), do: ok
+
+  defp found({:error, {state, %DateTime{}}} = archived) when state in [:packed, :removed],
+    do: archived
+
   defp found(_gone), do: {:error, :not_found}
 
   defp by_kind(data, version, name, size, address) do
@@ -72,8 +78,8 @@ defmodule ForgeWeb.Mcp.Files do
         block = %{"type" => "image", "data" => Base.encode64(bytes), "mimeType" => type}
         {:ok, data |> Map.merge(%{kind: "image", mime_type: type}) |> Map.merge(address), [block]}
 
-      {:error, _gone} ->
-        {:error, :not_found}
+      {:error, _gone} = error ->
+        found(error)
     end
   end
 
@@ -84,8 +90,8 @@ defmodule ForgeWeb.Mcp.Files do
           do: {:ok, text(data, bytes, address), []},
           else: {:ok, file(data, address), []}
 
-      {:error, _gone} ->
-        {:error, :not_found}
+      {:error, _gone} = error ->
+        found(error)
     end
   end
 

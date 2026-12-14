@@ -60,7 +60,8 @@ defmodule Forge.References do
           name: String.t(),
           version: pos_integer(),
           raster?: boolean(),
-          withdrawn?: boolean()
+          withdrawn?: boolean(),
+          archived: {:packed | :removed, DateTime.t()} | nil
         }
 
   @type reason ::
@@ -241,11 +242,21 @@ defmodule Forge.References do
         # row, because an attachment's version is unique.
         left_join: w in Forge.Attachments.Attachment,
         on: w.artifact_version_id == v.id,
+        # What the archive did to a file's bytes, by the store key in its `store:` address
+        # (`docs/design/storage.md` § Retention and archiving): a key is in at most one entry, so
+        # this adds no row. A text draws a removed image or a packed file as a note that says so.
+        left_join: e in Forge.Archiving.Entry,
+        on: e.key == fragment("substring(? from 7)", v.blob_uri),
+        left_join: x in Forge.Archiving.Archive,
+        on: x.id == e.archive_id,
         where:
           a.name in ^names and
             (a.ticket_id in ^ticket_ids or a.job_id in ^job_ids),
         select: %{
           withdrawn?: not is_nil(w.withdrawn_at),
+          archived_state: e.state,
+          archive_state: x.state,
+          archived_at: x.archived_at,
           to_version_id: w.to_version_id,
           name: a.name,
           ticket_id: a.ticket_id,
@@ -359,9 +370,16 @@ defmodule Forge.References do
       name: row.name,
       version: row.version,
       raster?: Artifacts.raster?(row.name, row),
-      withdrawn?: row.withdrawn?
+      withdrawn?: row.withdrawn?,
+      archived: archived(row)
     }
   end
+
+  # What the archive did to the file **as it stands now**: the entries of an archive that has been
+  # unpacked are packed still, and their bytes are back in the store, so they are not drawn as gone.
+  defp archived(%{archived_state: nil}), do: nil
+  defp archived(%{archived_state: :packed, archive_state: :unpacked}), do: nil
+  defp archived(row), do: {row.archived_state, row.archived_at}
 
   # The cut. A file that came with the text is always visible to it (`came_with?/2`). A version the
   # text's own job wrote is cut by event order when the moment has one (a

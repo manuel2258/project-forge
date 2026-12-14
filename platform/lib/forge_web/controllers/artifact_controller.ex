@@ -48,6 +48,12 @@ defmodule ForgeWeb.ArtifactController do
     end
   end
 
+  # A file the archive took is not a missing one (`ForgeWeb.Archived`).
+  defp serve(conn, _artifact, {:error, {state, %DateTime{}} = gone})
+       when state in [:packed, :removed] do
+    ForgeWeb.ArtifactBytes.archived(conn, gone)
+  end
+
   defp serve(conn, _artifact, {:error, _reason}) do
     conn
     |> put_status(:not_found)

@@ -614,17 +614,26 @@ defmodule Forge.Pages do
   defp bare_hash("sha256:" <> hex), do: hex
   defp bare_hash(other), do: other
 
-  # `read_range/3` for the size: `stat/1` hashes the object, and a page may hold gigabytes.
+  # `read_range/3` for the size: `stat/1` hashes the object, and a page may hold gigabytes. **A file
+  # the archive took still has its size**: the archive kept it beside the entry
+  # (`Forge.Archiving.Entry`), so what a page is told of its own files does not change when its
+  # ticket is archived (`docs/design/storage.md` § Retention and archiving).
   defp size_of(uri) when is_binary(uri) do
     with {:ok, key} <- Forge.Storage.key_from_uri(uri),
          {:ok, %{size: size}} <- Forge.Storage.read_range(key, 0, 0) do
       size
     else
+      {:error, {state, %DateTime{}}} when state in [:packed, :removed] -> archived_size(uri)
       _gone -> nil
     end
   end
 
   defp size_of(nil), do: nil
+
+  defp archived_size(uri) do
+    {:ok, key} = Forge.Storage.key_from_uri(uri)
+    Repo.one(from e in Forge.Archiving.Entry, where: e.key == ^key, select: e.size)
+  end
 
   # -- pubsub -------------------------------------------------------------------------------------
 

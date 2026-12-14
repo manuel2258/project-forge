@@ -4,7 +4,7 @@ defmodule Forge.Jobs.Lines do
   line with its time since the command started (`docs/design/worker-tier.md` § Looking into a copy).
 
   **Held in memory and stored as nothing**: a forge `check` prints some 2,100 lines and a ticket ran
-  33 commands, against an event log cut down at 280,000 rows (`docs/design/storage.md` § Retention),
+  33 commands, against an event log cut down at 280,000 rows (`docs/design/storage.md` § Retention and archiving),
   so a line is never an event. They are dropped five minutes after the command finishes, by when the
   log and its times are in the store, and a restart of the platform loses them: the worker sends
   every line it still has again after it joins (from the first, or from the first it kept once it has

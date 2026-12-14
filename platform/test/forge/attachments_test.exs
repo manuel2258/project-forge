@@ -810,4 +810,82 @@ defmodule Forge.AttachmentsTest do
       assert by == user.email
     end
   end
+
+  # What the archive keeps of a pool's files (`docs/design/storage.md` § Retention and archiving):
+  # the ticket's count of its blob bytes moves with a claim and a withdrawal, and a file the archive
+  # has packed or removed is withdrawn without a store that has bytes for it.
+  describe "with the archive" do
+    alias Forge.Archiving.{Archive, Entry}
+
+    defp counted(ticket), do: Repo.get!(Forge.Tickets.Ticket, ticket.id).blob_bytes
+
+    defp count!(ticket, bytes) do
+      ticket |> Ecto.Changeset.change(blob_bytes: bytes) |> Repo.update!()
+    end
+
+    test "a claim adds the sizes of its files to a counted ticket, and a withdrawal takes them away",
+         %{project: project, ticket: ticket, pool: pool, user: user} do
+      count!(ticket, 10)
+
+      {:ok, _} =
+        claim!(pool, user, [
+          staged!(project, user, "a.txt", "12345"),
+          staged!(project, user, "b.txt", "123")
+        ])
+
+      assert counted(ticket) == 18
+
+      {:ok, _} = Attachments.withdraw(pool, user, "attachments/a.txt", :all, nil)
+      assert counted(ticket) == 13
+    end
+
+    test "a ticket nobody has counted stays uncounted", %{
+      project: project,
+      ticket: ticket,
+      pool: pool,
+      user: user
+    } do
+      count!(ticket, nil)
+      assert counted(ticket) == nil
+      {:ok, _} = claim!(pool, user, [staged!(project, user, "a.txt", "12345")])
+      assert counted(ticket) == nil
+    end
+
+    defp archive_entry!(project, ticket, key, state) do
+      archive =
+        Repo.insert!(%Archive{
+          ticket_id: ticket.id,
+          project_id: project.id,
+          pack_key: "pack/#{ticket.id}/1.tar.zst",
+          archived_at: DateTime.utc_now(:second)
+        })
+
+      Repo.insert!(%Entry{key: key, archive_id: archive.id, state: state, size: 5})
+      archive
+    end
+
+    test "withdrawing a file the archive packed makes the next archive build a pack without it",
+         %{project: project, ticket: ticket, pool: pool, user: user} do
+      {:ok, _} = claim!(pool, user, [staged!(project, user, "a.txt", "12345")])
+      [%{key: key}] = Attachments.pool(pool)
+      archive = archive_entry!(project, ticket, key, :packed)
+      count!(ticket, 5)
+
+      assert {:ok, [_]} = Attachments.withdraw(pool, user, "attachments/a.txt", :all, nil)
+      assert Repo.get!(Archive, archive.id).repack
+    end
+
+    test "withdrawing a file the archive removed has no bytes to count and no pack to rebuild",
+         %{project: project, ticket: ticket, pool: pool, user: user} do
+      {:ok, _} = claim!(pool, user, [staged!(project, user, "a.txt", "12345")])
+      [%{key: key}] = Attachments.pool(pool)
+      archive = archive_entry!(project, ticket, key, :removed)
+      count!(ticket, 5)
+      Storage.delete(key)
+
+      assert {:ok, [_]} = Attachments.withdraw(pool, user, "attachments/a.txt", :all, nil)
+      refute Repo.get!(Archive, archive.id).repack
+      assert counted(ticket) == 5
+    end
+  end
 end

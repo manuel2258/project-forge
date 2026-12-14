@@ -123,6 +123,21 @@ defmodule Forge.SessionCarryTest do
              }
     end
 
+    # Only the newest is ever read (`docs/design/storage.md` § Retention and archiving): once the
+    # result that names it is recorded, the snapshot an earlier pause uploaded is deleted.
+    test "a snapshot older than the one recorded is deleted with the result", context do
+      assignment = context.ticket |> pending() |> FakeWorker.assign(context.worker)
+      older = Storage.Key.job(assignment["job_id"], "session-older/1.jsonl")
+      newest = assignment["store"]["session_prefix"] <> "1.jsonl"
+      {:ok, _info} = Storage.put(older, "older")
+      {:ok, _info} = Storage.put(newest, "newest")
+
+      {:ok, _job} = FakeWorker.finish(assignment, "success", harness: uploaded(assignment))
+
+      assert {:error, :not_found} = Storage.get(older)
+      assert {:ok, "newest"} = Storage.get(newest)
+    end
+
     # `cost_usd` is what the run spent; `session_cost_usd` is the harness's running total, which
     # the next run that resumes this file starts from (`docs/measurements.md` § Session resume).
     # The job is charged the first, and the file is kept with the second.

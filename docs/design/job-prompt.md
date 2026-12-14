@@ -117,7 +117,7 @@ conversation, just before *Context*): for each take-over, oldest first, who took
 handed it back and when, the step it was in and the step it was handed back to, the commits pushed
 meanwhile (at most 20 and a count of the rest) and, when the hander wrote one, the note — in a
 fence under *They wrote:*, as a comment is, so it is data. It comes from the spec's `outside`,
-filled at **assignment** (`Forge.Jobs.assignment/4`, through its private `runtime_spec/4`), not at creation: what a job is told is what
+filled at **assignment** (`Forge.Jobs.assignment_for/4`, through its private `runtime_spec/4`), not at creation: what a job is told is what
 is true when it is placed. A ticket nobody took
 over has no section, and a worker from before `outside` existed ignores the field.
 
@@ -132,7 +132,8 @@ the branch up to date). It is what a reviewer diffs against where `origin/<defau
 revision its checkout can name. **A ticket opened as outside work from a commit** that is not in the default branch's history
 (`outside-work.md` § Outside work) has its base where its work meets the default branch, not the
 commit it starts from, so `git diff <base>..HEAD` includes the unmerged work it was built on.
-`base` is an addition to the spec whose absence means *say nothing*,
+**The same `base` is what the changeset input's diff is taken against** (§ Job directory); the
+input carries it, `nil` for any other input. `base` is an addition to the spec whose absence means *say nothing*,
 so a worker from before it needs no protocol bump and the line is simply missing from its manifest.
 
 ## Integrating the default branch
@@ -258,7 +259,15 @@ chat, and a project chat's own (`conversations.md` § Context).
 
 The path is passed as an environment variable and repeated in the manifest. `changeset` has
 no file under `out/`: it is the branch. As an input it is `inputs/changeset`, the diff of the
-ticket's branch against its base, taken when the job was created.
+ticket's branch against its base. **The platform does not store it** (ticket 114): the job's stored
+spec keeps the input's name, its `version` (the head commit the job was created at) and its `base`
+(the ticket's base commit as the job was created), and the diff of those two commits is computed
+when the job is handed to a machine (`Forge.Jobs.assignment_for/4`) and sent in the assignment, as it
+always was — so what the job reads is the diff of the same two commits, one that a later push cannot
+change. The text is made valid first (invalid UTF-8 becomes U+FFFD, a NUL too), where it used to
+raise in the spec's JSON at creation (ticket 112). A diff git refuses is an error the assignment
+answers as its other refusals, and the job goes back to the queue. An input a row from before kept
+its content for is handed as stored.
 
 ## The contract, as the preamble states it
 

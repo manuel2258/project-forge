@@ -1,5 +1,5 @@
 defmodule Forge.StorageTest do
-  use ForgeTest.Case, tier: :integration
+  use Forge.DataCase, tier: :integration
 
   alias Forge.Storage
   alias Forge.Storage.Key
@@ -115,6 +115,71 @@ defmodule Forge.StorageTest do
     test "writes are atomic: no partial object is left where a key will be", %{dir: dir} do
       assert {:ok, _info} = Storage.put("job/j1/out.txt", "hello")
       assert File.ls!(Path.join([dir, "job", "j1"])) == ["out.txt"]
+    end
+  end
+
+  describe "listing" do
+    test "answers the keys under a prefix with their sizes, and nothing outside it" do
+      {:ok, _info} = Storage.put("job/j1/session-aa/1.jsonl", "12345")
+      {:ok, _info} = Storage.put("job/j1/session-bb/1.jsonl", "123")
+      {:ok, _info} = Storage.put("job/j1/transcript-1.jsonl", "1")
+      {:ok, _info} = Storage.put("job/j10/session-aa/1.jsonl", "1")
+
+      assert {:ok, listed} = Storage.list("job/j1/session-")
+
+      assert Enum.sort_by(listed, & &1.key) == [
+               %{key: "job/j1/session-aa/1.jsonl", size: 5},
+               %{key: "job/j1/session-bb/1.jsonl", size: 3}
+             ]
+
+      # Whole segments: `job/j1/` is not `job/j10/`.
+      assert {:ok, whole} = Storage.list("job/j1/")
+      assert length(whole) == 3
+      assert {:ok, []} = Storage.list("job/nobody/")
+    end
+
+    test "never returns a temporary file a write left behind", %{dir: dir} do
+      {:ok, _info} = Storage.put("job/j1/out.txt", "x")
+      File.write!(Path.join([dir, "job", "j1", "out2.txt.tmp-abc"]), "half")
+
+      assert {:ok, [%{key: "job/j1/out.txt"}]} = Storage.list("job/j1/")
+    end
+
+    test "refuses a prefix that is not whole segments and a start" do
+      for prefix <- [
+            "job/../x/",
+            "/job/",
+            "job//x/",
+            "Job/x/",
+            "job",
+            "job/x\n/",
+            "x/" <> String.duplicate("a", 600)
+          ] do
+        assert {:error, :invalid_key} = Storage.list(prefix),
+               "expected #{inspect(prefix)} to fail"
+      end
+    end
+  end
+
+  describe "a pack" do
+    test "is a key of its own and no token is ever minted for it, or accepted" do
+      key = Key.pack("t1", 2)
+      assert key == "pack/t1/2.tar.zst"
+      assert {:ok, ^key} = Key.validate(key)
+      assert Key.pack?(key)
+      refute Key.pack?("job/t1/x")
+
+      for op <- [:get, :put] do
+        assert_raise ArgumentError, fn -> Storage.Token.sign(op, key) end
+      end
+
+      assert_raise ArgumentError, fn -> Storage.Token.sign_prefix("pack/t1/") end
+
+      # A token signed for it by some other path, as an older release might have, opens nothing.
+      claims = %{op: :get, key: key}
+      forged = Phoenix.Token.sign(ForgeWeb.Endpoint, "forge storage", claims, max_age: 900)
+
+      assert {:error, :wrong_key} = Storage.Token.verify(forged, :get, key)
     end
   end
 

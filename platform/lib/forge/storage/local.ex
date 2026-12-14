@@ -95,6 +95,48 @@ defmodule Forge.Storage.Local do
     end
   end
 
+  # Walks only the deepest directory the prefix names, and keeps what starts with the prefix. A
+  # temporary file (`temp_path/1`) is a write in flight or a crash's leftover, never an object.
+  @impl true
+  def list(prefix) do
+    root = root()
+    start = Path.join(root, prefix |> String.split("/") |> Enum.drop(-1) |> Enum.join("/"))
+
+    if String.starts_with?(Path.expand(start) <> "/", root <> "/") do
+      {:ok, walk(start, root, prefix)}
+    else
+      {:error, :invalid_key}
+    end
+  end
+
+  defp walk(dir, root, prefix) do
+    case File.ls(dir) do
+      {:ok, names} ->
+        Enum.flat_map(names, &entry(Path.join(dir, &1), &1, root, prefix))
+
+      {:error, _reason} ->
+        []
+    end
+  end
+
+  # What one name in a directory adds to a listing: the objects below it, itself, or nothing.
+  defp entry(path, name, root, prefix) do
+    case File.lstat(path) do
+      {:ok, %File.Stat{type: :directory}} ->
+        walk(path, root, prefix)
+
+      {:ok, %File.Stat{type: :regular, size: size}} ->
+        key = Path.relative_to(path, root)
+
+        if String.starts_with?(key, prefix) and not String.contains?(name, ".tmp-"),
+          do: [%{key: key, size: size}],
+          else: []
+
+      _other ->
+        []
+    end
+  end
+
   @doc "Where this implementation keeps its objects."
   @spec root() :: String.t()
   def root, do: Path.expand(Storage.config(:dir, "tmp/forge/store"))

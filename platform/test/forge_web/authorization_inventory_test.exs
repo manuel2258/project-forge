@@ -153,6 +153,7 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     "/api/v1/tickets/:project/:number/attachments/:file/:version" => :member,
     "/api/v1/tickets/:project/:number/cancel" => :member,
     "/api/v1/tickets/:project/:number/restore" => :member,
+    "/api/v1/tickets/:project/:number/unpack" => :member,
     # The hold, titles and milestones: `Forge.Operator` guards every one, a project token with API
     # write included (`docs/design/identity.md` § Where the guard lives).
     "/api/v1/tickets/:project/:number/hold" => :member,
@@ -239,6 +240,8 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"chat_live.ex", "form:open"} => :local,
     {"chat_live.ex", "chat:questions:send"} => :member,
     {"chat_live.ex", "stop"} => :member,
+    # The archived notice's Unpack: `Forge.Operator.unpack_chat/2`, `:use` on the chat's project.
+    {"chat_live.ex", "unpack"} => :member,
     {"chat_live.ex", "interrupt"} => :member,
     # Withdrawing a file: `Forge.Attachments.withdraw/5` refuses all but the person who attached it
     # and a project admin, inside the transaction that locks the pool.
@@ -483,6 +486,7 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"operator/actions.ex", "transition"} => :member,
     {"operator/actions.ex", "cancel-ticket"} => :member,
     {"operator/actions.ex", "restore-ticket"} => :member,
+    {"operator/actions.ex", "unpack"} => :member,
     {"operator/actions.ex", "retry"} => :member,
     {"operator/actions.ex", "extend"} => :member,
     {"operator/actions.ex", "repin"} => :member,

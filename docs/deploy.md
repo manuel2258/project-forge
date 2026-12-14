@@ -40,14 +40,26 @@ environment variables, same first-run commands.
 }
 ```
 
-## Retention of the event log
+## Archiving closed tickets
 
-`FORGE_HARNESS_RETENTION_DAYS=30` (a whole number of at least 1; the default is 30) is how long after
-a job ends its tool calls, harness notices and the rest of its harness stream stay in the database
-(but for the few types kept for good). A daily sweep deletes them;
-what is kept for good, and why, is `docs/design/storage.md` § Retention. The release that introduced
-the sweep also compacts `events` while it migrates, which holds the table for the time it takes (not measured on a real
-database of that size) and so belongs in a deploy that is not yet serving.
+`FORGE_ARCHIVE_DAYS=30` (a whole number of at least 1; the default is 30) is how long after a ticket
+is done or cancelled — or a project chat has ended for good — the platform archives it: its text files
+are packed into one compressed file, its binary files and builds are removed, and the harness stream
+of its jobs (its tool calls, harness notices and the rest, but for the few types kept for good) is
+deleted from the database. A daily run does it, the first ten minutes after boot. **A person can
+unpack an archived ticket for seven days** from its page, and `docs/design/storage.md` § Retention and
+archiving says what is kept, what is removed and in what order.
+
+**`FORGE_HARNESS_RETENTION_DAYS` is no longer read, and the platform refuses to start while it is
+set**: its message names `FORGE_ARCHIVE_DAYS`. Remove it from the environment before this release
+goes out.
+
+**The first run may be long**: every ticket already closed for 30 days is due at once, archived one at a
+time, and compressing at zstd level 19 uses one core and a memory that nobody has measured on this host, so the run may be long and
+how long is not known. The release's migrations also rewrite the
+`jobs` table without the changeset diffs it used to store (`VACUUM (FULL, ANALYZE) jobs` takes the
+table's lock for the time it needs, not measured on a database of that size), so it belongs in a deploy
+that is not yet serving.
 
 ## Secrets file
 

@@ -53,6 +53,31 @@ defmodule ForgeWeb.ArtifactRead do
   @spec chat(%{id: String.t(), name: String.t()}, String.t()) :: where()
   def chat(project, chat_id), do: References.chat_scope(project, chat_id)
 
+  @doc """
+  What to say where a version is not drawn: the one sentence both places say it with. **A file the
+  archive packed or removed says so**, in `ForgeWeb.Archived`'s words, and not that it "could not be
+  read just now" (`docs/design/storage.md` § Retention and archiving).
+  """
+  @spec why({:error, term()}) :: String.t()
+  def why({:error, :withdrawn}), do: "This file was withdrawn: its bytes are gone."
+  def why({:error, :not_found}), do: "This version is not here."
+  def why({:error, :not_text}), do: "This is not text: Raw is the file itself."
+  def why({:error, :changeset}), do: "A changeset is read in Changes."
+
+  def why({:error, {state, %DateTime{}} = gone}) when state in [:packed, :removed],
+    do: ForgeWeb.Archived.page_words(gone)
+
+  def why({:error, _reason}), do: "This version could not be read just now. Raw may still be."
+
+  @doc """
+  Whether *Raw* is offered beside a version that was not drawn: not for a file whose bytes are gone
+  (withdrawn, packed or removed), where it would lead to a refusal.
+  """
+  @spec raw?(read()) :: boolean()
+  def raw?({:error, :withdrawn}), do: false
+  def raw?({:error, {state, %DateTime{}}}) when state in [:packed, :removed], do: false
+  def raw?(_read), do: true
+
   @doc "The version's address: its raw bytes (`ui.md` § Addressable artifact versions)."
   @spec raw_href(where(), String.t(), pos_integer()) :: String.t()
   def raw_href(%{ticket: {_id, number}, project: project}, name, version),

@@ -1,7 +1,7 @@
 defmodule Forge.Events do
   @moduledoc """
   The event log, append-only by trigger but for the harness's own stream, which the sweep deletes
-  once a job is old (`docs/design/storage.md` § Retention). Every mutation in the platform writes
+  once a job is old (`docs/design/storage.md` § Retention and archiving). Every mutation in the platform writes
   an event in the same transaction; contexts build an `Ecto.Multi` and call `log/4` on it.
   """
 
@@ -111,7 +111,7 @@ defmodule Forge.Events do
 
   @doc """
   The newest `limit` listed events of a ticket, newest first: a page that shows the last few asks
-  for them, and not for the log to take them from (`docs/design/storage.md` § Retention).
+  for them, and not for the log to take them from (`docs/design/storage.md` § Retention and archiving).
   """
   @spec newest_for_ticket(String.t(), pos_integer()) :: [Event.t()]
   def newest_for_ticket(ticket_id, limit) do
@@ -223,7 +223,7 @@ defmodule Forge.Events do
   @doc """
   The events of one job of exactly these `types`, oldest first. A reader that folds a job's log for
   some of its types asks for those and no others: the job's whole stream is most of its rows
-  (`docs/design/storage.md` § Retention). Never the unlisted types.
+  (`docs/design/storage.md` § Retention and archiving). Never the unlisted types.
   """
   @spec for_job_types(String.t(), [String.t()], non_neg_integer()) :: [Event.t()]
   def for_job_types(job_id, types, after_seq \\ 0) do
@@ -673,10 +673,34 @@ defmodule Forge.Events do
 
   defp describe(%Event{type: "chat.turn", payload: %{"turn" => turn}}, _bound), do: "turn #{turn}"
 
-  # The retention sweep's own record (`docs/design/storage.md` § Retention): counts and days, which
-  # is all either carries.
+  # The record of the retention sweep that ticket 114 retired, still in the log for good: counts and
+  # days, which is all it carries. The archive's own `job.swept` (below) has no days.
   defp describe(%Event{type: "job.swept", payload: %{"removed" => n, "days" => days}}, _bound),
     do: "#{n} harness events removed #{days} days after the job ended"
+
+  # What the archive left in a job's stream when its ticket or conversation was archived
+  # (`docs/design/storage.md` § Retention and archiving): the same sweep, on the archive's day.
+  defp describe(
+         %Event{type: "job.swept", payload: %{"removed" => n, "archived" => true}},
+         _bound
+       ),
+       do: "#{n} harness events removed when it was archived"
+
+  # The archive and its undoing, in counts: the sizes are the details' notice's. An unpack names
+  # who did it in Activity by the event's actor.
+  defp describe(%Event{type: type, payload: %{"packed" => packed} = p}, _bound)
+       when type in ["ticket.archived", "chat.archived"] do
+    parts = [files(packed, "packed"), files(p["removed"], "removed"), files(p["kept"], "kept")]
+
+    case Enum.reject(parts, &is_nil/1) do
+      [] -> "archived: no file to pack or remove"
+      parts -> "archived: " <> Enum.join(parts, ", ")
+    end
+  end
+
+  defp describe(%Event{type: type, payload: %{"restored" => n, "until" => until}}, _bound)
+       when type in ["ticket.unpacked", "chat.unpacked"],
+       do: "unpacked #{count(n, "file")} until #{day(until)}"
 
   defp describe(
          %Event{type: "events.swept", payload: %{"removed" => n, "jobs" => jobs, "days" => days}},
@@ -1092,6 +1116,17 @@ defmodule Forge.Events do
 
   defp count(1, noun), do: "1 #{noun}"
   defp count(n, noun), do: "#{n} #{noun}s"
+
+  defp files(n, _what) when n in [0, nil], do: nil
+  defp files(n, what), do: "#{count(n, "file")} #{what}"
+
+  # The day an unpack lasts until, from the ISO time its event carries.
+  defp day(iso) do
+    case DateTime.from_iso8601(iso) do
+      {:ok, at, _offset} -> Calendar.strftime(at, "%-d %b")
+      {:error, _reason} -> iso
+    end
+  end
 
   @spec encode_actor(actor()) :: map()
   def encode_actor(:system), do: %{"kind" => "system", "id" => nil}

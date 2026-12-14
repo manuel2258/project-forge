@@ -210,6 +210,7 @@ defmodule ForgeWeb.Router do
     post "/tickets/:project/:number/jobs/:job_id/extend", TicketController, :extend
     post "/tickets/:project/:number/cancel", TicketController, :cancel
     post "/tickets/:project/:number/restore", TicketController, :restore
+    post "/tickets/:project/:number/unpack", TicketController, :unpack
     post "/tickets/:project/:number/hold", TicketController, :hold
     post "/tickets/:project/:number/release", TicketController, :release
     post "/tickets/:project/:number/stop", TicketController, :stop

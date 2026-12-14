@@ -5,7 +5,7 @@ defmodule ForgeWeb.JobStream do
 
   It used to be the whole log, read once when the page loaded, which for a job of seventeen thousand
   events was seventeen thousand rows on every visit and every reload
-  (`docs/design/storage.md` § Retention). Now a stream is read **a page at a time**
+  (`docs/design/storage.md` § Retention and archiving). Now a stream is read **a page at a time**
   (`Forge.Events.Stream`): the newest `page/0` entries when it is opened, the next older page when
   the reader reaches the old end (`older/1`), what arrived above it when the page reloads
   (`reload/1`), and everything back to a position when a dropped socket rejoins (`rejoin/2`). The

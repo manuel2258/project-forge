@@ -128,6 +128,25 @@ defmodule Forge.AccessOperatorTest do
       assert "job.waiting_for_access" in Enum.map(Events.for_ticket(ctx.ticket.id), & &1.type)
     end
 
+    # The park records the session the run uploaded, so the older snapshots go with it
+    # (`docs/design/storage.md` § Retention and archiving).
+    test "a run stopped for its request deletes the session snapshots older than the one it kept",
+         ctx do
+      older = Forge.Storage.Key.job(ctx.job.id, "session-older/1.jsonl")
+      newest = Forge.Storage.Key.job(ctx.job.id, "session-newest/1.jsonl")
+      {:ok, _info} = Forge.Storage.put(older, "older")
+      {:ok, _info} = Forge.Storage.put(newest, "newest")
+      {:ok, _request} = Operator.request_access(ctx.token, %{"reason" => "I need more"})
+
+      harness = %{"session_id" => "sess-1", "session_blob" => newest, "version" => "2.1.284"}
+
+      assert {:ok, %{status: :waiting}} =
+               Jobs.hibernate(ctx.job.id, nil, "cancelled", %{"harness" => harness})
+
+      assert {:error, :not_found} = Forge.Storage.get(older)
+      assert {:ok, "newest"} = Forge.Storage.get(newest)
+    end
+
     # The run's branch moved under it (someone pushed), and then it asked: the kept work is the stop
     # (`docs/design/outside-work.md` § A job's push), not a park that names it nowhere.
     test "a request does not swallow the kept work of a branch that moved", ctx do

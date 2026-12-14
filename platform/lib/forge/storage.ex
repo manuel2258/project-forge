@@ -33,6 +33,14 @@ defmodule Forge.Storage do
   @callback read_range(key(), non_neg_integer(), non_neg_integer()) ::
               {:ok, %{size: non_neg_integer(), bytes: binary()}} | {:error, :not_found | term()}
   @callback delete(key()) :: :ok | {:error, term()}
+  @doc """
+  Every object whose key starts with `prefix` and its size, in no order and never an implementation's
+  own temporary file. A prefix is whole segments and then `/`, or whole segments and the start of
+  the last one (`Forge.Storage.Key.validate_prefix/1`); an S3 store lists by prefix the same way.
+  Not a path and not a walk of the host's disk: what the archive finds a job's older sessions with.
+  """
+  @callback list(prefix :: String.t()) ::
+              {:ok, [%{key: key(), size: non_neg_integer()}]} | {:error, term()}
 
   @uri_scheme "store:"
 
@@ -41,25 +49,52 @@ defmodule Forge.Storage do
     with {:ok, key} <- Key.validate(key), do: impl().put(key, source, opts)
   end
 
-  @spec get(key()) :: {:ok, binary()} | {:error, term()}
+  # **The store decides what a missing object means** (`docs/design/storage.md` § Serving): a
+  # `:not_found` from a read is asked of the archive (`Forge.Archiving.gone/1`, one indexed lookup,
+  # only on a miss — a hit pays for nothing), and becomes `{:packed, at}` for a key whose bytes
+  # the archive holds in a pack and `{:removed, at}` for one it deleted, so no door answers a
+  # packed file with a 404 or a 500.
+  @type gone :: {:packed, DateTime.t()} | {:removed, DateTime.t()}
+
+  @spec get(key()) :: {:ok, binary()} | {:error, :not_found | gone() | term()}
   def get(key) do
-    with {:ok, key} <- Key.validate(key), do: impl().get(key)
+    with {:ok, key} <- Key.validate(key), do: key |> impl().get() |> explain(key)
   end
 
-  @spec fetch(key(), Path.t()) :: {:ok, info()} | {:error, term()}
+  @spec fetch(key(), Path.t()) :: {:ok, info()} | {:error, :not_found | gone() | term()}
   def fetch(key, path) do
-    with {:ok, key} <- Key.validate(key), do: impl().fetch(key, path)
+    with {:ok, key} <- Key.validate(key), do: key |> impl().fetch(path) |> explain(key)
   end
 
-  @spec stat(key()) :: {:ok, info()} | {:error, term()}
+  @spec stat(key()) :: {:ok, info()} | {:error, :not_found | gone() | term()}
   def stat(key) do
-    with {:ok, key} <- Key.validate(key), do: impl().stat(key)
+    with {:ok, key} <- Key.validate(key), do: key |> impl().stat() |> explain(key)
   end
 
   @spec read_range(key(), non_neg_integer(), non_neg_integer()) ::
-          {:ok, %{size: non_neg_integer(), bytes: binary()}} | {:error, term()}
+          {:ok, %{size: non_neg_integer(), bytes: binary()}}
+          | {:error, :not_found | gone() | term()}
   def read_range(key, offset, length) do
-    with {:ok, key} <- Key.validate(key), do: impl().read_range(key, offset, length)
+    with {:ok, key} <- Key.validate(key),
+         do: key |> impl().read_range(offset, length) |> explain(key)
+  end
+
+  defp explain({:error, :not_found}, key) do
+    case Forge.Archiving.gone(key) do
+      nil -> {:error, :not_found}
+      gone -> {:error, gone}
+    end
+  end
+
+  defp explain(result, _key), do: result
+
+  @doc """
+  The objects under `prefix`, with their sizes (`c:list/1`). The prefix is validated first, as a key
+  is, so a traversal is not a listing of somewhere else.
+  """
+  @spec list(String.t()) :: {:ok, [%{key: key(), size: non_neg_integer()}]} | {:error, term()}
+  def list(prefix) do
+    with {:ok, prefix} <- Key.validate_prefix(prefix), do: impl().list(prefix)
   end
 
   @spec delete(key()) :: :ok | {:error, term()}

@@ -142,10 +142,10 @@ defmodule ForgeWeb.Transcript do
       </p>
 
       <%!-- Where the sweep stands among what was kept, once it took the tool calls (`docs/design/storage.md`
-            § Retention): neither side's words. --%>
+            § Retention and archiving): neither side's words. --%>
       <ForgeWeb.WorkScreen.swept_line
         :if={message.role == :swept}
-        days={message.days}
+        event={message.event}
         transcripts={@transcripts}
       />
     </li>

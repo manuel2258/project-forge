@@ -2,7 +2,7 @@ defmodule Forge.EventReads do
   @moduledoc """
   What a test says about reads of the event log: **how many rows a query of `events` returned**, so
   that "no read returned more than a page" is something a test asserts and not a thing a reader
-  hopes (`docs/design/storage.md` § Retention, `docs/design/ui.md` § Activity).
+  hopes (`docs/design/storage.md` § Retention and archiving, `docs/design/ui.md` § Activity).
 
   A telemetry handler on the repo's query event, which runs in the process that made the query — a
   LiveView's, not the test's — and sends what it saw to the test.

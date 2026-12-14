@@ -316,6 +316,7 @@ defmodule Forge.Operator do
     {files, opts} = Keyword.split(opts, [:attachments])
 
     with :ok <- allow(ticket, actor, :use, {:decisions, :write}),
+         :ok <- unpack_if_reopening(ticket, actor, to, opts),
          {:ok, ticket} <-
            attach(
              files,
@@ -432,10 +433,65 @@ defmodule Forge.Operator do
   @spec restore(Ticket.t(), actor()) :: {:ok, Ticket.t()} | {:error, term()}
   def restore(%Ticket{} = ticket, actor) do
     with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
+         :ok <- unpack_if_packed(ticket, actor),
          {:ok, ticket} <- Engine.restore(ticket, Actor.of(actor)) do
       notify(ticket)
     end
   end
+
+  @doc """
+  Unpacks an archived ticket (`Forge.Archiving.unpack/2`): its packed files are put back in the store
+  and stay readable for seven days. **Guarded as `restore/2` is** — Tickets *write* for a token, `:use`
+  on the project for a person — so a person who may bring the ticket back may read what it holds, and
+  nobody else is offered it. A job's own token is read only and refused; a grant by a person lends it
+  theirs (`docs/design/tokens.md` § A job's access). Each unpack is recorded on the ticket as who did
+  it. `{:error, :not_archived}` for a ticket that has no archive.
+  """
+  @spec unpack(Ticket.t(), actor()) :: {:ok, Forge.Archiving.unpacked()} | {:error, term()}
+  def unpack(%Ticket{} = ticket, actor) do
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
+         do: Forge.Archiving.unpack({:ticket, ticket.id}, Actor.of(actor))
+  end
+
+  @doc """
+  Unpacks an archived project chat from its own page: **any member of its project** may, as they may
+  open and end one (`docs/design/storage.md` § Retention and archiving). No token reaches
+  conversations, so there is no API for it, and a chat on a ticket is unpacked with the ticket.
+  """
+  @spec unpack_chat(Job.t(), User.t()) :: {:ok, Forge.Archiving.unpacked()} | {:error, term()}
+  def unpack_chat(%Job{kind: :chat, ticket_id: nil} = chat, %User{} = user) do
+    with :ok <- allow(chat, user, :use),
+         do: Forge.Archiving.unpack({:chat, chat.id}, {:user, user.id})
+  end
+
+  def unpack_chat(%Job{kind: :chat}, %User{}), do: {:error, :not_a_project_chat}
+
+  # **Restoring or reopening an archived ticket unpacks it**, by the same person: its next job may
+  # continue its last session, and what the dialog said is what the confirmation said
+  # (`docs/design/ui.md` § The confirm). A ticket that is not packed is left alone.
+  defp unpack_if_packed(%Ticket{id: id}, actor) do
+    if Forge.Archiving.packed?({:ticket, id}) do
+      with {:ok, _unpacked} <- Forge.Archiving.unpack({:ticket, id}, Actor.of(actor)), do: :ok
+    else
+      :ok
+    end
+  end
+
+  # Only for a request the engine would not refuse at the door (`Engine.check_choose/3`), and only by
+  # someone who may unpack (Tickets *write*, as `unpack/2` asks): a bearer with Decisions *write*
+  # alone, which a reopening needs, may not unpack as a side effect of one, and is refused with
+  # `:forbidden` where the ticket is packed.
+  defp unpack_if_reopening(%Ticket{status: :done} = ticket, actor, to, opts) do
+    if Forge.Archiving.packed?({:ticket, ticket.id}) do
+      with :ok <- Engine.check_choose(ticket, to, opts),
+           :ok <- allow(ticket, actor, :use, {:tickets, :write}),
+           do: unpack_if_packed(ticket, actor)
+    else
+      :ok
+    end
+  end
+
+  defp unpack_if_reopening(%Ticket{}, _actor, _to, _opts), do: :ok
 
   @doc """
   Writes a new version of a document, authored by the user.

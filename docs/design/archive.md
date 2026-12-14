@@ -74,7 +74,7 @@ through `read_document` or through the download address it is given (`GET …/ar
 a job that read nothing records nothing, and a read by a person's or a project's token records nothing. The
 job page shows only the count, and the lists of events — the job's, the ticket's, the project's —
 leave these out; `Forge.Events.archive_reads/1` reads them. The event keeps its name: it is the
-record ticket 24 made, and events are kept for good (`storage.md` § Retention).
+record ticket 24 made, and events are kept for good (`storage.md` § Retention and archiving).
 
 ## Not here
 

@@ -431,14 +431,19 @@ defmodule Forge.JumpTest do
       assert {:ok, moved} = Operator.transition(fresh(ticket), user, "integrating")
       assert moved.base_commit == latest_payload(ticket, "ticket.merged")["sha"]
 
-      changeset =
-        pending(moved)
-        |> Jobs.spec()
-        |> Map.fetch!(:inputs)
-        |> Enum.find(&(&1.name == "changeset"))
+      job = pending(moved)
 
-      assert changeset.content =~ "new.txt"
-      refute changeset.content =~ "old.txt"
+      # The row keeps the commit and the base the job was made on, and no diff; the diff is taken
+      # when the job is handed out.
+      stored = Enum.find(Jobs.spec(job).inputs, &(&1.name == "changeset"))
+      assert stored.base == moved.base_commit
+      assert stored.content == nil
+
+      handed = Jobs.assignment(job, moved, project, "token")["spec"]["inputs"]
+      changeset = Enum.find(handed, &(&1["name"] == "changeset"))
+
+      assert changeset["content"] =~ "new.txt"
+      refute changeset["content"] =~ "old.txt"
     end
 
     test "to the state it is already in creates a new attempt", context do

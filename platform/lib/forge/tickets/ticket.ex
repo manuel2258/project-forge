@@ -39,6 +39,14 @@ defmodule Forge.Tickets.Ticket do
     field :usage, :integer, default: 0
     field :usage_converted, :boolean, default: false
 
+    # When it last became done or cancelled, kept by `progress_changeset/2` and cleared when it
+    # opens again: the archive's clock (`docs/design/storage.md` § Retention and archiving).
+    field :closed_at, :utc_datetime
+    # The size of the blobs of its jobs and files, kept as they are written and deleted, never by
+    # walking the store. Null: not counted yet, which only a row that predates the archive is; a
+    # ticket made since starts at 0 (the column's default is too).
+    field :blob_bytes, :integer, default: 0
+
     # What people have added to the workflow's `limits.ticket_tokens` for this ticket alone, on the
     # Extend and Run again forms: kept as an addition so a re-pin that moves the workflow's cap
     # moves it under the raise (`Forge.Spend.ticket_cap/2`, `Forge.Tickets.CapRaise`).
@@ -201,5 +209,20 @@ defmodule Forge.Tickets.Ticket do
     |> validate_required([:state, :status, :usage])
     |> validate_number(:usage, greater_than_or_equal_to: 0)
     |> validate_number(:cap_raise, greater_than_or_equal_to: 0)
+    |> put_closed_at(ticket)
+  end
+
+  # Done or cancelled starts the archive's clock; opening again stops it.
+  defp put_closed_at(changeset, ticket) do
+    case get_change(changeset, :status) do
+      status when status in [:done, :cancelled] ->
+        put_change(changeset, :closed_at, DateTime.utc_now(:second))
+
+      status when status in @open ->
+        if is_nil(ticket.closed_at), do: changeset, else: put_change(changeset, :closed_at, nil)
+
+      nil ->
+        changeset
+    end
   end
 end

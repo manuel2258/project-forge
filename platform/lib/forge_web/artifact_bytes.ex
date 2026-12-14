@@ -89,6 +89,24 @@ defmodule ForgeWeb.ArtifactBytes do
     end
   end
 
+  @doc """
+  The answer for a version whose bytes the archive took (`ForgeWeb.Archived`): `409` for a packed
+  one and `410` for a removed one, plain text, under the headers every response here carries. What
+  `send_version/3` returned as `{:error, {:packed | :removed, at}}` is sent through this by the
+  session's door; the API's goes through its fallback in the API's own shape.
+  """
+  @spec archived(Plug.Conn.t(), ForgeWeb.Archived.gone()) :: Plug.Conn.t()
+  def archived(conn, gone) do
+    # `nosniff` is an equivalent mutant for the suite, as in `gone/2`: the browser pipeline sets it on
+    # every response before this runs. The CSP is not: the pipeline's is the page-wide one and this
+    # replaces it with `default-src 'none'; sandbox`, which `artifact_controller_test.exs` asserts.
+    conn
+    |> put_resp_header("x-content-type-options", "nosniff")
+    |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
+    |> put_resp_content_type("text/plain", "utf-8")
+    |> send_resp(ForgeWeb.Archived.status(gone), ForgeWeb.Archived.page_words(gone) <> "\n")
+  end
+
   defp withdrawn_by(%{withdrawn_user_id: id}) when is_binary(id) do
     case Forge.Repo.get(Forge.Accounts.User, id) do
       %{email: email} -> email

@@ -180,6 +180,16 @@ defmodule ForgeWeb.ChatNewLive do
            secret_names: secret_names(project)
          )}
 
+      # A conversation on a packed ticket is handed its earlier transcripts, so it is not opened
+      # until the ticket is unpacked (`docs/design/storage.md` § Retention and archiving). The ticket
+      # page does not offer the link; this is the address typed or opened from an old page.
+      {:error, :packed} ->
+        {:noreply,
+         assign(socket,
+           error: "that ticket is packed: unpack it on its page to open a conversation about it",
+           secret_names: secret_names(project)
+         )}
+
       {:error, reason} ->
         {:noreply, assign(socket, error: "could not start it: #{inspect(reason)}")}
     end

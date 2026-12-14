@@ -907,7 +907,7 @@ to just before the terminal message. A step that did not happen carries a reason
 build was not kept for). The worker reports them in the `result` and in a command's `failed`
 (`worker-channel.md` § Protocol 18), and the platform keeps one `command.step` event each, a
 lifecycle event outside `job.harness.*`, so `forge_event_swept/1` keeps it for good
-(`storage.md` § Retention).
+(`storage.md` § Retention and archiving).
 
 **Devshell against script.** A one-line `sh` wrapper inside `nix develop --command`, innermost,
 just before the script and after the secrets loader, writes the wall clock in milliseconds

@@ -233,6 +233,23 @@ defmodule ForgeWeb.CommandPagesTest do
       refute has_element?(view, "#job-output-head", "live")
     end
 
+    test "says a log the archive took is packed, and leads to the ticket's Unpack", ctx do
+      [command] = invoke_builds(ctx.ticket, ctx.worker, [[]])
+      assignment = FakeWorker.assign(command, ctx.worker)
+      {:ok, job} = FakeWorker.finish_command(assignment, 0, log: "one\ntwo\n")
+      key = Forge.Events.latest_for_job(job.id, "job.finished").payload["log"]
+      Forge.ArchivedFixtures.take!(Forge.Tickets.get!(job.ticket_id), key, :packed)
+
+      {:ok, view, _html} = live(ctx.conn, page(ctx.project, ctx.ticket, job))
+
+      assert has_element?(view, "#job-output-archived", "packed · unpack the ticket to read it")
+      link = ~s(#job-output-archived a[href$="?details=archive"])
+      assert has_element?(view, link)
+      # Not a command that wrote nothing, and no pane of lines.
+      refute has_element?(view, "#job-output-empty")
+      refute has_element?(view, "#job-log-0")
+    end
+
     test "shows the lines without times when none were kept", ctx do
       [command] = invoke_builds(ctx.ticket, ctx.worker, [[]])
       assignment = FakeWorker.assign(command, ctx.worker)

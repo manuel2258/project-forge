@@ -191,6 +191,18 @@ second domain (out of scope 9). `/page-files/:token/:file` serves each file.
   `Forge.Storage.read_range/3`; every range gets at most 8 MiB a response, `416` when
   unsatisfiable. A request without `Range` takes the `Artifacts.served/2` path downloads use. Only
   this door is seekable (out of scope 13), which is what lets video scrub.
+- **The file door's answers once the ticket is archived** (ticket 114; `storage.md` § Retention and
+  archiving). A page is a group of files and the archive treats each as it treats any: a text file
+  (`index.html`, a script, a stylesheet) is packed and an image, a video or any other binary is
+  removed. **A packed page's door answers `409` in words**, and `PageLive` draws a notice that the ticket
+  is packed in place of the frame, linking to the ticket's unpack. **A removed image answers `200`
+  `image/svg+xml`, `Cache-Control: no-store`, with the words drawn in it**, so that the page
+  keeps its layout and says what is missing where it would have shown it. **A removed video or any
+  other file answers `410` in plain words and never bytes**: the player shows it cannot play, and forge
+  offers no download of it anywhere (a link in the page's own markup is its author's). A page whose
+  ticket has never been archived keeps all its files. Unpacking a
+  ticket restores a page's text for seven days and not what was removed; a page's own store (its keys,
+  `pages.md` § The store) is not in the store's blob keys and is untouched.
 - **A page's files downloaded as files keep `default-src 'none'; sandbox`** (`ui.md` § Addressable
   artifact versions); only this door runs one, and an attached `.html` still never runs
   (`attachments.md`).

@@ -266,6 +266,10 @@
   .work-doc-name { display: flex; flex-wrap: wrap; gap: 8px; font-family: var(--font-mono); font-size: 14px; }
   .work-doc-meta { color: var(--ink-2); font-size: 12.5px; }
   .work-doc-mark { flex-shrink: 0; font-family: var(--font-mono); font-size: 12px; }
+  /* What the archive did to a file (`ArchiveViews.row_words/1`): words under the name, which wrap.
+     The link's padding is its target on a phone, without moving the line. */
+  .work-doc-archived { color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
+  .work-doc-unpack { padding: 12px 0; margin: -12px 0; color: var(--link); }
   .work-doc-version,
   .work-doc-version-inline {
     display: flex;

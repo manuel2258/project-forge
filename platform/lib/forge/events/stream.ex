@@ -1,7 +1,7 @@
 defmodule Forge.Events.Stream do
   @moduledoc """
   A job's event stream, read from the database a page at a time and counted there
-  (`docs/design/ui.md` § Activity, § The job page; `docs/design/storage.md` § Retention).
+  (`docs/design/ui.md` § Activity, § The job page; `docs/design/storage.md` § Retention and archiving).
 
   A page used to hold the whole log of the job it drew and take the part it showed in Elixir. It
   now asks for the part: **the newest `limit` entries** below a position, the entries newer than

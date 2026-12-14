@@ -27,7 +27,19 @@ defmodule ForgeWeb.TicketLive do
   alias Forge.{Queue, ReleaseTickets, Spend, Tickets}
   alias Forge.Tickets.Views
   alias ForgeCore.Workflow
-  alias ForgeWeb.{Changes, Diff, Format, JobStream, Snoozing, TicketViews, WayForward, WorkScreen}
+
+  alias ForgeWeb.{
+    ArchiveViews,
+    Changes,
+    Diff,
+    Format,
+    JobStream,
+    Snoozing,
+    TicketViews,
+    WayForward,
+    WorkScreen
+  }
+
   alias ForgeWeb.Components.{Snooze, TakeoverBand}
   alias ForgeWeb.Operator.{Actions, Decision, Drafts, QuestionForm, Ways}
 
@@ -130,7 +142,11 @@ defmodule ForgeWeb.TicketLive do
   end
 
   # A step's conversation leads here with its title: the ticket's details are what it opens.
-  defp open_details(socket, %{"details" => "1"}), do: ForgeWeb.Frame.show(socket, :details)
+  # `details=archive` is a packed row's *unpack the ticket*: the details, where the notice with the
+  # button is (`ForgeWeb.ArchiveViews.row_words/1`).
+  defp open_details(socket, %{"details" => details}) when details in ["1", "archive"],
+    do: ForgeWeb.Frame.show(socket, :details)
+
   defp open_details(socket, _params), do: socket
 
   # What Changes shows is read only while it is the view on screen (`ForgeWeb.Changes`).
@@ -145,11 +161,27 @@ defmodule ForgeWeb.TicketLive do
   # no topology, so Steps says so rather than drawing half a ticket.
   defp load(%{assigns: %{ticket_id: id}} = socket) do
     ticket = Tickets.get!(id)
+    socket = load_archive(socket, ticket)
 
     case Tickets.parsed_workflow(ticket) do
       {:ok, workflow} -> load(socket, ticket, workflow)
       {:error, errors} -> load_unreadable(socket, ticket, errors)
     end
+  end
+
+  # What the archive did to the ticket, for the details' notice and its `storage` fact, and whether
+  # the viewer is offered **Unpack…**: whoever may restore it (`Forge.Operator.unpack/2` asks the
+  # same of the same scope, and refuses anyone else whatever was drawn). Who unpacked it last is
+  # read as an address, once, here and not on every render.
+  defp load_archive(%{assigns: %{project: project, current_scope: scope}} = socket, ticket) do
+    summary = Forge.Archiving.summary({:ticket, ticket.id})
+    addresses = Forge.Accounts.addresses(ArchiveViews.user_ids(summary))
+
+    assign(socket,
+      archive: summary,
+      archive_by: ArchiveViews.by(summary, addresses),
+      can_unpack: Forge.Access.can?(Forge.Accounts.Scope.for_project(scope, project), :use)
+    )
   end
 
   # What the page can still say with no workflow: the ticket, what its jobs wrote and what
@@ -399,7 +431,8 @@ defmodule ForgeWeb.TicketLive do
   defp way_inputs(assigns) do
     assigns
     |> Map.take(~w(ticket workflow project decision transitions jumps retry extend room
-                   human_state queue questions step takeover hand_steps moved changeset diff)a)
+                   human_state queue questions step takeover hand_steps moved changeset diff
+                   archive)a)
     |> Map.put(:ticket_path, ~p"/tickets/#{assigns.project.name}/#{assigns.ticket.number}")
   end
 
@@ -645,7 +678,15 @@ defmodule ForgeWeb.TicketLive do
       end
 
     # What a ticket's jobs wrote, so under *Produced*.
-    files ++ Enum.map(ForgeWeb.PageViews.docs(where, jobs), &Map.put(&1, :group, :produced))
+    pages = Enum.map(ForgeWeb.PageViews.docs(where, jobs), &Map.put(&1, :group, :produced))
+
+    # What the archive did to each file, asked once for the whole list: a row that was packed or
+    # removed says so and does not unfold (`ForgeWeb.ArchiveViews`).
+    ArchiveViews.mark(
+      files ++ pages,
+      ~p"/tickets/#{project.name}/#{ticket.number}?tab=docs&details=archive",
+      "ticket"
+    )
   end
 
   # The ticket's latest text as it is drawn, or nil when there is none to draw. Every version
@@ -977,11 +1018,12 @@ defmodule ForgeWeb.TicketLive do
   end
 
   @impl true
-  # A ticket whose pin cannot be read can be cancelled, restored and re-pinned, and nothing else:
-  # the page draws no other control, and the rest either asks the workflow or reads what
+  # A ticket whose pin cannot be read can be cancelled, restored, re-pinned and — when it was archived,
+  # which is a ticket old enough to have a pin the parser no longer reads — unpacked, and nothing
+  # else: the page draws no other control, and the rest either asks the workflow or reads what
   # `load_unreadable/3` does not assign.
   def handle_event(event, _params, %{assigns: %{workflow: nil}} = socket)
-      when event not in ["cancel-ticket", "restore-ticket", "repin"] do
+      when event not in ["cancel-ticket", "restore-ticket", "repin", "unpack"] do
     {:noreply,
      Actions.refuse(
        socket,

@@ -34,7 +34,18 @@ defmodule ForgeWeb.ChatLive do
   }
 
   alias Forge.Git.Url
-  alias ForgeWeb.{ChatViews, Diff, JobStream, TicketViews, Transcript, WayForward, WorkScreen}
+
+  alias ForgeWeb.{
+    ArchiveViews,
+    ChatViews,
+    Diff,
+    JobStream,
+    TicketViews,
+    Transcript,
+    WayForward,
+    WorkScreen
+  }
+
   alias ForgeWeb.Components.{GrantSheet, StepAccept}
   alias ForgeWeb.Operator.Decision
 
@@ -164,10 +175,17 @@ defmodule ForgeWeb.ChatLive do
     step = step_view(chat, ticket)
 
     socket
+    |> load_archive(chat, ticket)
     |> assign(
       chat: chat,
       access: ForgeWeb.Granting.view(chat, project, socket.assigns.current_scope.user),
-      docs: docs(chat, project, ticket) ++ attached_docs(socket, chat, project, ticket),
+      docs:
+        mark_archived(
+          docs(chat, project, ticket) ++ attached_docs(socket, chat, project, ticket),
+          chat,
+          project,
+          ticket
+        ),
       # What the box is drawn with (the pool's room), and what came with each message, read again
       # whenever the page loads: a file withdrawn since is *withdrawn* where its link was.
       attach_room: Attachments.room(Conversations.pool(chat)),
@@ -213,6 +231,42 @@ defmodule ForgeWeb.ChatLive do
     |> fold()
     |> assign_decision()
   end
+
+  # What the archive did to this conversation, for the notice in Talk (`ForgeWeb.ArchiveViews`): a
+  # project chat's own. A conversation on a ticket has none of its own: its files are the ticket's, so
+  # when the ticket is packed the composer says so (`ticket_packed`) and its rows lead to the ticket.
+  # **Any member may unpack a project chat** (`Forge.Operator.unpack_chat/2`), and the page is only
+  # a member's, so the button is drawn for whoever reads it; the context checks again.
+  defp load_archive(socket, chat, nil) do
+    summary = Forge.Archiving.summary({:chat, chat.id})
+    addresses = Forge.Accounts.addresses(ArchiveViews.user_ids(summary))
+
+    assign(socket,
+      archive: summary,
+      archive_by: ArchiveViews.by(summary, addresses),
+      ticket_packed: false
+    )
+  end
+
+  defp load_archive(socket, _chat, ticket),
+    do:
+      assign(socket,
+        archive: nil,
+        archive_by: nil,
+        ticket_packed: Forge.Archiving.packed?({:ticket, ticket.id})
+      )
+
+  # Where a packed row leads: a project chat's own notice, or the ticket's details.
+  defp mark_archived(rows, chat, _project, nil),
+    do: ArchiveViews.mark(rows, ~p"/chats/#{chat.id}?tab=talk", "chat")
+
+  defp mark_archived(rows, _chat, project, ticket),
+    do:
+      ArchiveViews.mark(
+        rows,
+        ~p"/tickets/#{project.name}/#{ticket.number}?details=archive",
+        "ticket"
+      )
 
   # A grant, a refusal or a withdrawal, then the page is read again.
   defp access_event(event, params, socket) do
@@ -596,6 +650,22 @@ defmodule ForgeWeb.ChatLive do
        |> ForgeWeb.Attaching.withdraw(Conversations.pool(socket.assigns.chat), params)
        |> load()}
 
+  # The archived notice's dialog (`ForgeWeb.ArchiveViews`): any member of the project may. A refusal
+  # is drawn in the notice, where it was pressed.
+  def handle_event("unpack", _params, socket) do
+    socket = assign(socket, :refusal, nil)
+
+    case Operator.unpack_chat(socket.assigns.chat, socket.assigns.current_scope.user) do
+      {:ok, unpacked} ->
+        {:noreply, socket |> put_flash(:info, ArchiveViews.unpacked(unpacked)) |> load()}
+
+      {:error, reason} ->
+        reason = if reason == :forbidden, do: :unpack_forbidden, else: reason
+        words = "Failed: " <> ForgeWeb.Operator.Actions.describe(reason)
+        {:noreply, socket |> ForgeWeb.Operator.Actions.refuse("unpack", words) |> load()}
+    end
+  end
+
   def handle_event("stop", _params, socket) do
     :ok = Operator.stop_chat(socket.assigns.chat, socket.assigns.current_scope.user)
     {:noreply, socket}
@@ -703,7 +773,7 @@ defmodule ForgeWeb.ChatLive do
         {:noreply,
          socket |> assign(draft: "", chat_error: nil) |> ForgeWeb.Attaching.sent() |> load()}
 
-      {:error, reason} when reason in [:ended, :step_over] ->
+      {:error, reason} when reason in [:ended, :step_over, :packed] ->
         {:noreply, socket |> assign(chat_error: {:dock, refusal(reason)}) |> load()}
 
       # Nothing typed and nothing that finished: nothing was sent, the agent is not woken. Files
@@ -721,6 +791,10 @@ defmodule ForgeWeb.ChatLive do
 
   # Refusals in words, for the page and for an event nobody drew a button for.
   defp refusal(:ended), do: "This conversation was ended. Start a new one to say that."
+
+  defp refusal(:packed),
+    do: "This conversation's files are packed. Unpack them to carry on."
+
   defp refusal(:step_over), do: "This step is over, so nothing more can be said in it."
   defp refusal(:step), do: "A step's conversation cannot be ended: it ends with its step."
   defp refusal(:close_ended), do: "This conversation was already ended."

@@ -67,6 +67,15 @@ defmodule Forge.Jobs.Job do
     # The latest session file the worker uploaded — `%{"key", "version"}` — which a resume on
     # another machine puts back (`docs/design/claude-code-events.md` § Resume).
     field :session_blob, :map
+    # Whether the store holds no session snapshot but the one `session_blob` names. False from the
+    # moment a new one is recorded until `Forge.Archiving.Sessions.prune/1` has deleted the rest, and
+    # for every row that predates it until a daily run has looked (`docs/design/storage.md`
+    # § Retention and archiving).
+    field :sessions_pruned, :boolean, default: true
+    # The size of the blobs this job holds, kept as they are written and deleted; used only for a
+    # project chat, whose blobs no ticket counts. Null: not counted yet, which only a row that
+    # predates the archive is; a job made since starts at 0.
+    field :blob_bytes, :integer, default: 0
     field :started_at, :utc_datetime
     field :finished_at, :utc_datetime
 
@@ -241,6 +250,15 @@ defmodule Forge.Jobs.Job do
     |> validate_number(:usage, greater_than_or_equal_to: 0)
     |> validate_outcome_only_when_finished()
     |> validate_ceiling_only_when_exhausted()
+    |> unpruned_when_session_recorded()
+  end
+
+  # A newer session snapshot is in the store beside the older ones, which only the daily run or the
+  # prune that follows the commit deletes: until then the row says so.
+  defp unpruned_when_session_recorded(changeset) do
+    if get_change(changeset, :session_blob),
+      do: put_change(changeset, :sessions_pruned, false),
+      else: changeset
   end
 
   # A ceiling is what `budget_exhausted` ran out of, so a job with any other outcome carrying one

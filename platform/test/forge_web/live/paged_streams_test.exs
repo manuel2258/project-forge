@@ -1,7 +1,7 @@
 defmodule ForgeWeb.PagedStreamsTest do
   @moduledoc """
   A job's stream, a ticket's and a conversation's Activity, and Talk, read a page at a time
-  (`docs/design/ui.md` § Activity, § The job page, § Talk; `docs/design/storage.md` § Retention):
+  (`docs/design/ui.md` § Activity, § The job page, § Talk; `docs/design/storage.md` § Retention and archiving):
   **no read of `events` returns more than a page**, what is drawn is the newest page in order, the
   next page is what reaching the old end loads, a call and its result are one line whichever pages
   they fall on, and a dropped socket reads back only as far as it had been, only in its own job.
@@ -425,9 +425,29 @@ defmodule ForgeWeb.PagedStreamsTest do
     end
   end
 
+  # The harness stream goes when the ticket is archived (`docs/design/storage.md` § Retention and
+  # archiving): a ticket done for forty days, none of its jobs live, then the daily run.
+  defp close!(ticket, at) do
+    import Ecto.Query
+
+    Forge.Repo.update_all(from(t in Forge.Tickets.Ticket, where: t.id == ^ticket.id),
+      set: [status: :done, closed_at: at]
+    )
+
+    Forge.Repo.update_all(from(j in Forge.Jobs.Job, where: j.ticket_id == ^ticket.id),
+      set: [status: :finished, outcome: :converged, finished_at: at]
+    )
+  end
+
+  defp swept! do
+    assert %{"archived" => 1, "stream_events" => n} = Forge.Archiving.Run.run()
+    n
+  end
+
   describe "a job swept while its page is open" do
-    setup %{job: job} do
+    setup %{job: job, ticket: ticket} do
       at = DateTime.utc_now() |> DateTime.add(-40 * 86_400) |> DateTime.truncate(:second)
+      close!(ticket, at)
 
       job =
         job
@@ -457,13 +477,12 @@ defmodule ForgeWeb.PagedStreamsTest do
       assert render(view) =~ "run-the-thing 3"
       refute has_element?(view, "[data-swept]")
 
-      assert {n, 1} = Forge.Events.Retention.sweep()
-      assert n == 10
+      assert swept!() == 10
 
       html = render(view)
       refute html =~ "run-the-thing"
       assert html =~ "sentence 3"
-      assert has_element?(view, "[data-swept]", "removed 30 days after this job ended")
+      assert has_element?(view, "[data-swept]", "removed when the ticket was archived on")
     end
 
     test "the page is read again as far back as it had been, not only the newest page", %{
@@ -479,7 +498,7 @@ defmodule ForgeWeb.PagedStreamsTest do
       view |> element("#job-earlier") |> render_click()
       assert render(view) =~ "sentence 1<"
 
-      assert {10, 1} = Forge.Events.Retention.sweep()
+      assert swept!() == 10
 
       # Seventy-five sentences are what is left, more than the newest page of fifty.
       assert render(view) =~ "sentence 1<"
@@ -494,10 +513,10 @@ defmodule ForgeWeb.PagedStreamsTest do
       {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}?tab=activity")
       assert render(view) =~ "run-the-thing 3"
 
-      assert {10, 1} = Forge.Events.Retention.sweep()
+      assert swept!() == 10
 
       refute render(view) =~ "run-the-thing"
-      assert has_element?(view, "[data-swept]", "removed 30 days after this job ended")
+      assert has_element?(view, "[data-swept]", "removed when the ticket was archived on")
     end
   end
 
@@ -510,6 +529,16 @@ defmodule ForgeWeb.PagedStreamsTest do
         chat
         |> Forge.Jobs.Job.progress_changeset(%{status: :finished, finished_at: at})
         |> Forge.Repo.update!()
+
+      # Ended for good forty days ago, which is what makes a project chat due.
+      Forge.Repo.insert!(%Events.Event{
+        actor: %{"kind" => "system", "id" => nil},
+        type: "chat.ended",
+        job_id: chat.id,
+        project_id: project.id,
+        payload: %{"reason" => "closed"},
+        inserted_at: at
+      })
 
       for n <- 1..3 do
         record(chat, "chat.message", %{"text" => "question #{n}"})
@@ -528,13 +557,13 @@ defmodule ForgeWeb.PagedStreamsTest do
       assert render(activity) =~ "run-the-thing 2"
       assert render(talk) =~ "1 action"
 
-      assert {6, 1} = Forge.Events.Retention.sweep()
+      assert swept!() == 6
 
       refute render(talk) =~ "1 action"
 
       refute render(activity) =~ "run-the-thing"
-      assert has_element?(activity, "[data-swept]", "removed 30 days after this job ended")
-      assert has_element?(talk, "[data-swept]", "removed 30 days after this job ended")
+      assert has_element?(activity, "[data-swept]", "removed when the chat was archived on")
+      assert has_element?(talk, "[data-swept]", "removed when the chat was archived on")
       assert render(talk) =~ "answer 3"
     end
   end

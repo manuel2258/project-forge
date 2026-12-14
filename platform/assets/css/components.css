@@ -873,6 +873,10 @@
   .ui-facts--dense .ui-fact { min-height: 26px; font-size: 12px; }
   .ui-facts--dense .ui-fact-value { font-size: 11.5px; }
   .ui-fact-value--danger { color: var(--danger); }
+  /* A value that wraps under the width it has rather than being cut (the `storage` fact: `archived
+     · unpacked until 27 Jan · 248 MB` is longer than a 375px phone's column). */
+  .ui-fact-value--wrap { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+  .ui-fact:has(.ui-fact-value--wrap) { padding-block: 6px; }
 
   /* WorkScreen.commit_message: the subject, a blank line, the body — as git keeps it. */
   .commit-message { display: flex; flex-direction: column; gap: 10px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; }
@@ -974,6 +978,61 @@
   .ui-sheet:focus { outline: none; }
   .ui-sheet-handle { width: 40px; height: 4px; flex-shrink: 0; margin: 0 auto 2px; border-radius: var(--radius-pill); background: var(--border); }
   .ui-sheet-title { font-size: 16px; font-weight: 600; line-height: 1.3; }
+
+  /* feedback/Dialog: a centred box over a dimmed page (ui.md § The confirm: Unpack's, the one
+     exception to asking in place). A native <dialog> that fills the window, transparent, with the
+     box in the middle and a form behind it that closes it. The box's height is in dvh, so a phone
+     with its keyboard up sees all of it; its body scrolls and its title and buttons stay. */
+  .ui-dialog-layer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 16px;
+    box-sizing: border-box;
+    border: 0;
+    background: var(--overlay);
+    color: var(--ink);
+    align-items: center;
+    justify-content: center;
+  }
+  .ui-dialog-layer[open] { display: flex; }
+  .ui-dialog-layer::backdrop { background: transparent; }
+  .ui-dialog {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    width: 100%;
+    max-width: 420px;
+    max-height: calc(100dvh - 32px);
+    box-sizing: border-box;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px 18px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background: var(--bg);
+    box-shadow: var(--shadow-panel);
+  }
+  .ui-dialog-title { margin: 0; flex-shrink: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }
+  .ui-dialog-body {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    font-size: 13.5px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .ui-dialog-body p { margin: 0; }
+  .ui-dialog-actions { display: flex; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .ui-dialog-scrim { position: absolute; inset: 0; margin: 0; }
+  .ui-dialog-scrim button { width: 100%; height: 100%; padding: 0; border: 0; background: transparent; color: transparent; cursor: default; }
 
   /* A link that stands alone in a line of text is still a phone target of 44px (ui.md § Space,
      sizes and targets): it grows to the height, its text where it was (UX pass, A8). */

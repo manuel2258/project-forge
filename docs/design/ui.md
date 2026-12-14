@@ -745,6 +745,21 @@ details (§ Access) — so that a person learns it once and the three places can
 scrolls inside the sheet and its foot, **Cancel · ◆ Grant**, stays in view while it does, and it
 shares the way sheet's body and foot rules and not a copy of them.
 
+### Dialogs
+
+**A centred box, for the one question a sheet is too small and a confirm too slight for**: a native
+`<dialog>` opened with `showModal()` from a dispatched event, as a sheet is
+(`ForgeWeb.UI.Feedback.dialog/1`), in the middle of the screen, its `max-height` in `dvh` with the
+body scrolling inside it. Focus is held in it and the page behind is inert, by the element; **Escape and
+a tap on the backdrop close it**, and the page's patches leave its `open` alone
+(`JS.ignore_attributes(["open"])`). Its buttons are named for the act, as the confirm's are — the first
+is the way out, drawn first (*Keep it packed*) — and the one that acts carries the event; opening it
+sends nothing. **Both are the large size (48px)**: the medium is 42px, under the phone's 44px target
+(§ Space, sizes and targets), which the browser test of the dialog holds to at least 44px. **It is used once, for unpacking an archived ticket or chat** (§ The details), because
+what it has to say — what comes back, what does not, for how long — is longer than a confirm's
+sentence, and a person has to read it before they press. Anything shorter is a confirm, and anything
+opened from the bottom is a sheet.
+
 ### The confirm
 
 **A second look is asked in place, never by the browser.** `ForgeWeb.UI.Decisions.confirm/1`
@@ -767,7 +782,10 @@ conversation, cancelling a ticket, taking one out of the merge queue, suspending
 making someone a node admin or a project admin, making yourself a project member, re-pinning a
 ticket, sending one on from a merge conflict and switching a schedule on (in neutral tone: it says
 what the schedule admits, how often in words, and that each ticket is admitted in the person's
-name; switching one off asks nothing).
+name; switching one off asks nothing). **Two things that spend or restore ask differently from the rest**:
+unpacking an archived ticket asks in the centred box of § Dialogs (the one exception to asking in
+place), and restoring a *packed* ticket asks in place, in the neutral tone, because it unpacks the
+ticket first (§ The details).
 
 ### The way forward
 
@@ -1072,9 +1090,9 @@ says how many there are. Recorded and not drawn is the rule.
 running counter the harness ticks, not something the job did, and it was 38% of every row the
 platform kept (ticket 64). The worker does not send it, the platform refuses it from any worker,
 and no figure is kept in its place. The transcript file still holds every one. **A finished job's
-stream is whole for the retention period only**: thirty days after the job ended its tool calls
+stream is whole until its ticket is archived**: thirty days after the ticket was done or cancelled its tool calls
 and notices are swept, and its stream says so (§ The job page); what a job said and what it
-reported stay (`storage.md` § Retention).
+reported stay (`storage.md` § Retention and archiving).
 
 **Why this used to be forbidden, and why it is not.** The rule was "no live transcript, no
 streaming log, no activity feed — nothing that invites watching agents work", from `vision.md`'s
@@ -2057,6 +2075,23 @@ true, and a fourth block, the warm build, only when the workflow declares one:
   (`workflow-grammar-v1.md` § Cancelling a ticket). It is rare and undoable, so it sits in the
   details rather than in the sheet of ways forward.
 
+- **An archived ticket** (ticket 114; `storage.md` § Retention and archiving). The facts gain a last
+  one, **storage**, in a value that wraps: *archived · 3.1 MB* for a ticket the archive has packed,
+  *archived · unpacked until 27 Jan · 248 MB* while it is unpacked, and the bytes its files weigh,
+  drawn by the one size label, for a ticket not yet archived. After the conflict notice a notice
+  (`#ticket-archive`) says it plainly: the date, what is packed and in how many bytes, how many files were removed, and **Unpack…** — **Unpack
+  again…** while it is unpacked, to move the date — drawn where Restore's right is: for whoever may
+  restore the ticket (a member of the project, `:use`; the server asks the same of a person, and of a
+  token Tickets *write*, which is Restore's guard). **Unpack… opens
+  the centred box** (§ Dialogs) and says four things, in this order: how much comes back on the disk, who
+  may read it until the date seven days on, that it is removed again then and the pack stays, and
+  **that the removed files do not come back** (by count). Its
+  buttons are **Keep it packed** and **Unpack**; the refusal of a person who may not is drawn where
+  the press was. A link to the notice (`?details=archive`) opens the details at it, and every place that
+  says *packed* links there. **Restore on a packed ticket** is a neutral confirm that says it unpacks
+  first, and a way forward's jump from a packed done ticket gains the same sentence in its confirm.
+  Nothing here is drawn for a ticket the archive has not reached.
+
 What the ticket's own jobs proposed is named here with a link to the project's Proposals, which is
 where a proposal is decided (`ticket-proposals.md` § Where it surfaces).
 
@@ -2191,6 +2226,15 @@ each read in place, are the way to each.
 **A closed row fetches nothing.** A document that refers to an image draws it with a lazy `img`
 inside the row's `<details>`, which a browser does not request until the row is opened.
 
+**What the archive has taken is drawn as taken** (ticket 114). A **packed** row does not unfold and
+carries no *Raw* and no link — it says it is packed, the words linking to the ticket's
+archive notice (§ The details) — and a **removed** row says it was removed and the date (an
+image, a video or a build is not text and is not kept); long names wrap rather than widen the row. The
+list asks the archive once per render for every row it draws (`Archiving.states/1`), never one row
+at a time. A page's row is the same. Unpacked, a packed row is an ordinary one again; a removed one
+stays removed. A document that refers to a removed or packed image draws the words in the image's
+place (a note) and a link to one keeps its words with the note after them.
+
 **People's files are listed here** (`attachments.md`), as file rows under *Built from*, with who
 attached them; earlier versions fold under the row as for any artifact. A withdrawn version says
 *withdrawn*, and a row's *Withdraw* action — shown to the person who attached it and to project
@@ -2278,9 +2322,12 @@ same page; at the start of the stream neither is drawn. A call and its result ar
 whichever pages they fall on. The Activity tab's count and the harness notices' count are counted
 by the database, not taken from the rows held. The ticket's Activity holds its stream in a bounded
 box of its own, so that loading more does not push *On the ticket* and the earlier jobs away for
-good. **A job swept after its retention period** (`storage.md` § Retention) shows one line, where the sweep stands among what was kept (the newest end, for a job not
-reopened) — *Tool calls and harness notices were removed 30 days after this job ended* — with
-a link to each of its transcript files, or *No transcript of it was recorded*. It is drawn only
+good. **A job swept when its ticket was archived** (`storage.md` § Retention and archiving) shows one line, where the sweep stands among what was kept (the newest end, for a job not
+reopened) — *Tool calls and harness notices were removed when the ticket was archived on 3 Dec 2026* — with
+a link to each of its transcript files, each of which says *packed* (and links to the ticket's Unpack) or *removed* once the
+archive has taken it, or *No transcript of it was recorded*. A job swept before the archive existed
+(a `job.swept` with a number of days and no `archived`) keeps its older words, *… were removed 30 days
+after this job ended*. It is drawn only
 once the sweep has recorded that the rows are gone, never while it has not (a job reopened after its
 sweep draws it beside its new rows). The conversation's Activity tab is this stream.
 
@@ -2512,12 +2559,20 @@ The ticket's Activity, and a project chat's, draws **a line for each request, gr
 covers, and *changed from what it asked* or *unasked*), refusal (with its comment), replacement and
 withdrawal, with who did it**. An act done through a grant reads **`Ana · via implementing #2`**
 (*via this chat* for a conversation), as an act through a token reads *via token*
-(`ForgeWeb.Format.via/1`). These events are kept for good (`storage.md` § Retention); none has the
+(`ForgeWeb.Format.via/1`). These events are kept for good (`storage.md` § Retention and archiving); none has the
 token's secret.
 
 ## Chats
 
 ### The list
+
+**An ended chat is archived 30 days after it ended** (ticket 114; `conversations.md` § Lifetime).
+Its page keeps its name, its messages and Talk, and draws a notice that its files are packed or removed
+(the same words as a ticket's, § The details) with **Unpack…** for a member of its project (`:use`),
+which opens the dialog of § Dialogs. A chat of a ticket is archived with the ticket and unpacked
+with it, and on a ticket that is packed the *New chat ›* row says **packed · unpack to open a chat**,
+linking to the ticket's archive notice: a conversation needs its files, so a packed ticket's chat
+cannot be opened or spoken to until the ticket is unpacked.
 
 `/chats`, `12c`. A top-level page: its title is the switch. A conversation that waits on a human is
 already in the queue; `/chats` is for finding one again — the one about the parser last week, the
@@ -4348,6 +4403,9 @@ own (it forces a full page load on the way in). Always the latest version.
   the *offline* count is the only sign.
 - **A newer version** published while the page is open shows *newer version · reload* in the bar;
   nothing reloads the frame by itself.
+- **A packed ticket's page** draws a notice in place of the frame, saying the ticket is packed and linking to the ticket's archive notice. **A removed file is drawn as removed inside a page**:
+  an image is replaced by the words drawn in it, and a video or any other removed file does not play and
+  offers no download (`pages.md` § The file door's answers).
 - **Read only** (a done or cancelled ticket, an ended project chat) says so in the bar with why, and
   the page's script is told so it can say so in its own way; a save it attempts anyway is refused
   and the bar says so.

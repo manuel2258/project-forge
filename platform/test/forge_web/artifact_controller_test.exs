@@ -123,6 +123,50 @@ defmodule ForgeWeb.ArtifactControllerTest do
     assert response(conn, 200) == ~s({"type":"result"}\n)
   end
 
+  # `docs/design/storage.md` § Retention and archiving: a file the archive took is neither missing
+  # nor a fault. The address answers 409 or 410 in words, plain text, under the policy every
+  # response here carries; a file that is merely not in the store is still a 404.
+  describe "a file the archive took" do
+    setup %{project: project, user: user} do
+      ticket = admitted(project, user)
+      key = "job/#{Ecto.UUID.generate()}/transcript-1.jsonl"
+      {:ok, _info} = Storage.put(key, ~s({"type":"result"}\n))
+      write_blob(ticket, "transcript-planning-1.jsonl", Storage.uri(key), user)
+
+      address =
+        ~p"/tickets/#{project.name}/#{ticket.number}/artifacts/transcript-planning-1.jsonl/1"
+
+      %{ticket: ticket, key: key, address: address}
+    end
+
+    test "packed is a 409 that says when and what to do, and sends none of it", ctx do
+      Forge.ArchivedFixtures.take!(ctx.ticket, ctx.key, :packed)
+      conn = get(ctx.conn, ctx.address)
+
+      assert response(conn, 409) =~ "packed when its ticket was archived on 2026-12-01"
+      assert response(conn, 409) =~ "Unpack the ticket"
+      refute response(conn, 409) =~ "result"
+      refute response(conn, 409) =~ ctx.key
+      assert get_resp_header(conn, "content-type") == ["text/plain; charset=utf-8"]
+      assert get_resp_header(conn, "content-security-policy") == ["default-src 'none'; sandbox"]
+      assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+    end
+
+    test "removed is a 410 that says it is not kept, and offers no unpack", ctx do
+      Forge.ArchivedFixtures.take!(ctx.ticket, ctx.key, :removed)
+      conn = get(ctx.conn, ctx.address)
+
+      assert response(conn, 410) =~ "removed when its ticket was archived on 2026-12-01"
+      assert response(conn, 410) =~ "not kept"
+      refute response(conn, 410) =~ "Unpack"
+    end
+
+    test "a file that is only missing from the store is still a 404", ctx do
+      :ok = Storage.delete(ctx.key)
+      assert get(ctx.conn, ctx.address).status == 404
+    end
+  end
+
   # `docs/design/ui.md` § Addressable artifact versions: anything that is not small text is a
   # download, never laid out — and a group's file is addressed by its name, slash and all.
   describe "a blob that is not text" do
@@ -505,7 +549,7 @@ defmodule ForgeWeb.ArtifactControllerTest do
       end
     end
 
-    # `docs/design/storage.md` § Retention: the line a swept conversation draws links its
+    # `docs/design/storage.md` § Retention and archiving: the line a swept conversation draws links its
     # transcripts, and none was recorded until a process's ending did.
     test "a process's transcript is recorded as a version when it ends, one a process", %{
       conn: conn,

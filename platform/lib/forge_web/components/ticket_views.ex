@@ -25,8 +25,8 @@ defmodule ForgeWeb.TicketViews do
 
   alias Forge.{Artifacts, Conversations, Git, Jobs, Projects}
   alias ForgeCore.Workflow
+  alias ForgeWeb.{ArchiveViews, Diff, FileType, Format, WorkScreen}
   alias ForgeWeb.Components.StepAccept
-  alias ForgeWeb.{Diff, FileType, Format, WorkScreen}
   alias ForgeWeb.Operator.{Actions, QuestionForm}
   alias ForgeWeb.WayForward
 
@@ -45,7 +45,7 @@ defmodule ForgeWeb.TicketViews do
            attachment.withdrawn ticket.warm_cleared page.published page.data_changed
            page.outside_access queue.snoozed queue.brought_back
            access.requested access.granted access.refused access.withdrawn
-           job.waiting_for_access)
+           job.waiting_for_access ticket.archived ticket.unpacked)
 
   @doc """
   Who an event of the ticket's Activity was made by, in the words the product uses: a person by
@@ -596,7 +596,27 @@ defmodule ForgeWeb.TicketViews do
     <section id="ticket-chats" class="ticket-section">
       <div class="flex items-center justify-between gap-3">
         <.eyebrow>Conversations</.eyebrow>
+        <%!-- A conversation on a packed ticket is handed its earlier transcripts, so opening one
+              must not unpack silently: it says so and leads to the button
+              (`docs/design/storage.md` § Retention and archiving). --%>
+        <p
+          :if={@archive && @archive.state == :packed}
+          id="ticket-chat-packed"
+          class="flex min-h-[46px] items-center text-sm text-ink-2"
+        >
+          <span>
+            packed ·
+            <.link
+              patch={~p"/tickets/#{@project.name}/#{@ticket.number}?details=archive"}
+              class="text-link hover:underline"
+            >
+              unpack
+            </.link>
+            to open a chat
+          </span>
+        </p>
         <.link
+          :if={!(@archive && @archive.state == :packed)}
           navigate={~p"/chats/new?project=#{@project.name}&ticket=#{@ticket.number}"}
           class="flex min-h-[46px] items-center text-sm text-link hover:underline"
         >
@@ -1291,6 +1311,17 @@ defmodule ForgeWeb.TicketViews do
             @capacity["seven_day"]
           )}
         </:fact>
+        <%!-- What the ticket's blobs weigh, from the counter the ticket keeps and never from a walk
+              of the store; not drawn until it has been counted. It wraps: `archived · unpacked
+              until 27 Jan · 248 MB` is longer than the column on a 375px phone
+              (`docs/design/ui.md` § The details). --%>
+        <:fact
+          :if={ArchiveViews.storage(@ticket.blob_bytes, @archive)}
+          label="storage"
+          wrap
+        >
+          {ArchiveViews.storage(@ticket.blob_bytes, @archive)}
+        </:fact>
       </.fact_list>
 
       <%!-- What the ticket holds is Docs' to list: a link says how many and opens it. --%>
@@ -1342,6 +1373,20 @@ defmodule ForgeWeb.TicketViews do
         />
       </div>
 
+      <%!-- What the archive did to the ticket, and the way to put it back for a week
+            (`docs/design/storage.md` § Retention and archiving). Said here and on no other view:
+            Steps, Changes and Activity look as they do on any done ticket. --%>
+      <ArchiveViews.archive_notice
+        :if={@archive}
+        id="ticket-archive"
+        summary={@archive}
+        by={@archive_by}
+        can_unpack={@can_unpack}
+        values={%{"ticket" => @ticket.id}}
+        refusal={@refusal}
+        now={@now}
+      />
+
       <%!-- The details name what this ticket's jobs proposed and send the decision to the project
             page, where every proposal on the project is in one place. --%>
       <div :if={@proposals != []} id="ticket-proposals">
@@ -1368,7 +1413,7 @@ defmodule ForgeWeb.TicketViews do
         now={@now}
       />
 
-      <.cancel_ticket ticket={@ticket} />
+      <.cancel_ticket ticket={@ticket} archive={@archive} now={@now} />
       <%!-- What the details' own buttons were refused, in the panel they were pressed in. --%>
       <Actions.refused
         id="details-refusal"
@@ -1557,6 +1602,12 @@ defmodule ForgeWeb.TicketViews do
 
   attr :ticket, :map, required: true
 
+  attr :archive, :map,
+    default: nil,
+    doc: "`Forge.Archiving.summary/1`: Restore of a packed ticket unpacks it"
+
+  attr :now, :any, default: nil
+
   # Cancelling is rare and undoable, so it is the last thing in the details, in red, rather than
   # among the ways forward: `workflow-grammar-v1.md` § Cancelling a ticket.
   defp cancel_ticket(assigns) do
@@ -1576,7 +1627,29 @@ defmodule ForgeWeb.TicketViews do
       <p class="text-[12.5px] text-ink-2">
         Cancelled: hidden everywhere but here. Restoring leaves it stuck in {@ticket.state}.
       </p>
+      <%!-- Restoring a packed ticket unpacks it first, by the same person: so it asks, in the
+            neutral tone and with the dialog's own facts, and a ticket that is not packed is
+            restored by one press as it always was (`docs/design/ui.md` § The confirm). --%>
+      <.confirm
+        :if={packed?(@archive)}
+        id="restore-ticket"
+        label="Restore"
+        act="Restore it"
+        sentence={
+          ArchiveViews.restore_sentence(
+            "Restore this ticket? It will be stuck in #{@ticket.state}.",
+            @archive,
+            @now
+          )
+        }
+        tone="neutral"
+        size="lg"
+        fill
+        phx-click="restore-ticket"
+        phx-value-ticket={@ticket.id}
+      />
       <button
+        :if={!packed?(@archive)}
         type="button"
         id="restore-ticket"
         phx-click="restore-ticket"
@@ -1588,6 +1661,9 @@ defmodule ForgeWeb.TicketViews do
     </div>
     """
   end
+
+  defp packed?(%{state: :packed}), do: true
+  defp packed?(_archive), do: false
 
   # Re-pinning changes what every later job reads (`workflow-grammar-v1.md` § Pinning): weighty,
   # not destructive, so it is asked in place in the neutral tone.
@@ -1629,6 +1705,18 @@ defmodule ForgeWeb.TicketViews do
         </summary>
         <pre class="overflow-x-auto font-mono whitespace-pre-wrap text-ink-2">{ForgeCore.Error.format(@errors)}</pre>
       </details>
+      <%!-- Archived tickets are the old ones, and the old ones are those whose pin stops being read:
+            the notice and its Unpack are here as well as in the details, which this page has not. --%>
+      <ArchiveViews.archive_notice
+        :if={@archive}
+        id="ticket-archive"
+        summary={@archive}
+        by={@archive_by}
+        can_unpack={@can_unpack}
+        values={%{"ticket" => @ticket.id}}
+        refusal={@refusal}
+        now={@now}
+      />
       <div :if={@drift && @ticket.status in Forge.Tickets.Ticket.open_statuses()} id="pin-drift">
         <p class="text-sm/[1.55] text-ink-2">
           {@project.default_branch} has a workflow it can be pinned to instead.
@@ -1637,7 +1725,7 @@ defmodule ForgeWeb.TicketViews do
       </div>
       <div class="mt-3 flex flex-col gap-2">
         <.hold_button ticket={@ticket} />
-        <.cancel_ticket ticket={@ticket} />
+        <.cancel_ticket ticket={@ticket} archive={@archive} now={@now} />
       </div>
       <Actions.refused
         id="unreadable-refusal"

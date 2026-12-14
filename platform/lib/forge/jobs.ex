@@ -422,9 +422,12 @@ defmodule Forge.Jobs do
     do: {:cont, {:ok, found, absent ++ [name]}}
 
   defp input(_repo, ticket, repo_path, "changeset") do
-    with {:ok, head} <- Git.resolve(repo_path, "refs/heads/" <> ticket.branch),
-         {:ok, diff} <- Git.diff(repo_path, ticket.base_commit, head) do
-      {:ok, %Input{name: "changeset", version: head, content: diff}}
+    # **The diff is not stored**: the row keeps the commit and the base it was taken from, and
+    # `assignment_for/4` computes the diff at hand-out (`with_diff/2`) from those two
+    # (`docs/design/job-prompt.md` § The ticket's base). The base is recorded because an update step
+    # moves the ticket's, and a job made before the move is still diffed from the one it was made on.
+    with {:ok, head} <- Git.resolve(repo_path, "refs/heads/" <> ticket.branch) do
+      {:ok, %Input{name: "changeset", version: head, base: ticket.base_commit, content: nil}}
     end
   end
 
@@ -743,11 +746,8 @@ defmodule Forge.Jobs do
          {:ok, secrets} <- secrets_for(job, worker),
          {:ok, token, _row} <- Tokens.issue_for_job(job, ticket, project),
          {:ok, started} <- mark_started(job, worker, credential),
-         assignment =
-           started
-           |> assignment(ticket, project, token)
-           |> Map.put("credential", wire)
-           |> put_secrets(secrets),
+         {:ok, assignment} <- assignment_for(started, ticket, project, token),
+         assignment = assignment |> Map.put("credential", wire) |> put_secrets(secrets),
          :ok <- Workers.push(worker.id, {:assign, assignment}) do
       {:ok, _worker} = Workers.busy(worker)
       :ok = Grants.mark_told(started.id)
@@ -1166,6 +1166,14 @@ defmodule Forge.Jobs do
   @doc "What the worker is told when a job is assigned. See `docs/design/worker-channel.md`."
   @spec assignment(Job.t(), Ticket.t() | nil, Forge.Projects.Project.t(), String.t()) :: map()
   def assignment(%Job{} = job, ticket, project, git_token) do
+    {:ok, assignment} = assignment_for(job, ticket, project, git_token)
+    assignment
+  end
+
+  # The same, answering `{:error, _}` where the `changeset` input's diff could not be taken, which
+  # `assign/2` answers like its other refusals. `assignment/4` is the form that crashes instead, for
+  # a caller that has no refusal to make.
+  defp assignment_for(%Job{} = job, ticket, project, git_token) do
     # Per assignment, not per job: a resumed run uploads its own transcript, and the store
     # refuses to overwrite one that is already there.
     transcript = Storage.Key.job(job.id, "transcript-#{job.attempt}-#{Storage.Key.nonce()}.jsonl")
@@ -1178,64 +1186,95 @@ defmodule Forge.Jobs do
     # pool, whatever is claimed or withdrawn while this is built (`Forge.Attachments.pool/1`).
     files = Attachments.pool(Conversations.pool(job))
 
-    %{
-      "job_id" => job.id,
-      "kind" => Atom.to_string(job.kind),
-      # Which driver runs it; nil for a command, which has none. A worker from before a job had a
-      # harness reads no such key, and runs its own.
-      "harness" => harness(job),
-      "spec" => job |> runtime_spec(ticket, files, timeout) |> Spec.to_json() |> Jason.decode!(),
-      "git" =>
-        %{
-          "url" => Url.for_worker(project),
-          "token" => git_token,
-          "branch" => branch(job, ticket),
-          "base" => ticket && ticket.base_commit
-        }
-        |> put_default_branch(job, project),
-      "store" =>
-        %{
-          "transcript_key" => transcript,
-          # Used when the job stops, not when it starts, so it lives as long as the job may: its
-          # preparation and then its whole clock, which the worker starts only once the clone and
-          # the seed are ready (`docs/design/storage.md` § Serving) — and no longer than the job:
-          # it names it, and is refused once the job has ended.
-          "transcript_token" =>
-            Storage.Token.sign(:put, transcript,
-              job: job.id,
-              outlasting_ms: timeout + preparation_margin_ms()
-            )
-        }
-        |> Map.merge(session_upload(job, timeout)),
-      # The files people attached, with a token to fetch each: the pool as it stands now, so a run
-      # that waited is handed what was attached while it did (`docs/design/attachments.md`
-      # § Delivery). A command has none (`command_assignment/4`).
-      "attachments" => Attachments.deliveries(files, job.id, preparation_margin_ms()),
-      # Every job, workflow and chat alike, with no grammar key: an unread file costs nothing
-      # (`docs/design/ticket-proposals.md` § Reading the backlog).
-      "backlog" => Backlog.compose(project),
-      # The same text for every project, so a job sees nothing of another's. It is sent rather than
-      # compiled into the worker so that it matches the platform that assigns it
-      # (`docs/design/changelog.md` § Delivery).
-      "changelog" => Forge.Changelog.text(),
-      "seed" => seed(project, job),
-      # The job's own figures, from the row it was admitted with, rather than one number for
-      # every job (`docs/design/provisioning.md` § What a job asks for). `cpu_weight` stays a
-      # constant and is not `cores`: the slice gets a proportional *share*, never a quota, so a
-      # command with the machine to itself uses all of it — `cores` is what the gate reserved,
-      # which is a different question from what the unit is allowed to run at.
-      "slice" => %{
-        "memory_max" => job.memory_max || Workers.slice_bytes(),
-        "cpu_weight" => Workers.config(:cpu_weight, 100)
-      },
-      # The wire's name for the run's time limit, unchanged so that no worker protocol is bumped.
-      "wall_clock_ms" => timeout
-    }
-    |> Map.merge(resume_keys(job))
-    |> Map.merge(chat_assignment(job))
-    |> Map.merge(command_logs(job))
-    |> Map.merge(group_outputs(job, timeout))
+    with {:ok, spec} <- job |> runtime_spec(ticket, files, timeout) |> with_diff(project) do
+      %{
+        "job_id" => job.id,
+        "kind" => Atom.to_string(job.kind),
+        # Which driver runs it; nil for a command, which has none. A worker from before a job had a
+        # harness reads no such key, and runs its own.
+        "harness" => harness(job),
+        "spec" => spec |> Spec.to_json() |> Jason.decode!(),
+        "git" =>
+          %{
+            "url" => Url.for_worker(project),
+            "token" => git_token,
+            "branch" => branch(job, ticket),
+            "base" => ticket && ticket.base_commit
+          }
+          |> put_default_branch(job, project),
+        "store" =>
+          %{
+            "transcript_key" => transcript,
+            # Used when the job stops, not when it starts, so it lives as long as the job may: its
+            # preparation and then its whole clock, which the worker starts only once the clone and
+            # the seed are ready (`docs/design/storage.md` § Serving) — and no longer than the job:
+            # it names it, and is refused once the job has ended.
+            "transcript_token" =>
+              Storage.Token.sign(:put, transcript,
+                job: job.id,
+                outlasting_ms: timeout + preparation_margin_ms()
+              )
+          }
+          |> Map.merge(session_upload(job, timeout)),
+        # The files people attached, with a token to fetch each: the pool as it stands now, so a run
+        # that waited is handed what was attached while it did (`docs/design/attachments.md`
+        # § Delivery). A command has none (`command_assignment/4`).
+        "attachments" => Attachments.deliveries(files, job.id, preparation_margin_ms()),
+        # Every job, workflow and chat alike, with no grammar key: an unread file costs nothing
+        # (`docs/design/ticket-proposals.md` § Reading the backlog).
+        "backlog" => Backlog.compose(project),
+        # The same text for every project, so a job sees nothing of another's. It is sent rather than
+        # compiled into the worker so that it matches the platform that assigns it
+        # (`docs/design/changelog.md` § Delivery).
+        "changelog" => Forge.Changelog.text(),
+        "seed" => seed(project, job),
+        # The job's own figures, from the row it was admitted with, rather than one number for
+        # every job (`docs/design/provisioning.md` § What a job asks for). `cpu_weight` stays a
+        # constant and is not `cores`: the slice gets a proportional *share*, never a quota, so a
+        # command with the machine to itself uses all of it — `cores` is what the gate reserved,
+        # which is a different question from what the unit is allowed to run at.
+        "slice" => %{
+          "memory_max" => job.memory_max || Workers.slice_bytes(),
+          "cpu_weight" => Workers.config(:cpu_weight, 100)
+        },
+        # The wire's name for the run's time limit, unchanged so that no worker protocol is bumped.
+        "wall_clock_ms" => timeout
+      }
+      |> Map.merge(resume_keys(job))
+      |> Map.merge(chat_assignment(job))
+      |> Map.merge(command_logs(job))
+      |> Map.merge(group_outputs(job, timeout))
+      |> then(&{:ok, &1})
+    end
   end
+
+  # **The `changeset` input's diff, taken now**, from the commit and the base its stored input names
+  # (`input/4`). Made valid text first, as `Artifacts.printable/1` makes a log: the spec goes out as
+  # JSON, which raw bytes would raise in, at hand-out instead of at creation — the site ticket 112
+  # names, moved. An input that holds its content already (a row made before the diff was left out)
+  # is handed as stored. A diff git refuses is an error `assign/2` answers as it does its other refusals.
+  defp with_diff(%Spec{inputs: inputs} = spec, project) do
+    repo_path = Projects.repo_path(project)
+
+    Enum.reduce_while(inputs, {:ok, []}, fn
+      %Input{name: "changeset", content: nil, base: base} = input, {:ok, done}
+      when is_binary(base) ->
+        case Git.diff(repo_path, base, input.version) do
+          {:ok, diff} -> {:cont, {:ok, [%{input | content: printable_diff(diff)} | done]}}
+          {:error, reason} -> {:halt, {:error, {:changeset_diff, reason}}}
+        end
+
+      input, {:ok, done} ->
+        {:cont, {:ok, [input | done]}}
+    end)
+    |> case do
+      {:ok, done} -> {:ok, %{spec | inputs: Enum.reverse(done)}}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp printable_diff(diff),
+    do: diff |> String.replace_invalid() |> String.replace(<<0>>, "\uFFFD")
 
   # Where the run's harness session goes, one file per upload under a prefix of its own — a
   # conversation uploads after every turn — with a token that lives as long as the run may
@@ -2279,7 +2318,7 @@ defmodule Forge.Jobs do
 
     payload = json_safe(payload)
 
-    # **A running counter, not recorded** (`docs/design/storage.md` § Retention): refused here, so
+    # **A running counter, not recorded** (`docs/design/storage.md` § Retention and archiving): refused here, so
     # a worker of any release that still sends one cannot write them back into the log.
     if thinking_tokens?(type, payload),
       do: Logger.debug("refused a thinking_tokens notice for job #{job_id}"),
@@ -2448,7 +2487,10 @@ defmodule Forge.Jobs do
   time this is called, so there is nothing left for the platform to push.
   """
   @spec complete(String.t(), Result.t()) :: {:ok, Job.t()} | {:error, :already_recorded | term()}
-  def complete(job_id, %Result{} = result) do
+  def complete(job_id, %Result{} = result),
+    do: job_id |> do_complete(result) |> pruned(job_id)
+
+  defp do_complete(job_id, %Result{} = result) do
     result = moved_without_outcome(result)
     job = get!(job_id)
     ticket = job.ticket_id && Tickets.get!(job.ticket_id)
@@ -3373,7 +3415,8 @@ defmodule Forge.Jobs do
   Records a run's transcript as a version of `name` in `scope` — a ticket's id, or `{:job, id}` for
   a conversation, which has no ticket of its own to hold it — when the result names one that is the
   job's own key. One version a run: a conversation's transcript is a version each time its process
-  ends (`docs/design/storage.md` § Retention, which links them from the line a swept job draws).
+  ends (`docs/design/storage.md` § Retention and archiving: the line a swept job draws links them, or
+  says the archive packed or removed them).
   """
   @spec put_transcript(
           Multi.t(),
@@ -3462,6 +3505,16 @@ defmodule Forge.Jobs do
     do: Git.resolve(repo_path, "refs/heads/" <> default)
 
   defp tip_or_resolve(tip, _repo_path, _default), do: {:ok, tip}
+
+  # **A newer session is recorded, so the older ones go** (`Forge.Archiving.Sessions`): after the
+  # commit, never inside it, and never a reason for the reply to fail — what it cannot delete the
+  # daily run does.
+  defp pruned({:ok, _job} = reply, job_id) do
+    Forge.Archiving.Sessions.after_record(job_id)
+    reply
+  end
+
+  defp pruned(reply, _job_id), do: reply
 
   # What any run adds to its job, however it ended.
   defp accounting(job, %Result{} = result) do
@@ -3633,7 +3686,10 @@ defmodule Forge.Jobs do
   """
   @spec hibernate(String.t(), String.t() | nil, String.t() | nil, map() | nil, String.t() | nil) ::
           {:ok, Job.t()} | {:error, term()}
-  def hibernate(job_id, commit, reason, result \\ nil, kept \\ nil) do
+  def hibernate(job_id, commit, reason, result \\ nil, kept \\ nil),
+    do: job_id |> do_hibernate(commit, reason, result, kept) |> pruned(job_id)
+
+  defp do_hibernate(job_id, commit, reason, result, kept) do
     job = get!(job_id)
     # What a swap of this run's credential already counted is not counted again.
     result = Swap.netted_result(job.id, result)

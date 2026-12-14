@@ -569,6 +569,14 @@ defmodule ForgeWeb.Api.Render do
     }
   end
 
+  @doc """
+  What an unpack answers (`Forge.Archiving.unpack/2`): the files and bytes it put back and the
+  moment the ticket's files stay readable until, as ISO 8601. Both doors that unpack render it.
+  """
+  @spec unpacked(Forge.Archiving.unpacked()) :: map()
+  def unpacked(%{restored: restored, bytes: bytes, until: until}),
+    do: %{restored: restored, bytes: bytes, until: DateTime.to_iso8601(until)}
+
   @doc "A file withdrawn: its record, which stays, and who withdrew it and why."
   def withdrawn(%Forge.Attachments.Attachment{} = a) do
     %{

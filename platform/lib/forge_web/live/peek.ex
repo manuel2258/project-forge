@@ -134,10 +134,10 @@ defmodule ForgeWeb.Peek do
       </button>
       <div :if={@open} id={"#{@id}-body"} class="peek-body">
         <FileType.document_body :if={match?({:ok, _}, @read)} body={elem(@read, 1)} />
-        <p :if={!match?({:ok, _}, @read)} class="peek-note">{why(@read)}</p>
+        <p :if={!match?({:ok, _}, @read)} class="peek-note">{ArtifactRead.why(@read)}</p>
         <div class="peek-foot">
           <.link
-            :if={@read != {:error, :withdrawn}}
+            :if={ArtifactRead.raw?(@read)}
             href={@raw}
             class="ui-btn ui-btn--outline ui-btn--md"
           >
@@ -156,10 +156,4 @@ defmodule ForgeWeb.Peek do
     </div>
     """
   end
-
-  defp why({:error, :withdrawn}), do: "This file was withdrawn: its bytes are gone."
-  defp why({:error, :not_found}), do: "This version is not here."
-  defp why({:error, :not_text}), do: "This is not text: Raw is the file itself."
-  defp why({:error, :changeset}), do: "A changeset is read in Changes."
-  defp why({:error, _reason}), do: "This version could not be read just now. Raw may still be."
 end

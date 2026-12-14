@@ -47,7 +47,7 @@ Each is *none*, *read* or *write*; write includes read.
 
 | area | read | write |
 |---|---|---|
-| **Tickets** | a ticket, its timeline, jobs and command logs, the review, proposals, the queue | open a ticket, hold, release, stop, run again, extend, cancel, restore, retitle, milestone of a ticket, move in the order, take over, hand back, keep work, accept or decline a proposal |
+| **Tickets** | a ticket, its timeline, jobs and command logs, the review, proposals, the queue | open a ticket, hold, release, stop, run again, extend, cancel, restore, unpack an archived ticket, retitle, milestone of a ticket, move in the order, take over, hand back, keep work, accept or decline a proposal |
 | **Decisions** | *(adds nothing)* | answer a question, approve or reject a transition, move a ticket to any step |
 | **Documents** | every document, every version, raw bytes | a new version; files attached with any write the token may make; withdrawing an attachment |
 | **Pages** | a ticket's pages and their data | put and delete keys |

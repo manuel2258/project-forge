@@ -70,13 +70,45 @@ defmodule ForgeWeb.PageViews do
   """
   @spec docs(where(), %{String.t() => map()}, String.t() | nil) :: [map()]
   def docs(where, jobs \\ %{}, only_by \\ nil) do
-    for %{page: page, version: latest} <- Pages.list(scope(where)),
-        is_nil(only_by) or latest.job_id == only_by do
-      entry(where, page, latest, jobs)
+    listed =
+      for %{page: page, version: latest} <- Pages.list(scope(where)),
+          is_nil(only_by) or latest.job_id == only_by,
+          do: {page, latest}
+
+    keys = index_keys(Enum.map(listed, &elem(&1, 1)))
+    for {page, latest} <- listed, do: entry(where, page, latest, jobs, keys[latest.id])
+  end
+
+  @doc """
+  What the archive did to a page version's entry (`index.html`): `%{state, at, href, noun}`
+  (`ForgeWeb.ArchiveViews.archived/3`) when it took it, else nil. A page whose entry is packed
+  has nothing to draw in its frame, so its screen says so (`ForgeWeb.PageLive`).
+  """
+  @spec archived(Forge.Pages.Version.t(), String.t(), String.t()) :: map() | nil
+  def archived(%{files: files}, href, noun) do
+    with id when is_binary(id) <- files["index.html"],
+         uri when is_binary(uri) <-
+           Repo.one(from v in Forge.Artifacts.Version, where: v.id == ^id, select: v.blob_uri) do
+      ForgeWeb.ArchiveViews.archived(%{blob_uri: uri}, href, noun)
+    else
+      _no_entry -> nil
     end
   end
 
-  defp entry(where, page, latest, jobs) do
+  # The store key of each page version's `index.html`, in one query: what the archive's mark on a
+  # page's row is looked up by (`ForgeWeb.ArchiveViews.mark/3`). A page is packed when its entry is.
+  defp index_keys(versions) do
+    ids = for v <- versions, id = v.files["index.html"], do: id
+
+    by_id =
+      from(v in Forge.Artifacts.Version, where: v.id in ^ids, select: {v.id, v.blob_uri})
+      |> Repo.all()
+      |> Map.new(fn {id, uri} -> {id, ForgeWeb.ArchiveViews.key_of(%{blob_uri: uri})} end)
+
+    Map.new(versions, &{&1.id, by_id[&1.files["index.html"]]})
+  end
+
+  defp entry(where, page, latest, jobs, key) do
     earlier = Pages.versions(page) |> Enum.reject(&(&1.version == latest.version))
     numbers = artifact_numbers(earlier)
 
@@ -89,7 +121,8 @@ defmodule ForgeWeb.PageViews do
         href: open_path(where, page.name),
         author: by(latest, jobs),
         at: latest.inserted_at,
-        body: nil
+        body: nil,
+        key: key
       },
       earlier:
         for version <- earlier, number = numbers[version.files["index.html"]] do

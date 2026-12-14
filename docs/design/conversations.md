@@ -117,8 +117,8 @@ the transcript's `transcript/1` adds the tool calls and their results the transc
 
 `chat.turn` is written by the platform when it records the turn (§ Spend). `job.harness.finished`
 also arrives once a turn and is not the boundary. Tool calls and the rest of the harness stream
-stay in the log beside them, unprojected, **for the retention period** (`storage.md` § Retention):
-thirty days after the conversation went idle its tool calls and notices are swept, and what is left
+stay in the log beside them, unprojected, **until the conversation is archived** (`storage.md` §
+Retention and archiving): thirty days after a project chat ended for good — or after its ticket was done or cancelled, for a chat on a ticket — its tool calls and notices are swept, and what is left
 is what a person said and what they were told — `chat.message`, `text`, `delivered` and `chat.turn`
 are kept for good — with a line where the rest was. A conversation's transcript file is recorded as
 a version (`transcript-chat.jsonl`) each time its process ends, which is what that line links.
@@ -672,6 +672,19 @@ have moved, which is why a refusal says so rather than the manifest pretending t
 
 ## Lifetime
 
+- **An ended chat is archived 30 days on, and a packed one cannot be spoken to** (ticket 114).
+  A project chat that has ended for good (`Conversations.ended_ids/1`) is due
+  for the archive 30 days after its latest `chat.ended`; a chat on a ticket goes with its ticket
+  (`storage.md` § What archiving does to a ticket). Archiving packs its files that are text (its
+  `transcript-chat.jsonl` among them), removes the rest and sweeps
+  its harness stream, and records `chat.archived` on it; **its messages, turns and lifecycle events stay**.
+  A chat that is packed cannot be sent to and **a conversation cannot be opened on a packed ticket**:
+  `Conversations.sendable/2` and `Conversations.open` answer `{:error, :packed}`, because a
+  conversation needs its files. Unpacking returns the text for 7 days
+  (`Operator.unpack_chat/2`, any member of the project, for a project chat only; a ticket's chats are
+  unpacked with the ticket by `Operator.unpack/2`) and the chat is then as it was, whatever was removed
+  staying removed. A chat that never ends is never archived.
+
 - **A chat holds its slice while it lives.** First come, first served: a pending job waits for a
   free slice like any other, and a conversation is not evicted to make room. This is the same
   rule a job parked on a blocking question already follows, and its failure mode is the same and
@@ -854,8 +867,8 @@ one quiet line — *The reply was
   `BEFORE UPDATE OR DELETE` trigger (`20260911201847_create_events.exs`) and `events.job_id` is
   `on_delete: :restrict`, so deleting a conversation means deleting from an append-only log. The
   one thing the trigger now lets go is the harness's stream — the tool calls and notices between
-  the words — which the sweep removes 30 days after the conversation ends (§ Messages are a
-  projection, `storage.md` § Retention); the messages, the turns and every lifecycle event stay. What
+  the words — which the archive sweeps 30 days after the conversation ends (§ Messages are a
+  projection, `storage.md` § Retention and archiving); the messages, the turns and every lifecycle event stay. What
   is reclaimed is what is actually large and actually dead: `chat/<id>` is deleted once its work
   is merged, by `Merge.perform_chat/2` after the pin exists (§ Commits), or abandoned (below). A
   conversation is text, and text is not what fills a disk.

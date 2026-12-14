@@ -292,12 +292,32 @@ defmodule ForgeWeb.BuildViews do
   attr :log, :map, default: nil, doc: "`Forge.Jobs.command_log/2`'s answer"
   attr :job, :map, required: true
 
+  attr :unpack_href, :string,
+    default: nil,
+    doc: "the ticket's details, where Unpack is: what a log the archive took leads to"
+
   @doc """
   The output of a command, newest at the bottom, in a pane that follows it while it runs. The log
   file itself carries no times (`docs/design/commands.md`): they are drawn from the lines the
   worker streamed, and after the command ends from the times kept beside the log.
   """
   def command_log(%{log: nil} = assigns), do: ~H""
+
+  # **A log the archive took is said so, and not drawn as a command that wrote nothing**
+  # (`Forge.Jobs.CommandLog`'s `gone`): *packed · unpack the ticket to read it*, or removed.
+  def command_log(%{log: %{gone: {state, at}}} = assigns) do
+    archived = %{state: state, at: at, href: assigns.unpack_href, noun: "ticket"}
+    assigns = assign(assigns, :archived, archived)
+
+    ~H"""
+    <section id="job-output" class="job-output" aria-label="Output">
+      <.eyebrow>Output</.eyebrow>
+      <p id="job-output-archived" class="job-none">
+        <ForgeWeb.ArchiveViews.row_words archived={@archived} />
+      </p>
+    </section>
+    """
+  end
 
   def command_log(assigns) do
     rows = log_rows(assigns.log.lines, assigns.log.shown_from)

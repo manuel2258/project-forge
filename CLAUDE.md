@@ -204,14 +204,24 @@ operator attaches, and `docs/design/worker-channel.md` § Protocol 13 for the wi
 the bind mount on a real machine, whether Claude Code or Codex can read an image from the folder (Codex
 has never run against OpenAI here), drop and paste on a phone, and a 500 MiB body through a proxy.
 
-`docs/design/storage.md` § Retention is the standard for what the event log keeps: every lifecycle
-event for good, and of a job's harness stream only `text`, `delivered`, `started`, `finished`,
-`rate_limit` and `memory`, the rest swept 30 days after the job ended (`FORGE_HARNESS_RETENTION_DAYS`)
-by a daily sweep and a trigger that shares its one list (`forge_event_swept/1`); `thinking_tokens` is
-never recorded. **It is built** (ticket 64), with a job's stream, a ticket's and a conversation's
+`docs/design/storage.md` § Retention and archiving is the standard for what the event log and the store
+keep: every lifecycle event for good, and of a job's harness stream only `text`, `delivered`, `started`,
+`finished`, `rate_limit` and `memory`, the rest swept when its ticket is **archived**, 30 days after it is
+done or cancelled (`FORGE_ARCHIVE_DAYS`; `FORGE_HARNESS_RETENTION_DAYS` is no longer read and the
+platform refuses to start with it set), by a daily run and a trigger that shares its one list
+(`forge_event_swept/1`); `thinking_tokens` is never recorded. **It is built** (ticket 64), with a job's stream, a ticket's and a conversation's
 Activity, the raw log and Talk read a page at a time from the database and read back as far after a
 dropped socket, and `limit` and `before` on the API's two event endpoints. **Not verified here:**
 loading on a touch scroll on a real phone, and `VACUUM FULL` of a real node's `events` during a deploy.
+
+The same note is the standard for **archiving a ticket** (ticket 114): 30 days after a ticket is done or
+cancelled (or a project chat has ended) its text files are packed into one `pack/<subject>/<n>.tar.zst`
+(OTP's `:zstd`, no dependency) and its binary files and builds are removed (a done release ticket's release files are kept), a door answering a packed
+file 409 `packed` and a removed one 410 `removed`; a person **unpacks** a ticket for seven days from its
+page, the API or MCP; a job's session snapshots are pruned once a newer one is recorded; and a changeset
+input no longer stores its diff, which the platform computes at hand-out. **It is built** (ticket 114), a
+migration and no worker protocol bump; its § Not verified here is what no real node has yet shown. *Archived*
+is a ticket's state and *packed* and *removed* a file's; it is not `docs/design/archive.md`'s retired folder.
 
 `docs/design/git-hosting.md` § Git LFS is the standard for large files in a hosted repository: the LFS
 batch API, download and upload beside the smart-HTTP requests with the same token, objects kept in
@@ -326,7 +336,7 @@ relaxes a check — the suite runs against a real database either way.
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
 `installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs` and
 `sim_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
-UI ticket. Their 49 tests (23, 7, 2, 16 and 1: ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
+UI ticket. Their 50 tests (23, 7, 2, 17 and 1: ticket 114 added the archived notice and its Unpack dialog to the fourth; ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
 chromedriver pool's size to the first; ticket 86 counted 29 in the first three) start a Chromium each, in the e2e tier, except that one,
 which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The

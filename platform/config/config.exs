@@ -268,9 +268,10 @@ config :phoenix, :filter_parameters, ["password", "secret", "token"]
 # docs/design/capacity.md.
 config :forge, Forge.Spend, daily_tokens: nil
 
-# How long after a job ended its harness stream is swept, and how often the sweep runs
-# (`docs/design/storage.md` § Retention). `FORGE_HARNESS_RETENTION_DAYS` sets the days.
-config :forge, Forge.Events.Retention,
+# How long after a ticket (or an ended project chat) was done or cancelled it is archived, and how
+# often the run is made (`docs/design/storage.md` § Retention and archiving). `FORGE_ARCHIVE_DAYS`
+# sets the days.
+config :forge, Forge.Archiving,
   days: 30,
   every_ms: :timer.hours(24),
   first_after_ms: :timer.minutes(10)

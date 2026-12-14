@@ -59,7 +59,8 @@ defmodule Forge.Look.Setups do
     "explore" => Forge.Look.Setups.Explore,
     "credential_rules" => Forge.Look.Setups.CredentialRules,
     "access" => Forge.Look.Setups.Access,
-    "windows" => Forge.Look.Setups.Windows
+    "windows" => Forge.Look.Setups.Windows,
+    "archive" => Forge.Look.Setups.Archive
   }
 
   @doc """

@@ -95,7 +95,7 @@ defmodule Forge.Application do
         Forge.ImageBuilds.Runner,
         Forge.Attachments.Sweeper,
         Forge.Pages.Bursts,
-        Forge.Events.Retention.Sweeper,
+        Forge.Archiving.Sweeper,
         Forge.Queue.Snoozes.Sweeper,
         Forge.Git.Lfs.Sweeper,
         Forge.Schedules.Runner

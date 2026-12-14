@@ -50,7 +50,8 @@ defmodule ForgeWeb.PageLive do
     open(socket, project, {:ticket, ticket.id}, page_name, %{
       back: ~p"/tickets/#{project.name}/#{ticket.number}?tab=docs",
       back_label: "#{project.name}##{ticket.number}",
-      path: ~p"/tickets/#{project.name}/#{ticket.number}/pages/#{page_name}"
+      path: ~p"/tickets/#{project.name}/#{ticket.number}/pages/#{page_name}",
+      unpack: {~p"/tickets/#{project.name}/#{ticket.number}?tab=docs&details=archive", "ticket"}
     })
   end
 
@@ -65,9 +66,17 @@ defmodule ForgeWeb.PageLive do
     open(socket, project, scope, page_name, %{
       back: ~p"/chats/#{chat.id}",
       back_label: "chat",
-      path: ~p"/chats/#{chat.id}/pages/#{page_name}"
+      path: ~p"/chats/#{chat.id}/pages/#{page_name}",
+      unpack: unpack_place(chat, project, ticket)
     })
   end
+
+  # Where the button that puts an archive back is, for the screen that says a page is packed: a
+  # ticket's details, or a project chat's own page.
+  defp unpack_place(_chat, project, %{} = ticket),
+    do: {~p"/tickets/#{project.name}/#{ticket.number}?details=archive", "ticket"}
+
+  defp unpack_place(chat, _project, nil), do: {~p"/chats/#{chat.id}?tab=talk", "chat"}
 
   # A page with no version has no row to open: it is not found, as a ticket the viewer does not
   # reach is, and the queue draws *no version yet* where a person was to open one.
@@ -95,6 +104,8 @@ defmodule ForgeWeb.PageLive do
          read_only: Pages.read_only(scope),
          outside: Pages.outside?(user.id, page.id),
          newer: false,
+         # What the archive did to the page's entry: a packed page has no frame to draw.
+         archived: archived(version, where),
          # The writes this process made, by key, that have not yet come back round on the page's
          # topic: each is told to the viewer's own frame by the hook already, and not again.
          own: %{},
@@ -312,6 +323,8 @@ defmodule ForgeWeb.PageLive do
   # Told to the frame only when it changed: a ticket changes for many reasons.
   defp reread_read_only(socket) do
     now = Pages.read_only(socket.assigns.scope)
+    %{version: version, where: where} = socket.assigns
+    socket = assign(socket, :archived, archived(version, where))
 
     if now == socket.assigns.read_only do
       socket
@@ -319,6 +332,9 @@ defmodule ForgeWeb.PageLive do
       socket |> assign(read_only: now) |> push_event("page:readonly", read_only_state(now))
     end
   end
+
+  defp archived(version, %{unpack: {href, noun}}),
+    do: ForgeWeb.PageViews.archived(version, href, noun)
 
   # -- the screen --------------------------------------------------------------------------------
 
@@ -363,7 +379,14 @@ defmodule ForgeWeb.PageLive do
       </header>
       <%!-- Never patched: the frame's address is read once, and a new version is offered in the
             bar rather than loaded under the person. --%>
-      <div id="page-frame-box" class="pg-frame" phx-update="ignore">
+      <%!-- A page whose entry the archive packed has no frame: the notice says so and leads to the
+            button (`ForgeWeb.ArchiveViews`). The frame is drawn once it is unpacked. --%>
+      <div :if={@archived} id="page-archived" class="pg-archived">
+        <.notice tone="neutral" title="This page is archived">
+          <ForgeWeb.ArchiveViews.row_words archived={@archived} />
+        </.notice>
+      </div>
+      <div :if={!@archived} id="page-frame-box" class="pg-frame" phx-update="ignore">
         <iframe
           id="page-frame"
           title={"The page #{@page.name}"}

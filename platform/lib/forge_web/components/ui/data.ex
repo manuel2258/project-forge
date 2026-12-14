@@ -338,14 +338,16 @@ defmodule ForgeWeb.UI.Data do
 
   @doc """
   Key and value facts for details panels and desktop rails (`data/FactList`), the values in mono.
-  Each `:fact` names its `label` and may carry a `tone`: warning, danger, success or info.
+  Each `:fact` names its `label` and may carry a `tone`: warning, danger, success or info, and `wrap`,
+  for a value that is as long as a sentence and goes under its key rather than being cut.
   """
   attr :dense, :boolean, default: false
   attr :rest, :global
 
   slot :fact do
     attr :label, :string, required: true
-    attr :tone, :string
+    attr :tone, :string, doc: "`danger` draws the value in the danger colour"
+    attr :wrap, :boolean, doc: "the value wraps under its key rather than being cut at the edge"
   end
 
   def fact_list(assigns) do
@@ -353,7 +355,11 @@ defmodule ForgeWeb.UI.Data do
     <dl class={["ui-facts", @dense && "ui-facts--dense"]} {@rest}>
       <div :for={fact <- @fact} class="ui-fact">
         <dt class="ui-fact-key">{fact.label}</dt>
-        <dd class={["ui-fact-value", fact[:tone] && "ui-fact-value--#{fact.tone}"]}>
+        <dd class={[
+          "ui-fact-value",
+          fact[:tone] && "ui-fact-value--#{fact.tone}",
+          fact[:wrap] && "ui-fact-value--wrap"
+        ]}>
           {render_slot(fact)}
         </dd>
       </div>

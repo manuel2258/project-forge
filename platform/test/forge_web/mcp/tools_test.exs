@@ -45,7 +45,8 @@ defmodule ForgeWeb.Mcp.ToolsTest do
     "hold" => {:post, "/api/v1/tickets/:project/:number/hold"},
     "release" => {:post, "/api/v1/tickets/:project/:number/release"},
     "cancel" => {:post, "/api/v1/tickets/:project/:number/cancel"},
-    "restore" => {:post, "/api/v1/tickets/:project/:number/restore"}
+    "restore" => {:post, "/api/v1/tickets/:project/:number/restore"},
+    "unpack_ticket" => {:post, "/api/v1/tickets/:project/:number/unpack"}
   }
 
   # The tools that are no API route's twin: what they need is written here, once.

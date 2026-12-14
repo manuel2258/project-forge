@@ -35,6 +35,7 @@ defmodule ForgeWeb.Api.TicketController do
     extend: {:tickets, :write},
     cancel: {:tickets, :write},
     restore: {:tickets, :write},
+    unpack: {:tickets, :write},
     hold: {:tickets, :write},
     release: {:tickets, :write},
     stop: {:tickets, :write},
@@ -350,6 +351,9 @@ defmodule ForgeWeb.Api.TicketController do
       :none ->
         {:error, :not_found}
 
+      {:error, {state, %DateTime{}}} = gone when state in [:packed, :removed] ->
+        gone
+
       {:error, :too_large} ->
         {:error,
          {:bad_request, "the log is too large to be read here; download it as its artifact"}}
@@ -412,6 +416,9 @@ defmodule ForgeWeb.Api.TicketController do
       sent
     else
       sha when is_binary(sha) -> {:error, :not_a_file}
+      # The store's refusal is the answer: a file the archive took is packed or removed, and not a
+      # 404 (`ForgeWeb.Archived`). Every other error it can give is a version with no bytes.
+      {:error, {state, %DateTime{}} = gone} when state in [:packed, :removed] -> {:error, gone}
       _absent -> {:error, :not_found}
     end
   end
@@ -554,6 +561,18 @@ defmodule ForgeWeb.Api.TicketController do
   def restore(conn, _params) do
     with {:ok, ticket} <- Operator.restore(conn.assigns.ticket, Reach.actor(conn)) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name))
+    end
+  end
+
+  @doc """
+  Unpacks an archived ticket (`Forge.Operator.unpack/2`, whose guard is `restore`'s): its packed
+  files are put back and stay readable for seven days. `{restored, bytes, until}`, or 409
+  `not_archived` for a ticket with no archive. A job's own token is read only and is refused;
+  `docs/design/tokens.md` § A job's access is how it asks for more.
+  """
+  def unpack(conn, _params) do
+    with {:ok, unpacked} <- Operator.unpack(conn.assigns.ticket, Reach.actor(conn)) do
+      json(conn, Render.unpacked(unpacked))
     end
   end
 

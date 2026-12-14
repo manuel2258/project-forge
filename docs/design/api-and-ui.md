@@ -25,6 +25,13 @@ outside `Operator` altogether (§ Operations).
   the act's transaction.
 - `cancel(ticket, user)`, `restore(ticket, user)` — cancels a ticket, hiding it everywhere, and
   brings it back (`design/workflow-grammar-v1.md` § Cancelling a ticket).
+- `unpack(ticket, user)` — puts an archived ticket's packed text files back in the store for seven days
+  (`storage.md` § Unpacking), guarded as `restore/2` is (`{:tickets, :write}`); `{:ok, %{restored, bytes,
+  until}}`, or `{:error, :not_archived}` for a ticket with no archive. `unpack_chat(chat, user)` is
+  the same for a **project chat**, open to any member of its project and refused with `:not_a_project_chat`
+  for a chat on a ticket. `restore/2` unpacks a packed ticket first, and `transition/4` out of `done`
+  does too — for a request the engine does not refuse and for someone who may unpack (a bearer with
+  Decisions *write* alone is refused `:forbidden` where the ticket is packed).
 - `edit(ticket, user, name, content)` — writes a new version of a document.
 - `accept_proposal(version_id, user, comment, ticket_type)` — admits a ticket proposal as a
   ticket, of the type the person chose or else the one it suggests (`ticket-types.md` § Proposals).
@@ -135,7 +142,7 @@ is the same 401 body.
 | `GET /tickets/:project/:number/builds/:job_id/file?path=` | A file's facts (size, time, a link's target); `hash=true` adds its SHA-256, `content=true` its text up to 1 MiB (`truncated`), refused `not_text` for anything else |
 | `GET /tickets/:project/:number/builds/:job_id/download?path=` | The whole copy (path empty), a folder (an uncompressed tar) or a file (as itself), streamed from the machine as it is packed and stored nowhere |
 | `GET /tickets/:project/:number/jobs/:job_id/log` | A command's log as text; `times=true` puts each line's milliseconds since the command started and a tab before it |
-| `GET /tickets/:project/:number/jobs/:job_id` | Job with **`warm`** (`source`, `from_job_id`, `kept`, `unkept`, `size`, `folders`: a command's tree and build, null from a worker that does not report them), **`steps`** (a command's step events in order, with `ms` or `skipped`) and `steps_unrecorded` (`release` or `before`) when there are none, its spec and harness events (`limit` and `before` as on the ticket's events; a job's harness stream is swept thirty days after it ended, `storage.md` § Retention), its `runs` (each with the `extension_id` it started on and whether it `resumed`), its `timeout_ms` (how long a run of it may take, as it was made: a conversation's is the node's, a command's its own `timeout`), its `exhausted` (`turns`, `tokens` or `timeout`; `wall_clock` is no longer a value), its `extensions` (who, tokens, turns, `timeout_ms`, note, the cap raise that came with it) and the `restart` that made it (who, note), null when none |
+| `GET /tickets/:project/:number/jobs/:job_id` | Job with **`warm`** (`source`, `from_job_id`, `kept`, `unkept`, `size`, `folders`: a command's tree and build, null from a worker that does not report them), **`steps`** (a command's step events in order, with `ms` or `skipped`) and `steps_unrecorded` (`release` or `before`) when there are none, its spec and harness events (`limit` and `before` as on the ticket's events; a job's harness stream is swept when its ticket is archived, thirty days after it was done or cancelled, `storage.md` § Retention and archiving), its `runs` (each with the `extension_id` it started on and whether it `resumed`), its `timeout_ms` (how long a run of it may take, as it was made: a conversation's is the node's, a command's its own `timeout`), its `exhausted` (`turns`, `tokens` or `timeout`; `wall_clock` is no longer a value), its `extensions` (who, tokens, turns, `timeout_ms`, note, the cap raise that came with it) and the `restart` that made it (who, note), null when none |
 | `GET /tickets/:project/:number/artifacts/:name[?version=n]` | A version with content |
 | `GET /tickets/:project/:number/artifacts` | Every artifact (name, kind) with **all** its versions: number, id, author, `inserted_at`, `content_hash`, and `form` (`text`, `file` or `commit`). One call, no limit |
 | `GET /tickets/:project/:number/artifacts/:name/:version/raw` | The version's stored bytes, `:name` one encoded segment (`group%2Ffile`). The listed `content_hash` is `sha256:` of exactly these bytes for anything a worker's result or a person wrote (a blob recorded without a hash, milestone 1's, lists `uri:…` instead). Text is `text/plain`; a raster image blob (`.png` `.jpg` `.jpeg` `.gif` `.webp` `.avif`) is its `image/*` type, inline; anything else, `.svg` included, an attachment. `nosniff` and `content-security-policy: default-src 'none'; sandbox` on all (`ui.md` § Addressable artifact versions). A commit is 422 `not_a_file` naming the review endpoint; a version that is not a positive integer, or does not exist, is 404 |
@@ -150,6 +157,7 @@ is the same 401 body.
 | `POST /tickets/:project/:number/retry` | Runs the state the ticket rests in again; `{note, raise}` optional |
 | `POST /tickets/:project/:number/jobs/:job_id/extend` | `{tokens, turns, timeout, note, raise}`: reopens the job that ran out of budget (`timeout` is a duration — `90s`, `20m`, `3h`, or a JSON number of seconds, not a digit string — and empty means the job's own limit); refused 409 `not_extendable`, `job_live` or `step_live` and 422 for a bad figure (`invalid_tokens`, `invalid_turns`, `invalid_timeout`), a long note (counted in codepoints, as the database counts it) or one the database could not store (a NUL byte, bytes that are not UTF-8), a raise that is not an amount, a raise nothing needs (`raise_not_needed`) or one short of the shortfall. Tickets *write*; a read token or a job's may not |
 | `POST /tickets/:project/:number/clear-warm-build` | Makes every warm copy of the ticket on every machine unusable (`worker-tier.md` § The command copy): its next command starts from the ticket's volume or the seed. Build copies *write*; a token without it is 403, a job's own token 401 as for every write on a ticket, a ticket outside the reach 404. Answers with the ticket's `warm_build`. Records `ticket.warm_cleared` with who did it |
+| `POST /tickets/:project/:number/unpack` | Unpacks an archived ticket for seven days: `{restored, bytes, until}`; 409 `not_archived` when it was never archived. Tickets *write* (`tokens.md`). Every read of a file the archive took answers 409 `packed` or 410 `removed`; a packed one names this address |
 | `POST /tickets/:project/:number/cancel`, `…/restore` | Cancels the ticket; brings a cancelled one back — a cancelled release is refused with 409 `release_open` while another release is open (`ticket-types.md` § Releases) |
 | `GET /projects/:project/proposals` | Open ticket proposals on the project, each with the `suggested_type` it names |
 | `POST /proposals/:version_id/accept` | `{comment, ticket_type}`; answers with the ticket it admitted |
@@ -226,7 +234,7 @@ request, one JSON response.
   `get_change`, `list_pages`, `read_page`; writing — `open_ticket` (also as outside work, from a
   start commit), `take_over`, `hand_back`, `write_document`, `answer_question`, `decide`,
   `move_ticket` (to a state, as `POST …/transition`), `run_again`, `stop_run`, `keep_job_work`,
-  `hold`, `release`, `cancel`, `restore`, `write_page_key`. Project settings, milestones, schedules,
+  `hold`, `release`, `cancel`, `restore`, `unpack_ticket` (`{project, number}`; Tickets *write*), `write_page_key`. Project settings, milestones, schedules,
   tokens, the queue and conversations are not tools: they need areas no tool is made for, or no token can do them at all.
 - **Reading the project's past** (ticket 109, replacing the archive folder): **`read_document`**
   returns a stored file **by kind**, for a version that has a blob: an image (PNG, JPEG, GIF or
@@ -247,6 +255,10 @@ request, one JSON response.
   order `jobs.tsv` had, `design/archive.md` § The ledger), `jobs` as objects with those keys (null
   where the file said `n/a`) and `total`. Each is bounded because a harness truncates long tool
   output.
+  **A file the ticket's archive has taken is not a missing one** (ticket 114): `read_document` and the raw
+  GET answer a packed file `409 packed` and a removed one `410 removed`, in the reason's words in MCP
+  (a packed file's names the `unpack_ticket` tool); `search_documents` reads inline text only, which the
+  archive does not touch. The API's error for a packed file names `POST /api/v1/tickets/:project/:number/unpack`.
 - **Asking for more** (ticket 109): **`request_access`** exists for a job's token alone (need
   `:job`: no other token lists it, and the test of the needs allows this one tool without an API
   twin). It records what the agent asks for and why, parks the job, and is decided by a person

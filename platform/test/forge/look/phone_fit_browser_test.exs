@@ -837,6 +837,56 @@ defmodule Forge.Look.PhoneFitBrowserTest do
     ])
   end
 
+  # The archived notice and its Unpack dialog (`docs/design/ui.md` § Dialogs, ticket 114): the notice
+  # never runs past a phone's edge, and the dialog is a box wholly inside the window, whatever its
+  # height, with both its buttons under a finger and 44px tall.
+  test "the archived notice fits a phone and its Unpack dialog is wholly in reach", %{
+    token: token
+  } do
+    dialog = "#ticket-archive-dialog"
+
+    inside = fn session ->
+      [[top, bottom, left, right]] = placed(session, [dialog])[dialog]
+
+      [height, width, scroll] =
+        Look.script(
+          session,
+          "return [innerHeight, innerWidth, document.documentElement.scrollWidth]"
+        )
+
+      assert top >= 0 and bottom <= height and left >= 0 and right <= width,
+             inspect(placed(session, [dialog]))
+
+      assert scroll <= width
+    end
+
+    finger = fn session, css ->
+      assert tappable(session, css) == "tappable", inspect(placed(session, [css]))
+      [[top, bottom, _left, _right]] = placed(session, [css])[css]
+      assert bottom - top >= 44, "#{css} is #{bottom - top}px tall"
+    end
+
+    for window <- [@short, {412, 915}] do
+      look(Setups.Archive.build(), token, [
+        fn session -> size(session, window) end,
+        "visit :ticket",
+        ~s|wait "#ticket-archive"|,
+        fn session ->
+          [width, scroll] =
+            Look.script(session, "return [innerWidth, document.documentElement.scrollWidth]")
+
+          assert scroll <= width
+        end,
+        &settle/1,
+        ~s|click "#ticket-archive-unpack"|,
+        ~s|wait "#ticket-archive-dialog[open]"|,
+        inside,
+        fn session -> finger.(session, "#ticket-archive-dialog-go") end,
+        fn session -> finger.(session, "#ticket-archive-dialog-keep") end
+      ])
+    end
+  end
+
   # The moved-button guard ignores a press on a button that moved in the last half second
   # (`assets/js/moved_guard.js`), and a page that has just loaded has moved some.
   defp settle(_session) do

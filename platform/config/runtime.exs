@@ -104,13 +104,25 @@ if cap = System.get_env("FORGE_DAILY_TOKENS") do
   end
 end
 
-if days = System.get_env("FORGE_HARNESS_RETENTION_DAYS") do
+# **A node that still sets the variable the harness stream's sweep was configured by does not have it
+# silently read as something else**: that number said how long after a job ended its stream was
+# kept, and the archive's days say how long after a ticket was done its blobs are packed and removed.
+# The platform refuses to start, naming the variable that replaces it
+# (`docs/design/storage.md` § Retention and archiving). `runtime.exs` runs for the release's
+# migrate step too, so nothing changes until the operator renames it.
+if System.get_env("FORGE_HARNESS_RETENTION_DAYS") do
+  raise "FORGE_HARNESS_RETENTION_DAYS is no longer read: a ticket's harness stream is swept when the " <>
+          "ticket is archived. Set FORGE_ARCHIVE_DAYS (days after a ticket is done or cancelled, " <>
+          "default 30) instead and remove it"
+end
+
+if days = System.get_env("FORGE_ARCHIVE_DAYS") do
   case Integer.parse(days) do
     {n, ""} when n >= 1 ->
-      config :forge, Forge.Events.Retention, days: n
+      config :forge, Forge.Archiving, days: n
 
     _ ->
-      raise "FORGE_HARNESS_RETENTION_DAYS must be a whole number of days, at least 1, got #{inspect(days)}"
+      raise "FORGE_ARCHIVE_DAYS must be a whole number of days, at least 1, got #{inspect(days)}"
   end
 end
 

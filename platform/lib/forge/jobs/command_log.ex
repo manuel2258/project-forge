@@ -28,12 +28,18 @@ defmodule Forge.Jobs.CommandLog do
   @times_limit 16 * 1024 * 1024
 
   @type line :: {non_neg_integer() | nil, binary()}
+  @typedoc """
+  A page of log. `gone` is `nil` unless the archive took the stored log
+  (`docs/design/storage.md` § Retention and archiving): then it is `{:packed | :removed, archived_at}`
+  and there are no lines, which a page says in words and does not draw as a command that wrote nothing.
+  """
   @type t :: %{
           lines: [line()],
           total: non_neg_integer(),
           shown_from: non_neg_integer(),
           source: :live | :stored,
-          held_from: non_neg_integer()
+          held_from: non_neg_integer(),
+          gone: nil | {:packed | :removed, DateTime.t()}
         }
 
   @doc "How many lines a page shows at first."
@@ -50,7 +56,7 @@ defmodule Forge.Jobs.CommandLog do
   @spec read(Job.t(), keyword()) :: t()
   def read(%Job{status: :running, id: id}, opts) do
     case Lines.all(id) do
-      nil -> %{lines: [], total: 0, shown_from: 0, source: :live, held_from: 0}
+      nil -> %{lines: [], total: 0, shown_from: 0, source: :live, held_from: 0, gone: nil}
       held -> live(held, opts)
     end
   end
@@ -61,7 +67,10 @@ defmodule Forge.Jobs.CommandLog do
         show(texts, times, first, opts, :stored)
 
       :none ->
-        %{lines: [], total: 0, shown_from: 0, source: :stored, held_from: 0}
+        %{lines: [], total: 0, shown_from: 0, source: :stored, held_from: 0, gone: nil}
+
+      {:gone, gone} ->
+        %{lines: [], total: 0, shown_from: 0, source: :stored, held_from: 0, gone: gone}
     end
   end
 
@@ -78,7 +87,8 @@ defmodule Forge.Jobs.CommandLog do
       total: seen,
       shown_from: from,
       source: :live,
-      held_from: first
+      held_from: first,
+      gone: nil
     }
   end
 
@@ -99,7 +109,8 @@ defmodule Forge.Jobs.CommandLog do
       total: first + count,
       shown_from: first + drop,
       source: source,
-      held_from: first
+      held_from: first,
+      gone: nil
     }
   end
 
@@ -113,15 +124,19 @@ defmodule Forge.Jobs.CommandLog do
   @doc """
   The whole stored log as bytes and its line times (`nil` when none were kept), for the API: `{:ok,
   log, times}`, or `:none` for a command with no log in the store. A log too large to read whole is
-  `{:error, :too_large}`: the API has its own route for the bytes.
+  `{:error, :too_large}`: the API has its own route for the bytes. A log the archive took is
+  `{:error, {:packed | :removed, archived_at}}`, not `:none`: it was there and is not now.
   """
   @spec raw(Job.t()) ::
-          {:ok, binary(), [non_neg_integer() | nil] | nil} | :none | {:error, :too_large}
+          {:ok, binary(), [non_neg_integer() | nil] | nil}
+          | :none
+          | {:error, :too_large | {:packed | :removed, DateTime.t()}}
   def raw(%Job{} = job) do
     with {:ok, %{log: log} = keys} <- keys(job),
          {:ok, %{size: size}} <- Storage.stat(log) do
       read_whole(log, size, fn bytes -> {:ok, bytes, times(keys.times)} end, {:error, :too_large})
     else
+      {:error, {state, %DateTime{}}} = gone when state in [:packed, :removed] -> gone
       _none -> :none
     end
   end
@@ -144,6 +159,7 @@ defmodule Forge.Jobs.CommandLog do
          {:ok, %{size: size}} <- Storage.stat(log) do
       stored_log(log, size, times(keys[:times]))
     else
+      {:error, {state, %DateTime{}} = gone} when state in [:packed, :removed] -> {:gone, gone}
       _none -> :none
     end
   end

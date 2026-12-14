@@ -414,6 +414,38 @@ defmodule Forge.EventsTest do
       assert Events.summary(event) == "Waiting for room."
     end
 
+    # What the archive says in Activity (`docs/design/storage.md` § Retention and archiving):
+    # counts in words, never the payload's keys, with an empty count left out.
+    test "the archive says what it packed, removed and kept, and an unpack until when" do
+      archived = fn type, payload -> Events.summary(%Event{type: type, payload: payload}) end
+
+      assert archived.("ticket.archived", %{"packed" => 1, "removed" => 3, "kept" => 0}) ==
+               "archived: 1 file packed, 3 files removed"
+
+      assert archived.("chat.archived", %{"packed" => 2, "removed" => 0, "kept" => 5}) ==
+               "archived: 2 files packed, 5 files kept"
+
+      assert archived.("ticket.archived", %{"packed" => 0, "removed" => 0, "kept" => 0}) ==
+               "archived: no file to pack or remove"
+
+      until = "2027-01-27T09:00:00Z"
+
+      assert archived.("ticket.unpacked", %{"restored" => 1, "until" => until}) ==
+               "unpacked 1 file until 27 Jan"
+
+      assert archived.("chat.unpacked", %{"restored" => 4, "until" => until}) ==
+               "unpacked 4 files until 27 Jan"
+    end
+
+    test "a stream swept when the ticket was archived says so, not '30 days'" do
+      event = %Event{type: "job.swept", payload: %{"removed" => 12, "archived" => true}}
+
+      assert Events.summary(event) == "12 harness events removed when it was archived"
+
+      sweep = %Event{type: "job.swept", payload: %{"removed" => 12, "days" => 30}}
+      assert Events.summary(sweep) == "12 harness events removed 30 days after the job ended"
+    end
+
     test "a long message is bounded rather than filling the line" do
       text = String.duplicate("x", 500)
 

@@ -89,4 +89,6 @@
 
   .pg-frame { display: flex; min-height: 0; flex: 1 1 0%; }
   .pg-frame iframe { width: 100%; min-height: 0; flex: 1 1 0%; border: 0; background: Canvas; }
+  /* A packed page has no frame (`ForgeWeb.ArchiveViews`): the notice, under the bar. */
+  .pg-archived { max-width: 520px; padding: 16px var(--gutter-phone); }
 }

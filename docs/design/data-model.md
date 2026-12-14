@@ -135,7 +135,7 @@ only a node admin reads — `design/identity.md` § Read scoping is the half tha
 (`system`, `{user, id}`, `{job, id}` or `{api, id, name}`), `type` (dotted, e.g. `ticket.admitted`,
 `job.started`, `job.harness.tool_use`, `question.answered`, `transition.taken`),
 `payload` (JSON), `inserted_at`. Append only, but for the harness's swept stream
-(§ Invariants below, `storage.md` § Retention).
+(§ Invariants below, `storage.md` § Retention and archiving).
 
 **user** — from the Phoenix auth generator: `email`, `hashed_password` (null for an account
 that only logs in through an identity provider), plus `node_admin` (account governance only:
@@ -308,9 +308,9 @@ run rebuilds from the branch and the manifest.
 - Approvals, answers and transitions reference specific versions, never "latest".
 - Every mutation writes an event in the same transaction. `event` and `artifact_version`
   rows are append-only, enforced by a database trigger — **but for** the harness's stream, which
-  the trigger lets a swept type be deleted and nothing else; the retention sweep is what
-  decides when, thirty days after a job ended
-  (`storage.md` § Retention).
+  the trigger lets a swept type be deleted and nothing else; the archive is what
+  decides when, thirty days after the job's ticket was done or cancelled
+  (`storage.md` § Retention and archiving).
 - Recording a job's result never depends on what follows it: the result is one transaction,
   the engine's decision another; a follow-up that fails sticks the ticket with the reason.
 - A job whose ticket moved on while it ran (a person took a transition) is recorded as
@@ -396,6 +396,46 @@ Two tables (`design/attachments.md`). **`attachment_uploads`** is staging, uncou
 A trigger refuses a delete, and any update but setting the withdrawal columns from null, once. The
 foreign keys restrict, as `artifacts`' do. Withdrawing never touches the version row, which stays
 append-only.
+
+## Archives (ticket 114)
+
+What archiving a ticket or a project chat remembers (`storage.md` § Retention and archiving). Two new
+tables and four new columns, in one migration; the rest of the ticket's rows are untouched.
+
+**`archives`**, one row per archived subject — **exactly one of `ticket_id` and `job_id`** (a project
+chat is a job), by the CHECK `archives_one_subject` and a unique index on each:
+
+| Column | |
+|---|---|
+| `project_id` | |
+| `generation` | the pack's number, one more each time the subject is archived again |
+| `pack_key`, `old_pack_key` | `pack/<subject>/<generation>.tar.zst`; the one it replaces until it is deleted |
+| `pack_bytes` | what the pack weighs |
+| `packed_count`, `packed_bytes`, `removed_count`, `removed_bytes`, `kept_count`, `kept_bytes` | what was done to the files; *kept* is a release's pinned files |
+| `restored_bytes` | what an unpack put back and has not yet been taken away again |
+| `archived_at` | |
+| `state` | `packed` or `unpacked` (a CHECK) |
+| `unpacked_until`, `unpacked_at`, `unpacked_by` (map) | the seven days, and who unpacked and when |
+| `settled` | false from the moment the archive is recorded or an unpack starts until the store's bytes match it; a partial index finds the unsettled |
+| `repack` | a packed file was withdrawn; the next run builds a pack without it |
+
+**`archive_entries`**, one row per store key the archive took (`key` is the primary key, so a key has one
+state): `archive_id`, `state` (`packed` or `removed`, a CHECK), `size`, `content_hash` and `inserted_at`
+— the date it went. `Forge.Archiving.gone/1` reads it by key, on a miss only.
+
+**`tickets.closed_at`** is when the ticket last became done or cancelled, set by
+`Ticket.progress_changeset/2` and cleared when it opens again; the migration backfills it from the latest
+`ticket.done` or `ticket.cancelled` event, else `updated_at`. **`tickets.blob_bytes`** and
+**`jobs.blob_bytes`** (a project chat's) are the size of the subject's blobs, **`NULL` for not counted
+yet**. **`jobs.sessions_pruned`** is false while a job may hold a session snapshot older than the one its row
+names (existing rows are false, a command's true, and the default is true; `Job.progress_changeset/2`
+sets it false when `session_blob` changes).
+
+**A job's stored spec no longer holds the changeset's diff**: its `changeset` input keeps `name`, `version`
+(the head commit) and `base`, and `content` is `nil`; a migration rewrote the existing rows and
+compacted `jobs` (`job-prompt.md` § Job directory). Existing events `events.swept` stay and none is
+written again; the archive writes `archive.run`, `ticket.archived`, `ticket.unpacked`, `chat.archived`
+and `chat.unpacked`, and `job.swept` with `archived: true`.
 
 ## Pages (ticket 66)
 

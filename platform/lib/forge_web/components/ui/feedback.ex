@@ -200,4 +200,76 @@ defmodule ForgeWeb.UI.Feedback do
     </script>
     """
   end
+
+  @doc "The command that opens the dialog `id`."
+  @spec open_dialog(String.t()) :: JS.t()
+  def open_dialog(id), do: JS.dispatch("forge:dialog-open", to: "#" <> id)
+
+  @doc "The command that closes the dialog `id` without anything else happening."
+  @spec close_dialog(JS.t(), String.t()) :: JS.t()
+  def close_dialog(js \\ %JS{}, id), do: JS.dispatch(js, "forge:dialog-close", to: "#" <> id)
+
+  @doc """
+  A centred dialog (`docs/design/ui.md` § The confirm): **the one exception to the rule
+  that a second look is asked in place**, chosen for *Unpack* (ticket 114) because what it says is
+  four sentences long and a person must read them before pressing. A box over a dimmed page, never
+  the browser's own `confirm()` and never `data-confirm` (a test refuses both).
+
+  Built as `sheet/1` is: a native `<dialog>`, **opened with `showModal()` from a dispatched event**
+  (`open_dialog/1`), so the page behind is inert and the focus is held inside by the element, and
+  **Escape and a tap outside close it** without anything done. `JS.ignore_attributes(["open"])` keeps
+  LiveView from closing it on a patch. What the element does not do is the box's size: `max-height`
+  is in `dvh`, so a phone with its keyboard up still sees the whole box, and **its body scrolls**
+  while the title and the buttons stay in view.
+
+  `title` leads it, the body is the slot and `actions` the buttons at the foot, the one that acts
+  last. A button that only closes is `type="button"` with `close_dialog/2`; the acting one closes it
+  with the same command and carries its event, so the dialog is gone when the page answers.
+  """
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+  slot :actions, required: true
+
+  def dialog(assigns) do
+    ~H"""
+    <dialog
+      id={@id}
+      aria-labelledby={@id <> "-title"}
+      phx-hook=".Dialog"
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="ui-dialog-layer"
+    >
+      <div class={["ui-dialog", @class]} role="document">
+        <h2 id={@id <> "-title"} class="ui-dialog-title">{@title}</h2>
+        <div class="ui-dialog-body">{render_slot(@inner_block)}</div>
+        <div class="ui-dialog-actions">{render_slot(@actions)}</div>
+      </div>
+      <%!-- The scrim is a form that closes the dialog, behind the box: the browser's own
+            `method="dialog"`, as the sheet's is. --%>
+      <form method="dialog" class="ui-dialog-scrim">
+        <button type="submit" aria-label="Close" tabindex="-1">close</button>
+      </form>
+    </dialog>
+
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".Dialog">
+      export default {
+        mounted() {
+          this.open = () => { if (!this.el.open) this.el.showModal() }
+          this.close = () => { if (this.el.open) this.el.close() }
+
+          this.el.addEventListener("forge:dialog-open", this.open)
+          this.el.addEventListener("forge:dialog-close", this.close)
+          // Navigating closes it: a dialog asks about this page.
+          window.addEventListener("phx:page-loading-start", this.close)
+        },
+
+        destroyed() {
+          window.removeEventListener("phx:page-loading-start", this.close)
+        }
+      }
+    </script>
+    """
+  end
 end

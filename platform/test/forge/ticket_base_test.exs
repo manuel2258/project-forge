@@ -66,12 +66,18 @@ defmodule Forge.TicketBaseTest do
     # The job the integration hands on to reads the ticket's own change, not the other ticket's.
     assert ticket.state == "reviewing"
 
-    [changeset] =
-      Enum.filter(Jobs.spec(job_in(ticket, "reviewing")).inputs, &(&1.name == "changeset"))
-
+    job = job_in(ticket, "reviewing")
+    [changeset] = Enum.filter(Jobs.spec(job).inputs, &(&1.name == "changeset"))
     assert changeset.version == integrated
-    assert changeset.content =~ "README.md"
-    refute changeset.content =~ "OTHER.md"
+    assert changeset.content == nil
+    assert changeset.base == main
+
+    [handed] =
+      Jobs.assignment(job, ticket, project, "token")["spec"]["inputs"]
+      |> Enum.filter(&(&1["name"] == "changeset"))
+
+    assert handed["content"] =~ "README.md"
+    refute handed["content"] =~ "OTHER.md"
   end
 
   test "stays where it is for a result that merged nothing from the default branch", context do

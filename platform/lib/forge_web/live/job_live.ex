@@ -555,6 +555,11 @@ defmodule ForgeWeb.JobLive do
     end
   end
 
+  defp log_archived(nil, _href), do: nil
+
+  defp log_archived({_artifact, version}, href),
+    do: ForgeWeb.ArchiveViews.archived(version, href, "ticket")
+
   # Why there is no log to link, which is three different things.
   defp no_log(command, job) do
     cond do
@@ -1116,7 +1121,7 @@ defmodule ForgeWeb.JobLive do
                   <div class="doc msg">{Markdown.to_html(event.payload["text"], %{})}</div>
                 </div>
               <% {:event, %{type: "job.swept"} = event} -> %>
-                <WorkScreen.swept_line days={event.payload["days"]} transcripts={@transcripts} />
+                <WorkScreen.swept_line event={event} transcripts={@transcripts} />
               <% {:event, event} -> %>
                 <%!-- A memory row's type in `warning`: not waiting on a person, and not an error
                       either (`docs/design/capacity.md` § Memory). --%>
@@ -1359,8 +1364,12 @@ defmodule ForgeWeb.JobLive do
         command: command,
         log:
           Enum.find(assigns.written, fn {artifact, _v} -> artifact.name == command["produces"] end),
-        no_log: no_log(command, assigns.job)
+        no_log: no_log(command, assigns.job),
+        unpack_href: ~p"/tickets/#{assigns.project.name}/#{assigns.ticket.number}?details=archive"
       )
+
+    # A stored log the archive took is not a link that opens: it says so (`ForgeWeb.ArchiveViews`).
+    assigns = assign(assigns, :log_archived, log_archived(assigns.log, assigns.unpack_href))
 
     ~H"""
     <div id="job-page" class="job-page">
@@ -1432,8 +1441,13 @@ defmodule ForgeWeb.JobLive do
             <span class="job-file-name">Explore this build</span>
             <span class="job-dim" aria-hidden="true">›</span>
           </.link>
+          <div :if={@log && @log_archived} id="command-log-archived" class="job-file">
+            <FileType.file_icon artifact={elem(@log, 0)} />
+            <span class="job-file-name">{elem(@log, 0).name}</span>
+            <ForgeWeb.ArchiveViews.row_words archived={@log_archived} />
+          </div>
           <ForgeWeb.Peek.peek
-            :if={@log}
+            :if={@log && !@log_archived}
             id="command-log-file"
             where={ForgeWeb.ArtifactRead.ticket(@project.name, @ticket)}
             name={elem(@log, 0).name}
@@ -1450,7 +1464,7 @@ defmodule ForgeWeb.JobLive do
       </section>
 
       <section id="job-work" class="job-work">
-        <BuildViews.command_log log={@command_log} job={@job} />
+        <BuildViews.command_log log={@command_log} job={@job} unpack_href={@unpack_href} />
         <.eyebrow>Script</.eyebrow>
         <%!-- A script that is not text — an `.exe` a Windows command runs — is not drawn as text:
               its bytes are what the worker was given and a `<pre>` of them would be noise. --%>

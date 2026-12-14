@@ -81,7 +81,7 @@ defmodule ForgeWeb.ArtifactLive do
           <span class="artifact-read-name">{@name}</span>
           <span class="artifact-read-version">v{@version}</span>
           <.link
-            :if={@read != {:error, :withdrawn}}
+            :if={ArtifactRead.raw?(@read)}
             id="artifact-raw"
             href={@raw}
             class="ui-btn ui-btn--outline ui-btn--md"
@@ -90,7 +90,7 @@ defmodule ForgeWeb.ArtifactLive do
           </.link>
         </header>
         <FileType.document_body :if={match?({:ok, _}, @read)} body={elem(@read, 1)} />
-        <p :if={!match?({:ok, _}, @read)} class="peek-note">{why(@read)}</p>
+        <p :if={!match?({:ok, _}, @read)} class="peek-note">{ArtifactRead.why(@read)}</p>
       </article>
     </Layouts.app>
     """
@@ -100,9 +100,4 @@ defmodule ForgeWeb.ArtifactLive do
   # draws it, and anything not read here is a file.
   defp kind({:ok, _body}), do: :document
   defp kind(_other), do: :blob
-
-  defp why({:error, :withdrawn}), do: "This file was withdrawn: its bytes are gone."
-  defp why({:error, :not_text}), do: "This is not text: Raw is the file itself."
-  defp why({:error, :changeset}), do: "A changeset is read in Changes."
-  defp why({:error, _reason}), do: "This version could not be read just now. Raw may still be."
 end

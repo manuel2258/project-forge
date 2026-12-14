@@ -497,7 +497,7 @@ its definition lists `keep_build`, and that the command keeps nothing when it do
 copy). When a command's result or failure is recorded the platform writes one `command.step` event
 for each step the worker timed, in order — name, start, duration or the reason it did not happen —
 and, for a result from a worker below protocol 18, one `command.steps_unrecorded`. They are
-lifecycle events (`storage.md` § Retention), kept for good. The lines the script prints reach the
+lifecycle events (`storage.md` § Retention and archiving), kept for good. The lines the script prints reach the
 command's page live, each with its time since the command started, from memory
 (`Forge.Jobs.Lines`) and never as events; after the command ends their times are read from a blob
 beside the log, one millisecond per line, recorded as `times` on the `job.finished` event. The log

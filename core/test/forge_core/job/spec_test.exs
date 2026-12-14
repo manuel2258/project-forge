@@ -16,6 +16,19 @@ defmodule ForgeCore.Job.SpecTest do
     assert Spec.from_map(map) == spec()
   end
 
+  test "a changeset input keeps its base and no content through the wire, and others have no base" do
+    changeset = %Spec.Input{name: "changeset", version: "head", base: "base", content: nil}
+    spec = %{spec() | inputs: spec().inputs ++ [changeset]}
+
+    assert {:ok, decoded} = spec |> Spec.to_json() |> Spec.from_json()
+    assert Enum.find(decoded.inputs, &(&1.name == "changeset")) == changeset
+    assert Enum.all?(decoded.inputs -- [changeset], &(&1.base == nil))
+
+    # Stored as a map with string keys, read back the same.
+    stored = spec |> Spec.to_json() |> Jason.decode!() |> Spec.from_map()
+    assert Enum.find(stored.inputs, &(&1.name == "changeset")).base == "base"
+  end
+
   test "the files attached round-trip with both lists, and a spec without them has none" do
     attached = %{
       "files" => [%{"file" => "shot.png", "version" => 1, "size" => 10}],

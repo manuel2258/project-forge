@@ -38,6 +38,7 @@ defmodule ForgeWeb.PageFileController do
   alias Forge.Accounts.{Scope, User}
   alias Forge.{Artifacts, Pages, Repo, Storage}
   alias Forge.Pages.{Outside, Page, Version}
+  alias ForgeWeb.Archived
 
   @range_cap 8 * 1024 * 1024
 
@@ -168,7 +169,7 @@ defmodule ForgeWeb.PageFileController do
       conn
       |> put_resp_content_type(content_type(file), nil)
       |> put_resp_header("accept-ranges", "bytes")
-      |> deliver(stored)
+      |> deliver(stored, file)
     else
       _no -> not_found(conn)
     end
@@ -182,15 +183,15 @@ defmodule ForgeWeb.PageFileController do
       else: type
   end
 
-  defp deliver(conn, stored) do
+  defp deliver(conn, stored, file) do
     case get_req_header(conn, "range") do
-      [range | _] -> ranged(conn, stored, range)
-      [] -> whole(conn, stored)
+      [range | _] -> ranged(conn, stored, file, range)
+      [] -> whole(conn, stored, file)
     end
   end
 
   # The path `Artifacts.served/2` downloads a large blob to, which is removed once it is sent.
-  defp whole(conn, stored) do
+  defp whole(conn, stored, file) do
     {:ok, path} = Forge.TempFile.random_file("forge-page")
 
     case Artifacts.served(stored, path) do
@@ -205,13 +206,13 @@ defmodule ForgeWeb.PageFileController do
           File.rm(path)
         end
 
-      {:error, _reason} ->
+      {:error, reason} ->
         File.rm(path)
-        not_found(conn)
+        refuse(conn, file, reason)
     end
   end
 
-  defp ranged(conn, stored, header) do
+  defp ranged(conn, stored, file, header) do
     with {:ok, size} <- size(stored),
          {:ok, first, last} <- parse_range(header, size) do
       read = min(last - first + 1, @range_cap)
@@ -223,8 +224,8 @@ defmodule ForgeWeb.PageFileController do
           |> put_resp_header("content-range", "bytes #{first}-#{last}/#{size}")
           |> send_resp(206, bytes)
 
-        {:error, _reason} ->
-          not_found(conn)
+        {:error, reason} ->
+          refuse(conn, file, reason)
       end
     else
       :unsatisfiable ->
@@ -235,11 +236,59 @@ defmodule ForgeWeb.PageFileController do
         |> send_resp(416, "")
 
       :whole ->
-        whole(conn, stored)
+        whole(conn, stored, file)
 
-      {:error, _reason} ->
-        not_found(conn)
+      {:error, reason} ->
+        refuse(conn, file, reason)
     end
+  end
+
+  # A file the archive took is neither missing nor a fault (`ForgeWeb.Archived`), and the page that
+  # asked for it is told which. **Packed** is a `409` in words. **Removed** is a `410` in words, except
+  # for an image, which is a `200` SVG that says so: a page's `<img>` shows a picture that is
+  # nothing but the words, where a failed image is a broken-picture icon the page cannot explain.
+  # **Never a byte of the file**, and not cached, so an unpack is seen on the next load. A removed
+  # video or any other file is the `410` alone: the player says it cannot play, and forge offers no
+  # download of it.
+  defp refuse(conn, file, {state, %DateTime{}} = gone) when state in [:packed, :removed] do
+    if state == :removed and String.starts_with?(MIME.from_path(file), "image/"),
+      do: removed_image(conn, gone),
+      else: archived_words(conn, gone)
+  end
+
+  defp refuse(conn, _file, _other), do: not_found(conn)
+
+  defp archived_words(conn, gone) do
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_content_type("text/plain", "utf-8")
+    |> send_resp(Archived.status(gone), Archived.page_words(gone))
+  end
+
+  defp removed_image(conn, gone) do
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_content_type("image/svg+xml", "utf-8")
+    |> send_resp(200, removed_svg(Archived.page_words(gone)))
+  end
+
+  # The words drawn on a grey card, a sentence to a line. They are escaped: the sentence is ours, but
+  # a string that is put into markup is escaped where it goes in, whoever wrote it.
+  defp removed_svg(words) do
+    lines =
+      words
+      |> String.split(~r/(?<=\.) /)
+      |> Enum.with_index()
+      |> Enum.map_join(fn {line, index} ->
+        ~s(<text x="320" y="#{170 + index * 28}" text-anchor="middle">) <>
+          (line |> Plug.HTML.html_escape() |> IO.iodata_to_binary()) <> "</text>"
+      end)
+
+    ~s(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img">) <>
+      ~s(<title>Removed with its ticket's archive</title>) <>
+      ~s(<rect width="640" height="360" fill="#e5e7eb"/>) <>
+      ~s(<g fill="#374151" font-family="sans-serif" font-size="16">) <>
+      lines <> "</g></svg>"
   end
 
   # `bytes=a-b`, `bytes=a-` and `bytes=-n`. Anything else — another unit, several ranges, a
@@ -282,6 +331,7 @@ defmodule ForgeWeb.PageFileController do
          {:ok, %{size: size}} <- Storage.read_range(key, 0, 0) do
       {:ok, size}
     else
+      {:error, {state, %DateTime{}}} = archived when state in [:packed, :removed] -> archived
       _no -> {:error, :not_found}
     end
   end

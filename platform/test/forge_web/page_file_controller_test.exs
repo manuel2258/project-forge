@@ -319,4 +319,97 @@ defmodule ForgeWeb.PageFileControllerTest do
                byte_size(big)
     end
   end
+
+  # `docs/design/storage.md` § Retention and archiving, `docs/design/pages.md`: a file the archive
+  # took is not a missing one. Packed is a 409 in words; removed is a 410 in words, except an image,
+  # which is a 200 SVG so that the page's picture says so. Never a byte of the file.
+  describe "a file the archive took" do
+    defp take_file!(ticket, version, file, state) do
+      stored = Repo.get!(Forge.Artifacts.Version, version.files[file])
+      {:ok, key} = Forge.Storage.key_from_uri(stored.blob_uri)
+      Forge.ArchivedFixtures.take!(ticket, key, state)
+    end
+
+    test "packed is a 409 in words, for a whole request and a ranged one, and not cached", ctx do
+      %{conn: conn, viewer: viewer, page: page, version: version, ticket: ticket} = ctx
+      take_file!(ticket, version, "clip.webm", :packed)
+      token = token(viewer, page, version)
+
+      for sent <- [
+            fetch(conn, token, "clip.webm"),
+            conn |> put_req_header("range", "bytes=2-5") |> fetch(token, "clip.webm")
+          ] do
+        assert response(sent, 409) =~ "packed when its ticket was archived on 2026-12-01"
+        assert response(sent, 409) =~ "Unpack the ticket"
+        refute response(sent, 409) =~ "0123456789"
+        assert get_resp_header(sent, "cache-control") == ["no-store"]
+        assert get_resp_header(sent, "content-type") == ["text/plain; charset=utf-8"]
+        assert csp(sent) =~ "sandbox allow-scripts"
+      end
+    end
+
+    test "a removed video is a 410 in words and never bytes, ranged or not", ctx do
+      %{conn: conn, viewer: viewer, page: page, version: version, ticket: ticket} = ctx
+      take_file!(ticket, version, "clip.webm", :removed)
+      token = token(viewer, page, version)
+
+      for sent <- [
+            fetch(conn, token, "clip.webm"),
+            conn |> put_req_header("range", "bytes=0-") |> fetch(token, "clip.webm")
+          ] do
+        assert response(sent, 410) =~ "removed when its ticket was archived on 2026-12-01"
+        refute response(sent, 410) =~ "0123456789"
+        assert get_resp_header(sent, "cache-control") == ["no-store"]
+      end
+    end
+
+    test "a removed image is a 200 SVG that says so, escaped, with the page's policy", ctx do
+      %{conn: conn, viewer: viewer, ticket: ticket} = ctx
+
+      {page, version} =
+        published!({:ticket, ticket.id}, "gallery", %{
+          "index.html" => "<img src=logo.png>",
+          "logo.png" => "PIXELS"
+        })
+
+      take_file!(ticket, version, "logo.png", :removed)
+      sent = fetch(conn, token(viewer, page, version), "logo.png")
+
+      assert body = response(sent, 200)
+      assert get_resp_header(sent, "content-type") == ["image/svg+xml; charset=utf-8"]
+      assert get_resp_header(sent, "cache-control") == ["no-store"]
+      assert body =~ "<svg"
+      assert body =~ "removed when its ticket was archived on 2026-12-01."
+      assert body =~ "It is not kept."
+      refute body =~ "PIXELS"
+      assert csp(sent) =~ "sandbox allow-scripts"
+      refute csp(sent) =~ "allow-same-origin"
+    end
+
+    test "a packed image is the 409 and not a picture", ctx do
+      %{conn: conn, viewer: viewer, ticket: ticket} = ctx
+
+      {page, version} =
+        published!({:ticket, ticket.id}, "gallery", %{
+          "index.html" => "<img src=logo.png>",
+          "logo.png" => "PIXELS"
+        })
+
+      take_file!(ticket, version, "logo.png", :packed)
+      sent = fetch(conn, token(viewer, page, version), "logo.png")
+
+      assert response(sent, 409) =~ "packed"
+      assert get_resp_header(sent, "content-type") == ["text/plain; charset=utf-8"]
+    end
+
+    test "a file that is only missing from the store is still a 404", ctx do
+      %{conn: conn, viewer: viewer, page: page, version: version} = ctx
+      stored = Repo.get!(Forge.Artifacts.Version, version.files["clip.webm"])
+      {:ok, key} = Forge.Storage.key_from_uri(stored.blob_uri)
+      :ok = Forge.Storage.delete(key)
+
+      sent = fetch(conn, token(viewer, page, version), "clip.webm")
+      assert response(sent, 404)
+    end
+  end
 end

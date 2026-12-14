@@ -10,7 +10,7 @@ defmodule Forge.Conversations do
 
   **The messages are the event log.** There is no message table: every message arrives as an
   event, `events.seq` already orders them, and the log is already append-only by trigger (but for the swept harness stream, which keeps the
-  words: `storage.md` § Retention). A table
+  words: `storage.md` § Retention and archiving). A table
   beside it would be a second copy of the same facts and the first disagreement would have no
   arbiter. `messages/1` folds the log into what a person said and what they were told.
   """
@@ -90,7 +90,11 @@ defmodule Forge.Conversations do
   # another's ticket. Refused where the pair is made, which is the only place that can see both.
   defp ticket_of(_project, nil), do: :ok
 
-  defp ticket_of(%Projects.Project{id: id}, %Tickets.Ticket{project_id: id}), do: :ok
+  # **Nor a packed one's**: a conversation on a ticket is handed the ticket's earlier transcripts, and
+  # opening one must not unpack silently (`docs/design/storage.md` § Retention and archiving).
+  defp ticket_of(%Projects.Project{id: id}, %Tickets.Ticket{project_id: id, id: ticket_id}) do
+    if Forge.Archiving.packed?({:ticket, ticket_id}), do: {:error, :packed}, else: :ok
+  end
 
   defp ticket_of(%Projects.Project{}, %Tickets.Ticket{}),
     do: {:error, :ticket_not_in_project}
@@ -350,7 +354,7 @@ defmodule Forge.Conversations do
   records its message.
   """
   @spec send(Job.t(), String.t(), keyword()) ::
-          {:ok, Event.t()} | {:error, :ended | :step_over | :empty} | {:error, term()}
+          {:ok, Event.t()} | {:error, :ended | :step_over | :packed | :empty} | {:error, term()}
   def send(%Job{kind: :chat} = chat, text, opts \\ []) do
     if empty?(text, opts[:attachments]), do: {:error, :empty}, else: do_send(chat, text, opts)
   end
@@ -646,18 +650,29 @@ defmodule Forge.Conversations do
   @doc """
   Whether a message may be sent to this conversation: `:ok`, or why not — `{:error, :step_over}`
   for a step conversation whose step is no longer the ticket's, `{:error, :ended}` for one a
-  person ended.
+  person ended and `{:error, :packed}` for one whose ticket (or itself) is archived and not unpacked.
 
   **The one check** the page's composer, the queue and `send/3` all ask, so a surface never offers
   what the context then refuses (`CLAUDE.md`: a guard must use the same model as the operation
   it guards). A live conversation is not asked: it can be spoken to whatever its step says.
   """
-  @spec sendable(Ecto.Repo.t() | module(), Job.t()) :: :ok | {:error, :step_over | :ended}
+  @spec sendable(Ecto.Repo.t() | module(), Job.t()) ::
+          :ok | {:error, :step_over | :ended | :packed}
   def sendable(repo, %Job{} = row) do
     with {:ok, _open} <- step_still_open(repo, row) do
-      if row.id in ended_ids(repo, [row.id]), do: {:error, :ended}, else: :ok
+      cond do
+        row.id in ended_ids(repo, [row.id]) -> {:error, :ended}
+        # Its ticket's transcripts, or its own, are in a pack until a person unpacks them.
+        packed?(row) -> {:error, :packed}
+        true -> :ok
+      end
     end
   end
+
+  defp packed?(%Job{ticket_id: ticket_id}) when is_binary(ticket_id),
+    do: Forge.Archiving.packed?({:ticket, ticket_id})
+
+  defp packed?(%Job{id: id}), do: Forge.Archiving.packed?({:chat, id})
 
   @doc """
   Whether a page should draw a composer: the conversation is live, or `sendable/2` allows a
@@ -859,7 +874,11 @@ defmodule Forge.Conversations do
     if recorded?(chat.id, run, turn) do
       {:ok, chat}
     else
-      do_record_turn(chat, run, turn, payload)
+      with {:ok, _chat} = recorded <- do_record_turn(chat, run, turn, payload) do
+        # A newer session is recorded, so the older ones go (`Forge.Archiving.Sessions`).
+        Forge.Archiving.Sessions.after_record(chat.id)
+        recorded
+      end
     end
   end
 
@@ -1757,7 +1776,7 @@ defmodule Forge.Conversations do
   end
 
   # The process's transcript as a version of the conversation, one a process
-  # (`docs/design/storage.md` § Retention): what a swept conversation links, since the tool calls
+  # (`docs/design/storage.md` § Retention and archiving): what a swept conversation links, since the tool calls
   # between its replies are gone from the log by then. Served by the conversation's artifact route.
   defp record_transcript(multi, chat, %{} = result),
     do:
@@ -1906,7 +1925,13 @@ defmodule Forge.Conversations do
               ref: pos_integer() | nil
             }
           | %{role: :notice, text: String.t(), at: DateTime.t(), turn: pos_integer() | nil}
-          | %{role: :swept, text: String.t(), at: DateTime.t(), days: pos_integer() | nil}
+          | %{
+              role: :swept,
+              text: String.t(),
+              at: DateTime.t(),
+              days: pos_integer() | nil,
+              event: Event.t()
+            }
           | %{role: :continued, text: String.t(), at: DateTime.t(), to: String.t() | nil}
 
   @typedoc """
@@ -2238,9 +2263,16 @@ defmodule Forge.Conversations do
   end
 
   # The line a swept conversation draws where the sweep stands among what was kept: neither side's words, and not
-  # in `said/1` (`docs/design/storage.md` § Retention).
+  # in `said/1` (`docs/design/storage.md` § Retention and archiving).
   defp fold(%Event{type: "job.swept"} = event, state) do
-    swept = %{role: :swept, text: "", at: event.inserted_at, days: event.payload["days"]}
+    swept = %{
+      role: :swept,
+      text: "",
+      at: event.inserted_at,
+      days: event.payload["days"],
+      event: event
+    }
+
     %{state | done: [swept | flush(state.done, state.open)], open: nil}
   end
 

@@ -87,6 +87,7 @@ defmodule Forge.TokenGuardTest do
       {"extend", tickets_write, &Operator.extend(ticket, &1, id, %{})},
       {"cancel", tickets_write, &Operator.cancel(ticket, &1)},
       {"restore", tickets_write, &Operator.restore(ticket, &1)},
+      {"unpack", tickets_write, &Operator.unpack(ticket, &1)},
       {"retitle", tickets_write, &Operator.retitle(ticket, &1, "New")},
       {"set_milestone", tickets_write, &Operator.set_milestone(ticket, &1, nil)},
       {"move_ticket", tickets_write, &Operator.move_ticket(ticket, &1, :top)},

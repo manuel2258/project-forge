@@ -325,6 +325,22 @@ defmodule ForgeWeb.ChatViews do
       <p :if={@waiting} id="chat-waiting" class="mt-4 text-sm/[1.55] text-ink-2">
         {Events.summary(@waiting)}
       </p>
+
+      <%!-- What the archive did to an ended project chat, and the way to put it back for a week:
+            the same notice and dialog as a ticket's details (`ForgeWeb.ArchiveViews`). Any member
+            may unpack it, so the button is drawn for whoever reads the page. --%>
+      <section :if={@archive} class="chat-archive mt-4">
+        <ForgeWeb.ArchiveViews.archive_notice
+          id="chat-archive"
+          summary={@archive}
+          by={@archive_by}
+          subject={:chat}
+          can_unpack={true}
+          values={%{"chat" => @chat_id}}
+          refusal={@refusal}
+          now={@at}
+        />
+      </section>
     </.scroll_pane>
     """
   end
@@ -386,6 +402,24 @@ defmodule ForgeWeb.ChatViews do
       </.error_note>
 
       <StepAccept.status :if={@step} step={@step} dock />
+
+      <%!-- A conversation on a packed ticket takes no message until it is unpacked, and says so where
+            the box would be: it is handed its ticket's earlier transcripts, so a message must not
+            unpack silently (`docs/design/storage.md` § Retention and archiving). --%>
+      <p
+        :if={!@sendable && @ticket_packed && !@ending}
+        id="chat-packed"
+        class="chat-packed text-sm/[1.55] text-ink-2"
+      >
+        packed ·
+        <.link
+          patch={~p"/tickets/#{@project.name}/#{@ticket.number}?details=archive"}
+          class="text-link hover:underline"
+        >
+          unpack the ticket
+        </.link>
+        to carry on
+      </p>
 
       <%!-- Send is only ever Send: a message sent while the agent works waits for its turn, and
             interrupting is a button on the queued message (`docs/design/conversations.md` §

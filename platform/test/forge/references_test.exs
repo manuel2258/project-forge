@@ -369,6 +369,45 @@ defmodule Forge.ReferencesTest do
     row
   end
 
+  describe "a file the archive took" do
+    # `version/3` names the blob `store:job/x/out-a/<number>`.
+    defp taken(art, number, state, ctx) do
+      version(art, number, at(-10))
+      archive = Forge.ArchivedFixtures.take!(ctx.two, "job/x/out-a/#{number}", state)
+      {archive, ctx.two}
+    end
+
+    test "says whether it was packed or removed, and when", ctx do
+      packed = artifact({:ticket, ctx.two.id}, "packed.png")
+      removed = artifact({:ticket, ctx.two.id}, "removed.png")
+      taken(packed, 1, :packed, ctx)
+      taken(removed, 2, :removed, ctx)
+      archived_at = Forge.ArchivedFixtures.archived_at()
+      now = %{at: :now, job: nil, turn_seq: nil}
+
+      assert {:ok, %{archived: {:packed, ^archived_at}}} = ask(ctx.scope, now, "packed.png")
+      assert {:ok, %{archived: {:removed, ^archived_at}}} = ask(ctx.scope, now, "removed.png")
+    end
+
+    test "is nothing for a file it left alone, and for a packed one once it is unpacked", ctx do
+      alone = artifact({:ticket, ctx.two.id}, "alone.png")
+      back = artifact({:ticket, ctx.two.id}, "back.png")
+      version(alone, 1, at(-10))
+      {archive, _ticket} = taken(back, 2, :packed, ctx)
+      now = %{at: :now, job: nil, turn_seq: nil}
+
+      assert {:ok, %{archived: nil}} = ask(ctx.scope, now, "alone.png")
+
+      archive |> Ecto.Changeset.change(state: :unpacked) |> Repo.update!()
+      assert {:ok, %{archived: nil}} = ask(ctx.scope, now, "back.png")
+
+      # A removed file does not come back with an unpack.
+      gone = artifact({:ticket, ctx.two.id}, "gone.png")
+      taken(gone, 3, :removed, ctx)
+      assert {:ok, %{archived: {:removed, _at}}} = ask(ctx.scope, now, "gone.png")
+    end
+  end
+
   describe "a person's files" do
     setup do
       store = ForgeTest.Config.get_env(:forge, Forge.Storage, [])

@@ -139,10 +139,19 @@ defmodule ForgeWeb.Markdown do
     inner = Enum.flat_map(children, &walk(&1, resolved, true))
 
     case {href =~ @kept, Map.get(resolved, href)} do
-      {true, _} -> [{:a, attrs, inner}]
-      {false, {:ok, found}} -> [{:a, %{href: link(found)}, inner}]
+      {true, _} ->
+        [{:a, attrs, inner}]
+
+      # A link to a file the archive took keeps its words, and says what became of it after them.
+      {false, {:ok, %{archived: {state, _at}} = found}} when state in [:packed, :removed] ->
+        inner ++ [{:span, %{class: "ref-note"}, [" (" <> archived_words(found) <> ")"]}]
+
+      {false, {:ok, found}} ->
+        [{:a, %{href: link(found)}, inner}]
+
       # A link that does not resolve keeps its words and loses its target.
-      {false, _} -> inner
+      {false, _} ->
+        inner
     end
   end
 
@@ -156,6 +165,13 @@ defmodule ForgeWeb.Markdown do
   # **A withdrawn file is a note before it is an image**: its bytes are gone, and the address
   # answers that it was withdrawn (`docs/design/attachments.md` § Withdrawing).
   defp image(src, alt, {:ok, %{withdrawn?: true}}, _in_link?), do: note(src, alt, "withdrawn")
+
+  # **A file the archive took is a note too, in its words** (`docs/design/storage.md` § Retention and
+  # archiving): a removed image says it was removed and when, a packed file that it is packed and
+  # what to do. Never an `<img>`, since its bytes are not where the address would read them.
+  defp image(src, alt, {:ok, %{archived: {state, _at}} = found}, _in_link?)
+       when state in [:packed, :removed],
+       do: note(src, alt, archived_words(found))
 
   defp image(_src, alt, {:ok, %{raster?: true} = found}, in_link?) do
     address = address(found)
@@ -171,6 +187,17 @@ defmodule ForgeWeb.Markdown do
 
   defp image(src, alt, {:error, reason}, _in_link?), do: note(src, alt, why(reason))
   defp image(src, alt, nil, _in_link?), do: note(src, alt, "is not shown")
+
+  # The words a row says too (`ForgeWeb.ArchiveViews.row_words/1`); plain text here, as a document's
+  # references are never links into the app's own screens.
+  defp archived_words(%{archived: {:packed, _at}} = found),
+    do: "packed · unpack the #{subject(found)} to read it"
+
+  defp archived_words(%{archived: {:removed, at}} = found),
+    do: "removed when the #{subject(found)} was archived on #{ForgeWeb.ArchiveViews.long(at)}"
+
+  defp subject(%{where: {:chat, _id}}), do: "chat"
+  defp subject(%{where: {:ticket, _project, _number}}), do: "ticket"
 
   defp why({:missing, :ticket}), do: "is not on this ticket"
   defp why({:missing, :chat}), do: "is not in this conversation"

@@ -92,6 +92,49 @@ defmodule Forge.Jobs.CommandLogTest do
     end
   end
 
+  # `docs/design/storage.md` § Retention and archiving: a log the archive took was there and is not
+  # now, which a page says in words and the API answers as 409 or 410 — never as a command that wrote
+  # nothing, which is what a log that is not in the store at all reads as.
+  describe "a log the archive took" do
+    defp log_key(job), do: Forge.Events.latest_for_job(job.id, "job.finished").payload["log"]
+
+    defp take(job, state),
+      do: Forge.ArchivedFixtures.take!(Forge.Tickets.get!(job.ticket_id), log_key(job), state)
+
+    test "is packed, with the day, and has no lines to draw", ctx do
+      job = finish(ctx, log: "one\ntwo\n", times: "5\n20\n")
+      take(job, :packed)
+      at = Forge.ArchivedFixtures.archived_at()
+
+      assert %{lines: [], total: 0, source: :stored, gone: {:packed, ^at}} =
+               CommandLog.read(job, [])
+
+      assert {:error, {:packed, ^at}} = CommandLog.raw(job)
+    end
+
+    test "is removed, and says so the same way", ctx do
+      job = finish(ctx, log: "one\n")
+      take(job, :removed)
+      at = Forge.ArchivedFixtures.archived_at()
+
+      assert %{lines: [], gone: {:removed, ^at}} = CommandLog.read(job, [])
+      assert {:error, {:removed, ^at}} = CommandLog.raw(job)
+    end
+
+    test "is not gone when it is merely missing: a log the archive never touched is none", ctx do
+      job = finish(ctx, log: "one\n")
+      :ok = Forge.Storage.delete(log_key(job))
+
+      assert %{lines: [], total: 0, gone: nil} = CommandLog.read(job, [])
+      assert CommandLog.raw(job) == :none
+    end
+
+    test "leaves a log that is there alone", ctx do
+      job = finish(ctx, log: "one\n")
+      assert %{lines: [{nil, "one"}], gone: nil} = CommandLog.read(job, [])
+    end
+  end
+
   describe "a command that runs" do
     test "has the lines held in memory, which are the tail of what has been seen", ctx do
       {:ok, running} =

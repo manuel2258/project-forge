@@ -30,6 +30,24 @@ defmodule Forge.Storage.Key do
     do: match?({:ok, _key}, validate(key)) and String.starts_with?(key, job(job_id, ""))
 
   @doc """
+  The job a key was minted for: the id in `job/<id>/…`, or nil for any other prefix. **Used for
+  one thing only** — adding a put's bytes to the subject that holds them
+  (`Forge.Archiving.add_bytes/2`) — by a caller whose token was already verified for this very key,
+  which is why it is not a way to learn whose a key is.
+  """
+  @spec owner_job(String.t()) :: String.t() | nil
+  def owner_job("job/" <> rest) do
+    with [id, _name] <- String.split(rest, "/", parts: 2),
+         {:ok, _uuid} <- Ecto.UUID.cast(id) do
+      id
+    else
+      _other -> nil
+    end
+  end
+
+  def owner_job(_key), do: nil
+
+  @doc """
   A prefix under a job's own keys, ending in `/`, for a token that may `put` beneath it: a run's
   groups of files (`docs/design/storage.md` § Keys).
   """
@@ -52,6 +70,40 @@ defmodule Forge.Storage.Key do
   """
   @spec upload(String.t()) :: String.t()
   def upload(id), do: "upload/#{String.downcase(id)}"
+
+  @doc """
+  An archive's pack: every packed file of one ticket or chat, `generation` counting the times it was
+  archived. **No token is ever minted for it** (`Forge.Storage.Token`) and no door serves it: only an
+  unpack and the archive's own run read it (`docs/design/storage.md` § Retention and archiving).
+  """
+  @spec pack(String.t(), pos_integer()) :: String.t()
+  def pack(subject_id, generation), do: "pack/#{subject_id}/#{generation}.tar.zst"
+
+  @doc "Whether `key` is in the pack namespace."
+  @spec pack?(term()) :: boolean()
+  def pack?("pack/" <> _rest), do: true
+  def pack?(_key), do: false
+
+  @doc """
+  Checks a prefix for `Forge.Storage.list/1`: whole segments, then either a `/` or the start of one
+  more segment. Validated with the key's own segment rule, so `job/../x/` is no more a prefix than
+  it is a key.
+  """
+  @spec validate_prefix(term()) :: {:ok, String.t()} | {:error, :invalid_key}
+  def validate_prefix(prefix) when is_binary(prefix) do
+    segments = String.split(prefix, "/")
+    {last, whole} = List.pop_at(segments, -1)
+
+    if byte_size(prefix) <= @max_bytes and whole != [] and
+         Enum.all?(whole, &Regex.match?(@segment, &1)) and
+         (last == "" or Regex.match?(@segment, last)) do
+      {:ok, prefix}
+    else
+      {:error, :invalid_key}
+    end
+  end
+
+  def validate_prefix(_prefix), do: {:error, :invalid_key}
 
   @doc """
   Checks a key before it reaches an implementation, so no implementation has to. Lowercase

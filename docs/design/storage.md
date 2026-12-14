@@ -23,7 +23,14 @@ worker from somewhere.
 @callback fetch(key, path) :: {:ok, %{size: integer, hash: String.t()}} | {:error, :not_found | term}
 @callback stat(key) :: {:ok, %{size: integer, hash: String.t()}} | {:error, :not_found}
 @callback delete(key) :: :ok | {:error, term}
+@callback list(prefix) :: {:ok, [%{key: String.t(), size: integer}]} | {:error, term}
 ```
+
+`list/1` is what the archive uses to find what a job left under `job/<id>/` (§ Retention and
+archiving). The prefix is validated by `Forge.Storage.Key.validate_prefix/1`: whole segments, then
+a `/` or a partial last segment. The local implementation walks the deepest directory the prefix
+names and **never returns a temporary file** (any name with `.tmp-` in it, § The local
+implementation), so a write in flight is not a key.
 
 **Both a byte form and a path form, deliberately.** A transcript is a few hundred kilobytes and
 wants `get/1`; a seed is hundreds of megabytes and must never pass through a BEAM binary. `put`
@@ -58,8 +65,15 @@ A job's groups of files are under its own prefix: `job/<job_id>/out-<nonce>/<n>`
 assignment as a transcript's is, and `<n>` a counter rather than the file's name — the name is
 the artifact's, carried in the result, and needs to be neither lowercase nor a key.
 
+- `pack/<subject>/<n>.tar.zst` — what the archive made of a ticket's or a project chat's files
+  (`Forge.Storage.Key.pack/2`; `<subject>` is the ticket's or the conversation's id, `<n>` the
+  generation). **No token is ever minted for one**: `Forge.Storage.Token.sign/3` and `sign_prefix/3`
+  raise `ArgumentError` for a pack key, and `verify/3` answers `{:error, :wrong_key}` for one. Only
+  the platform reads a pack.
+
 Keys are opaque above `Forge.Storage.Key`, which builds them. Nothing parses a key to recover a
-job id; the database already knows.
+job id **except one place**, `Key.owner_job/1`, which `StoreController` uses to add the bytes of a
+`put` to its job's size (§ Retention and archiving); the database knows the job everywhere else.
 
 ## How an artifact version points at a blob
 
@@ -149,6 +163,14 @@ Three properties this must have, and why:
   alone.
 - **Not a bearer of identity.** The token authorises an operation on a key. It says nothing about
   who the worker is; that is the channel's job, and it happened before any token was minted.
+
+**A key that is gone because the archive took it is not a missing one.** The `Forge.Storage`
+wrapper's `get`, `fetch`, `stat` and `read_range` turn a `:not_found` into `{:error, {:packed, at}}`
+or `{:error, {:removed, at}}` when `Forge.Archiving.gone/1` finds the key among a ticket's archive
+entries (one indexed lookup, made only on a miss, so a hit costs nothing more). The worker's door
+answers a packed file **409 `packed`** and a removed one **410 `removed`**; the operator's, the API's
+and MCP's say the same in words, and `pages.md` and `ui.md` say how a page and the Docs list draw
+them. The store decides, so that no door learns the archive's rules by itself.
 
 A `put` to a key that exists is refused (409). Blobs are immutable — the artifact model says so —
 and the store is not the place to discover that a job ran twice. **The one exception is a person's
@@ -240,12 +262,19 @@ What would break it, and therefore what this note forbids: a `path/1` callback, 
 `File.exists?`es a key, a key with a scheme in it, and any assumption that `put` is atomic across
 two keys.
 
-## Retention
+## Retention and archiving
 
-What the platform keeps of a job's events, and for how long. The event log (`events`) is append-only
-and the record of what the platform did (`docs/decisions.md`); the part of it that is the harness's
-stream is also the part that is most of it, and nothing reads a finished job's stream that the
-transcript blob (`transcript-*`, written by the worker when a run ends) does not hold in full.
+What the platform keeps of a job's events and files, and for how long. **A ticket is archived 30 days
+after it is done or cancelled** (`FORGE_ARCHIVE_DAYS`): its text files are packed into one compressed
+file, its binary files and builds are removed, and the harness stream of every job it ran is swept.
+A project chat is archived the same way 30 days after it ended for good. *Archived* here is the
+state of a ticket or a chat, and *packed* and *removed* are what becomes of a file; it is not the
+retired `archive.md` folder of a job.
+
+The event log (`events`) is append-only and the record of what the platform did
+(`docs/decisions.md`); the part of it that is the harness's stream is also the part that is most of
+it, and nothing reads a finished job's stream that the transcript blob (`transcript-*`, written by
+the worker when a run ends) does not hold in full.
 
 **Kept forever, on every job:** every event whose type does not start `job.harness.` — `job.*`
 lifecycle, `transition.*`, `approval.*`, `ticket.*`, `merge_queue.*`, `chat.*`, `step.*` and the
@@ -272,21 +301,19 @@ a second blob beside the log, `job/<id>/times-<attempt>-<nonce>.txt`, one decima
 `starting`, `correction`, `control`, `usage`, `unknown`, `malformed` today, and **any harness type added later**, unless
 it is added to the kept list. Spend is on `job_runs` and reads no event.
 
-**When.** A job has ended when its status is `finished` or `hibernated`; it ages from its
-`finished_at`. Thirty days after that (`FORGE_HARNESS_RETENTION_DAYS`, a whole number of at least
-1) the next sweep deletes the job's swept rows. `pending`, `running`, `waiting` and `parked` jobs
-are never swept, whatever their age. A job that is reopened — extended, or a conversation that is
-spoken to again — runs and records as it did, is not swept while it is live, and ages from its next
-`finished_at`; the rows its earlier end already lost stay lost.
+**When.** The sweep is part of archiving a ticket (§ What archiving does to a ticket), not a schedule of its
+own: it is made once, for every job of the ticket, in the transaction that records the archive. So
+`events` holds a ticket's whole stream while the ticket is open and for 30 days after it is closed —
+about *the longest ticket plus 30 days* — and **a ticket that never finishes, or a conversation that
+never ends, keeps its stream**. `pending`, `running`, `waiting` and `parked` jobs are never swept,
+because a ticket with one is not due. A ticket that is done again and archived again is swept again
+for the jobs it ran since; the rows an earlier archive lost stay lost.
 
-**How.** `Forge.Events.Retention` runs once a day (`every_ms`; the first run ten minutes after
-boot, so a deploy does not sweep before it is serving) under `Forge.Events.Retention.Sweeper`, off
-in the suite. One transaction per job: it locks the job's row with the same status and age
-condition, deletes `WHERE job_id = ? AND forge_event_swept(type)`, and, when rows went, records
-`job.swept` (`removed`, `days`, `ended`) on the job; the page knows a job was swept by that event
-and draws its line (`ui.md` § The job page). Each run then records one node-wide `events.swept`
-with the number of rows and jobs, the cut-off and the days (the migration's adds the `thinking_tokens` rows it deleted) — counts and dates, never a payload —
-even when nothing went, so that a sweep that stopped running is visible as an event that stopped.
+**How.** Per subject, in one transaction, `DELETE … WHERE job_id IN (the subject's jobs) AND
+forge_event_swept(type)` and, for each job, a `job.swept` event (`removed`, `archived: true`, `at`,
+`ended`), which the job page reads to draw its line (`ui.md` § The job page). The run's own record
+is one `archive.run` event a day (§ The daily run). **The `events.swept` event is no longer
+written**; the ones already in the log stay.
 
 **The database holds the line, once.** `forge_event_swept(type)` is an immutable SQL function that
 says which types may go. The `events_append_only` trigger calls it: an `UPDATE` is always refused,
@@ -301,8 +328,8 @@ it was 38% of all rows (105k of 280k in prod, 2026-11-20) and it was only ever d
 not emit it (`claude-code-events.md`) and the platform refuses a `job.harness.notice` whose subtype
 is `thinking_tokens` from a worker of any release.
 
-**The migration** that adds the function deletes every existing `thinking_tokens` notice, runs the
-first sweep at the retention period configured when it runs, adds the indexes the pages read by
+**The migration** that added the function deleted every existing `thinking_tokens` notice, runs the
+first sweep at the retention period configured when it ran, added the indexes the pages read by
 (`(ticket_id, type, seq)`, `(job_id, type, seq)` and two partial ones that pair a call with its
 result), and a second migration compacts `events` (`VACUUM FULL`), so that the space every deleted
 row held goes back to the disk: the table is the size of what it kept. It holds `events` for its
@@ -313,18 +340,162 @@ is reused by Postgres.
 event kept the first 4 KB. A workflow job's is a version of `transcript-*` on its ticket; a
 conversation's is recorded as a version when its process ends, `transcript-chat.jsonl`, served by
 the conversation's artifact route to its project's members. A conversation that ended before this
-was recorded has none, and says so.
+was recorded has none, and says so. **A transcript is text, so archiving packs it**; it is read again
+once the ticket is unpacked (§ Unpacking).
+
+### What archiving does to a ticket
+
+**Due.** A ticket is due when all of these hold (`Forge.Archiving.Run`):
+
+- its status is `done` or `cancelled`, and it is not on hold (`held_at` is empty: a cancelled ticket
+  still held is not archived);
+- 30 days have passed (`FORGE_ARCHIVE_DAYS`, a whole number of at least 1) since the later of
+  `GREATEST(COALESCE(closed_at, updated_at), MAX(jobs.finished_at))` — `tickets.closed_at` is set when
+  the status becomes done or cancelled and cleared when it opens again;
+- no job of it has a status other than `finished`, so a conversation that is hibernated still blocks;
+- it has no archive yet, or its archive is marked `repack` **and is packed** (a repack waits for an
+  unpack to run out, because settling it deletes the copies the unpack restored for their seven days), or
+  its `archived_at` is before the moment it was last done: **a ticket done again is archived again**,
+  whether its archive is packed or unpacked.
+
+A **project chat** (a conversation with no ticket) is due when it is `finished`, ended for good
+(`Conversations.ended_ids/1`), its latest `chat.ended` event is older than the cut-off, and it has no
+archive or a packed one marked `repack`. A chat on a ticket is archived with its ticket.
+
+**What it holds.** The candidate files are everything `Forge.Storage.list/1` finds under
+`job/<id>/` of each of the subject's jobs, and every `store:` blob a version of an artifact on the
+ticket or its jobs names, less: a key that already has an entry, a key a version outside the subject
+names, and a key another job's recorded `session_blob` names. **A done release ticket's pinned
+release files are kept untouched**: the versions of artifacts in its `release_files` groups (the
+`group/` prefix) are neither packed nor removed.
+
+**Text is packed, anything else is removed.** Each candidate is sniffed by its first 64 KiB: valid
+UTF-8 (a sequence cut at the end of the sniff is allowed) with no NUL is text; anything else — an
+image, a video, a build, a tarball — is removed. **A file the store holds and cannot read** (any error but *not there*) **fails the
+subject**, which is counted in `failed` and left as it was: it is not taken for a binary one, because
+what is removed has no copy anywhere. A removed file's row stays: its name, its size and
+its date are the entry, and a door says *removed* for it and never *missing* (§ Serving).
+
+**The pack** is one file, `pack/<subject>/<generation>.tar.zst` (`Forge.Archiving.Pack`): an
+`:erl_tar` archive whose members are named by store key, compressed with OTP 28's `:zstd` at level 19, window
+log 27 and long-distance matching, streamed 1 MiB at a time. It is read by hand with
+`zstd -d --long=27 < pack | tar -x`. **No dependency was added.** Extraction refuses a member whose
+name is not a valid store key, and decompression is capped at window log 27.
+
+**The order, which is what makes a crash harmless:**
+
+1. Fetch each text file to a temporary directory and check its hash against the version's
+   `content_hash`. **A mismatch fails the subject** and leaves every raw file where it is.
+2. Delete anything already at the next `pack_key`; build the pack, `put` it, read it back, extract
+   it and check every member's hash. A mismatch deletes the new pack and fails the subject.
+3. One transaction: lock the subject, check it is still due, upsert the `archives` row
+   (`generation + 1`, `old_pack_key`, `settled: false`) and its `archive_entries`, delete the
+   subject's swept harness stream and record `job.swept` for each job it touched (§ Retention
+   and archiving), record `ticket.archived` or `chat.archived` (the generation, the packed, removed
+   and kept counts and bytes, the pack's bytes, the bytes saved and the stream events removed), and
+   set `blob_bytes` to the pack's bytes plus the bytes kept.
+4. **Settle**, after the commit and under the archive's row lock: delete the raw bytes of every entry
+   (only the removed ones while the archive is `unpacked`) and the old pack, then set `settled: true`.
+
+A crash anywhere leaves `settled: false`, and the next run finishes it. A second pack **carries the
+old pack's members** minus the ones a person withdrew, so a ticket archived again never loses what the
+first archive packed.
+
+### Sizes
+
+`tickets.blob_bytes` and `jobs.blob_bytes` (project chats) say what a subject's files weigh, so the
+page can say so without listing a store. **`NULL` means not counted yet**, which is what every ticket and chat
+is that existed before the archive: adding to it leaves it `NULL`, and the daily run counts every
+subject with none and no running job. A row made since starts at **0** (the column's default and the
+schema's), which is true of it, so a new ticket has its `storage` fact from its first write. After
+that it is kept up:
+`StoreController.update` adds a `put`'s bytes to its job's (`Key.owner_job/1`), `Attachments.claim`
+adds a pool's, `Attachments.withdraw` subtracts a file's, and archiving sets it to the pack plus what
+was kept. The first count can be off for a subject that uploaded during its own count.
+
+### The daily run
+
+`Forge.Archiving.Sweeper` (off in the suite) starts the run once a day (`every_ms`), the first time
+ten minutes after boot so that a deploy does not archive before it is serving. `Forge.Archiving.Run`
+does, in this order: settle every unsettled archive; expire unpacked archives past their date (§
+Unpacking); prune sessions (§ Sessions); count what has no `blob_bytes`; archive the due subjects,
+oldest first; and record one `archive.run` event — `archived`, `failed`, `saved`, `stream_events`,
+`sessions_files`, `sessions_bytes`, `settled`, `expired`, `counted`, `days`, `cutoff`, counts and
+dates and never a name or a payload — even when nothing was due, so that a run that stopped is visible
+as an event that stopped. One subject failing to archive is logged and counted in `failed` and never stops the
+others; a failure to settle, expire or count is logged and is not in `failed`.
+
+### Unpacking
+
+`Forge.Archiving.unpack(subject, actor)` puts a packed subject's text files back in the store **for 7
+days** (`unpack_days/0`):
+
+- A subject with no archive answers `{:error, :not_archived}`. An already unpacked subject restores
+  nothing and moves the date.
+- Otherwise: one transaction marks the archive unsettled; a second, with no timeout, locks it, fetches
+  and extracts the pack, skips withdrawn keys, checks each member's hash against its entry's
+  `content_hash`, `put`s the members the store does not already hold, and sets `state: unpacked`,
+  `unpacked_until` (now plus 7 days), `unpacked_at` and `unpacked_by`, `restored_bytes` and
+  `settled: true`, and records `ticket.unpacked` or `chat.unpacked` (what was restored, the bytes and
+  the date). **Removed files do not come back**: they are drawn as removed still.
+- A pack that cannot be read rolls the second transaction back with `{:error, {:unreadable_pack,
+  reason}}`; the partial copies are deleted at once, and by the next run if that fails.
+- **The run expires it**: once `unpacked_until` has passed, the subject is closed and no job of it is
+  live, the settle deletes the restored copies and the archive is `packed` again. **An open ticket is
+  never expired**, so a refused restore leaves a ticket unpacked for the 7 days and no longer.
+
+Who may unpack is `Operator`'s (`ui.md` § The details): `Operator.unpack/2` is guarded like
+`restore/2`, `Operator.unpack_chat/2` is open to any member of the project and only for a project
+chat, `Operator.restore/2` unpacks a packed ticket first, and `Operator.transition/4` unpacks a packed
+`done` ticket first when a person moves it. The last one is asked only of a request the engine would
+not refuse at the door (`Engine.check_choose/3`), and **only of someone who may unpack** (a person
+with `:use`, a token with Tickets *write* as well as the Decisions *write* the transition needs): a
+bearer with Decisions *write* alone is refused `:forbidden` where the ticket is packed, and a refused
+request unpacks nothing. What the move meets inside its transaction (a reopening conflict) is not
+asked first, so such a refusal leaves the ticket unpacked for its seven days. Opening a conversation on a packed ticket answers
+`{:error, :packed}`, and so does `Conversations.sendable/2` for a chat of a packed ticket or a packed
+chat: a conversation needs its files.
+
+A person withdrawing a file (`attachments.md` § Withdrawing) that a pack holds calls
+`Archiving.note_withdrawn/1`, which marks the archive `repack`: unpacking skips the key and the next
+run builds a pack without it. A file already removed needs nothing. **A pack left with no member
+is deleted** and the archive has no pack; a file withdrawn *while* the pack was being built has no
+entry to mark, so the record that commits it marks the archive `repack` itself when any of the
+pack's new members is withdrawn by then.
+
+### Sessions
+
+A job's session snapshots (`job/<id>/session-…`) are for resuming it; once a newer one is recorded the
+older are dead weight. `Forge.Archiving.Sessions.prune/1` deletes every one except the recorded
+`session_blob` key and the keys in its own folder numbered above it (`<n>.jsonl`), subtracts their
+bytes, and sets `jobs.sessions_pruned` only if the row still names that key. It runs after
+`Jobs.complete/2`, `Jobs.hibernate/5` and `Conversations.record_turn`, never raises, and **a job with
+no recorded session loses every snapshot unless it is pending or running**. **The daily run's pass
+(`prune(id, sweep: true)`) leaves a job that is running now alone**, asked again after the listing,
+because each assignment uploads into a `session-<nonce>/` folder no row names until the run ends. The first daily run
+prunes every job that predates it (`sessions_pruned` is false for existing job rows, true for
+commands').
+
+### Not verified here
+
+- **The first run on a real node is long**: every closed ticket is due at once, one at a time, and
+  `zstd` at level 19 is single-threaded — how long that takes is not measured.
+- **Memory of a level-19 context with a 128 MiB window** on the production host is unmeasured.
+- **The hash check** assumes a version's `content_hash` equals the store's hash of its bytes; the
+  suite holds it for what forge writes, not for every row a node has ever had.
+- No real node has archived a real project's tickets.
 
 ## Open
 
-- **Deletion has no policy for the store.** The event log has one (§ Retention); the blobs do not.
-  Nothing deletes a transcript or an old seed today (`proposal-store-retention.md`). The store grows
-  monotonically for the PoC, which is fine on the operator's disk and is not fine on the host.
-  Retention lands with the closing step, when there is a bill attached. Bytes are now deleted
-  by the staging sweep and by taking an upload back (bytes no act ever claimed) and by a person
-  withdrawing a file (`attachments.md`) — which is the only way a claimed blob's bytes go.
+- **Deletion has a policy for a ticket's and a chat's files, and for nothing else.** § Retention and
+  archiving packs a ticket's text and removes its binaries 30 days after it is done; the staging sweep
+  deletes bytes no act ever claimed, and a person withdrawing a file (`attachments.md`) deletes
+  that one. **Not under any policy:** `seed/<project>/…` (old seeds), a staged upload the
+  attachments sweep has not reached, and any blob that no ticket's or chat's jobs and versions name.
+  A ticket that never finishes keeps everything.
 - **People's files are now the fastest way the store grows**: 500 MiB a file and 5 GiB a pool, with
-  no limit per project or node beyond that and no retention. Attachers are trusted project members.
+  no limit per project or node beyond that. Attachers are trusted project members; a closed ticket's
+  attachments are packed or removed like its other files after 30 days.
 - **The seed's transport form is not settled here**, because it is the worker tier's question —
   and it has settled it: a compressed tar, not a `btrfs send` stream. See
   `docs/design/worker-tier.md` § Volumes and the seed.

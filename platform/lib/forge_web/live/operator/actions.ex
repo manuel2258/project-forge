@@ -141,6 +141,17 @@ defmodule ForgeWeb.Operator.Actions do
     end
   end
 
+  # The archived notice's dialog (`ForgeWeb.ArchiveViews`): the ticket's packed files put back for
+  # seven days. Guarded as Restore is, by `Operator.unpack/2`, whatever the page drew.
+  defp act("unpack", %{"ticket" => id}, socket) do
+    case Operator.unpack(ticket(id), user(socket)) do
+      {:ok, unpacked} -> {:ok, ForgeWeb.ArchiveViews.unpacked(unpacked)}
+      # Said in words here only: the other actions' refusals are drawn as the reason itself.
+      {:error, :forbidden} -> {:error, :unpack_forbidden}
+      {:error, _reason} = refusal -> refusal
+    end
+  end
+
   # Run again takes the note the new attempt arrives with and, where the ticket's cap is short, the
   # raise (`docs/design/workflow-grammar-v1.md` § Running a state again).
   defp act("retry", %{"ticket" => id} = params, socket) do
@@ -404,6 +415,14 @@ defmodule ForgeWeb.Operator.Actions do
   def describe({:not_cancellable, status}), do: "a #{status} ticket cannot be cancelled"
   def describe({:release_open, _ticket} = reason), do: Admission.explain(reason)
   def describe({:not_cancelled, _status}), do: "only a cancelled ticket can be restored"
+  def describe(:unpack_forbidden), do: "you may not do that on this project"
+  def describe(:packed), do: "its files are packed: unpack them first, from the archived notice"
+  def describe(:not_a_project_chat), do: "a conversation on a ticket is unpacked with its ticket"
+  def describe(:not_archived), do: "that is not archived, so there is nothing to unpack"
+
+  def describe({:unreadable_pack, _reason}),
+    do: "the pack could not be read, so nothing was unpacked and its files stay packed"
+
   def describe({:not_active, :cancelled}), do: "the ticket is cancelled; restore it first"
   def describe({:not_repinnable, status}), do: "a #{status} ticket cannot be re-pinned"
   def describe(:already_pinned), do: "the ticket is already pinned at the default branch's head"

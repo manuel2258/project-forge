@@ -261,8 +261,17 @@ defmodule Forge.KeepWorkTest do
       assert {:ok, _} = Operator.keep_work(fresh(ticket), user, run.job.id)
 
       assert fresh(ticket).base_commit == landed
-      assert [%{state: "verifying", attempt: 2, spec: %{"inputs" => inputs}}] = pending(ticket)
-      assert %{"content" => diff} = Enum.find(inputs, &(&1["name"] == "changeset"))
+      assert [%{state: "verifying", attempt: 2} = job] = pending(ticket)
+      # The spec keeps the commit and the base; the diff is taken when the job is handed out.
+      assert %{base: base, content: nil} =
+               Enum.find(Jobs.spec(job).inputs, &(&1.name == "changeset"))
+
+      assert base == landed
+
+      {:ok, token, _row} = Tokens.issue_for_job(job, fresh(ticket), project)
+
+      handed = Jobs.assignment(job, fresh(ticket), project, token)["spec"]["inputs"]
+      assert %{"content" => diff} = Enum.find(handed, &(&1["name"] == "changeset"))
       # What the ticket adds, not what the default branch landed meanwhile.
       assert diff =~ "kept.txt"
       refute diff =~ "landed.txt"

@@ -29,6 +29,7 @@ defmodule Forge.Storage.Token do
   """
   @spec sign(op(), Forge.Storage.key(), keyword()) :: String.t()
   def sign(op, key, opts \\ []) when op in [:get, :put] do
+    refuse_pack!(key)
     max_age = max_age() + div(Keyword.get(opts, :outlasting_ms, 0), 1000)
 
     Phoenix.Token.sign(ForgeWeb.Endpoint, @salt, with_job(%{op: op, key: key}, opts),
@@ -45,11 +46,20 @@ defmodule Forge.Storage.Token do
   @spec sign_prefix(Forge.Storage.key(), keyword()) :: String.t()
   def sign_prefix(prefix, opts \\ []) when is_binary(prefix) do
     if not String.ends_with?(prefix, "/"), do: raise(ArgumentError, "a prefix ends in /")
+    refuse_pack!(prefix)
     max_age = max_age() + div(Keyword.get(opts, :outlasting_ms, 0), 1000)
 
     Phoenix.Token.sign(ForgeWeb.Endpoint, @salt, with_job(%{op: :put, prefix: prefix}, opts),
       max_age: max_age
     )
+  end
+
+  # **No token reaches the archive's packs**, to read or to write: only an unpack reads one, and
+  # only the archive's run writes one (`docs/design/storage.md` § Retention and archiving). Checked
+  # when minting and again when verifying, so a token signed by an older release or a mistake
+  # elsewhere still opens nothing.
+  defp refuse_pack!(key) do
+    if Forge.Storage.Key.pack?(key), do: raise(ArgumentError, "no token reaches a pack")
   end
 
   # **The job a token was handed to**, never the job whose blob it reads: a forked session, an
@@ -74,6 +84,12 @@ defmodule Forge.Storage.Token do
   @spec verify(String.t(), op(), Forge.Storage.key()) ::
           :ok | {:error, :invalid | :expired | :wrong_key}
   def verify(token, op, key) when is_binary(token) do
+    if Forge.Storage.Key.pack?(key), do: {:error, :wrong_key}, else: verify_claims(token, op, key)
+  end
+
+  def verify(_token, _op, _key), do: {:error, :invalid}
+
+  defp verify_claims(token, op, key) do
     # No `:max_age` here: the one `sign/3` put in the token governs, and passing one would
     # override it — which is how every token came to die at fifteen minutes whatever it was for.
     case Phoenix.Token.verify(ForgeWeb.Endpoint, @salt, token) do
@@ -84,8 +100,6 @@ defmodule Forge.Storage.Token do
       {:error, _reason} -> {:error, :invalid}
     end
   end
-
-  def verify(_token, _op, _key), do: {:error, :invalid}
 
   # Lexical, and the same model as the write: the key is validated as `Forge.Storage.put/3`
   # validates it — no `.` or `..` segment, no leading slash — before it is compared, so a key under

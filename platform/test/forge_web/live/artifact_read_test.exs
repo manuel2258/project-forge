@@ -309,6 +309,42 @@ defmodule ForgeWeb.ArtifactReadTest do
     end
   end
 
+  describe "a file the archive took" do
+    defp taken!(ticket, state) do
+      version = blob!(ticket, "build.log", "step one\n")
+      {:ok, key} = Storage.key_from_uri(version.blob_uri)
+      Forge.ArchivedFixtures.take!(ticket, key, state)
+    end
+
+    # Docs does not unfold such a row (`ForgeWeb.ArchiveViews`); the same words are what a reader
+    # that does meets: a peek from another page, and the version's own page below.
+    test "is read as packed or removed, with the archive's words and no Raw to a 409 or a 410",
+         ctx do
+      %{ticket: ticket, where: where} = ctx
+      taken!(ticket, :packed)
+
+      read = ArtifactRead.read(where, "build.log", 1)
+      assert {:error, {:packed, _at}} = read
+      assert ArtifactRead.why(read) =~ "was packed when its ticket was archived on 2026-12-01"
+      refute ArtifactRead.raw?(read)
+
+      assert ArtifactRead.raw?({:error, :not_found})
+      refute ArtifactRead.raw?({:error, :withdrawn})
+      refute ArtifactRead.raw?({:error, {:removed, DateTime.utc_now()}})
+    end
+
+    test "says so on the version's own page, and a removed file says it is not kept", ctx do
+      %{conn: conn, project: project, ticket: ticket} = ctx
+      taken!(ticket, :removed)
+
+      {:ok, view, _html} = live(conn, raw(project, ticket, "build.log", 1) <> "/read")
+
+      assert has_element?(view, "#artifact-read", "removed when its ticket was archived")
+      assert has_element?(view, "#artifact-read", "not kept")
+      refute has_element?(view, "#artifact-raw")
+    end
+  end
+
   describe "the version's page" do
     test "draws the version under its name, with Raw in its head", %{
       conn: conn,

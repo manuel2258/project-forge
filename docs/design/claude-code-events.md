@@ -143,9 +143,9 @@ All are `job.harness.*` in the event log, with `job_id`, `ticket_id`, `actor = {
 `malformed` (reason), `finished` (subtype, is_error, num_turns, duration_ms, total_cost_usd,
 usage, result, session_id).
 
-**What is kept of them, and for how long, is `storage.md` § Retention**: `text`, `delivered`,
-`started`, `finished`, `rate_limit` and `memory` for good, every other type thirty days after the
-job ended.
+**What is kept of them, and for how long, is `storage.md` § Retention and archiving**: `text`, `delivered`,
+`started`, `finished`, `rate_limit` and `memory` for good, every other type until the job's ticket is
+archived, thirty days after it was done or cancelled.
 
 `text`, `tool_use`, `tool_result` and `delivered` also carry `parent_tool_use_id`. A conversation
 forwards `delivered` with the platform's `message_id` added, and does not forward the echo of its

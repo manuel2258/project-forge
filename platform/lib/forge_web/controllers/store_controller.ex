@@ -62,9 +62,20 @@ defmodule ForgeWeb.StoreController do
 
     with {:ok, conn, _size} <- ForgeWeb.BodyFile.write(conn, temp, max),
          {:ok, info} <- Storage.put(key, {:file, temp}) do
+      counted(key, info.size)
       json(conn, %{key: key, size: info.size, hash: info.hash})
     else
       {:error, reason} -> fail(conn, reason)
+    end
+  end
+
+  # **The one door every job's blob comes through**: its size is added to what its subject holds, so
+  # that no page walks the store to draw it (`docs/design/storage.md` § Retention and archiving). A put
+  # refuses to overwrite, so a key is added once.
+  defp counted(key, size) do
+    case Storage.Key.owner_job(key) do
+      nil -> :ok
+      job_id -> Forge.Archiving.add_bytes(job_id, size)
     end
   end
 
@@ -93,6 +104,11 @@ defmodule ForgeWeb.StoreController do
   defp status(:wrong_key), do: {:forbidden, "wrong_key"}
   defp status(:invalid_key), do: {:bad_request, "invalid_key"}
   defp status(:not_found), do: {:not_found, "not_found"}
+
+  # A file the archive packed or removed (`docs/design/storage.md` § Serving): not a missing one, and
+  # not a failure. The worker is told which, and a person unpacks the ticket to get a packed one back.
+  defp status({:packed, _at}), do: {:conflict, "packed"}
+  defp status({:removed, _at}), do: {:gone, "removed"}
   defp status(:exists), do: {:conflict, "exists"}
   defp status(:too_large), do: {:request_entity_too_large, "too_large"}
   defp status(_reason), do: {:internal_server_error, "internal"}

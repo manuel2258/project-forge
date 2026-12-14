@@ -3,6 +3,7 @@ defmodule ForgeWeb.Api.FallbackController do
 
   use ForgeWeb, :controller
 
+  alias ForgeWeb.Archived
   alias ForgeWeb.Operator.Admission
 
   require Admission
@@ -223,6 +224,37 @@ defmodule ForgeWeb.Api.FallbackController do
   # list of errors, which the clause above already answers as a workflow that does not parse.
   def call(conn, {:error, {:invalid_proposal, errors}}),
     do: error(conn, :unprocessable_entity, "invalid_proposal", ForgeCore.Error.format(errors))
+
+  # A file the archive took (`docs/design/storage.md` § Retention and archiving), as the store
+  # answers a read of it: packed (409, `unpack` puts it back) or removed (410). The words are
+  # `ForgeWeb.Archived`'s, which the session's door and the page file door speak in as well.
+  def call(conn, {:error, {state, %DateTime{}} = gone}) when state in [:packed, :removed] do
+    error(conn, Archived.status(gone), Archived.reason(gone), Archived.api_words(gone))
+  end
+
+  # `Forge.Operator.unpack/2` on a ticket the archive never took, or has nothing left of.
+  def call(conn, {:error, :not_archived}) do
+    error(
+      conn,
+      :conflict,
+      "not_archived",
+      "the ticket is not archived, so there is nothing to unpack"
+    )
+  end
+
+  # A pack that cannot be read or does not match what was packed: nothing was unpacked, and what is
+  # logged is the kind of fault, never the store key a `{:hash_mismatch, key}` carries.
+  def call(conn, {:error, {:unreadable_pack, reason}}) do
+    kind = if is_tuple(reason), do: elem(reason, 0), else: reason
+    Logger.error("api unpack: the pack could not be read (#{inspect(kind)})")
+
+    error(
+      conn,
+      :internal_server_error,
+      "unreadable_pack",
+      "the ticket's pack could not be read, so nothing was unpacked"
+    )
+  end
 
   def call(conn, {:error, :not_found}), do: error(conn, :not_found, "not_found", nil)
 

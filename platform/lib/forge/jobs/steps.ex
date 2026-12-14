@@ -4,7 +4,7 @@ defmodule Forge.Jobs.Steps do
   event each on the command's job (`docs/design/worker-tier.md` § Looking into a copy, ticket 84).
 
   They are lifecycle events: neither type begins `job.harness.`, so `forge_event_swept/1` keeps
-  them for good (`docs/design/storage.md` § Retention), and `Forge.Events` leaves them out of its
+  them for good (`docs/design/storage.md` § Retention and archiving), and `Forge.Events` leaves them out of its
   lists, as it does the archive's reads, because a page draws them as a table and not as a line
   each. A result from a worker below protocol 18 reports none, which is recorded as one
   `command.steps_unrecorded` so that a page can tell *the machine's release predates step timings*

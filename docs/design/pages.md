@@ -148,6 +148,14 @@ session, a token or anything that could act as the person.**
   what keeps a batch from being applied twice across a reconnect. **A platform restart forgets the
   table**: a batch re-sent after one is applied again. It sets the same values and changes only the
   counters, but it can overwrite a write somebody else made in that window.
+  **A batch has a ceiling at the socket** (Phoenix 1.8.18): `/live` closes on a message that needs more
+  than its default 4,000,000 words to decode, and the hook sends the batch again on rejoin. Where the edge is
+  depends on the shape of the values as well as their size: measured here with arrays of numbers
+  in 256 KiB values, four values (about 1 MiB) of one-digit numbers are killed, while four of two- and
+  three-digit numbers decode and eight (about 2 MiB) are killed, so treat about 1–2 MiB of dense JSON as
+  the ceiling and no size below it as safe; the same limit reaches any `/live` event, so a
+  megabyte or two of newlines, quotes or backslashes pasted into a form with no `maxlength` closes the socket too.
+  Splitting a batch is proposal `page-batch-over-the-socket-limit`.
 - **Others' changes** reach the page through PubSub `page:<id>`, from the LiveView to the hook to the
   frame, so everyone with the page open sees a change within about a second. A new version arrives as
   `{:page_published, …}` and the bar offers *newer version · reload*.

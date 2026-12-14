@@ -79,13 +79,13 @@
           workerDeps = mixDeps {
             name = "forge-worker";
             subdir = "worker";
-            hash = "sha256-UeHXs/nE5tz548KmCF0TEXUoPxe9EsSiRsapqIXTfKU=";
+            hash = "sha256-rZsZLHKjBpNEXvKMT+pqEOGtZ6OL8GaiH+FJIpsEMqM=";
           };
 
           platformDeps = mixDeps {
             name = "forge";
             subdir = "platform";
-            hash = "sha256-y6GKKQyJrhQ5UuPnhzaJ7yzGz0i8+EbOLrSQYieqOVY=";
+            hash = "sha256-aEfcGtVyYORx5IGmTVoWz2VP8kbd9ILx41VLW7hr/5Y=";
           };
 
           # Lumis's NIF (`ForgeWeb.Highlight`), which `rustler_precompiled` downloads while Mix

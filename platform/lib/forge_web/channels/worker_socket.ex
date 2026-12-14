@@ -16,7 +16,15 @@ defmodule ForgeWeb.WorkerSocket do
   There is no query-parameter fallback: see `docs/design/worker-channel.md` § Authentication.
   """
 
-  use Phoenix.Socket
+  # **Exempt from Phoenix's decode limit** (1.8.18, EEF-CVE-2026-121807: a message over 250,000 bytes
+  # is decoded in a process capped at `max_parse_heap_size`, 4,000,000 words by default, and the
+  # socket closes when it passes). The limit guards against clients nobody authenticated, and
+  # `connect/3` lets none of those send a frame here. A worker's own messages can need more (a result
+  # carrying a 1 MiB document of newlines or JSON, a batch of quote-heavy command lines), and the
+  # worker sends a message the platform closed on again at every join, so the default would loop
+  # every job on that machine. `/live` keeps the default. It is set here and not on the endpoint's
+  # mount because a mount's value overrides the module's (`test/forge_web/socket_decode_limit_test.exs`).
+  use Phoenix.Socket, max_parse_heap_size: :infinity
 
   alias Forge.Workers
 

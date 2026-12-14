@@ -50,7 +50,17 @@ defmodule ForgeWorker.Store do
         retry: false,
         # A browser may take a day over 60 GB: the wait for the platform's answer is its whole
         # download, and what notices a dead one is the platform's own idle check.
-        receive_timeout: :timer.hours(24)
+        receive_timeout: :timer.hours(24),
+        # **No send timeout.** Mint 1.12.0 closes a connection whose one send has waited 30 s for the
+        # kernel's buffer to drain, and the door reads the next chunk only after the browser has taken
+        # the last, waiting up to two minutes for it (`Forge.Explore.Door`): a phone on a bad link is a
+        # reader the wait is for, and a stalled send here is that wait and not a dead connection. What
+        # ends a stream whose browser went away is the platform's own wait. Not set on `put/4`, where
+        # Mint's 30 s stays: that is how long one blocked send waits for the kernel's buffer, not a
+        # measure of no progress, so a send held that long on a slow uplink is closed too (as is a
+        # large result on the socket) and the upload retries. A closed connection there is a slow one
+        # and not necessarily a dead one; the retry is accepted.
+        connect_options: [transport_opts: [send_timeout: :infinity]]
       )
 
     case Req.post(url, request) do

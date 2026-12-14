@@ -132,6 +132,25 @@ defmodule ForgeWorker.StoreTest do
     assert Agent.get(attempts, & &1) == 1
   end
 
+  # Mint 1.12.0 closes a connection whose one send waits 30 s for the kernel's buffer, and the door
+  # waits two minutes per chunk for a browser (`Forge.Explore.Door`): the option that keeps that wait
+  # is what this holds, as Req hands it to Mint.
+  test "a download's POST never times out a send" do
+    test = self()
+
+    ForgeTest.Config.put(:forge_worker, :req_options,
+      adapter: fn request ->
+        send(test, {:sent, request.options})
+        {request, Req.Response.new(status: 200)}
+      end
+    )
+
+    assert {:ok, 200} = Store.stream_post("http://platform.test/worker-streams/abc", "s", ["x"])
+
+    assert_received {:sent, options}
+    assert options.connect_options[:transport_opts][:send_timeout] == :infinity
+  end
+
   test "a stream that cannot reach the platform is an error, not a status" do
     ForgeTest.Config.put(:forge_worker, :req_options, [])
 

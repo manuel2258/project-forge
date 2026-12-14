@@ -30,6 +30,12 @@ platform, which is exactly when this stops being theoretical.
 `worker_id` stays in the query string: it is an identifier, not a secret, and having it there
 keeps the connection legible in a log when something is wrong.
 
+**The socket is exempt from Phoenix's decode limit** (`max_parse_heap_size: :infinity` on
+`ForgeWeb.WorkerSocket`, Phoenix 1.8.18). The limit closes a socket whose one message needs more than
+32 MB to decode, which guards against clients nobody authenticated; `connect/3` lets none send a frame
+here, a worker's own messages can need more (a result carrying a 1 MiB document of newlines), and a
+message the platform closed on is sent again at every join. `/live` keeps the default.
+
 `connect/3` looks up the row, compares `:crypto.hash(:sha256, token)` against `workers.token_hash`
 in constant time, and refuses unless the worker's status is `creating`, `ready`, `busy` or `idle`.
 A `destroyed` worker is refused even with a valid token: destruction is the platform's record that
@@ -1117,6 +1123,9 @@ unknown or used (each is used once), and the worker has 15 seconds to arrive. Th
 sends are `x-forge-kind` (`tar` or `file`) and `x-forge-name-b64`. The archive is an uncompressed
 POSIX tar from GNU tar with links as links; a single file is sent as itself.
 There is no `Range`, and a download cut off halfway starts again from the beginning.
+The worker's `POST` sets no send timeout (`send_timeout: :infinity`, `ForgeWorker.Store.stream_post/4`): Mint 1.12.0
+closes a connection whose one send has waited 30 seconds for the kernel's buffer, and the door waits
+up to two minutes for a browser to take a chunk.
 
 **Not verified here:** all of it against a real worker and a real platform over a network (the suite
 speaks both ends in one BEAM), a proxy that buffers a request body, and Bandit's backpressure on a

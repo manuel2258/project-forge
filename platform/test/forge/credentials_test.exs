@@ -24,7 +24,7 @@ defmodule Forge.CredentialsTest do
     ]
 
   alias Forge.Credentials
-  alias Forge.Credentials.Credential
+  alias Forge.Credentials.{Credential, Plans}
   alias Forge.Events.Event
   alias Forge.Provisioning.Vault
 
@@ -1243,6 +1243,383 @@ defmodule Forge.CredentialsTest do
         })
 
       assert Credentials.limited([somebody_elses.id], @now) == %{}
+    end
+  end
+
+  # -- a credential's plan (`credentials.md` § A credential's plan, ticket 116) ------------------
+
+  describe "setting a plan" do
+    setup %{user: user} do
+      %{credential: credential_fixture(user, name: "work")}
+    end
+
+    defp plan_events(credential_id) do
+      Repo.all(
+        from e in Event,
+          where:
+            e.type == "credential.plan_changed" and
+              fragment("?->>'credential_id'", e.payload) == ^credential_id,
+          order_by: e.seq
+      )
+    end
+
+    test "the owner sets one, and the row keeps it", %{user: user, credential: credential} do
+      assert {:ok, saved} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      assert saved.weight_plan == "max"
+      assert Credentials.get(user, credential.id).weight_plan == "max"
+    end
+
+    test "records who, which credential, and the old and new plan, in no project and no ticket",
+         %{user: user, credential: credential} do
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+
+      {:ok, _} =
+        Credentials.set_plan(user, credential.id, %{
+          "weight_plan" => "custom",
+          "weight_five_hour" => "2.50",
+          "weight_weekly" => "3"
+        })
+
+      assert [first, second] = plan_events(credential.id)
+      assert first.project_id == nil and first.ticket_id == nil
+      assert first.actor == %{"kind" => "user", "id" => user.id}
+      assert first.payload["name"] == "work"
+      assert first.payload["old"] == %{"plan" => nil, "five_hour" => nil, "weekly" => nil}
+      assert first.payload["new"] == %{"plan" => "max", "five_hour" => nil, "weekly" => nil}
+      assert second.payload["old"]["plan"] == "max"
+      assert second.payload["new"] == %{"plan" => "custom", "five_hour" => "2.5", "weekly" => "3"}
+    end
+
+    test "the same plan again changes nothing and records nothing",
+         %{user: user, credential: credential} do
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      assert {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      assert length(plan_events(credential.id)) == 1
+    end
+
+    test "a plan is cleared back to not set", %{user: user, credential: credential} do
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      assert {:ok, saved} = Credentials.set_plan(user, credential.id, %{"weight_plan" => ""})
+      assert saved.weight_plan == nil
+      assert [_, %{payload: %{"new" => %{"plan" => nil}}}] = plan_events(credential.id)
+    end
+
+    # **The guard**: somebody else's credential is not found, as it is for Follows — a member, a
+    # project admin and a node admin alike — and nothing about it is written or recorded.
+    test "nobody but the owner can, a node admin included", %{credential: credential} do
+      for other <- [user_fixture(), node_admin_fixture()] do
+        assert Credentials.set_plan(other, credential.id, %{"weight_plan" => "ultra"}) ==
+                 {:error, :not_found}
+      end
+
+      assert Repo.get!(Credential, credential.id).weight_plan == nil
+      assert plan_events(credential.id) == []
+    end
+
+    test "a revoked credential is not found, and keeps the plan it had",
+         %{user: user, credential: credential} do
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      {:ok, _} = Credentials.revoke(user, credential.id)
+
+      assert Credentials.set_plan(user, credential.id, %{"weight_plan" => "pro"}) ==
+               {:error, :not_found}
+
+      assert Repo.get!(Credential, credential.id).weight_plan == "max"
+    end
+
+    test "an id that is not an id is not found", %{user: user} do
+      assert Credentials.set_plan(user, "nope", %{"weight_plan" => "pro"}) == {:error, :not_found}
+      assert Credentials.set_plan(user, nil, %{"weight_plan" => "pro"}) == {:error, :not_found}
+    end
+
+    test "a refused value stores nothing and says why on its field",
+         %{user: user, credential: credential} do
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "pro"})
+
+      assert {:error, %Ecto.Changeset{action: :update} = changeset} =
+               Credentials.set_plan(user, credential.id, %{"weight_plan" => "platinum"})
+
+      assert %{weight_plan: [_]} = Ecto.Changeset.traverse_errors(changeset, fn {m, _} -> m end)
+
+      assert {:error, changeset} =
+               Credentials.set_plan(user, credential.id, %{
+                 "weight_plan" => "custom",
+                 "weight_five_hour" => "100.01",
+                 "weight_weekly" => "1"
+               })
+
+      assert %{weight_five_hour: ["must be at most 100"]} =
+               Ecto.Changeset.traverse_errors(changeset, fn {m, _} -> m end)
+
+      assert Repo.get!(Credential, credential.id).weight_plan == "pro"
+      assert length(plan_events(credential.id)) == 1
+    end
+
+    test "a Codex credential takes Custom and not a named plan", %{user: user} do
+      codex = credential_fixture(user, harness: "codex", kind: "chatgpt_login")
+
+      assert {:error, _} = Credentials.set_plan(user, codex.id, %{"weight_plan" => "max"})
+
+      assert {:ok, %{weight_plan: "custom"}} =
+               Credentials.set_plan(user, codex.id, %{
+                 "weight_plan" => "custom",
+                 "weight_five_hour" => "2",
+                 "weight_weekly" => "2"
+               })
+    end
+
+    test "the database says the same behind the changeset", %{credential: credential} do
+      for change <- [
+            [weight_plan: "platinum"],
+            [weight_plan: "custom"],
+            [weight_plan: "max", weight_five_hour: Decimal.new(1), weight_weekly: Decimal.new(1)],
+            [
+              weight_plan: "custom",
+              weight_five_hour: Decimal.new(0),
+              weight_weekly: Decimal.new(1)
+            ],
+            [
+              weight_plan: "custom",
+              weight_five_hour: Decimal.new(1),
+              weight_weekly: Decimal.new(101)
+            ]
+          ] do
+        assert_raise Postgrex.Error, fn ->
+          Repo.update_all(from(c in Credential, where: c.id == ^credential.id), set: change)
+        end
+      end
+    end
+  end
+
+  describe "adding one with a plan" do
+    test "an optional plan is saved with the credential", %{user: user} do
+      accepting()
+      assert {:ok, credential} = add(user, weight_plan: "team_premium")
+      assert credential.weight_plan == "team_premium"
+    end
+
+    test "no plan is not set", %{user: user} do
+      accepting()
+      assert {:ok, credential} = add(user)
+      assert credential.weight_plan == nil
+    end
+
+    test "Custom takes its two numbers", %{user: user} do
+      accepting()
+
+      assert {:ok, credential} =
+               add(user, weight_plan: "custom", weight_five_hour: "2.5", weight_weekly: "4")
+
+      assert Plans.weights(credential) == %{"five_hour" => 2.5, "seven_day" => 4.0}
+    end
+
+    test "a refused weight is refused before the provider is asked", %{user: user} do
+      assert {:error, changeset} =
+               add(user, weight_plan: "custom", weight_five_hour: "0", weight_weekly: "4")
+
+      assert %{weight_five_hour: ["must be above 0"]} =
+               Ecto.Changeset.traverse_errors(changeset, fn {m, _} -> m end)
+
+      refute_received {:asked, _}
+    end
+
+    test "a named plan is refused on a Codex credential", %{user: user} do
+      assert {:error, changeset} =
+               add(user, harness: "codex", kind: "access_token", weight_plan: "max")
+
+      assert %{weight_plan: [_]} = Ecto.Changeset.traverse_errors(changeset, fn {m, _} -> m end)
+    end
+  end
+
+  describe "the weighted figure" do
+    setup %{user: user} do
+      project = project_fixture()
+      join!(project, user, :member)
+      %{project: project, soon: DateTime.add(@now, 600), hour: DateTime.add(@now, 3600)}
+    end
+
+    defp with_plan(user, project, plan, attrs \\ []) do
+      pool!(project, credential_fixture(user, [{:weight_plan, plan} | attrs]))
+    end
+
+    defp said!(project, credential, utilization, resets_at) do
+      reports!(project, credential, "allowed_warning", resets_at, %{utilization: utilization})
+    end
+
+    # A Max at 20 % and two Pros at 100 %: a plain mean says 73 %, and the pool has most of its
+    # room: (0.2 × 5 + 1 × 1 + 1 × 1) / 7.
+    test "counts each credential by its plan's weight", %{
+      user: user,
+      project: project,
+      hour: hour
+    } do
+      max = with_plan(user, project, "max")
+      pro_a = with_plan(user, project, "pro")
+      pro_b = with_plan(user, project, nil)
+      said!(project, max, 0.2, hour)
+      said!(project, pro_a, 1.0, hour)
+      said!(project, pro_b, 1.0, hour)
+
+      gauge = Credentials.gauge([max.id, pro_a.id, pro_b.id], @now)
+
+      assert_in_delta gauge["five_hour"].mean, 3 / 7, 1.0e-9
+      # It counts credentials, not weight.
+      assert %{reporting: 3, known: 3, soonest: ^hour} = gauge["five_hour"]
+    end
+
+    test "a limited credential counts as full at its own weight",
+         %{user: user, project: project, hour: hour} do
+      max = with_plan(user, project, "max")
+      pro = with_plan(user, project, "pro")
+      reports!(project, max, "rejected", hour)
+      said!(project, pro, 0.2, hour)
+
+      assert_in_delta Credentials.gauge([max.id, pro.id], @now)["five_hour"].mean, 5.2 / 6, 1.0e-9
+    end
+
+    test "a credential that reported no figure is left out of both sums",
+         %{user: user, project: project, hour: hour, soon: soon} do
+      max = with_plan(user, project, "max")
+      pro = with_plan(user, project, "pro")
+      reports!(project, max, "allowed", soon)
+      said!(project, pro, 0.4, hour)
+
+      gauge = Credentials.gauge([max.id, pro.id], @now)["five_hour"]
+      assert gauge.mean == 0.4
+      assert %{reporting: 1, known: 2, soonest: ^soon} = gauge
+    end
+
+    test "each window takes its own weight: a Custom 1 · 5 counts 5 on the week only",
+         %{user: user, project: project, hour: hour} do
+      week = DateTime.add(@now, 2, :day)
+
+      custom =
+        with_plan(user, project, "custom",
+          weight_five_hour: Decimal.new(1),
+          weight_weekly: Decimal.new(5)
+        )
+
+      pro = with_plan(user, project, "pro")
+
+      for credential <- [custom, pro] do
+        reports!(project, credential, "allowed_warning", hour, %{
+          utilization: if(credential == custom, do: 0.0, else: 1.0),
+          windows: %{
+            "seven_day" => %{
+              utilization: if(credential == custom, do: 0.0, else: 1.0),
+              resets_at: DateTime.to_unix(week)
+            }
+          }
+        })
+      end
+
+      gauge = Credentials.gauge([custom.id, pro.id], @now)
+      assert_in_delta gauge["five_hour"].mean, 1 / 2, 1.0e-9
+      assert_in_delta gauge["seven_day"].mean, 1 / 6, 1.0e-9
+    end
+
+    # With nothing weighted the figure is the plain mean, to the float's last digit (the sum runs in
+    # the order the credentials come back): a pool that has set no plan draws what it drew.
+    test "with no plan set anywhere is the plain mean",
+         %{user: user, project: project, hour: hour} do
+      a = with_plan(user, project, nil)
+      b = with_plan(user, project, nil)
+      c = with_plan(user, project, "pro")
+      said!(project, a, 0.1, hour)
+      said!(project, b, 0.7, hour)
+      said!(project, c, 0.4, hour)
+
+      assert_in_delta Credentials.gauge([a.id, b.id, c.id], @now)["five_hour"].mean,
+                      Enum.sum([0.1, 0.7, 0.4]) / 3,
+                      1.0e-12
+    end
+
+    # Two Ultras at 100 % and 99 %: the plain mean is 0.995, which draws 100 %. Summing 10 × 1.0 and
+    # 10 × 0.99 and dividing by 20 gives 0.9949999999999999, which draws 99 %: weights that are equal
+    # must be the plain mean, not a hair under it, whatever they are.
+    test "equal weights other than 1 are exactly the plain mean",
+         %{user: user, project: project, hour: hour} do
+      for plan <- ["max", "ultra", "team_standard"] do
+        a = with_plan(user, project, plan)
+        b = with_plan(user, project, plan)
+        said!(project, a, 1.0, hour)
+        said!(project, b, 0.99, hour)
+
+        assert Credentials.gauge([a.id, b.id], @now)["five_hour"].mean == 0.995, plan
+      end
+    end
+
+    test "weights of an empty set are nothing, and of one credential its own", %{user: user} do
+      assert Credentials.weights([]) == %{}
+      max = credential_fixture(user, weight_plan: "max")
+
+      assert Credentials.weights([max.id]) == %{
+               max.id => %{"five_hour" => 5.0, "seven_day" => 5.0}
+             }
+    end
+  end
+
+  describe "the pick, for its size" do
+    setup %{user: user} do
+      project = project_fixture()
+      join!(project, user, :member)
+      %{project: project}
+    end
+
+    # `used_today/2` through real runs: the Max has used four times what the Pro has and is still
+    # the one with room: 400 / 5 = 80 against 100 / 1.
+    test "takes the one that has used least today for its size",
+         %{user: user, project: project} do
+      pro = pool!(project, credential_fixture(user, weight_plan: "pro"))
+      max = pool!(project, credential_fixture(user, weight_plan: "max"))
+
+      Repo.update_all(from(c in Credential, where: c.id == ^pro.id),
+        set: [inserted_at: DateTime.add(@now, -120)]
+      )
+
+      Repo.update_all(from(c in Credential, where: c.id == ^max.id),
+        set: [inserted_at: DateTime.add(@now, -60)]
+      )
+
+      spent!(project, pro, 100_000, @now)
+      spent!(project, max, 400_000, @now)
+
+      assert {:ok, %{id: id}} = Credentials.for_job(job_in(project), @now)
+      assert id == max.id
+    end
+
+    test "with no plan set picks as the bare spend did", %{user: user, project: project} do
+      [a, b] = pool_in_order!(project, user, 2)
+      spent!(project, a, 100_000, @now)
+      spent!(project, b, 400_000, @now)
+
+      assert {:ok, %{id: id}} = Credentials.for_job(job_in(project), @now)
+      assert id == a.id
+    end
+
+    test "a size never lifts a credential over a better priority", %{user: user, project: project} do
+      small = pool!(project, credential_fixture(user, weight_plan: "pro"))
+      big = pool!(project, credential_fixture(user, weight_plan: "ultra"))
+
+      {:ok, rule} =
+        Forge.Credentials.Rules.create_rule(user, %{
+          "name" => "big-last",
+          "kind" => "always",
+          "effect" => "priority",
+          "priority" => "5"
+        })
+
+      {:ok, set} =
+        Forge.Credentials.Rules.create_ruleset(user, %{
+          "name" => "big-last-set",
+          "rules" => [rule.id]
+        })
+
+      {:ok, _} = Forge.Credentials.Rules.follow(user, big.id, set.id)
+      spent!(project, small, 9_000_000, @now)
+
+      assert {:ok, %{id: id}} = Credentials.for_job(job_in(project), @now)
+      assert id == small.id
     end
   end
 end

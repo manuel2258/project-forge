@@ -48,10 +48,22 @@ defmodule Forge.Credentials.Credential do
     # rulesets). Cleared when the credential is revoked.
     field :ruleset_id, :binary_id
 
+    # The size its owner says it is (`credentials.md` § A credential's plan): null is *not set*,
+    # which counts as Pro. The weights are set exactly when the plan is `custom`. **Not `plan`**,
+    # which is what a ChatGPT login says of itself.
+    field :weight_plan, :string
+    field :weight_five_hour, :decimal
+    field :weight_weekly, :decimal
+
     timestamps(type: :utc_datetime)
   end
 
   @type t :: %__MODULE__{}
+
+  @plan_fields [:weight_plan, :weight_five_hour, :weight_weekly]
+
+  # A custom weight: above 0, at most 100, two decimals (`credentials.md` § A credential's plan).
+  @weight_max Decimal.new(100)
 
   @doc """
   A new credential, with its secret sealed.
@@ -67,11 +79,13 @@ defmodule Forge.Credentials.Credential do
 
     credential
     |> cast(attrs, [:user_id, :name, :harness, :kind, :daily_limit, :expires_on])
+    |> cast_plan(attrs)
     |> update_change(:name, &String.trim/1)
     |> validate_required([:user_id, :name, :harness, :kind])
     |> validate_length(:name, min: 1, max: 100)
     |> validate_number(:daily_limit, greater_than: 0)
     |> validate_kind()
+    |> validate_plan()
     |> put_secret(secret)
     |> unique_constraint(:name,
       name: :credentials_live_name_index,
@@ -79,6 +93,86 @@ defmodule Forge.Credentials.Credential do
     )
     |> check_constraint(:secret, name: :secret_until_revoked)
     |> foreign_key_constraint(:user_id)
+  end
+
+  @doc """
+  A change of plan on a live credential: the plan, and for Custom its two weights. Anything the
+  form would not offer is refused here with the reason on the field it is about, and nothing is
+  written: a plan that is not one of the six, a named plan on a Codex credential, a Custom weight
+  that is missing, not a number, not above 0, over 100 or with more than two decimals. A named plan
+  clears the weights, so a row never holds a custom weight on a plan that does not use it.
+  """
+  @spec plan_changeset(t(), map()) :: Ecto.Changeset.t()
+  def plan_changeset(credential, attrs) do
+    credential
+    |> change()
+    |> cast_plan(attrs)
+    |> validate_plan()
+  end
+
+  # An empty plan is *not set*: a select's blank option arrives as "", which `cast/4` reads as
+  # nothing. The weights are cast as numbers, so text that is not one is refused in words on its own
+  # field; what was typed is kept by whoever draws the form again.
+  #
+  # Weights typed beside a plan that is not Custom are not read at all — a form that still holds
+  # them is not refused for numbers it will not store.
+  defp cast_plan(changeset, attrs) do
+    attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
+
+    attrs =
+      if attrs["weight_plan"] == "custom",
+        do: attrs,
+        else: Map.drop(attrs, ["weight_five_hour", "weight_weekly"])
+
+    cast(changeset, attrs, @plan_fields, message: fn _field, _value -> "must be a number" end)
+  end
+
+  defp validate_plan(changeset) do
+    plan = get_field(changeset, :weight_plan)
+    harness = get_field(changeset, :harness)
+
+    changeset
+    |> validate_inclusion(:weight_plan, Forge.Credentials.Plans.offered(harness) -- [nil],
+      message: "is not a plan this credential may be on"
+    )
+    |> plan_weights(plan)
+    |> check_constraint(:weight_plan, name: :weight_plan_known)
+    |> check_constraint(:weight_five_hour, name: :weights_when_custom)
+    |> check_constraint(:weight_five_hour, name: :weights_in_range)
+    |> check_constraint(:weight_weekly, name: :weights_in_range)
+  end
+
+  defp plan_weights(changeset, "custom") do
+    Enum.reduce([:weight_five_hour, :weight_weekly], changeset, fn field, changeset ->
+      changeset
+      |> validate_required(field, message: "is required for a custom plan")
+      |> validate_weight(field)
+    end)
+  end
+
+  # Any other plan uses no weights of its own, so none are kept.
+  defp plan_weights(changeset, _plan) do
+    changeset
+    |> put_change(:weight_five_hour, nil)
+    |> put_change(:weight_weekly, nil)
+  end
+
+  defp validate_weight(changeset, field) do
+    validate_change(changeset, field, fn ^field, weight ->
+      cond do
+        Decimal.compare(weight, 0) != :gt ->
+          [{field, "must be above 0"}]
+
+        Decimal.compare(weight, @weight_max) == :gt ->
+          [{field, "must be at most 100"}]
+
+        Decimal.compare(Decimal.round(weight, 2), weight) != :eq ->
+          [{field, "takes at most two decimals"}]
+
+        true ->
+          []
+      end
+    end)
   end
 
   # The kind is checked against the harness it is for, which is also how an unknown harness is

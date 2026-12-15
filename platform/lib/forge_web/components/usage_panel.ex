@@ -1,8 +1,9 @@
 defmodule ForgeWeb.UsagePanel do
   @moduledoc """
-  The usage panel (`22e`, `docs/design/ui.md` § Usage), dropped from either usage line: per window
-  its percentage, its reset and its pace; the set's credentials, **naming only the viewer's own**;
-  what is spending the window now; and *Details ›* to `/usage`.
+  The usage panel (`22e`, `docs/design/ui.md` § Usage), dropped from either usage line or the
+  desktop digits: per window its percentage, its reset and its pace; **the set's credentials by when
+  they reset**, naming only the viewer's own (ticket 116); and *Details ›* to `/usage`. It no longer
+  says what is spending the window: that stays on `/usage`.
 
   The panel breaks down **the set the line it was opened from averages** — the viewer's own
   credentials, or on a page about a project that project's pool — which `ForgeWeb.Capacity` keeps
@@ -13,16 +14,19 @@ defmodule ForgeWeb.UsagePanel do
   A live component so that what it reads is read once, when it opens, and again only when the
   lines change — never on every render of the page under it.
 
-  The pieces `/usage` draws the same way — the reset and pace line, a line of what spent a window,
-  the shares — are here too, public, so the panel and the page say one thing one way.
+  The pieces `/usage` draws the same way — the reset and pace line, a line of what spent a window, a
+  running item, a credential's state pill, the shares — are here too, public, so the panel and the
+  page say one thing one way.
   """
 
   use ForgeWeb, :live_component
 
+  alias Forge.Credentials.Plans
   alias Forge.{Projects, Usage}
   alias ForgeWeb.{Capacity, Format}
 
   @windows [{"five_hour", "5-hour window"}, {"seven_day", "Week"}]
+  @short [{"five_hour", "5h"}, {"seven_day", "wk"}]
 
   @doc "The panel, for the frame's drop: the lines' capacity assign and who is looking."
   attr :capacity, :map, required: true
@@ -48,16 +52,18 @@ defmodule ForgeWeb.UsagePanel do
        windows: windows,
        now: now,
        credentials: Usage.credentials(set.ids, viewer, now),
-       pool: pool(set.of),
-       spending:
-         set.ids
-         |> Usage.breakdown(windows["five_hour"].start, :item, viewer,
-           running: true,
-           of: windows["five_hour"].mean
-         )
-         |> shown(windows["five_hour"].mean)
+       pool: pool(set.of)
      )}
   end
+
+  @doc """
+  What a window's figure is over, `3 of 4 credentials reporting · weighted by plan`: how many
+  credentials of those with the window gave a figure (credentials, not weight), and that the figure
+  counts each by its plan (`docs/design/credentials.md` § Showing the windows).
+  """
+  @spec reporting(%{reporting: non_neg_integer(), known: non_neg_integer()}) :: String.t()
+  def reporting(%{reporting: reporting, known: known}),
+    do: "#{reporting} of #{known} #{noun(known, "credential")} reporting · weighted by plan"
 
   @doc false
   @spec set_label(map() | nil, %{own: list(), others: %{count: integer()}}) :: String.t()
@@ -75,7 +81,7 @@ defmodule ForgeWeb.UsagePanel do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :labels, @windows)
+    assigns = assign(assigns, labels: @windows, short: @short)
 
     ~H"""
     <div id="usage-panel" class="frame-usage">
@@ -98,12 +104,7 @@ defmodule ForgeWeb.UsagePanel do
           window={if type == "five_hour", do: "5h", else: "week"}
         />
         <.reset_line :if={@capacity[type]} window={@windows[type]} now={@now} />
-        <p :if={@capacity[type]} class="frame-usage-meta">
-          {@capacity[type].reporting} of {@capacity[type].known} {noun(
-            @capacity[type].known,
-            "credential"
-          )} reporting
-        </p>
+        <p :if={@capacity[type]} class="frame-usage-meta">{reporting(@capacity[type])}</p>
         <p :if={!@capacity[type]} class="frame-usage-meta">No credential has reported this window.</p>
       </section>
 
@@ -112,30 +113,45 @@ defmodule ForgeWeb.UsagePanel do
         id="usage-panel-credentials"
         class="usage-panel-section"
       >
-        <.eyebrow>Credentials</.eyebrow>
+        <.eyebrow>Credentials · soonest reset first</.eyebrow>
         <div
-          :for={%{credential: credential, windows: windows} <- @credentials.own}
-          class="usage-cred"
+          :for={row <- by_reset(@credentials.own)}
+          id={"usage-panel-credential-#{row.credential.id}"}
+          class="usage-cred usage-cred--rich"
         >
-          <span class="usage-cred-name">{credential.name}</span>
-          <span class="usage-cred-figures">
-            5h {own_figure(windows["five_hour"])} · wk {own_figure(windows["seven_day"])}
+          <span class="usage-cred-name" title={row.credential.name}>
+            {row.credential.name}<small>{Plans.chip_label(row.credential.weight_plan)}</small>
+          </span>
+          <.state_pill state={row.state} now={@now} />
+          <span class="usage-cred-windows">
+            <.window_line
+              :for={{type, short} <- @short}
+              short={short}
+              type={type}
+              percent={own_percent(row.windows[type])}
+              at={row.windows[type] && row.windows[type].resets_at}
+              now={@now}
+            />
           </span>
         </div>
-        <div :if={@credentials.others.count > 0} id="usage-panel-others" class="usage-cred">
+        <div
+          :if={@credentials.others.count > 0}
+          id="usage-panel-others"
+          class="usage-cred usage-cred--rich"
+        >
           <span class="usage-cred-name">{others(@credentials.others.count, @pool)}</span>
-          <span class="usage-cred-figures">
-            5h {Capacity.shown(@credentials.others.gauge["five_hour"])} · wk {Capacity.shown(
-              @credentials.others.gauge["seven_day"]
-            )}
+          <span />
+          <span class="usage-cred-windows">
+            <.window_line
+              :for={{type, short} <- @short}
+              short={short}
+              type={type}
+              percent={Capacity.percent(@credentials.others.gauge[type])}
+              at={@credentials.others.gauge[type] && @credentials.others.gauge[type].soonest}
+              now={@now}
+            />
           </span>
         </div>
-      </section>
-
-      <section id="usage-panel-now" class="usage-panel-section">
-        <.eyebrow>Spending now</.eyebrow>
-        <.spent :for={line <- @spending} line={line} compact />
-        <p :if={@spending == []} class="frame-usage-meta">Nothing is running on these credentials.</p>
       </section>
 
       <.link id="usage-panel-details" navigate={~p"/usage"} class="usage-panel-details">
@@ -148,18 +164,83 @@ defmodule ForgeWeb.UsagePanel do
   defp others(count, nil), do: "#{count} #{noun(count, "other")}"
   defp others(count, project), do: "#{count} #{noun(count, "other")} in #{project.name}'s pool"
 
-  # One of the viewer's own credentials' windows, as its row on You draws it: a limited one is
-  # full whatever it last said.
-  defp own_figure(%{limited: true}), do: "100%"
-  defp own_figure(%{utilization: u}) when is_number(u), do: "#{round(u * 100)}%"
-  defp own_figure(_unreported), do: "—"
-
-  defp tone_class(window) do
-    case Capacity.percent(window) do
-      nil -> nil
-      percent -> "usage-tone--#{usage_tone(percent)}"
-    end
+  # The credentials in the order the panel lists them: by their next five-hour reset, one with none
+  # last, then by name, so equal resets do not shuffle between redraws. (Dropping the `is_nil/1` key
+  # is an **equivalent mutant**: `nil` is an atom and sorts after every integer in Erlang's term
+  # order, so a missing reset is last anyway. It is there to say so.)
+  defp by_reset(rows) do
+    Enum.sort_by(rows, fn %{credential: credential, windows: windows} ->
+      reset = windows["five_hour"] && windows["five_hour"].resets_at
+      {is_nil(reset), reset && DateTime.to_unix(reset), credential.name}
+    end)
   end
+
+  @doc """
+  One of the viewer's own credentials' windows as a whole percent, as its row on You draws it: a
+  limited one is full whatever it last said, and one that gave no figure — or no window — has none.
+  """
+  @spec own_percent(map() | nil) :: non_neg_integer() | nil
+  def own_percent(%{limited: true}), do: 100
+
+  def own_percent(%{utilization: u}) when is_number(u),
+    do: u |> max(0) |> min(1) |> Kernel.*(100) |> round()
+
+  def own_percent(_unreported), do: nil
+
+  attr :short, :string, required: true
+  attr :type, :string, required: true
+  attr :percent, :any, required: true
+  attr :at, :any, required: true
+  attr :now, :any, required: true
+
+  # One window of a credential in the panel: `5h 95% · ↻ 14:53 · in 1h 10m`, the figure in its tone
+  # and the reset time in full ink; `wk —` for one never reported.
+  defp window_line(assigns) do
+    ~H"""
+    <span class="usage-wl">
+      {@short}
+      <span class={tone(@percent)}>
+        {if @percent, do: "#{@percent}%", else: "—"}
+      </span>
+      <span :if={@at}>
+        · ↻ <b class="usage-wl-time">{reset_clock(@type, @at)}</b> · {Format.until_phrase(@at, @now)}
+      </span>
+    </span>
+    """
+  end
+
+  @doc """
+  A credential's state as a pill (`Forge.Usage.credentials/3`): *free* in quiet ink with a success
+  dot; *limited until 12:57*, *off, by weekend-off* and *in use by another run* in the warning colour.
+  """
+  attr :state, :any, required: true
+  attr :now, :any, required: true
+
+  def state_pill(assigns) do
+    ~H"""
+    <span class={["usage-pill", @state != :free && "usage-pill--warning"]}>{state_text(@state, @now)}</span>
+    """
+  end
+
+  @doc "A state in words: `free`, `limited until 12:57`, `off, by weekend-off`, `in use by another run`."
+  @spec state_text(Usage.state(), DateTime.t()) :: String.t()
+  def state_text(:free, _now), do: "free"
+  def state_text(:in_use, _now), do: "in use by another run"
+  def state_text({:off, names}, _now), do: "off, by " <> Enum.join(names, ", ")
+
+  def state_text({:limited, at}, now) do
+    # The five-hour reset is within the day: its clock time. One beyond names its day.
+    if DateTime.diff(at, now) < 86_400,
+      do: "limited until " <> clock(at),
+      else: "limited until " <> Calendar.strftime(at, "%a ") <> clock(at)
+  end
+
+  defp tone_class(window), do: tone(Capacity.percent(window))
+
+  @doc "The class a figure of this whole percent is drawn in (`ForgeWeb.UI.Navigation.usage_tone/1`); none for no figure."
+  @spec tone(number() | nil) :: String.t() | nil
+  def tone(nil), do: nil
+  def tone(percent), do: "usage-tone--#{usage_tone(percent)}"
 
   @doc """
   A window's reset and its pace, one line: `↻ resets 14:00 · in 1h 12m` and, opposite,
@@ -194,9 +275,15 @@ defmodule ForgeWeb.UsagePanel do
   def pace({:full_in, seconds}, now),
     do: "full in ~#{Format.until(DateTime.add(now, max(seconds, 60)), now)} at this rate"
 
-  # The five-hour window's reset is within the day: its clock time. The week's names its day.
-  defp reset_at(%{type: "five_hour", resets_at: at}), do: clock(at)
-  defp reset_at(%{resets_at: at}), do: Calendar.strftime(at, "%a ") <> clock(at)
+  defp reset_at(%{type: type, resets_at: at}), do: reset_clock(type, at)
+
+  @doc """
+  A window's reset as its line says it: the five-hour window's is within the day, so its clock time,
+  `14:53`; the week's names its day, `Wed 16:41`. UTC.
+  """
+  @spec reset_clock(String.t(), DateTime.t()) :: String.t()
+  def reset_clock("five_hour", at), do: clock(at)
+  def reset_clock(_week, at), do: Calendar.strftime(at, "%a ") <> clock(at)
 
   @doc "A moment as the charts label it, `14:00`, in UTC."
   @spec clock(DateTime.t()) :: String.t()
@@ -211,27 +298,37 @@ defmodule ForgeWeb.UsagePanel do
   viewer is not in, unnamed.
   """
   attr :line, :map, required: true
-  attr :compact, :boolean, default: false, doc: "the panel's: no second line"
   attr :id, :string, default: nil
 
   def spent(assigns) do
-    assigns = assign(assigns, :what, what(assigns.line))
-
     ~H"""
     <div id={@id} class={["usage-line", @line.running && "usage-line--running"]}>
-      <span class="usage-line-what">
-        <.link :if={@what.path} navigate={@what.path} class="usage-line-ref">
-          <ForgeWeb.Indicators.mark :if={@line.running} topology={:job} running />
-          {@what.ref}
-        </.link>
-        <span :if={!@what.path} class="usage-line-ref">{@what.ref}</span>
-        <span :if={@what.sub && !@compact} class="usage-line-sub">{@what.sub}</span>
-      </span>
+      <.item line={@line} />
       <span class="usage-line-bar"><span style={"width: #{bar(@line.share)}%"} /></span>
       <span class="usage-line-share" title={Format.exact(@line[:usage])}>
         {@line[:shown] || percent(@line.share)}
       </span>
     </div>
+    """
+  end
+
+  @doc """
+  What a line is, as the *What spent* list and a credential's running items draw it: a running dot,
+  its reference — linked to its job page or chat, never for *elsewhere* — and under it its title.
+  """
+  attr :line, :map, required: true
+
+  def item(assigns) do
+    assigns = assign(assigns, :what, what(assigns.line))
+
+    ~H"""
+    <span class="usage-line-what">
+      <.link :if={@what.path} navigate={@what.path} class="usage-line-ref">
+        <ForgeWeb.Indicators.mark :if={@line.running} topology={:job} running /> {@what.ref}
+      </.link>
+      <span :if={!@what.path} class="usage-line-ref">{@what.ref}</span>
+      <span :if={@what.sub} class="usage-line-sub">{@what.sub}</span>
+    </span>
     """
   end
 
@@ -246,7 +343,7 @@ defmodule ForgeWeb.UsagePanel do
   figure over them. So the whole percents are handed out by largest remainder, to one rounded
   whole: **where the lines are all of the figure, the card's own `round(of * 100)`** — rounding
   their sum instead put 95.49999… beside a card's `round(95.5)`, 95 % under 96 % (review fixes 7,
-  L1) — and where they are a part of it, as the panel's running ones are, their sum rounded. A
+  L1) — and where they are only a part of it, their sum rounded. A
   line with no share shows `—`, and with no figure the shares are estimates and are rounded as
   they are.
   """

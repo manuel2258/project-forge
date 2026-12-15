@@ -804,8 +804,20 @@ defmodule Forge.Credentials.RulesTest do
       credentials = Credentials.list(user)
       lines = Rules.now_lines(user, credentials, %{funds: %{}, windows: %{}, spent: %{}}, @now)
 
-      assert lines[live.id] == %{text: "now: off, by weekend-off", off?: true}
-      assert lines[none.id] == %{text: "now: priority 0, no ruleset", off?: false}
+      assert lines[live.id] == %{
+               text: "now: off, by weekend-off",
+               off?: true,
+               foot: "off · by weekend-off",
+               all_off: ["weekend-off"]
+             }
+
+      assert lines[none.id] == %{
+               text: "now: priority 0, no ruleset",
+               off?: false,
+               foot: "priority 0 · no ruleset",
+               all_off: nil
+             }
+
       refute Map.has_key?(lines, revoked.id)
       assert Rules.now_lines(stranger, credentials, %{}, @now) == %{}
     end

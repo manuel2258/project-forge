@@ -137,6 +137,10 @@ defmodule Forge.ForgeFixtures do
       kind: Map.get(attrs, :kind, "oauth"),
       secret: Forge.Credentials.Credential.seal(Map.get(attrs, :secret, "sk-ant-oat01-fixture")),
       models: Map.get(attrs, :models, []),
+      # A plan (`credentials.md` § A credential's plan) and, for custom, its two weights as decimals.
+      weight_plan: Map.get(attrs, :weight_plan),
+      weight_five_hour: Map.get(attrs, :weight_five_hour),
+      weight_weekly: Map.get(attrs, :weight_weekly),
       checked_at: now
     })
   end

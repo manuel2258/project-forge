@@ -289,13 +289,7 @@ defmodule Forge.UsageTest do
       assert_in_delta Enum.sum(Enum.map(lines, & &1.share)), 0.5, 1.0e-9
       assert_in_delta Enum.find(lines, &(&1.key == done.id)).share, 0.375, 1.0e-9
 
-      assert [%{share: share}] =
-               Usage.breakdown([credential.id], five_hour().start, :item, viewer,
-                 of: 0.5,
-                 running: true
-               )
-
-      assert_in_delta share, 0.125, 1.0e-9
+      assert_in_delta Enum.find(lines, &(&1.key == running.id)).share, 0.125, 1.0e-9
 
       # Without a figure, the estimate: a share of one 1M-token window.
       assert [_, _] = lines = Usage.breakdown([credential.id], five_hour().start, :item, viewer)
@@ -330,11 +324,6 @@ defmodule Forge.UsageTest do
       lines = Usage.breakdown([credential.id], five_hour().start, :item, viewer)
       assert Enum.map(lines, & &1.key) == [running.id, new.id, old.id]
       assert Enum.map(lines, & &1.running) == [true, false, false]
-
-      assert [%{key: key}] =
-               Usage.breakdown([credential.id], five_hour().start, :item, viewer, running: true)
-
-      assert key == running.id
     end
 
     test "a conversation is named by what it was opened with", %{
@@ -407,6 +396,238 @@ defmodule Forge.UsageTest do
       assert others.count == 1
       assert others.gauge["five_hour"].mean == 0.6
       refute inspect(others) =~ "their-key"
+    end
+  end
+
+  # -- plans, states and what is running (ticket 116) --------------------------------------------
+
+  describe "the weighted figure" do
+    test "is the figure pace and shares read: a Max at 80 % and a Pro at 100 %" do
+      viewer = user_fixture()
+      project = project_fixture() |> join!(viewer)
+      max = credential_fixture(viewer, weight_plan: "max")
+      pro = credential_fixture(viewer, weight_plan: "pro")
+      reset = DateTime.add(@now, 3_600)
+      reported!(project, max, %{"five_hour" => {0.8, reset}})
+      reported!(project, pro, %{"five_hour" => {1.0, reset}})
+
+      %{"five_hour" => window} = Usage.windows([max.id, pro.id], @now)
+
+      # (0.8 × 5 + 1 × 1) / 6, not the plain 0.9; four of the five hours gone, so it would fill
+      # in under the one left.
+      assert_in_delta window.mean, 5 / 6, 1.0e-9
+      assert {:full_in, _} = Usage.pace(window.mean, window.start, window.resets_at, @now)
+
+      job = chat_fixture(%{project: project})
+      spent!(job, max, 10_000, DateTime.add(@now, -600))
+
+      assert [line] =
+               Usage.breakdown([max.id, pro.id], window.start, :item, viewer, of: window.mean)
+
+      assert_in_delta line.share, window.mean, 1.0e-9
+    end
+  end
+
+  describe "a credential's state and priority" do
+    setup do
+      viewer = user_fixture()
+      project = project_fixture(%{name: "game"}) |> join!(viewer)
+      %{viewer: viewer, project: project}
+    end
+
+    defp row(viewer, credential) do
+      %{own: own} = Usage.credentials([credential.id], viewer, @now)
+      Enum.find(own, &(&1.credential.id == credential.id))
+    end
+
+    defp limited!(project, credential, until) do
+      chat = chat_fixture(%{project: project})
+
+      Repo.update_all(from(j in Forge.Jobs.Job, where: j.id == ^chat.id),
+        set: [credential_id: credential.id]
+      )
+
+      :ok =
+        Forge.Jobs.record_harness_event(chat.id, %{
+          type: "job.harness.rate_limit",
+          payload: %{
+            status: "rejected",
+            rate_limit_type: "five_hour",
+            resets_at: DateTime.to_unix(until)
+          }
+        })
+    end
+
+    defp switched_off!(viewer, name) do
+      {:ok, rule} =
+        Forge.Credentials.Rules.create_rule(viewer, %{
+          "name" => name,
+          "kind" => "always",
+          "effect" => "off"
+        })
+
+      {:ok, set} =
+        Forge.Credentials.Rules.create_ruleset(viewer, %{
+          "name" => "#{name}-set",
+          "rules" => [rule.id]
+        })
+
+      set
+    end
+
+    test "is free with nothing against it, at priority 0 and no ruleset", %{viewer: viewer} do
+      credential = credential_fixture(viewer)
+
+      assert %{state: :free, priority: %{foot: "priority 0 · no ruleset", off?: false}} =
+               row(viewer, credential)
+    end
+
+    test "is limited until the reset, its windows beside it", %{viewer: viewer, project: project} do
+      credential = credential_fixture(viewer)
+      until = DateTime.add(@now, 1_800)
+      limited!(project, credential, until)
+
+      assert %{state: {:limited, ^until}, windows: %{"five_hour" => %{limited: true}}} =
+               row(viewer, credential)
+    end
+
+    test "is off by the rules that switch every kind of work off", %{viewer: viewer} do
+      credential = credential_fixture(viewer)
+      set = switched_off!(viewer, "weekend-off")
+      {:ok, _} = Forge.Credentials.Rules.follow(viewer, credential.id, set.id)
+
+      assert %{
+               state: {:off, ["weekend-off"]},
+               priority: %{foot: "off · by weekend-off", off?: true}
+             } =
+               row(viewer, credential)
+    end
+
+    test "limited is said before off, and off before in use", %{viewer: viewer, project: project} do
+      limited_and_off = credential_fixture(viewer)
+
+      {:ok, _} =
+        Forge.Credentials.Rules.follow(
+          viewer,
+          limited_and_off.id,
+          switched_off!(viewer, "off").id
+        )
+
+      limited!(project, limited_and_off, DateTime.add(@now, 600))
+      assert %{state: {:limited, _}} = row(viewer, limited_and_off)
+
+      held_and_off = credential_fixture(viewer, harness: "codex", kind: "chatgpt_login")
+
+      {:ok, _} =
+        Forge.Credentials.Rules.follow(
+          viewer,
+          held_and_off.id,
+          switched_off!(viewer, "off-too").id
+        )
+
+      hold!(held_and_off, chat_fixture(%{project: project}))
+      assert %{state: {:off, ["off-too"]}} = row(viewer, held_and_off)
+    end
+
+    test "is in use while a run holds a login", %{viewer: viewer, project: project} do
+      login = credential_fixture(viewer, harness: "codex", kind: "chatgpt_login")
+      hold!(login, chat_fixture(%{project: project}))
+      assert %{state: :in_use} = row(viewer, login)
+    end
+
+    defp hold!(credential, job) do
+      Repo.insert!(%Run{
+        job_id: job.id,
+        credential_id: credential.id,
+        started_at: DateTime.add(@now, -60),
+        exclusive: true
+      })
+    end
+
+    test "a revoked credential is not listed, and nobody else's is", %{viewer: viewer} do
+      gone = credential_fixture(viewer, name: "gone")
+      theirs = credential_fixture(user_fixture(), name: "their-key")
+      {:ok, _} = Forge.Credentials.revoke(viewer, gone.id)
+
+      assert %{own: [], others: %{count: 1}} =
+               Usage.credentials([gone.id, theirs.id], viewer, @now)
+    end
+
+    test "the others' gauge is weighted by their plans, and names nobody", %{project: project} do
+      viewer = user_fixture()
+      other = user_fixture()
+      max = credential_fixture(other, weight_plan: "max", name: "big-one")
+      pro = credential_fixture(other, weight_plan: "pro")
+      reset = DateTime.add(@now, 3_600)
+      reported!(project, max, %{"five_hour" => {0.2, reset}})
+      reported!(project, pro, %{"five_hour" => {1.0, reset}})
+
+      %{own: [], others: others} = Usage.credentials([max.id, pro.id], viewer, @now)
+      assert others.count == 2
+      assert_in_delta others.gauge["five_hour"].mean, 2 / 6, 1.0e-9
+      refute inspect(others) =~ "big-one"
+    end
+  end
+
+  describe "what is running on a credential" do
+    setup do
+      viewer = user_fixture()
+      game = project_fixture(%{name: "game"}) |> join!(viewer)
+      credential = credential_fixture(viewer)
+      %{viewer: viewer, game: game, credential: credential}
+    end
+
+    test "counts jobs and chats apart and lists each of the viewer's own, running only",
+         %{viewer: viewer, game: game, credential: credential} do
+      ticket = ticket_fixture(%{project: game, title: "Persist the high score table"})
+      job = job_fixture(%{ticket: ticket})
+      chat = chat_fixture(%{project: game})
+      ended = chat_fixture(%{project: game})
+      spent!(job, credential, 0, @now, open: true)
+      spent!(chat, credential, 0, @now, open: true)
+      spent!(ended, credential, 5_000, @now)
+
+      running = Usage.running([credential.id], viewer, @now)[credential.id]
+
+      assert %{jobs: 1, chats: 1, elsewhere: nil} = running
+      assert Enum.sort(Enum.map(running.items, & &1.job.id)) == Enum.sort([job.id, chat.id])
+      assert Enum.all?(running.items, & &1.running)
+      assert Enum.find(running.items, &(&1.job.id == job.id)).ticket.title =~ "Persist"
+    end
+
+    test "a credential with nothing running is absent", %{viewer: viewer, credential: credential} do
+      assert Usage.running([credential.id], viewer, @now) == %{}
+    end
+
+    # The viewer's credential funds a project they are not in: counted, never named, and nothing of
+    # that job is read for it — its title, ticket and opening words stay where they are.
+    test "counts an item in a project the viewer is not in and never names it",
+         %{viewer: viewer, credential: credential} do
+      elsewhere = project_fixture(%{name: "somewhere-else"})
+      hidden = ticket_fixture(%{project: elsewhere, title: "The acquisition nobody may know of"})
+      spent!(job_fixture(%{ticket: hidden}), credential, 0, @now, open: true)
+      spent!(chat_fixture(%{project: elsewhere}), credential, 0, @now, open: true)
+
+      running = Usage.running([credential.id], viewer, @now)[credential.id]
+
+      assert %{jobs: 1, chats: 1, items: [], elsewhere: %{jobs: 1, chats: 1}} = running
+      refute inspect(running) =~ "acquisition"
+      refute inspect(running) =~ "somewhere-else"
+    end
+
+    test "tells each credential's own apart", %{
+      viewer: viewer,
+      game: game,
+      credential: credential
+    } do
+      other = credential_fixture(viewer)
+      spent!(chat_fixture(%{project: game}), credential, 0, @now, open: true)
+      spent!(chat_fixture(%{project: game}), other, 0, @now, open: true)
+      spent!(chat_fixture(%{project: game}), other, 0, @now, open: true)
+
+      running = Usage.running([credential.id, other.id], viewer, @now)
+      assert running[credential.id].chats == 1
+      assert running[other.id].chats == 2
     end
   end
 end

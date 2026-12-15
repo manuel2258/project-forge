@@ -6,9 +6,9 @@ defmodule ForgeWeb.UserLive.Settings do
   import ForgeWeb.ProjectAssign, only: [project_assign: 1]
 
   alias Forge.{Accounts, Credentials, Harness, Operator, Projects}
-  alias Forge.Credentials.Rules
+  alias Forge.Credentials.{Plans, Rules}
   alias Forge.Git.Tokens
-  alias ForgeWeb.{Capacity, Format, PushEvents, SignIn, Toast, TokenParams, TokenRows}
+  alias ForgeWeb.{Capacity, Format, PushEvents, SignIn, Toast, TokenParams, TokenRows, UsagePanel}
   alias ForgeWeb.Components.Tokens, as: TokenViews
 
   @impl true
@@ -145,6 +145,9 @@ defmodule ForgeWeb.UserLive.Settings do
         form={@credential_form}
         seq={@credential_seq}
         error={@credential_error}
+        plan_drafts={@plan_drafts}
+        plan_errors={@plan_errors}
+        add_plan_errors={@add_plan_errors}
       />
 
       <%!-- The viewer's own tokens, seen by their owner alone — a node admin included
@@ -235,6 +238,7 @@ defmodule ForgeWeb.UserLive.Settings do
       |> assign(:password_form, to_form(password_changeset))
       |> assign(:trigger_submit, false)
       |> assign(:email_error, email_error(params))
+      |> assign(plan_drafts: %{}, plan_errors: %{})
       |> load_credentials()
       |> reset_credential_form()
       |> assign(
@@ -341,6 +345,7 @@ defmodule ForgeWeb.UserLive.Settings do
     |> assign(:credential_form, credential_form(%{"harness" => harness, "kind" => kind}))
     |> assign(:credential_seq, (socket.assigns[:credential_seq] || 0) + 1)
     |> assign(:credential_error, nil)
+    |> assign(:add_plan_errors, %{})
   end
 
   defp credential_form(params), do: to_form(Map.delete(params, "secret"), as: :credential)
@@ -466,7 +471,7 @@ defmodule ForgeWeb.UserLive.Settings do
         kinds -> Map.update(params, "kind", nil, &kind_for(&1, kinds))
       end
 
-    {:noreply, assign(socket, :credential_form, credential_form(params))}
+    {:noreply, assign(socket, :credential_form, credential_form(offered_plan(params)))}
   end
 
   def handle_event("add-credential", %{"credential" => params}, socket) do
@@ -476,7 +481,10 @@ defmodule ForgeWeb.UserLive.Settings do
       kind: params["kind"],
       secret: params["secret"],
       daily_limit: limit(blank(params["daily_limit"])),
-      expires_on: blank(params["expires_on"])
+      expires_on: blank(params["expires_on"]),
+      weight_plan: blank(params["weight_plan"]),
+      weight_five_hour: blank(params["weight_five_hour"]),
+      weight_weekly: blank(params["weight_weekly"])
     }
 
     case Credentials.create(socket.assigns.current_scope.user, attrs) do
@@ -487,6 +495,7 @@ defmodule ForgeWeb.UserLive.Settings do
         {:noreply,
          socket
          |> assign(:credential_form, credential_form(params))
+         |> assign(:add_plan_errors, plan_errors(changeset))
          |> assign(:credential_error, errors(changeset))}
     end
   end
@@ -526,6 +535,38 @@ defmodule ForgeWeb.UserLive.Settings do
     {:noreply, load_credentials(socket)}
   end
 
+  # A plan is saved as soon as one is chosen, as *Follows* is; **Custom is the one that waits**, for
+  # its two numbers and a Save. The form's change event is also what the client replays after a
+  # reconnect (`ui.md` § A reconnect is not a reload), with whatever the form showed. Custom's is only
+  # *kept* — a draft per row — and a replay saves nothing; **a named plan would be saved, over what
+  # another tab chose meanwhile**, so the form carries `was`, the plan it was drawn over, and a change
+  # is acted on only while that is still the stored plan: otherwise the page is drawn again as it
+  # stands. The ids are the client's: `Credentials.set_plan/3` answers `:not_found` for one that is not
+  # the caller's, and the page is read again either way, so what a refused choice leaves on screen is
+  # what is stored.
+  def handle_event("plan", %{"credential" => id} = params, socket) do
+    cond do
+      not drawn_over_stored?(socket, id, params) ->
+        stale_plan(socket, id)
+
+      params["weight_plan"] == "custom" ->
+        {:noreply,
+         assign(socket,
+           plan_drafts: Map.put(socket.assigns.plan_drafts, id, draft(params)),
+           plan_errors: Map.delete(socket.assigns.plan_errors, id)
+         )}
+
+      true ->
+        save_plan(socket, id, params)
+    end
+  end
+
+  def handle_event("save-plan", %{"credential" => id} = params, socket) do
+    if drawn_over_stored?(socket, id, params),
+      do: save_plan(socket, id, params),
+      else: stale_plan(socket, id)
+  end
+
   def handle_event("unassign-credential", %{"credential" => id, "project" => project_id}, socket) do
     Credentials.unassign(socket.assigns.current_scope.user, id, project_id)
     {:noreply, load_credentials(socket)}
@@ -543,6 +584,74 @@ defmodule ForgeWeb.UserLive.Settings do
       changeset ->
         {:noreply, assign(socket, password_form: to_form(changeset, action: :insert))}
     end
+  end
+
+  # The form was drawn over the plan the credential has now. One that is not the caller's has no plan
+  # to compare: `set_plan/3` is what refuses it. (`nil -> true` against `nil -> false` is an
+  # **equivalent mutant**: either way nothing is saved for somebody else's credential — `set_plan/3`
+  # refuses a named plan or a Save, and a Custom choice only keeps a draft for a row no page draws —
+  # and nothing a person can see differs.)
+  defp drawn_over_stored?(socket, id, params) do
+    case Credentials.get(socket.assigns.current_scope.user, id) do
+      %{weight_plan: stored} -> params["was"] == (stored || "")
+      nil -> true
+    end
+  end
+
+  defp stale_plan(socket, id) do
+    {:noreply,
+     socket
+     |> assign(
+       plan_drafts: Map.delete(socket.assigns.plan_drafts, id),
+       plan_errors: Map.delete(socket.assigns.plan_errors, id)
+     )
+     |> load_credentials()}
+  end
+
+  defp draft(params), do: Map.take(params, ["weight_plan", "weight_five_hour", "weight_weekly"])
+
+  defp save_plan(socket, id, params) do
+    attrs = %{
+      "weight_plan" => blank(params["weight_plan"]),
+      "weight_five_hour" => blank(params["weight_five_hour"]),
+      "weight_weekly" => blank(params["weight_weekly"])
+    }
+
+    case Credentials.set_plan(socket.assigns.current_scope.user, id, attrs) do
+      {:error, %Ecto.Changeset{} = changeset} ->
+        # What was typed stays, and the reason is beside the box it is about.
+        {:noreply,
+         assign(socket,
+           plan_drafts: Map.put(socket.assigns.plan_drafts, id, draft(params)),
+           plan_errors: Map.put(socket.assigns.plan_errors, id, plan_errors(changeset))
+         )}
+
+      _saved_or_not_found ->
+        {:noreply,
+         socket
+         |> assign(
+           plan_drafts: Map.delete(socket.assigns.plan_drafts, id),
+           plan_errors: Map.delete(socket.assigns.plan_errors, id)
+         )
+         |> load_credentials()}
+    end
+  end
+
+  # The reason for each of a plan's three fields, beside the box it is about.
+  defp plan_errors(%Ecto.Changeset{} = changeset) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+    |> Map.take([:weight_plan, :weight_five_hour, :weight_weekly])
+    |> Map.new(fn {field, [message | _]} -> {field, message} end)
+  end
+
+  # A harness that does not offer the chosen plan (Codex's choice is not set and Custom only) drops it.
+  defp offered_plan(params) do
+    offered = for plan <- Plans.offered(params["harness"]), do: plan || ""
+
+    if Map.get(params, "weight_plan", "") in offered,
+      do: params,
+      else: Map.put(params, "weight_plan", "")
   end
 
   # The kind chosen, while the harness takes it; otherwise that harness's first.
@@ -622,7 +731,12 @@ defmodule ForgeWeb.UserLive.Settings do
   defp errors(%Ecto.Changeset{} = changeset) do
     changeset
     |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+    |> Map.drop([:weight_plan, :weight_five_hour, :weight_weekly])
     |> Enum.map_join("; ", fn {field, messages} -> "#{field} #{Enum.join(messages, ", ")}" end)
+    |> case do
+      "" -> nil
+      sentence -> sentence
+    end
   end
 
   attr :credentials, :list, required: true
@@ -637,6 +751,9 @@ defmodule ForgeWeb.UserLive.Settings do
   attr :form, :any, required: true
   attr :seq, :integer, required: true
   attr :error, :string, default: nil
+  attr :plan_drafts, :map, default: %{}
+  attr :plan_errors, :map, default: %{}
+  attr :add_plan_errors, :map, default: %{}
 
   defp credentials(assigns) do
     ~H"""
@@ -650,8 +767,9 @@ defmodule ForgeWeb.UserLive.Settings do
       </p>
       <p id="credentials-picks" class="you-lede">
         A pool tries the lowest priority first, and among credentials of the same priority the one
-        that has used least today. A credential's priority now comes from the ruleset it follows;
-        with none it is 0.
+        that has used least today for its size, a credential's size being its plan's five-hour
+        weight (1 when no plan is set). A credential's priority now comes from the ruleset it
+        follows; with none it is 0.
       </p>
 
       <%!-- Rows separated by a rule, not boxed: a row is not something to tap, and § The
@@ -711,12 +829,18 @@ defmodule ForgeWeb.UserLive.Settings do
             <.usage_line
               :if={line(type)}
               window={line(type)}
-              percent={line_percent(window)}
+              percent={UsagePanel.own_percent(window)}
             />
             <span class="you-window-text">
               {window_line(type, window)}{if window.limited, do: " · rate-limited"}
             </span>
           </div>
+          <.plan
+            :if={not Credentials.revoked?(credential)}
+            credential={credential}
+            draft={Map.get(@plan_drafts, credential.id)}
+            errors={Map.get(@plan_errors, credential.id, %{})}
+          />
           <.follows
             :if={not Credentials.revoked?(credential)}
             credential={credential}
@@ -833,6 +957,20 @@ defmodule ForgeWeb.UserLive.Settings do
           />
         </div>
         <.input
+          field={@form[:weight_plan]}
+          type="select"
+          label="Plan (optional)"
+          options={
+            for plan <- Plans.offered(@form.params["harness"]), do: {Plans.label(plan), plan || ""}
+          }
+        />
+        <.custom_weights
+          :if={@form.params["weight_plan"] == "custom"}
+          prefix="credential"
+          values={@form.params}
+          errors={@add_plan_errors}
+        />
+        <.input
           :if={@form.params["kind"] == "access_token"}
           field={@form[:expires_on]}
           type="date"
@@ -856,10 +994,113 @@ defmodule ForgeWeb.UserLive.Settings do
   defp line("seven_day"), do: "week"
   defp line(_type), do: nil
 
-  # A limited window is full, whatever it last reported; otherwise the reported figure, or none.
-  defp line_percent(%{limited: true}), do: 100
-  defp line_percent(%{utilization: u}) when is_number(u), do: round(u * 100)
-  defp line_percent(_window), do: nil
+  attr :credential, :map, required: true
+  attr :draft, :map, default: nil, doc: "what was chosen and typed and is not saved"
+  attr :errors, :map, default: %{}
+
+  # The credential's plan (ticket 116, `credentials.md` § A credential's plan): saved as soon as a
+  # plan is chosen, like Follows beneath it, except Custom, which takes two numbers and a Save. What
+  # the row counts as, against Pro, is said under it. A form with an id and a `phx-change`, so what is
+  # typed comes back after a reconnect, and `was`, the plan it is drawn over, so that a replay of it
+  # cannot save a choice over what another tab has chosen since.
+  defp plan(assigns) do
+    stored = Map.take(assigns.credential, [:weight_plan, :weight_five_hour, :weight_weekly])
+
+    assigns =
+      assign(assigns,
+        shown: (assigns.draft && assigns.draft["weight_plan"]) || stored.weight_plan,
+        values:
+          assigns.draft ||
+            %{
+              "weight_five_hour" =>
+                stored.weight_five_hour && Plans.format(stored.weight_five_hour),
+              "weight_weekly" => stored.weight_weekly && Plans.format(stored.weight_weekly)
+            }
+      )
+
+    ~H"""
+    <div class="you-plan">
+      <form
+        id={"plan-#{@credential.id}"}
+        phx-change="plan"
+        phx-submit="save-plan"
+        class="project-assign-form you-plan-form"
+      >
+        <input type="hidden" name="credential" value={@credential.id} />
+        <input type="hidden" name="was" value={@credential.weight_plan || ""} />
+        <label for={"plan-select-#{@credential.id}"} class="project-assign-label">Plan</label>
+        <select
+          id={"plan-select-#{@credential.id}"}
+          name="weight_plan"
+          class="machine-select project-assign-select h-[46px]"
+        >
+          <option
+            :for={plan <- Plans.offered(@credential.harness)}
+            value={plan || ""}
+            selected={plan == @shown or (is_nil(plan) and @shown in [nil, ""])}
+          >
+            {Plans.label(plan)}
+          </option>
+        </select>
+        <.error_note :if={@errors[:weight_plan]} id={"plan-error-#{@credential.id}"}>
+          {@errors[:weight_plan]}
+        </.error_note>
+        <.custom_weights
+          :if={@shown == "custom"}
+          prefix={@credential.id}
+          values={@values}
+          errors={@errors}
+          save
+        />
+      </form>
+      <p id={"credential-#{@credential.id}-counts"} class="you-credential-fact">
+        {Plans.counts_text(@credential)}
+      </p>
+    </div>
+    """
+  end
+
+  attr :prefix, :string, required: true, doc: "makes the boxes' ids its own"
+  attr :values, :map, required: true
+  attr :errors, :map, default: %{}
+  attr :save, :boolean, default: false
+
+  # Custom's two numbers, as multiples of Pro. On a row they are the form's own and a Save beneath;
+  # on the add form they are part of it and "Add it" saves. A refused number says why beside its box.
+  defp custom_weights(assigns) do
+    ~H"""
+    <div class="you-plan-custom">
+      <div class="you-plan-boxes">
+        <div
+          :for={{name, label} <- [{"weight_five_hour", "5h ×"}, {"weight_weekly", "week ×"}]}
+          class="ui-field"
+        >
+          <label for={"#{@prefix}-#{name}"} class="ui-field-label">{label}</label>
+          <input
+            type="number"
+            id={"#{@prefix}-#{name}"}
+            name={if @save, do: name, else: "credential[#{name}]"}
+            value={@values[name]}
+            step="0.01"
+            min="0"
+            max="100"
+            inputmode="decimal"
+            autocomplete="off"
+            class="ui-field-input"
+            aria-invalid={@errors[String.to_existing_atom(name)] && "true"}
+          />
+          <.error_note :if={@errors[String.to_existing_atom(name)]} id={"#{@prefix}-#{name}-error"}>
+            {@errors[String.to_existing_atom(name)]}
+          </.error_note>
+        </div>
+      </div>
+      <.button :if={@save} size="sm" type="submit">Save</.button>
+      <p class="you-credential-fact">
+        Weights are multiples of Pro. Forge's plans may change and are updated by hand.
+      </p>
+    </div>
+    """
+  end
 
   attr :credential, :map, required: true
   attr :rulesets, :list, required: true

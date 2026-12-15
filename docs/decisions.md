@@ -173,7 +173,8 @@ These decisions are settled. They are not to be reopened.
   `design/credentials.md`.
 - **A job picks, among the credentials that are free (not rate-limited, not held by their kind's
   limit of jobs, not switched off by their owner's rules), those of the lowest priority now, and of
-  those the one that has used least today (weighted tokens); the oldest wins a tie.** A credential's
+  those the one that has used least today for its size (weighted tokens over its plan's five-hour weight,
+  1 with no plan set); the oldest wins a tie.** A credential's
   priority now comes from the ruleset its owner gave it, and is 0 with none. **At a later start it
   keeps its credential while it is free, unless a free credential has a better priority** — it moves
   up and never sideways, and never mid-run. A job whose own credential is limited or off moves to a

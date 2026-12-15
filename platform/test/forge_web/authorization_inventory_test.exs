@@ -449,6 +449,10 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     # Chooses the caller's ruleset for the caller's credential: `Rules.follow/3` reads both scoped
     # to the caller, whatever ids arrive.
     {"user_live/settings.ex", "follow"} => :self,
+    # A plan for the caller's credential (ticket 116): `Credentials.set_plan/3` reads the row scoped to
+    # the caller, whatever id arrives, and `plan` on Custom only keeps a draft.
+    {"user_live/settings.ex", "plan"} => :self,
+    {"user_live/settings.ex", "save-plan"} => :self,
     {"user_live/settings.ex", "credential-change"} => :local,
     # Both reach a project's pool, and both are refused unless the caller owns the credential *and*
     # is a member of that project — `Credentials.assign/3` and `unassign/3`.

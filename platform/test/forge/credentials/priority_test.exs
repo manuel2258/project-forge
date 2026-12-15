@@ -293,6 +293,44 @@ defmodule Forge.Credentials.PriorityTest do
     end
   end
 
+  describe "foot (the card on /usage)" do
+    test "says the row's words with a dot where the row has a comma" do
+      assert Priority.foot({:one, {0, %{name: "max-first"}}}, true) == "priority 0 · by max-first"
+      assert Priority.foot({:one, {:off, %{name: "weekend-off"}}}, true) == "off · by weekend-off"
+      assert Priority.foot({:one, {0, nil}}, false) == "priority 0 · no ruleset"
+      assert Priority.foot({:one, {0, nil}}, true) == "priority 0 · no rule holds"
+    end
+
+    test "lists the cases of a split as the row does, and says when it depends" do
+      split =
+        {:split, [{"chats", {0, %{name: "chats-first"}}}, {"jobs", {:off, %{name: "jobs-off"}}}]}
+
+      assert Priority.foot(split, true) == "chats 0, by chats-first; jobs off, by jobs-off"
+      assert Priority.foot(:depends, true) == "depends on the work"
+    end
+  end
+
+  describe "all_off" do
+    test "names the rules when every kind of work is off, once each" do
+      assert Priority.all_off({:one, {:off, %{name: "weekend-off"}}}) == ["weekend-off"]
+
+      split = {:split, [{"chats", {:off, %{name: "a"}}}, {"jobs", {:off, %{name: "b"}}}]}
+      assert Priority.all_off(split) == ["a", "b"]
+
+      same = {:split, [{"chats", {:off, %{name: "a"}}}, {"jobs", {:off, %{name: "a"}}}]}
+      assert Priority.all_off(same) == ["a"]
+    end
+
+    test "is nil when any work can still be given the credential" do
+      assert Priority.all_off({:one, {0, nil}}) == nil
+
+      assert Priority.all_off({:split, [{"chats", {0, nil}}, {"jobs", {:off, %{name: "b"}}}]}) ==
+               nil
+
+      assert Priority.all_off(:depends) == nil
+    end
+  end
+
   test "a rule is said as its condition and what it does" do
     names = %{}
     assert Priority.sentence(rule("a", weekend(), :off), names) == "days Sat, Sun → off"

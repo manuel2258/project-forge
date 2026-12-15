@@ -585,7 +585,8 @@ defmodule ForgeWeb.Layouts do
   attr :user, :map, required: true
 
   # The desktop header, 56px: the wordmark and the release, the title menu's switch, the queue
-  # with its count, the usage digits and the account. Hidden below 768px, where the top bar is.
+  # with its count, the usage digits (which open the usage panel) and the account. Hidden below
+  # 768px, where the top bar is.
   defp desktop_header(assigns) do
     ~H"""
     <header id="desktop-header" class="frame-header">
@@ -613,14 +614,19 @@ defmodule ForgeWeb.Layouts do
         <.count_bubble value={@frame.count} tone={if @frame.count > 0, do: "accent", else: "neutral"} />
       </.link>
       <span class="frame-header-gap" />
-      <.link
+      <%!-- A button, like the lines: it opens the usage panel on a click or a tap and does nothing on
+            hover (ticket 116, `docs/design/ui.md` § Usage). `/usage` is the panel's *Details ›*. --%>
+      <button
         :if={@capacity["five_hour"] || @capacity["seven_day"]}
         id="usage-digits"
-        navigate={~p"/usage"}
+        type="button"
+        phx-click="frame:usage"
+        aria-expanded={to_string(@frame.open == :usage)}
         class="frame-digits"
       >
-        <.digit window={@capacity["five_hour"]} /> 5h · <.digit window={@capacity["seven_day"]} /> wk
-      </.link>
+        <.digit window={@capacity["five_hour"]} /> 5h · <.digit window={@capacity["seven_day"]} />
+        wk<span aria-hidden="true">{if @frame.open == :usage, do: "▴", else: "▾"}</span>
+      </button>
       <%!-- The address's local part: the whole of it in mono was the widest thing in the header.
             The full address is its title. --%>
       <.link navigate={~p"/users/settings"} class="frame-account" title={@user.email}>

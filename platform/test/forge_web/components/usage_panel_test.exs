@@ -52,4 +52,56 @@ defmodule ForgeWeb.UsagePanelTest do
     assert ForgeWeb.UsagePanel.bar(1.7) == 100.0
     assert ForgeWeb.UsagePanel.bar(nil) == 0
   end
+
+  describe "a credential's words (ticket 116)" do
+    test "its state, as the pill says it" do
+      now = ~U[2026-11-10 10:00:00Z]
+
+      assert UsagePanel.state_text(:free, now) == "free"
+      assert UsagePanel.state_text(:in_use, now) == "in use by another run"
+
+      assert UsagePanel.state_text({:off, ["weekend-off", "night"]}, now) ==
+               "off, by weekend-off, night"
+
+      # Within the day a clock time; further off its day too.
+      assert UsagePanel.state_text({:limited, ~U[2026-11-10 12:57:00Z]}, now) ==
+               "limited until 12:57"
+
+      assert UsagePanel.state_text({:limited, ~U[2026-11-12 12:57:00Z]}, now) ==
+               "limited until Thu 12:57"
+    end
+
+    test "a pill is quiet when free and warns otherwise" do
+      now = ~U[2026-11-10 10:00:00Z]
+      free = render_component(&UsagePanel.state_pill/1, state: :free, now: now)
+      busy = render_component(&UsagePanel.state_pill/1, state: :in_use, now: now)
+
+      refute free =~ "usage-pill--warning"
+      assert busy =~ "usage-pill--warning"
+    end
+
+    test "a window's reset is a clock for the hour and names its day for the week" do
+      at = ~U[2026-11-11 16:41:00Z]
+
+      assert UsagePanel.reset_clock("five_hour", at) == "16:41"
+      assert UsagePanel.reset_clock("seven_day", at) == "Wed 16:41"
+    end
+
+    test "a window's own percent: limited is full, no figure is none, a figure is clamped" do
+      assert UsagePanel.own_percent(%{limited: true, utilization: 0.2}) == 100
+      assert UsagePanel.own_percent(%{limited: false, utilization: 0.456}) == 46
+      assert UsagePanel.own_percent(%{limited: false, utilization: 1.7}) == 100
+      assert UsagePanel.own_percent(%{limited: false, utilization: -0.2}) == 0
+      assert UsagePanel.own_percent(%{limited: false, utilization: nil}) == nil
+      assert UsagePanel.own_percent(nil) == nil
+    end
+
+    test "what a figure is over counts credentials and says it is weighted" do
+      assert UsagePanel.reporting(%{reporting: 3, known: 4}) ==
+               "3 of 4 credentials reporting · weighted by plan"
+
+      assert UsagePanel.reporting(%{reporting: 1, known: 1}) ==
+               "1 of 1 credential reporting · weighted by plan"
+    end
+  end
 end

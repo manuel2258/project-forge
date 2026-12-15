@@ -475,4 +475,55 @@ defmodule Forge.Jobs.SwapTest do
     refute Map.has_key?(limited, other)
     assert %Job{credential_id: ^other} = Jobs.get!(job.id)
   end
+
+  describe "the credentials topic (ticket 116)" do
+    defp announced(acc \\ []) do
+      receive do
+        {:credentials_changed, ids} -> announced(acc ++ ids)
+      after
+        0 -> acc
+      end
+    end
+
+    # `/usage` shows what runs on each credential, so a swap announces both: the one it left and
+    # the one it moved to.
+    test "a swap announces the credential it left and the one it moved to", %{
+      job: job,
+      worker: worker,
+      on: on,
+      other: other
+    } do
+      :ok = Events.subscribe_credentials()
+      announced()
+
+      assert %{"sealed" => _} = Swap.answer(job.id, worker.id, request("ref-1"))
+
+      ids = announced()
+      assert on in ids
+      assert other in ids
+    end
+
+    # A window report arrives as a harness event and changes the credential's windows and, when it
+    # blocks, its state.
+    test "a rate-limit report announces the credential of the job that sent it", %{
+      job: job,
+      on: on
+    } do
+      :ok = Events.subscribe_credentials()
+      announced()
+
+      :ok =
+        Jobs.record_harness_event(job.id, %{
+          type: "job.harness.rate_limit",
+          payload: %{
+            status: "allowed",
+            rate_limit_type: "five_hour",
+            utilization: 0.4,
+            resets_at: System.os_time(:second) + 3600
+          }
+        })
+
+      assert on in announced()
+    end
+  end
 end

@@ -278,4 +278,31 @@ defmodule Forge.CancelTest do
     assert {:error, :forbidden} = Operator.restore(ticket, outsider)
     assert Tickets.get!(ticket.id).status == :active
   end
+
+  # Ticket 116: `/usage` is told, so a cancelled run leaves its credential's card.
+  test "cancelling a ticket announces the credential its running job was on", %{
+    ticket: ticket,
+    user: user,
+    worker: worker
+  } do
+    [job] = Jobs.for_ticket(ticket.id)
+    FakeWorker.assign(job, worker)
+    credential_id = Jobs.get!(job.id).credential_id
+    assert credential_id
+    :ok = Events.subscribe_credentials()
+    announced()
+
+    {:ok, _cancelled} = Engine.cancel(Tickets.get!(ticket.id), user.id)
+
+    # Other tests on the node announce on the same topic: every message is read, not the first.
+    assert credential_id in announced()
+  end
+
+  defp announced(acc \\ []) do
+    receive do
+      {:credentials_changed, ids} -> announced(acc ++ ids)
+    after
+      0 -> acc
+    end
+  end
 end

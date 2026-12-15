@@ -518,11 +518,20 @@ defmodule Forge.Credentials.Rules do
   when it depends on the work. `context` holds what the page has already read: `:funds` (credential
   id to the projects it funds), `:windows` and `:spent`, both as `Credentials` gives them, and
   `:names`, project id to name. Credentials that are not the user's, or are revoked, have no line.
-  Each is `%{text: line, off?: whether any of the work it names is switched off}`, so that the page
-  draws *off* in the warning colour from what was decided and not from the words of the line.
+  Each is `%{text: line, off?: whether any of the work it names is switched off, foot: the line as a
+  card on `/usage` says it, all_off: the names of the rules when every kind of work is off, else nil}`,
+  so that the page draws *off* in the warning colour from what was decided and not from the words of
+  the line.
   """
   @spec now_lines(User.t(), [Credential.t()], map(), DateTime.t()) ::
-          %{String.t() => %{text: String.t(), off?: boolean()}}
+          %{
+            String.t() => %{
+              text: String.t(),
+              off?: boolean(),
+              foot: String.t(),
+              all_off: [String.t()] | nil
+            }
+          }
   def now_lines(%User{id: user_id}, credentials, context, now) do
     live = Enum.filter(credentials, &(&1.user_id == user_id and is_nil(&1.revoked_at)))
     rules = for_credentials(Enum.map(live, & &1.id))
@@ -540,8 +549,17 @@ defmodule Forge.Credentials.Rules do
 
       cases = Priority.cases(own, facts, works(own, funded), names)
 
+      ruleset? = credential.ruleset_id != nil
+
       {credential.id,
-       %{text: Priority.line(cases, credential.ruleset_id != nil), off?: Priority.off?(cases)}}
+       %{
+         text: Priority.line(cases, ruleset?),
+         off?: Priority.off?(cases),
+         # What `/usage`'s card says in its foot, and the names of the rules when every kind of
+         # work is off, which is its state (`Forge.Usage.credentials/3`).
+         foot: Priority.foot(cases, ruleset?),
+         all_off: Priority.all_off(cases)
+       }}
     end)
   end
 

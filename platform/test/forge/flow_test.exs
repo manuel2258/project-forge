@@ -2174,6 +2174,33 @@ defmodule Forge.FlowTest do
     assert Jobs.get!(job.id).status == :pending
   end
 
+  # Ticket 116: the run the assignment opened is closed again, and `/usage` is told twice — when the
+  # job was marked started on its credential, and when the push that never reached anyone put it back.
+  test "a job put back after a failed push announces its credential again", %{
+    project: project,
+    user: user
+  } do
+    worker = FakeWorker.connect()
+    {:ok, ticket} = Tickets.admit(project, %{title: "x"}, {:user, user.id})
+    job = only_pending(ticket)
+    Registry.unregister(Forge.Workers.Registry, worker.id)
+    :ok = Events.subscribe_credentials()
+
+    assert {:error, :not_connected} = Jobs.assign(job, worker)
+
+    credential_id = Jobs.get!(job.id).credential_id
+    assert credential_id
+    assert Enum.count(announced(), &(&1 == credential_id)) == 2
+  end
+
+  defp announced(acc \\ []) do
+    receive do
+      {:credentials_changed, ids} -> announced(acc ++ ids)
+    after
+      0 -> acc
+    end
+  end
+
   defp only_job(ticket), do: hd(Jobs.for_ticket(ticket.id))
 
   defp unstuck_count(ticket), do: Enum.count(event_types(ticket), &(&1 == "ticket.unstuck"))

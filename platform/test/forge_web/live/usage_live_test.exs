@@ -354,9 +354,15 @@ defmodule ForgeWeb.UsageLiveTest do
 
     test "is reached from the title menu and the desktop digits", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/projects")
-      assert has_element?(view, ~s(a#usage-digits[href="/usage"]))
 
-      # The menu's Usage row opens the panel, whose Details goes on to the page.
+      # The digits are a button that drops the panel (ticket 116), whose Details goes on to the page.
+      assert has_element?(view, ~s(button#usage-digits[phx-click="frame:usage"]))
+      view |> element("#usage-digits") |> render_click()
+      assert has_element?(view, ~s(#usage-panel-details[href="/usage"]))
+      view |> element("#usage-digits") |> render_click()
+      refute has_element?(view, "#usage-panel")
+
+      # The menu's Usage row opens the same panel.
       view |> element("#desktop-header .frame-switch") |> render_click()
       view |> element("#menu-usage", "Usage") |> render_click()
       assert has_element?(view, ~s(#usage-panel-details[href="/usage"]))
@@ -368,10 +374,327 @@ defmodule ForgeWeb.UsageLiveTest do
     end
   end
 
+  describe "your credentials (ticket 116)" do
+    defp card(view, credential), do: text(view, "#usage-credential-#{credential.id}")
+
+    test "a name with markup is drawn as text, on the card and in the panel", %{
+      conn: conn,
+      user: user
+    } do
+      markup = credential_fixture(user, name: "<b>bold</b>")
+
+      {:ok, view, _html} = live(conn, ~p"/usage")
+      assert text(view, "#usage-credential-#{markup.id} .cc-name") == "<b>bold</b>"
+      refute has_element?(view, "#usage-credential-#{markup.id} .cc-name b")
+
+      view |> element("#usage-5h") |> render_click()
+      assert text(view, "#usage-panel-credential-#{markup.id} .usage-cred-name") =~ "<b>bold</b>"
+      refute has_element?(view, "#usage-panel-credential-#{markup.id} .usage-cred-name b")
+    end
+
+    # A credential limited until `until`, the way a harness's rejected rate-limit event says it.
+    defp limit!(project, credential, until) do
+      chat = chat_fixture(%{project: project})
+
+      Repo.update_all(from(j in Forge.Jobs.Job, where: j.id == ^chat.id),
+        set: [credential_id: credential.id]
+      )
+
+      :ok =
+        Forge.Jobs.record_harness_event(chat.id, %{
+          type: "job.harness.rate_limit",
+          payload: %{
+            status: "rejected",
+            rate_limit_type: "five_hour",
+            resets_at: DateTime.to_unix(until)
+          }
+        })
+    end
+
+    test "a card for each: its plan, its windows, its state and what its priority is now", %{
+      conn: conn,
+      credential: credential
+    } do
+      {:ok, view, _html} = live(conn, ~p"/usage")
+
+      # Each part by its own element: the markup has no space between them to join on.
+      id = "#usage-credential-#{credential.id}"
+      assert text(view, "#{id} .cc-name") == "my-key"
+      assert text(view, "#{id} .usage-pill") == "free"
+      assert text(view, "#{id} .cc-plan b") == "plan not set"
+      assert text(view, "#{id} .cc-plan span") == "counts as Pro"
+      assert text(view, "#{id} .cc-foot") =~ "priority 0 · no ruleset"
+      assert text(view, "#{id} .cc-foot") =~ "nothing running"
+
+      card = card(view, credential)
+      assert card =~ ~r/5-hour91% ↻ \d\d:\d\d · in 1h 1/
+      assert card =~ ~r/Week63% ↻ \w{3} \d\d:\d\d · in [12]d/
+
+      assert has_element?(
+               view,
+               "#usage-credential-#{credential.id} .cc-win-fig.usage-tone--warning",
+               "91%"
+             )
+
+      refute has_element?(view, "#usage-credential-#{credential.id}.cc--warning")
+    end
+
+    test "says its plan and what the plan counts as", %{conn: conn, user: user} do
+      big = credential_fixture(user, name: "big", weight_plan: "max")
+
+      {:ok, view, _html} = live(conn, ~p"/usage")
+
+      assert text(view, "#usage-credential-#{big.id} .cc-plan b") == "Max"
+      assert text(view, "#usage-credential-#{big.id} .cc-plan span") == "5× · 5×"
+      assert card(view, big) =~ "no windows reported"
+    end
+
+    test "a limited credential is drawn full, in the warning colour, and says until when", %{
+      conn: conn,
+      user: user,
+      game: game,
+      now: now
+    } do
+      limited = credential_fixture(user, name: "spent-key")
+      until = DateTime.add(now, 90 * 60)
+      limit!(game, limited, until)
+
+      {:ok, view, _html} = live(conn, ~p"/usage")
+
+      assert has_element?(view, "#usage-credential-#{limited.id}.cc--warning")
+
+      assert card(view, limited) =~ "limited until #{Calendar.strftime(until, "%H:%M")}"
+
+      assert card(view, limited) =~ "5-hour100%"
+    end
+
+    test "says what runs on it, linking the viewer's own and naming nothing else", %{
+      conn: conn,
+      game: game,
+      credential: credential,
+      now: now
+    } do
+      chat = chat_fixture(%{project: game})
+      spent!(chat, credential, 1_000, now, open: true)
+
+      left = project_fixture(%{name: "left-behind"})
+      hidden = ticket_fixture(%{project: left, title: "The acquisition nobody may know of"})
+      spent!(job_fixture(%{ticket: hidden}), credential, 1_000, now, open: true)
+
+      {:ok, view, html} = live(conn, ~p"/usage")
+
+      assert card(view, credential) =~ "1 job · 1 chat"
+      assert card(view, credential) =~ "1 job in a project you are not in"
+
+      assert has_element?(
+               view,
+               ~s(#usage-credential-#{credential.id} a[href="/chats/#{chat.id}"])
+             )
+
+      refute html =~ "acquisition"
+      refute html =~ "left-behind"
+
+      # The one link in the card is the viewer's own chat: nothing leads to the hidden job.
+      hrefs =
+        view
+        |> element("#usage-credential-#{credential.id}")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("a")
+        |> Enum.flat_map(&LazyHTML.attribute(&1, "href"))
+
+      assert hrefs == ["/chats/#{chat.id}"]
+    end
+
+    test "never lists another member's credential", %{conn: conn, game: game, now: now} do
+      colleague = member_fixture(game)
+      theirs = credential_fixture(colleague, name: "colleagues-key")
+      reported!(game, theirs, %{"five_hour" => {0.4, DateTime.add(now, 3_600)}})
+
+      {:ok, view, html} = live(conn, ~p"/usage")
+
+      refute html =~ "colleagues-key"
+      refute has_element?(view, "#usage-credential-#{theirs.id}")
+    end
+
+    test "says plainly when there are none, and where to add one", %{conn: conn} do
+      {:ok, view, _html} = live(log_in_user(conn, user_fixture()), ~p"/usage")
+
+      assert text(view, "#usage-no-credentials") =~ "You have no credentials."
+      assert has_element?(view, ~s(#usage-no-credentials a[href="/users/settings"]))
+      refute has_element?(view, ".cc")
+    end
+
+    test "a window's figure says it is weighted by plan", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/usage")
+
+      assert text(view, "#usage-five_hour .usage-weighted") ==
+               "1 of 1 credential reporting · weighted by plan"
+    end
+  end
+
+  describe "/usage is live (ticket 116)" do
+    defp watch_queries(view) do
+      test = self()
+      handler = "usage-live-test-#{System.unique_integer([:positive])}"
+
+      ForgeTest.Telemetry.attach(
+        handler,
+        [:forge, :repo, :query],
+        fn _event, _measurements, metadata, pid ->
+          if self() == pid, do: send(test, {:queried, metadata[:source]})
+        end,
+        view.pid
+      )
+
+      on_exit(fn -> ForgeTest.Telemetry.detach(handler) end)
+    end
+
+    defp flush_queries do
+      receive do
+        {:queried, _} -> flush_queries()
+      after
+        0 -> :ok
+      end
+    end
+
+    test "a run starting on its credential redraws the card", %{
+      conn: conn,
+      game: game,
+      credential: credential,
+      now: now
+    } do
+      {:ok, view, _html} = live(conn, ~p"/usage")
+      assert card(view, credential) =~ "nothing running"
+
+      spent!(chat_fixture(%{project: game}), credential, 0, now, open: true)
+      Forge.Events.notify_credentials([credential.id])
+
+      assert card(view, credential) =~ "1 chat"
+      assert card(view, credential) =~ "chat · game"
+    end
+
+    # The handler holds the ids of the viewer's own credentials and reads nothing for another's
+    # (`CLAUDE.md` § Rules: a handler on a global topic filters before it does any work).
+    test "another credential's announcement costs no read", %{
+      conn: conn,
+      game: game,
+      credential: credential,
+      now: now
+    } do
+      colleague = member_fixture(game)
+      theirs = credential_fixture(colleague, name: "colleagues-key")
+
+      {:ok, view, _html} = live(conn, ~p"/usage")
+      send(view.pid, {:usage_coalesce, :timer.hours(1)})
+      _ = render(view)
+      watch_queries(view)
+      flush_queries()
+
+      Forge.Events.notify_credentials([theirs.id])
+      _ = render(view)
+      refute_received {:queried, _}
+
+      spent!(chat_fixture(%{project: game}), credential, 0, now, open: true)
+      Forge.Events.notify_credentials([credential.id])
+      _ = render(view)
+      assert_received {:queried, _}
+    end
+
+    # The lines first and then the page, so that the window cards, the top bar and the cards agree:
+    # a report arriving is drawn in all three (`redraw/1` reads the lines again before it loads).
+    test "a window report redraws the window cards and the top bar with the card", %{
+      conn: conn,
+      game: game,
+      credential: credential,
+      now: now
+    } do
+      {:ok, view, _html} = live(conn, ~p"/usage")
+      assert text(view, "#usage-five_hour .usage-card-figure") == "91%"
+      assert text(view, "#usage-digits") =~ "91%"
+
+      reported!(game, credential, %{
+        "five_hour" => {0.12, DateTime.add(now, 60 * 60)},
+        "seven_day" => {0.63, DateTime.add(now, 2 * 86_400)}
+      })
+
+      assert text(view, "#usage-five_hour .usage-card-figure") == "12%"
+      assert text(view, "#usage-digits") =~ "12%"
+      refute text(view, "#usage-digits") =~ "91%"
+      assert card(view, credential) =~ "12%"
+    end
+
+    # The page draws the ids it drew last, which hold no credential added since: the owner is in the
+    # message instead (`Events.notify_credentials_owner/1`), and one that is somebody else's is dropped
+    # before any read.
+    test "a credential added or revoked is drawn, and another owner's is not read", %{
+      conn: conn,
+      user: user,
+      game: game
+    } do
+      {:ok, view, _html} = live(conn, ~p"/usage")
+      refute has_element?(view, "#usage-credentials .cc", "new-key")
+
+      added = pool!(game, credential_fixture(user, name: "new-key"))
+      Forge.Events.notify_credentials_owner(user.id)
+      assert has_element?(view, "#usage-credential-#{added.id}", "new-key")
+
+      # The first change of a second is drawn at once; the second is drawn where that second ends.
+      {:ok, _} = Forge.Credentials.revoke(user, added.id)
+      Forge.Events.notify_credentials_owner(user.id)
+      send(view.pid, :usage_redraw)
+      refute has_element?(view, "#usage-credential-#{added.id}")
+
+      # The second the changes above began is ended, so that nothing is held back: a message that was
+      # not dropped would be drawn at once, and read.
+      send(view.pid, {:usage_coalesce, :timer.hours(1)})
+      send(view.pid, :usage_redraw)
+      _ = render(view)
+      watch_queries(view)
+      flush_queries()
+      Forge.Events.notify_credentials_owner(user_fixture().id)
+      _ = render(view)
+      refute_received {:queried, _}
+    end
+
+    test "a plan changed through the context redraws its card", %{
+      conn: conn,
+      user: user,
+      credential: credential
+    } do
+      {:ok, view, _html} = live(conn, ~p"/usage")
+
+      {:ok, _} = Forge.Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      assert has_element?(view, "#usage-credential-#{credential.id} .cc-plan", "Max")
+    end
+
+    # Leading edge: the first change in a second is drawn at once, the rest of that second at its end.
+    test "changes within a second are one redraw at its end", %{
+      conn: conn,
+      game: game,
+      credential: credential,
+      now: now
+    } do
+      {:ok, view, _html} = live(conn, ~p"/usage")
+      send(view.pid, {:usage_coalesce, :timer.hours(1)})
+
+      spent!(chat_fixture(%{project: game}), credential, 0, now, open: true)
+      Forge.Events.notify_credentials([credential.id])
+      assert card(view, credential) =~ "1 chat"
+
+      spent!(chat_fixture(%{project: game}), credential, 0, now, open: true)
+      Forge.Events.notify_credentials([credential.id])
+      assert card(view, credential) =~ "1 chat"
+      refute card(view, credential) =~ "2 chats"
+
+      send(view.pid, :usage_redraw)
+      assert card(view, credential) =~ "2 chats"
+    end
+  end
+
   describe "the usage panel" do
-    # What is running is a part of what spent the window, so its lines add up to their own sum
-    # rounded, not to the card's figure, which the rest of the window's work shares (L1).
-    test "draws what is running as its share of the figure, not all of it", %{
+    # Ticket 116: the panel lists the credentials, not what is spending; that stays on `/usage`.
+    test "no longer says what is spending the window", %{
       conn: conn,
       game: game,
       credential: credential,
@@ -379,13 +702,13 @@ defmodule ForgeWeb.UsageLiveTest do
     } do
       running = chat_fixture(%{project: game, status: :running})
       spent!(running, credential, 20_000, now, open: true)
-      spent!(chat_fixture(%{project: game}), credential, 60_000, DateTime.add(now, -600))
 
       {:ok, view, _html} = live(conn, ~p"/usage")
       view |> element("#usage-5h") |> render_click()
 
-      # A quarter of the usage, a quarter of 91 %.
-      assert text(view, "#usage-panel-now .usage-line-share") == "23%"
+      assert has_element?(view, "#usage-panel-credentials")
+      refute has_element?(view, "#usage-panel-now")
+      refute text(view, "#usage-panel") =~ "Spending now"
     end
 
     # On a page about a project the panel breaks down its pool, which holds a colleague's
@@ -415,20 +738,65 @@ defmodule ForgeWeb.UsageLiveTest do
 
       # The pool's line: 0.91 and 0.51.
       assert text(view, "#usage-panel-five_hour .frame-usage-figure") == "71%"
-      assert text(view, "#usage-panel-now") =~ "chat · game"
-      assert has_element?(view, "#usage-panel-now .ui-run-dot[data-running]")
+
+      assert text(view, "#usage-panel-five_hour") =~
+               "2 of 2 credentials reporting · weighted by plan"
+
       assert has_element?(view, ~s(#usage-panel-details[href="/usage"]), "Details ›")
     end
 
-    test "on any other page breaks down the viewer's own, pace and all", %{conn: conn} do
+    # Soonest five-hour reset first, one with none last, then by name.
+    test "lists the viewer's credentials soonest reset first", %{
+      conn: conn,
+      user: user,
+      game: game,
+      credential: credential,
+      now: now
+    } do
+      later = credential_fixture(user, name: "a-later")
+      sooner = credential_fixture(user, name: "z-sooner")
+      silent = credential_fixture(user, name: "0-silent")
+      reported!(game, later, %{"five_hour" => {0.2, DateTime.add(now, 4 * 3_600)}})
+      reported!(game, sooner, %{"five_hour" => {0.2, DateTime.add(now, 600)}})
+
+      {:ok, view, _html} = live(conn, ~p"/projects")
+      view |> element("#usage-5h") |> render_click()
+
+      assert text(view, "#usage-panel-credentials .ui-eyebrow") ==
+               "Credentials · soonest reset first"
+
+      order =
+        view
+        |> element("#usage-panel-credentials")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([id^="usage-panel-credential-"]))
+        |> LazyHTML.attribute("id")
+
+      # `my-key` (91 %, resets in 72 minutes) sits between the two it is sooner than and later than.
+      assert order ==
+               Enum.map([sooner, credential, later, silent], &"usage-panel-credential-#{&1.id}")
+    end
+
+    test "on any other page breaks down the viewer's own, pace and all", %{
+      conn: conn,
+      credential: credential
+    } do
       {:ok, view, _html} = live(conn, ~p"/projects")
       view |> element("#usage-week") |> render_click()
 
-      assert text(view, "#usage-panel-credentials") =~ "my-key 5h 91% · wk 63%"
+      row = text(view, "#usage-panel-credential-#{credential.id}")
+
+      assert text(view, "#usage-panel-credential-#{credential.id} .usage-cred-name") ==
+               "my-keyplan not set"
+
+      assert text(view, "#usage-panel-credential-#{credential.id} .usage-pill") == "free"
+      assert row =~ ~r/5h 91% · ↻ \d\d:\d\d · in 1h 1/
+      assert row =~ ~r/wk 63% · ↻ \w{3} \d\d:\d\d · in [12]d/
       refute has_element?(view, "#usage-panel-others")
       assert text(view, "#usage-panel-five_hour .usage-pace--full") =~ "full in ~"
       assert text(view, "#usage-panel-seven_day .usage-pace") == "on pace"
-      assert text(view, "#usage-panel-now") =~ "Nothing is running on these credentials."
+      refute has_element?(view, "#usage-panel-now")
     end
   end
 end

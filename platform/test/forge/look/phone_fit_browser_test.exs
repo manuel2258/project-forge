@@ -887,6 +887,79 @@ defmodule Forge.Look.PhoneFitBrowserTest do
     end
   end
 
+  # Ticket 116 (`docs/design/ui.md` § Usage, § Account settings): a card per credential on Usage is one
+  # to a row at 360px, a name with markup and no end is cut to its card, and a row's Custom weights
+  # on You fit beside their Save without pushing the page sideways.
+  test "the credential cards fit 360px, one to a row, and the Custom weights fit their row",
+       %{token: token} do
+    page_fits = fn session ->
+      [width, scroll] =
+        Look.script(session, "return [innerWidth, document.documentElement.scrollWidth]")
+
+      assert scroll <= width, "the page is #{scroll}px wide in a #{width}px window"
+    end
+
+    look(Setups.UsageCredentials.build(), token, [
+      fn session -> size(session, {360, 640}) end,
+      "visit :usage",
+      ~s|wait ".cc"|,
+      page_fits,
+      fn session ->
+        cards = placed(session, [".cc"])[".cc"]
+        assert length(cards) == 6, inspect(cards)
+
+        # One to a row: the same left and right edge, each below the one before, inside the window.
+        edges = Enum.map(cards, fn [_top, _bottom, left, right] -> {left, right} end)
+        assert length(Enum.uniq(edges)) == 1, inspect(cards)
+        assert Enum.all?(edges, fn {left, right} -> left >= 0 and right <= 360 end)
+
+        tops = Enum.map(cards, &hd/1)
+        assert tops == Enum.sort(Enum.uniq(tops)), inspect(cards)
+
+        # A name that has no end stops at its card's edge.
+        names = placed(session, [".cc-name"])[".cc-name"]
+
+        stops =
+          Enum.zip_with(names, cards, fn [_t, _b, _l, name], [_t2, _b2, _l2, card] ->
+            name <= card
+          end)
+
+        assert Enum.all?(stops), inspect({names, cards})
+      end,
+      "visit :settings",
+      ~s|wait "form[id^=plan-] select"|,
+      page_fits,
+      fn session ->
+        Look.script(session, """
+        const select = document.querySelector('form[id^=plan-] select')
+        select.value = 'custom'
+        select.dispatchEvent(new Event('input', {bubbles: true}))
+        select.dispatchEvent(new Event('change', {bubbles: true}))
+        return true
+        """)
+      end,
+      ~s|wait ".you-plan-custom"|,
+      page_fits,
+      fn session ->
+        boxes = placed(session, [".you-plan-boxes input", ".you-plan-custom button"])
+
+        controls = boxes[".you-plan-boxes input"] ++ boxes[".you-plan-custom button"]
+
+        for [_top, _bottom, left, right] <- controls do
+          assert left >= 0 and right <= 360, inspect(boxes)
+        end
+
+        # Under a finger is asked of what is on screen: bring the Save into the window first.
+        Look.script(
+          session,
+          "document.querySelector('.you-plan-custom button').scrollIntoView({block: 'center'}); return true"
+        )
+
+        assert tappable(session, ".you-plan-custom button") == "tappable", inspect(boxes)
+      end
+    ])
+  end
+
   # The moved-button guard ignores a press on a button that moved in the last half second
   # (`assets/js/moved_guard.js`), and a page that has just loaded has moved some.
   defp settle(_session) do

@@ -632,4 +632,291 @@ defmodule ForgeWeb.UserLive.SettingsCredentialsTest do
       assert Repo.get!(Credentials.Credential, theirs.id).ruleset_id == nil
     end
   end
+
+  describe "Plan (ticket 116)" do
+    defp plan_form(view, credential), do: form(view, "#plan-#{credential.id}")
+
+    defp custom(five, week),
+      do: %{"weight_plan" => "custom", "weight_five_hour" => five, "weight_weekly" => week}
+
+    defp stored(credential), do: Repo.get!(Credentials.Credential, credential.id)
+
+    defp plan_options(view, credential),
+      do:
+        view
+        |> element("#plan-select-#{credential.id}")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("option")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+    test "a row says its plan, offers all six, and what it counts as against Pro", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      {view, _html} = open(conn)
+
+      assert plan_options(view, credential) ==
+               [
+                 "not set (counts as Pro)",
+                 "Pro",
+                 "Max",
+                 "Ultra",
+                 "Team Standard",
+                 "Team Premium",
+                 "Custom"
+               ]
+
+      assert has_element?(view, "#plan-select-#{credential.id} option[selected]", "not set")
+
+      assert has_element?(
+               view,
+               "#credential-#{credential.id}-counts",
+               "counts 1× on the 5h line and 1× on the week, against Pro"
+             )
+
+      # Above Follows, which it is written to sit with.
+      html = render(view)
+      {plan_at, _} = :binary.match(html, "plan-#{credential.id}")
+      {follows_at, _} = :binary.match(html, "follows-none-#{credential.id}")
+      assert plan_at < follows_at
+    end
+
+    test "choosing a plan saves at once and the row says what it counts as", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      {view, _html} = open(conn)
+
+      plan_form(view, credential) |> render_change(%{"weight_plan" => "max"})
+
+      assert stored(credential).weight_plan == "max"
+      assert has_element?(view, "#plan-select-#{credential.id} option[selected]", "Max")
+
+      assert has_element?(
+               view,
+               "#credential-#{credential.id}-counts",
+               "counts 5× on the 5h line and 5× on the week, against Pro"
+             )
+
+      plan_form(view, credential) |> render_change(%{"weight_plan" => ""})
+      assert stored(credential).weight_plan == nil
+    end
+
+    test "Custom waits for its numbers and a Save; a replayed change saves nothing", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      {view, _html} = open(conn)
+
+      refute has_element?(view, "##{credential.id}-weight_five_hour")
+      plan_form(view, credential) |> render_change(%{"weight_plan" => "custom"})
+
+      # Chosen, not saved: the boxes are there and the row still counts what it did.
+      assert stored(credential).weight_plan == nil
+      assert has_element?(view, "##{credential.id}-weight_five_hour")
+      assert has_element?(view, "##{credential.id}-weight_weekly")
+      assert has_element?(view, "#plan-#{credential.id} button[type=submit]", "Save")
+
+      plan_form(view, credential) |> render_change(custom("2", "3"))
+
+      assert stored(credential).weight_plan == nil
+      assert has_element?(view, ~s(##{credential.id}-weight_five_hour[value="2"]))
+
+      plan_form(view, credential) |> render_submit(custom("2", "3"))
+
+      assert %{weight_plan: "custom"} = saved = stored(credential)
+      assert Decimal.equal?(saved.weight_five_hour, 2)
+      assert Decimal.equal?(saved.weight_weekly, 3)
+
+      assert has_element?(
+               view,
+               "#credential-#{credential.id}-counts",
+               "counts 2× on the 5h line and 3× on the week, against Pro"
+             )
+    end
+
+    test "a refused number keeps what was typed and says why beside its box", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      {view, _html} = open(conn)
+
+      plan_form(view, credential) |> render_submit(custom("0", "101"))
+
+      assert stored(credential).weight_plan == nil
+      assert has_element?(view, "##{credential.id}-weight_five_hour-error", "must be above 0")
+      assert has_element?(view, "##{credential.id}-weight_weekly-error", "must be at most 100")
+      assert has_element?(view, ~s(##{credential.id}-weight_five_hour[value="0"]))
+      assert has_element?(view, ~s(##{credential.id}-weight_weekly[value="101"]))
+
+      plan_form(view, credential) |> render_submit(custom("1", "1.5"))
+
+      assert stored(credential).weight_plan == "custom"
+      refute has_element?(view, "##{credential.id}-weight_five_hour-error")
+    end
+
+    test "a Codex credential is offered not set and Custom, and refused a named plan", %{
+      conn: conn,
+      user: user
+    } do
+      codex = Forge.ForgeFixtures.credential_fixture(user, harness: "codex", kind: "access_token")
+      {view, _html} = open(conn)
+
+      assert plan_options(view, codex) == ["not set (counts as Pro)", "Custom"]
+
+      render_change(view, "plan", %{"credential" => codex.id, "was" => "", "weight_plan" => "max"})
+
+      assert stored(codex).weight_plan == nil
+      assert has_element?(view, "#plan-error-#{codex.id}")
+    end
+
+    test "a revoked credential shows no plan", %{conn: conn, user: user} do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      {:ok, _} = Credentials.revoke(user, credential.id)
+
+      {view, _html} = open(conn)
+      refute has_element?(view, "#plan-#{credential.id}")
+      refute has_element?(view, "#credential-#{credential.id}-counts")
+    end
+
+    test "a hand-sent plan for somebody else's credential changes nothing", %{
+      conn: conn,
+      user: user
+    } do
+      _mine = Forge.ForgeFixtures.credential_fixture(user)
+      theirs = Forge.ForgeFixtures.credential_fixture(user_fixture())
+      {view, _html} = open(conn)
+
+      # `was` is what a form drawn over a plan that is not set carries. Either refusal leaves the
+      # credential as it is, so this cannot tell `set_plan/3`'s owner check from the stale-form guard's
+      # `nil` branch (an equivalent mutant, said at `drawn_over_stored?/3`); what it does hold is that
+      # nothing a hand-sent event names is saved for somebody else.
+      sent = %{"credential" => theirs.id, "was" => "", "weight_plan" => "ultra"}
+      render_change(view, "plan", sent)
+      render_submit(view, "save-plan", sent)
+      assert stored(theirs).weight_plan == nil
+    end
+
+    # LiveView replays a form's change after a reconnect with what the form showed, and a tab that
+    # still shows the old plan would save it over the one chosen in another tab since.
+    test "a form drawn over a plan that is not the stored one saves nothing", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      {view, _html} = open(conn)
+      assert has_element?(view, ~s(#plan-#{credential.id} input[name=was][value=""]))
+
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+
+      plan_form(view, credential) |> render_change(%{"weight_plan" => "pro"})
+      assert stored(credential).weight_plan == "max"
+      assert has_element?(view, "#plan-select-#{credential.id} option[selected]", "Max")
+      assert has_element?(view, ~s(#plan-#{credential.id} input[name=was][value="max"]))
+
+      # Nor does a Custom choice keep a draft over it, and nor does a Save.
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "ultra"})
+      plan_form(view, credential) |> render_change(%{"weight_plan" => "custom"})
+      refute has_element?(view, "##{credential.id}-weight_five_hour")
+
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "pro"})
+      plan_form(view, credential) |> render_submit(custom("2", "3"))
+      assert stored(credential).weight_plan == "pro"
+    end
+
+    # A tab that holds a Custom draft while another tab changes the plan: its next change must not keep
+    # the draft's boxes, or its Save would write Custom over the other tab's choice.
+    test "a stale change drops the Custom draft the row held", %{conn: conn, user: user} do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      {view, _html} = open(conn)
+
+      plan_form(view, credential) |> render_change(%{"weight_plan" => "custom"})
+      plan_form(view, credential) |> render_change(custom("2", "3"))
+      assert has_element?(view, ~s(##{credential.id}-weight_five_hour[value="2"]))
+
+      {:ok, _} = Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      plan_form(view, credential) |> render_change(custom("2", "4"))
+
+      refute has_element?(view, "##{credential.id}-weight_five_hour")
+      assert has_element?(view, "#plan-select-#{credential.id} option[selected]", "Max")
+      assert stored(credential).weight_plan == "max"
+    end
+
+    test "the add form has a Plan, and the credential is created on it", %{conn: conn, user: user} do
+      stub(200)
+      {view, _html} = open(conn)
+
+      assert has_element?(view, "#credential-form select[name='credential[weight_plan]']")
+
+      view
+      |> form("#credential-form",
+        credential: %{name: "work", kind: "oauth", secret: @token, weight_plan: "max"}
+      )
+      |> render_submit()
+
+      assert [%{weight_plan: "max"}] = Credentials.list(user)
+    end
+
+    # `/usage` open in another tab has never drawn it, so the owner is announced (`Events`).
+    test "creating a credential announces its owner on the credentials topic", %{user: user} do
+      stub(200)
+      :ok = Forge.Events.subscribe_credentials()
+      owner = user.id
+
+      attrs = %{name: "work", kind: "oauth", secret: @token, harness: "claude_code"}
+      {:ok, _created} = Credentials.create(user, attrs)
+
+      # Other tests announce on the topic: this owner's is the one looked for.
+      assert_received {:credentials_owner, ^owner}
+    end
+
+    test "the add form's Custom takes two numbers and refuses a bad one beside its box", %{
+      conn: conn,
+      user: user
+    } do
+      stub(200)
+      {view, _html} = open(conn)
+
+      view
+      |> form("#credential-form", credential: %{weight_plan: "custom"})
+      |> render_change()
+
+      assert has_element?(view, "#credential-weight_five_hour")
+
+      view
+      |> form("#credential-form",
+        credential: %{
+          name: "work",
+          kind: "oauth",
+          secret: @token,
+          weight_plan: "custom",
+          weight_five_hour: "0",
+          weight_weekly: "2"
+        }
+      )
+      |> render_submit()
+
+      assert Credentials.list(user) == []
+      assert has_element?(view, "#credential-weight_five_hour-error", "must be above 0")
+    end
+
+    test "the add form offers a Codex credential not set and Custom only", %{conn: conn} do
+      {view, _html} = open(conn)
+      view |> form("#credential-form", credential: %{harness: "codex"}) |> render_change()
+
+      html =
+        view
+        |> element("#credential-form select[name='credential[weight_plan]']")
+        |> render()
+
+      assert html =~ "Custom"
+      refute html =~ "Team Premium"
+      refute html =~ ">Max<"
+    end
+  end
 end

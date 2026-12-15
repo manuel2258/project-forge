@@ -160,6 +160,41 @@ defmodule Forge.Credentials.Priority do
       Enum.map_join(parts, "; ", fn {label, d} -> label <> " " <> one(d, ruleset?, false) end)
   end
 
+  @doc """
+  The same said for a card's foot on `/usage`, with a middle dot where the row's line has a comma:
+  `priority 0 · by max-first`, `off · by weekend-off`, `priority 0 · no ruleset`, the cases of a split
+  as the row says them without its `now: `, or `depends on the work`. It is the row's own words
+  (`line/2`) with the dot, so a card and the settings row cannot say two things about one priority.
+  """
+  @spec foot({:one, decided()} | {:split, [{String.t(), decided()}]} | :depends, boolean()) ::
+          String.t()
+  def foot({:one, {:off, rule}}, _ruleset?), do: "off · by #{rule.name}"
+  def foot({:one, {n, nil}}, false), do: "priority #{n} · no ruleset"
+  def foot({:one, {n, nil}}, true), do: "priority #{n} · no rule holds"
+  def foot({:one, {n, rule}}, _ruleset?), do: "priority #{n} · by #{rule.name}"
+
+  def foot(cases, ruleset?) do
+    "now: " <> text = line(cases, ruleset?)
+    text
+  end
+
+  @doc """
+  The names of the rules that switch the credential off, when **every** kind of work is switched off —
+  what a card says as *off, by weekend-off* and the state it is in — and nil otherwise, including when
+  the line depends on the work in more cases than it names.
+  """
+  @spec all_off({:one, decided()} | {:split, [{String.t(), decided()}]} | :depends) ::
+          [String.t()] | nil
+  def all_off({:one, {:off, rule}}), do: [rule.name]
+
+  def all_off({:split, parts}) do
+    if Enum.all?(parts, fn {_label, {effect, _rule}} -> effect == :off end),
+      do: parts |> Enum.map(fn {_label, {:off, rule}} -> rule.name end) |> Enum.uniq(),
+      else: nil
+  end
+
+  def all_off(_cases), do: nil
+
   defp one({:off, rule}, _ruleset?, _long), do: "off, by #{rule.name}"
 
   defp one({n, nil}, false, long),

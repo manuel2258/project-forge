@@ -96,7 +96,11 @@ changeset of three files, a `presentation.md` quoting `lib/game/settings.ex` and
 answered question, and `look-changes#2` implementing with no presentation, for a ticket's Changes
 view; `usage` — two credentials averaging 91 %
 and 63 %, spend over five hours and a week in two projects and one the member is not in, and a
-colleague's credential in a pool, for `/usage` and the panel; `projects` — four projects of
+colleague's credential in a pool, for `/usage` and the panel; `usage_credentials` — `member`'s six credentials and a colleague's in `game`'s pool (a Max
+with three jobs, one of them in a project the member is not in, and a chat, a limited Custom, a Team
+Standard held off by a rule, a Pro, one with no plan set and a Max with no windows and a long name with
+markup), for `/usage`'s *Your credentials* cards, the panel's list and You's Plan rows (ticket 116);
+`projects` — four projects of
 `member`'s (one with three items waiting and three jobs running, one with one of each, one idle and
 last merged three days ago, one that can run nothing) and `newcomer`, in none (`ui.md` § The
 projects page); `repo` — `game`'s default branch with a history by three authors over weeks, an

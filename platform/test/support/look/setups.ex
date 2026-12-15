@@ -37,6 +37,7 @@ defmodule Forge.Look.Setups do
     "extend" => Forge.Look.Setups.Extend,
     "templates" => Forge.Look.Setups.Templates,
     "usage" => Forge.Look.Setups.Usage,
+    "usage_credentials" => Forge.Look.Setups.UsageCredentials,
     "projects" => Forge.Look.Setups.Projects,
     "ticket_views" => Forge.Look.Setups.TicketViews,
     "attachments" => Forge.Look.Setups.Attachments,

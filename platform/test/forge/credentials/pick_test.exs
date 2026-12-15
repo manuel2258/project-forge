@@ -14,7 +14,7 @@ defmodule Forge.Credentials.PickTest do
 
   defp candidate(id, opts) do
     Map.merge(
-      %{id: id, order: 0, limited_until: nil, held?: false, priority: 0, used: 0},
+      %{id: id, order: 0, limited_until: nil, held?: false, priority: 0, used: 0, size: 1.0},
       Map.new(opts)
     )
   end
@@ -80,6 +80,73 @@ defmodule Forge.Credentials.PickTest do
     test "a lower tier is reached when the top one is off" do
       pool = [candidate("top", priority: :off), candidate("spare", priority: 99, order: 1)]
       assert chosen(pool) == "spare"
+    end
+  end
+
+  describe "for its size (ticket 116)" do
+    test "a Max that has used four times a Pro's tokens is still the one with room" do
+      pool = [
+        candidate("pro", used: 100, size: 1.0, order: 0),
+        candidate("max", used: 400, size: 5.0, order: 1)
+      ]
+
+      # 100 / 1 = 100 against 400 / 5 = 80.
+      assert chosen(pool) == "max"
+    end
+
+    test "the order of the list changes nothing" do
+      pool = [
+        candidate("max", used: 400, size: 5.0, order: 1),
+        candidate("pro", used: 100, size: 1.0, order: 0)
+      ]
+
+      assert chosen(pool) == "max"
+    end
+
+    test "equal sizes pick as the bare spend did" do
+      pool = [
+        candidate("a", used: 300, size: 2.0, order: 0),
+        candidate("b", used: 100, size: 2.0, order: 1)
+      ]
+
+      assert chosen(pool) == "b"
+    end
+
+    test "equal spend for its size goes to the oldest" do
+      pool = [
+        candidate("newer-max", used: 500, size: 5.0, order: 1),
+        candidate("older-pro", used: 100, size: 1.0, order: 0)
+      ]
+
+      assert chosen(pool) == "older-pro"
+    end
+
+    test "a size never lifts a credential over a better priority" do
+      pool = [
+        candidate("big", priority: 5, used: 0, size: 100.0, order: 0),
+        candidate("small", priority: 0, used: 9_000_000, size: 1.0, order: 1)
+      ]
+
+      assert chosen(pool) == "small"
+    end
+
+    test "a kept credential is not left for one that is smaller for its size" do
+      pool = [
+        candidate("mine", used: 500, size: 1.0, order: 1),
+        candidate("max", used: 0, size: 5.0, order: 0)
+      ]
+
+      assert chosen(pool, "mine") == "mine"
+    end
+
+    test "a fractional size divides as well" do
+      pool = [
+        candidate("team", used: 125, size: 1.25, order: 0),
+        candidate("pro", used: 101, size: 1.0, order: 1)
+      ]
+
+      # 100.0 against 101.0.
+      assert chosen(pool) == "team"
     end
   end
 

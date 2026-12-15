@@ -775,6 +775,10 @@ defmodule Forge.Jobs do
     |> Multi.update(:job, Job.progress_changeset(get!(job.id), %{status: :pending}))
     |> Runs.close(job.id, DateTime.utc_now(:second), nil, release_extension: true)
     |> Repo.transaction()
+    |> case do
+      {:ok, %{job: job}} -> Events.notify_credentials([job.credential_id])
+      {:error, _step, _reason, _changes} -> :ok
+    end
 
     Tokens.revoke_for_job(job.id)
     {:error, reason}
@@ -2353,6 +2357,9 @@ defmodule Forge.Jobs do
         # mid-turn change nothing it draws, and the turn's end — `chat.turn`, recorded by
         # `Conversations.record_turn/2` — is what starts a conversation waiting and says so.
         if said?(event), do: Events.notify_chat(job, queue: false)
+        # A window report is what `/usage` draws a credential's figures from: it hears the one
+        # credential the report was stamped with, and no other event of the stream.
+        if type == "job.harness.rate_limit", do: Events.notify_credentials([job.credential_id])
 
       {:error, changeset} ->
         Logger.warning("dropped harness event #{type}: #{inspect(changeset.errors)}")

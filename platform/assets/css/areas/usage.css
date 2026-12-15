@@ -57,7 +57,7 @@
   .usage-line--running .usage-line-bar > span { background: var(--info); }
   .usage-line-share { font-family: var(--font-mono); font-size: 12px; text-align: right; }
 
-  /* -- The panel (22e): below the windows, the credentials and what is spending now ------------- */
+  /* -- The panel (22e): below the windows, the credentials soonest reset first ------------- */
   .frame-usage-figure.usage-tone--quiet { color: var(--ink); }
   .usage-panel-section { display: flex; flex-direction: column; gap: 4px; }
   .usage-panel-section > .ui-eyebrow { margin-bottom: 2px; }
@@ -70,8 +70,41 @@
     border-bottom: 1px solid var(--border-soft);
     font-size: 13.5px;
   }
-  .usage-cred-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .usage-cred-figures { flex-shrink: 0; font-family: var(--font-mono); font-size: 12px; opacity: .7; }
+  .usage-cred-name { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* A credential in the panel (ticket 116, option T4): its name with its plan in small type and its
+     state at the right, then one line per window beneath, the reset time in full ink. */
+  .usage-cred--rich {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 8px 0;
+  }
+  .usage-cred-name > small {
+    margin-left: 6px;
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+  }
+  .usage-cred-windows { display: flex; grid-column: 1 / 3; flex-direction: column; gap: 2px; }
+  .usage-wl { color: var(--ink-3); font-family: var(--font-mono); font-size: 11.5px; }
+  .usage-wl-time { color: var(--ink); font-weight: 500; }
+  .usage-wl .usage-tone--quiet { color: var(--ink-2); }
+
+  /* A credential's state, in the panel and on /usage's cards: free in quiet ink with a success dot,
+     anything that stops it taking work in the warning colour. */
+  .usage-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--chip);
+    color: var(--ink-2);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .usage-pill::before { margin-right: 5px; color: var(--success); content: "●"; }
+  .usage-pill--warning { background: color-mix(in oklch, var(--warning) 12%, transparent); color: var(--warning); }
+  .usage-pill--warning::before { color: var(--warning); }
   .usage-panel-details {
     display: flex;
     min-height: 44px;
@@ -127,6 +160,54 @@
   .usage-days > span { flex: 1; opacity: .5; text-align: center; }
   .usage-days > .usage-day--now { font-weight: 600; opacity: 1; }
 
+  .usage-weighted { margin: -4px 0 0; color: var(--ink-3); font-family: var(--font-mono); font-size: 11.5px; }
+
+  /* Your credentials (ticket 116, option D): a card each, two to a row from 768px and one on a
+     phone. `min-width: 0` all the way down, so a name as long as its owner typed never widens a row. */
+  .usage-creds { display: flex; flex-direction: column; gap: 10px; }
+  .usage-creds-none { font-size: 13.5px; line-height: 1.55; opacity: .85; }
+  .usage-creds-link { color: var(--link); text-decoration: underline; }
+  .cc-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .cc {
+    min-width: 0;
+    padding: 16px 16px 10px;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    background: var(--surface-2);
+  }
+  .cc--warning { border-color: color-mix(in oklch, var(--warning) 45%, transparent); }
+  .cc-head { display: flex; min-width: 0; align-items: center; gap: 8px; }
+  .cc-name { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .cc-plan { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; color: var(--ink-3); font-family: var(--font-mono); font-size: 11.5px; }
+  .cc-plan > b { padding: 2px 7px; border-radius: 6px; background: var(--chip); color: var(--ink-2); font-weight: 500; }
+  .cc-wins { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 14px 0 10px; }
+  .cc-win { min-width: 0; }
+  .cc-win-top { display: flex; align-items: baseline; justify-content: space-between; }
+  .cc-win-label { color: var(--ink-2); font-size: 13px; }
+  .cc-win-fig { font-family: var(--font-mono); font-size: 24px; letter-spacing: -.02em; }
+  .cc-bar { height: 6px; margin: 5px 0 6px; overflow: hidden; border-radius: 3px; background: var(--track); }
+  .cc-bar > span { display: block; height: 100%; }
+  .cc-bar > .usage-tone--quiet { background: color-mix(in oklch, var(--ink) 70%, transparent); }
+  .cc-bar > .usage-tone--warning { background: var(--warning); }
+  .cc-bar > .usage-tone--danger { background: var(--danger); }
+  .cc-reset { color: var(--ink-3); font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; }
+  .cc-none { grid-column: 1 / 3; padding: 10px 0; color: var(--ink-3); font-family: var(--font-mono); font-size: 12px; }
+  .cc-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding-top: 9px;
+    border-top: 1px solid var(--border-soft);
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  .cc-foot > span { min-width: 0; overflow-wrap: anywhere; }
+  .cc-foot > .cc-foot--off { color: var(--warning); }
+  .cc-runs > .usage-line { display: block; padding: 7px 0; }
+  .cc-runs > .usage-line:last-child { border-bottom: 0; }
+
   .usage-below { display: flex; flex-direction: column; gap: 14px; }
   .usage-spent { display: flex; flex-direction: column; gap: 6px; }
   .usage-spent-head { display: flex; flex-direction: column; gap: 8px; }
@@ -162,6 +243,7 @@
   @media (min-width: 768px) {
     /* As wide as the frame's measure, so the title row lines up with it (UX re-check #16). */
     .usage-page { gap: 22px; }
+    .cc-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   }
 
   @media (min-width: 1440px) {

@@ -903,7 +903,9 @@ defmodule ForgeWeb.ReconnectTest do
             {"components/ticket_views.ex", "retitle"},
             # The word typed for a refusal on a request for access, held per request
             # (`ForgeWeb.Granting`): it survives a reconnect like the rest.
-            {"live/queue_live.ex", "access:refuse"}
+            {"live/queue_live.ex", "access:refuse"},
+            # A credential's Custom weights, typed and not yet saved (ticket 116).
+            {"live/user_live/settings.ex", "save-plan"}
           ] do
         assert site in recovering, "#{inspect(site)} is not in the scan at all"
       end

@@ -519,7 +519,47 @@ defmodule Forge.Events do
   def notify_changed(job) do
     notify(job.ticket_id)
     notify_chat(job)
+    notify_credentials([Map.get(job, :credential_id)])
   end
+
+  @credentials_topic "credentials"
+
+  @doc """
+  Tells `/usage` that a run started or ended on these credentials, or that a window report arrived
+  for one (`{:credentials_changed, ids}` on `"credentials"`, ticket 116). **No owner is looked up
+  here**: the message carries the credential ids and nothing else, and each listener keeps the ids
+  it draws and drops the message when none is among them, before reading anything (`CLAUDE.md`
+  § Rules). Nils are dropped, and an empty list sends nothing — a command's run has no credential.
+  Always sent after the transaction that changed it has committed.
+  """
+  @spec notify_credentials([String.t() | nil]) :: :ok
+  def notify_credentials(ids) do
+    case ids |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      [] ->
+        :ok
+
+      ids ->
+        Phoenix.PubSub.broadcast(Forge.PubSub, @credentials_topic, {:credentials_changed, ids})
+    end
+  end
+
+  @doc """
+  Tells `/usage` that this user has a credential more or fewer: one was added or revoked
+  (`{:credentials_owner, user_id}` on `"credentials"`). A page draws the ids it drew last, so a
+  credential it has never drawn cannot be found by `notify_credentials/1`; this one carries the
+  owner, which the page matches against itself before it reads anything. Always sent after the
+  transaction that changed it has committed.
+  """
+  @spec notify_credentials_owner(String.t()) :: :ok
+  def notify_credentials_owner(user_id),
+    do: Phoenix.PubSub.broadcast(Forge.PubSub, @credentials_topic, {:credentials_owner, user_id})
+
+  @doc """
+  Subscribes the caller to `{:credentials_changed, ids}` and `{:credentials_owner, user_id}` for
+  every credential on the node.
+  """
+  @spec subscribe_credentials() :: :ok | {:error, term()}
+  def subscribe_credentials, do: Phoenix.PubSub.subscribe(Forge.PubSub, @credentials_topic)
 
   @doc """
   Tells a page watching one job that an event arrived, with the event itself.

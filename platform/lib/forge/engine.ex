@@ -1526,6 +1526,10 @@ defmodule Forge.Engine do
 
     Enum.each(live, &Forge.Git.Tokens.revoke_for_job(&1.id))
 
+    # Their runs were closed with the ticket's jobs, on whatever credential each was on: `/usage`
+    # draws what is running on a credential (`Events.notify_credentials/1`).
+    Events.notify_credentials(Enum.map(live, & &1.credential_id))
+
     # A cancelled command's live lines are not held for ever when its machine never reports: they
     # go as a finished command's do (`Forge.Jobs.Lines.drop_later/1`).
     for %Job{kind: :command, id: id} <- live, do: Forge.Jobs.Lines.drop_later(id)

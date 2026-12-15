@@ -98,7 +98,7 @@ job — not a machine — holds one, picked from its project's pool when it star
 credential from its project's pool, sealed to the worker in its assignment — picked by passing
 over the rate-limited, held and *off* ones, keeping those of the best priority their owner's rules give
 them now (rules and rulesets on the credential, ticket 100) and preferring the one that has spent
-least today among them, moving off one that becomes limited, moving up (never sideways) when it
+least today among them for its size (its plan's five-hour weight, ticket 116: `docs/design/credentials.md` § A credential's plan), moving off one that becomes limited, moving up (never sideways) when it
 starts again, and resuming rather than failing when a limit stops it mid-run — in place on the same
 machine and session on a free credential of the pool when there is one (ticket 105, worker protocol
 19: `credentials.md` § Swapping a credential in place), by going back to the queue when there is not. Spend is
@@ -336,7 +336,7 @@ relaxes a check — the suite runs against a real database either way.
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
 `installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs` and
 `sim_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
-UI ticket. Their 50 tests (23, 7, 2, 17 and 1: ticket 114 added the archived notice and its Unpack dialog to the fourth; ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
+UI ticket. Their 51 tests (23, 7, 2, 18 and 1: ticket 116 added the credential cards on Usage and a row's Custom weights on You, at 360px, to the fourth; ticket 114 added the archived notice and its Unpack dialog to the fourth; ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
 chromedriver pool's size to the first; ticket 86 counted 29 in the first three) start a Chromium each, in the e2e tier, except that one,
 which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The

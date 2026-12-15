@@ -20,6 +20,7 @@ defmodule Forge.Usage do
 
   alias Forge.Accounts.User
   alias Forge.{Credentials, Projects, Repo}
+  alias Forge.Credentials.Rules
   alias Forge.Jobs.{Job, Run}
   alias ForgeCore.Capacity
 
@@ -156,9 +157,9 @@ defmodule Forge.Usage do
   and their share,
   by `:item` (a job or a conversation, running ones marked), `:project` or `:model`.
 
-  **With `of:`, the window's measured figure** — the mean utilization the line over the page
-  draws, 0..1 — **each line's share is that figure split by usage**: its weighted tokens over
-  those of everything these credentials used since `from`, times the figure. The shares then add up to the
+  **With `of:`, the window's measured figure** — the **weighted** mean utilization the line over the
+  page draws (`Forge.Credentials.gauge/2`), 0..1 — **each line's share is that figure split by
+  usage**: its weighted tokens over those of everything these credentials used since `from`, times the figure. The shares then add up to the
   figure they explain, and never to more (UX pass, D6: shares of a configured window cost added up
   to 95 % under a headline of 91 %, because the two were different units). **Use of these
   credentials outside forge is split in with them**, in the same proportion: the figure is the
@@ -171,9 +172,6 @@ defmodule Forge.Usage do
   their project and their usage (`docs/design/identity.md` § Read scoping).
 
   Items come running first, then newest first; projects and models largest first.
-
-  With `running: true`, only what is spending now: the jobs and conversations with a run open —
-  their shares still of everything spent since `from`, so the figure is split the same way.
   """
   @spec breakdown([String.t()], DateTime.t(), :item | :project | :model, User.t(), keyword()) ::
           [map()]
@@ -198,7 +196,6 @@ defmodule Forge.Usage do
       )
 
     sharer = sharer(Keyword.get(opts, :of), total(rows))
-    rows = Enum.filter(rows, &(&1.running or not Keyword.get(opts, :running, false)))
 
     members = viewer |> Projects.list() |> Map.new(&{&1.id, &1})
     {mine, others} = Enum.split_with(rows, &Map.has_key?(members, &1.project_id))
@@ -293,24 +290,159 @@ defmodule Forge.Usage do
     Forge.Config.get_env(:capacity, []) |> Keyword.get(:window_tokens, 0)
   end
 
+  @typedoc """
+  Whether a job could be given the credential now (`/usage`'s card and the panel's pill), in this
+  order: limited until a time, switched off by its rules for every kind of work, held by another run
+  (a Codex login), free.
+  """
+  @type state :: {:limited, DateTime.t()} | {:off, [String.t()]} | :in_use | :free
+
   @doc """
-  The credentials of a set as the panel names them (`docs/design/credentials.md` § Showing the
-  windows): **the viewer's own**, each with its windows, and **the rest as one gauge** that names
-  nobody — a pool holds other people's credentials, and a row naming one is its owner's alone.
+  The credentials of a set as the panel and `/usage` name them (`docs/design/credentials.md`
+  § Showing the windows): **the viewer's own live ones**, each with its own windows (unweighted: the
+  credential's figures, not the set's), its `state` and its `priority` now, and **the rest as one
+  gauge** that names nobody — a pool holds other people's credentials, and a row naming one is its
+  owner's alone. A revoked credential is not listed, whatever the ids say.
+
+  `priority` is the settings row's *now* line (`Forge.Credentials.Rules.now_lines/4`), read with the
+  context that page builds: the projects the credential funds, its windows and what it spent today.
+  The others' gauge is the weighted one (`Forge.Credentials.gauge/2`).
   """
   @spec credentials([String.t()], User.t(), DateTime.t()) :: %{
-          own: [%{credential: Credentials.Credential.t(), windows: map()}],
+          own: [
+            %{
+              credential: Credentials.Credential.t(),
+              windows: map(),
+              state: state(),
+              priority: %{
+                text: String.t(),
+                off?: boolean(),
+                foot: String.t(),
+                all_off: [String.t()] | nil
+              }
+            }
+          ],
           others: %{count: non_neg_integer(), gauge: map()}
         }
   def credentials(ids, %User{} = viewer, now \\ DateTime.utc_now()) do
-    own = viewer |> Credentials.list() |> Enum.filter(&(&1.id in ids))
+    mine = viewer |> Credentials.list() |> Enum.filter(&(&1.id in ids))
+    own = Enum.filter(mine, &is_nil(&1.revoked_at))
     own_ids = Enum.map(own, & &1.id)
-    others = ids -- own_ids
+
+    # The viewer's own revoked credential is neither listed nor one of *others*: it is theirs.
+    others = ids -- Enum.map(mine, & &1.id)
     windows = Credentials.windows(own_ids, now)
+    limited = Credentials.limited_from(windows)
+    held = Credentials.in_use(own_ids)
+    funds = Map.new(own, &{&1.id, Credentials.projects(&1)})
+
+    lines =
+      Rules.now_lines(
+        viewer,
+        own,
+        %{
+          funds: funds,
+          windows: windows,
+          spent: Credentials.used_today(own_ids, DateTime.to_date(now)),
+          names:
+            for(
+              {_id, projects} <- funds,
+              project <- projects,
+              into: %{},
+              do: {project.id, project.name}
+            )
+        },
+        now
+      )
 
     %{
-      own: Enum.map(own, &%{credential: &1, windows: Map.get(windows, &1.id, %{})}),
+      own:
+        Enum.map(own, fn credential ->
+          line = Map.fetch!(lines, credential.id)
+
+          %{
+            credential: credential,
+            windows: Map.get(windows, credential.id, %{}),
+            state: state(credential.id, limited, line, held),
+            priority: line
+          }
+        end),
       others: %{count: length(others), gauge: Credentials.gauge(others, now)}
     }
   end
+
+  defp state(id, limited, line, held) do
+    cond do
+      until = limited[id] -> {:limited, until}
+      names = line.all_off -> {:off, names}
+      MapSet.member?(held, id) -> :in_use
+      true -> :free
+    end
+  end
+
+  @doc """
+  What is running now on each of these credentials, by credential id, for `/usage`'s cards: the
+  jobs and the chats apart as counts, and **the viewer's own items** as the *What spent* list draws
+  them (`breakdown/5`'s item lines, running). A running item in a project the viewer is not a member
+  of is **counted and never named**: it is in `elsewhere` as counts, and nothing of its job — title,
+  ticket, opening words — is read for it (`docs/design/identity.md` § Read scoping). A credential
+  with nothing running is absent.
+  """
+  @spec running([String.t()], User.t(), DateTime.t()) :: %{
+          String.t() => %{
+            jobs: non_neg_integer(),
+            chats: non_neg_integer(),
+            items: [map()],
+            elsewhere: %{jobs: non_neg_integer(), chats: non_neg_integer()} | nil
+          }
+        }
+  def running(ids, %User{} = viewer, now \\ DateTime.utc_now()) do
+    rows =
+      Repo.all(
+        from r in Run,
+          join: j in Job,
+          on: j.id == r.job_id,
+          where: r.credential_id in ^ids and is_nil(r.finished_at),
+          distinct: [r.credential_id, j.id],
+          select: %{
+            credential_id: r.credential_id,
+            job_id: j.id,
+            project_id: j.project_id,
+            kind: j.kind
+          }
+      )
+
+    members = viewer |> Projects.list() |> Map.new(&{&1.id, &1})
+
+    rows
+    |> Enum.group_by(& &1.credential_id)
+    |> Map.new(fn {id, rows} -> {id, running_on(rows, members, now)} end)
+  end
+
+  defp running_on(rows, members, now) do
+    {mine, others} = Enum.split_with(rows, &Map.has_key?(members, &1.project_id))
+
+    items =
+      lines(
+        :item,
+        Enum.map(
+          mine,
+          &%{job_id: &1.job_id, project_id: &1.project_id, usage: 0, running: true, last: now}
+        ),
+        members
+      )
+
+    %{
+      jobs: counts(rows).jobs,
+      chats: counts(rows).chats,
+      items: items,
+      elsewhere: if(others == [], do: nil, else: counts(others))
+    }
+  end
+
+  defp counts(rows),
+    do: %{
+      jobs: Enum.count(rows, &(&1.kind != :chat)),
+      chats: Enum.count(rows, &(&1.kind == :chat))
+    }
 end

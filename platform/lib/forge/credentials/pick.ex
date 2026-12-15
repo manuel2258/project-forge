@@ -11,7 +11,9 @@ defmodule Forge.Credentials.Pick do
     * `:limited_until`, when its rate limit ends, or nil;
     * `:held?`, whether another run holds it;
     * `:priority`, its priority now (0–99), or `:off`;
-    * `:used`, what it has used today.
+    * `:used`, what it has used today, in weighted tokens;
+    * `:size`, what it counts as (its plan's five-hour weight, above 0): the choice among equals is
+      by what it has used **for its size**.
   """
 
   @type candidate :: %{
@@ -20,7 +22,8 @@ defmodule Forge.Credentials.Pick do
           limited_until: DateTime.t() | nil,
           held?: boolean(),
           priority: 0..99 | :off,
-          used: non_neg_integer()
+          used: non_neg_integer(),
+          size: pos_integer() | float()
         }
 
   @type answer ::
@@ -36,7 +39,8 @@ defmodule Forge.Credentials.Pick do
   **Free** is not limited, not held and not off. A job's own credential (`kept_id`) is kept while it
   is free and nothing free has a strictly better priority: it moves up and never sideways. Otherwise
   the free credentials of the best priority are the choice, and of them the one that has used least
-  today, the oldest on a tie.
+  today **for its size** — what it used divided by its `:size` — the oldest on a tie. A size never
+  lifts a credential over a better priority: it is read only inside a tier.
 
   **With nothing free the answer says why**, and what resolves it differs: something limited, with
   something off, is `{:limited_or_off, earliest_reset}`; something limited and nothing off is
@@ -60,7 +64,8 @@ defmodule Forge.Credentials.Pick do
     if kept && kept.priority <= top do
       {:ok, kept}
     else
-      {:ok, free |> Enum.filter(&(&1.priority == top)) |> Enum.min_by(&{&1.used, &1.order})}
+      {:ok,
+       free |> Enum.filter(&(&1.priority == top)) |> Enum.min_by(&{&1.used / &1.size, &1.order})}
     end
   end
 

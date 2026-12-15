@@ -709,7 +709,8 @@ state, which a row of nav labels never did.
 
 **The one overlay pattern.** The title menu (`19b`), an object's details from its title (`6d`,
 `15e`, `7f`), a drop panel's own confirmations and the usage panel (`22e`) are all one
-component: a panel that drops from the bar it belongs to, full width on a phone and anchored to its
+component: a panel that drops from the bar it belongs to (for the usage panel, from either line or, on a desktop,
+the usage digits), full width on a phone and anchored to its
 trigger on a desktop, over a 60 % scrim, with the 14px radius on its outer corners and a handle at
 its foot. **Nothing below it moves.** A tap outside, the trigger again, or the handle folds it;
 Escape does on a keyboard. A panel taller than the room under its bar scrolls inside itself, and
@@ -4051,6 +4052,21 @@ same shape as a template's projects, because it is the same decision about whose
 which project. Revoked rows stay, dimmed and without controls: what was spent through them is still
 attributed to them.
 
+**Plan** (ticket 116, `credentials.md` § A credential's plan). Each live row has a **Plan** select
+**above Follows**: *not set (counts as Pro)*, Pro, Max, Ultra, Team Standard, Team Premium and Custom — a
+Codex credential's only *not set* and Custom — that **saves as soon as one is chosen**, as Follows does. A
+line under it says what the plan counts as (*counts 1× on the 5h line and 1× on the week, against Pro*).
+**Custom** shows two number boxes, *5h ×* and *week ×* (above 0, at most 100, two decimals), and a **Save**,
+and a line saying the weights are multiples of Pro and that forge's plans may change and are updated by
+hand; choosing it saves nothing until Save, and a number refused stores nothing and says why beside its
+box, keeping what was typed. Its draft survives a reconnect (§ A reconnect is not a reload). **A change
+is acted on only while the plan the form was drawn over is still the stored one** (a hidden `was`): the
+replay after a reconnect, or a choice from a tab that another tab has changed the plan under since, saves
+nothing and draws the row as it stands, where a named plan would otherwise be saved over it. A revoked row
+shows no Plan. **The add form** has the same optional Plan select, defaulting to *not set*, with
+Custom's two boxes, refused the same way. The row's own windows and spend stay the credential's own,
+unweighted.
+
 **Follows and the *now* line** (ticket 100, `credentials.md` § Rules and rulesets). Each live row
 has a **Follows** select — the viewer's own rulesets and *no ruleset (priority 0)* — that **saves as
 soon as one is chosen**, with no button, and choosing again undoes it. With no ruleset to choose the
@@ -4065,7 +4081,8 @@ own sample of work names it. It says *depends on the work* only when the line wo
 characters. Like the row's other figures it is as of
 the page's last action. A revoked row shows neither, as it shows no Funds. **The section's opening
 paragraph says how a pool picks**: the lowest priority now first, and among equals the one that has
-used least today; a credential's priority now comes from its ruleset, and with none it is 0. After the
+used least today for its size — a credential's size being its plan's five-hour weight, 1 when no plan is
+set; a credential's priority now comes from its ruleset, and with none it is 0. After the
 rows a **Rules and rulesets ›** link leads to § Credential rules, which is reached from nowhere else
 (not the title menu).
 
@@ -4084,7 +4101,7 @@ credentials follow it (*followed by no credential* when none), its rules numbere
 its name and its sentence (*weekly resets within 1d → priority 0*), and **Edit**; then **+ New
 ruleset**. *Rules* lists each rule: name, sentence, the rulesets that hold it, **Edit**, then **+ New
 rule**. **With nothing to show** either tab says that without a ruleset each credential is at priority
-0 and a pool spreads by what each has used today, says what a rule and a ruleset do, and offers
+0 and a pool spreads by what each has used today for its size, says what a rule and a ruleset do, and offers
 **+ New rule**; the empty *Rulesets* tab offers **+ New ruleset** beside it, since a first ruleset is
 reached from nowhere else.
 
@@ -4135,28 +4152,42 @@ band sitting below it. Each fills left to right over a `--track` of ink at 10 %:
 **below 80 % in quiet ink** (60 % for the five-hour, 45 % for the week), **from 80 % in warning,
 from 95 % in danger. Never amber**: capacity is resolved by time, not by a person (`capacity.md`
 § Two objects). On a desktop the same lines run around the header, and **the digits** — a quiet
-mono *42 % 5h · 18 % wk* beside the account, taking the lines' colours — link to `/usage`. The
-lines are not drawn on sign-in screens.
+mono *42 % 5h · 18 % wk* beside the account, taking the lines' colours — **open the usage panel** on a
+click or a tap, as the lines do (ticket 116, option T4 of the `workbench` page): they are a button
+carrying a ▾ (▴ while the panel is open), and resting the pointer on them does nothing, so no panel
+drops over the page when the pointer passes on its way to the account link. `/usage` is reached from the
+panel's *Details ›* and the title menu, and from nowhere new. The lines are not drawn on sign-in
+screens.
 
-**Each line is the mean over the page's set of credentials**: on a page about a project — the
+**Each line is the weighted mean over the page's set of credentials** (ticket 116, `capacity.md`
+§ Two objects): on a page about a project — the
 project, its settings and repository, a ticket, a job, a conversation in it — that project's pool,
 which is what its work draws on; everywhere else the viewer's own credentials (`credentials.md`
-§ Showing the windows). A limited credential counts as full. **A window in which no credential of
+§ Showing the windows). Each credential counts by its plan's weight for the window, a limited one as full
+at its own weight. **A window in which no credential of
 the set has reported a utilization draws no fill and no track**, only the bar's edge it replaces,
 so an empty set never reads as 0 %; the band keeps its height, because the frame does not move.
 
-**Clicking either line, or the title menu's Usage row, opens the usage panel** (`22e`), a drop
-panel — 440px on a desktop, so what is spending is not cut — **headed with whose figures they are**
+**Clicking either line, the desktop digits, or the title menu's Usage row, opens the usage panel**
+(`22e`, redrawn in ticket 116), a drop panel — 440px on a desktop — **headed with whose figures they are**
 (*game's pool · 3 credentials*, *your 2 credentials*: the panel on a project and `/usage` draw
-different sets, and unnamed, 74% then 91% read as one figure moving; UX pass, D7): per window the
-percentage, its reset, and its **pace**; what is spending it now; and *Details ›* to `/usage`. Per credential, the
-panel names **only the viewer's own**; on a project page the rest of the pool is one line, *others
-in game's pool*, never named, because a pool holds other people's credentials and a row that names
-a credential is its owner's alone.
+different sets, and unnamed, 74% then 91% read as one figure moving; UX pass, D7). Per window: the
+percentage, its line, its reset and its **pace**, and *N of M credentials reporting · weighted by plan*
+(counting credentials, not weight). **It no longer shows *Spending now***: what spent a window stays on
+`/usage`. Beneath, **Credentials · soonest reset first**: **the viewer's own** credentials in the set,
+ordered by their next five-hour reset (one with none last), each with its name (cut to the row, whole in
+its title), its plan in small type, a **state pill** — *free* in quiet ink with a success dot; *limited
+until 12:57* or *off, by weekend-off* in the warning colour; *in use by another run* for a held Codex
+login, also warning — and **one line per window**: *5h 95% · ↻ 14:53 · in 1h 10m*, *wk 70% · ↻ Wed 16:41 ·
+in 2d 2h*, the figure in its tone and the reset time in full ink, a window it never reported reading
+*wk —*. On a project's page **the rest of the pool is one unnamed line**, *2 others in game's pool*, with
+their weighted figure and the soonest reset among them per window and no state, because a pool holds
+other people's credentials and a row that names a credential is its owner's alone. *Details ›* leads to
+`/usage`.
 
-**`/usage`** (`23a`, `23b`) is a top-level page, reached from the title menu, the panel's
-*Details ›* and the desktop digits. **A card per window**: its percentage large, its line, the reset
-and the pace; the five-hour card draws spend in 15-minute steps up to now, the time left before the
+**`/usage`** (`23a`, `23b`) is a top-level page, reached from the title menu and the panel's
+*Details ›*. **A card per window**: its percentage large, its line, the reset
+and the pace, and under the reset *3 of 4 credentials reporting · weighted by plan*; the five-hour card draws spend in 15-minute steps up to now, the time left before the
 reset hatched; the week card draws spend per day, each bar's title the weighted tokens it holds. **Beneath, what spent the five-hour window**, by
 item, with the running ones marked, switching **By project** and **By model**; a model the job did
 not set is drawn as *the project's default*, and **By model is left out of the switch while one
@@ -4178,8 +4209,36 @@ week has none — and narrower it is not drawn, because *By project* above says 
 are named and the rest are one line, *N earlier jobs and chats*: running ones first, then newest
 first, so *earlier* is true. The page's set is the viewer's own credentials, and its windows are the
 frame's lines' own (`ForgeWeb.Capacity`), so the page cannot disagree with the lines over it. The
-panel's per-window figures are the lines' too, and what is spending now is the running items of the
-same set; both read once when the panel opens.
+panel's per-window figures are the lines' too, read once when the panel opens.
+
+**Your credentials** (ticket 116, option D of the `workbench` page) sit between the window cards and
+*What spent this 5h window*: a card per live credential the viewer owns — **nobody else's, and no revoked
+one** — two to a row from 768px, one on a phone, none wider than the screen. A card is a panel like the
+window cards, holding: **its name** (ellipsis, whole in its title, as text however it is spelled);
+**a state pill** at the right of the name — *free*, *limited until 12:57* or *off, by weekend-off* in
+warning with the card's edge in warning too, *in use by another run*; **under the name the plan as a small
+chip** (*Max*, *Team Premium*, *plan not set*), then its weights (*5× · 5×*, or *counts as Pro* with no
+plan set); **its two windows side by side**, each its label (*5-hour*, *Week*), its figure large in
+`capacity.md`'s tones (quiet below 80 %, warning from 80, danger from 95; never accent), a bar in the same
+tone and its reset (*↻ 12:57 · in 1h 10m*), a window it never reported not drawn and with neither reported
+*no windows reported*; **a foot line**, its priority now and the rule that set it on the left (*priority
+0 · by max-first*, *off · by weekend-off* in warning, the cases when it depends on the work) and what is
+running on the right (*2 jobs · 1 chat*, *nothing running*); and **beneath, each running job and chat**
+as *What spent* draws an item — the running dot, its reference linked (*game#41 · implementing #2* to its
+job page, *chat · game* to the chat) and its title under it. **A running item in a project the viewer is
+not in is never named or linked**: *1 job in a project you are not in*. With no credential the section
+says *You have no credentials. Add one on your settings page to fund your projects' jobs.*, linking to
+`/users/settings`.
+
+**`/usage` is live** (ticket 116): an ordinary LiveView subscribed to the platform's `"credentials"`
+topic (`Forge.Events.notify_credentials/1`) as the job and ticket pages are subscribed to theirs. A run
+starting or ending on one of the viewer's credentials, a window report arriving for one, or its plan
+changing, and a credential **added or revoked** (a second message, `{:credentials_owner, user_id}`, since
+the page has drawn no id for one just added), redraws the cards, the list and the top bar's lines
+together, so the page never disagrees with itself or with the lines, coalesced to one redraw a second; a
+message that names none of the viewer's credentials, or is another owner's, is dropped before anything is
+read (`CLAUDE.md` § Rules). A rule switching a credential on or off is the clock
+passing, not an event, and shows within the minute's tick; other pages keep only the tick.
 
 **Pace** is the window's average rate since it started, projected to its reset: *full in ~N* when
 that projection crosses 100 % before the reset, *on pace* otherwise. It is computed from the latest

@@ -302,6 +302,15 @@
   .you-credential-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .you-error { margin: 8px 0 0; }
 
+  /* A credential's Plan (ticket 116): the select as Follows draws it, Custom's two boxes side by side
+     with the reason beside the box it is about, never wider than the row. */
+  .you-plan { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+  .you-plan-form { display: flex; min-width: 0; flex: none; flex-wrap: wrap; align-items: center; }
+  .you-plan-custom { display: flex; width: 100%; min-width: 0; flex-direction: column; gap: 8px; }
+  .you-plan-boxes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .you-plan-custom .ui-field { min-width: 0; }
+  .you-plan .you-credential-fact { overflow-wrap: anywhere; }
+
   .you-sign-out {
     display: flex;
     min-height: 52px;

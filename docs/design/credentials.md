@@ -49,6 +49,9 @@ credentials
   kind             "api_key" | "oauth" | ...  what the harness calls it
   secret           sealed, never loaded by an ordinary query
   daily_limit      nullable, in weighted tokens; recorded, never enforced
+  weight_plan      nullable: "pro" | "max" | "ultra" | "team_standard" | "team_premium" | "custom";
+                   null is *not set* (§ A credential's plan)
+  weight_five_hour, weight_weekly   nullable numeric(5,2), set exactly when the plan is custom
   models           what the provider said it may use, at the last check
   checked_at       when that was
   revoked_at       set once, never cleared
@@ -78,6 +81,56 @@ design intention but a consequence of the query, which is the only kind of guara
 the secret is overwritten with nothing in the same update that sets `revoked_at`, because a
 revoked credential is one the owner wants to stop existing and nothing will ever need it back. A
 database check says a row has a secret unless it is revoked.
+
+### A credential's plan (ticket 116)
+
+**A pool can mix accounts of very different sizes** — two Claude Pro subscriptions and a Max — and a
+mean of their utilizations that counts a full Pro as much as an empty Max says the pool is nearly spent
+when most of its room is still there. So each credential has a **plan**, set by its owner, which gives
+it a **weight per window**, as a multiple of Pro. The UI says *Plan*; the columns are `weight_plan`,
+`weight_five_hour` and `weight_weekly`, because **`credentials.plan` already exists and is a different
+thing**: what a ChatGPT login's own `auth.json` claims of itself, display only (`codex.md`), which is
+never read for a weight.
+
+| plan | five-hour · weekly |
+|---|---|
+| *not set* (the default; every credential before ticket 116) | 1 · 1 |
+| Pro | 1 · 1 |
+| Max | 5 · 5 |
+| Ultra | 10 · 10 |
+| Team Standard | 1.25 · 1.25 |
+| Team Premium | 6.25 · 6.25 |
+| Custom | the owner's two numbers |
+
+- **One table, in code** (`Forge.Credentials.Plans`), read whenever a weight is needed. The credential
+  stores *which plan* it is on and not the plan's numbers, so changing the table changes every credential
+  on that plan. The numbers are from Anthropic's pricing page and help centre as of 2026-12-14, **may
+  change, and are updated by hand when someone notices**: nothing is added to the release routine. Team's
+  weekly multiple is not published and is assumed equal to its five-hour one.
+- **Ultra's missing five-hour limit is not modelled.** A verified Ultra has no five-hour limit, but forge
+  weights it 10 on both windows. If it reports no five-hour window it is simply not in that line, as an
+  API key is not: counting a credential that reported nothing would break `capacity.md`'s rule that a
+  line is drawn only from a reported figure. It is an approximation, and what an Ultra account reports is
+  unverified.
+- **Not set counts as Pro** (1 · 1), so a pool where no plan is set draws and picks exactly as it did.
+- **Custom** is a number above 0 and at most 100 for each window, with at most two decimals. A plan that
+  is not one of the six (or *not set*), and a Custom number outside that, is refused by the server whatever the form
+  offered, and nothing is saved.
+- **A Codex credential is offered *not set* and Custom only.** No published figure relates a ChatGPT plan
+  to a Claude one, and the server refuses a named plan on it.
+- **The owner alone sets it and sees it** — on the settings row, on `/usage` and in the usage panel
+  (`Forge.Credentials.set_plan/3` answers `:not_found` for anyone else's, a node admin's included, and for
+  a revoked one). Other members see only the pool's weighted figure; that a watchful one could infer
+  something about a colleague's account from how the weighted line moves is accepted, as § Showing the
+  windows already accepts it for the pool's line.
+- **A change is recorded** as `credential.plan_changed`, as `credential.ruleset_changed` is: by the owner,
+  with no project and no ticket, naming the credential and its old and new plan, Custom's weights
+  included.
+- **What reads it:** the weighted figure of a set (§ Showing the windows) and the pick's step 4 (§ How a
+  job picks), which decide something; and the screens that say a credential's plan and weights, which
+  only display them (the card, the panel's row, You). No rule condition, job, conversation or token
+  reads it, and neither does the JSON API or MCP. A rule's *window used* and *used today* and the settings row's own windows and spend read the
+  credential's own figures, unweighted.
 
 ### Checked on save
 
@@ -202,10 +255,15 @@ At a job's **first** start, from its project's pool, for the job's harness:
    beginning `allowed`, with `resets_at` still in the future, § Rate limits are per credential),
    **held** by another run (§ Holding a login) and **off** by their owner's rules now.
 3. Keep only the credentials with the **lowest priority now** (§ Rules and rulesets).
-4. Of those take the one that has **spent least today**; the oldest wins a tie.
+4. Of those take the one that has **spent least today for its size**: what `used_today/2` says it spent
+   (weighted tokens, UTC) divided by its plan's **five-hour** weight (§ A credential's plan), the
+   oldest winning a tie. A credential with no plan set divides by 1, so a pool where no plan is set
+   picks exactly as it did. The five-hour weight, not the weekly one, because it is the window that
+   runs out first in practice.
 
 A pool whose owners wrote no rule is at one priority throughout, so step 3 keeps all of it and the
-pick is the one it always was. **Lower priorities are reached only by falling through**: a credential
+pick is the one step 4 makes. **A plan never lifts a credential over a better priority**: it decides
+only among credentials of the same priority now. **Lower priorities are reached only by falling through**: a credential
 is picked only when every credential with a better priority now is limited, held or off.
 
 `jobs.credential_id` records the choice, written in the transaction that marks the job running.
@@ -306,7 +364,7 @@ is `provisioning.md` § The gate's standing gap for chats, not a new one.
 
 **A swap in place is not a move mid-run** (§ Swapping a credential in place): it happens after the
 harness has already stopped on its own credential's limit, and it picks by steps 1–4 at the moment the
-platform answers, rules and priorities included.
+platform answers, rules, priorities and sizes included.
 
 ## Rate limits are per credential
 
@@ -443,7 +501,7 @@ credential's limit.
 
 **What it swaps to.** The platform picks by § How a job picks, steps 1–4, **at the moment it
 answers**: the same harness, not revoked, not rate-limited, not held by another run, not off now;
-the best priority now; least used today. The credential that just blocked is dropped by step 2,
+the best priority now; least used today for its size. The credential that just blocked is dropped by step 2,
 because the platform records the report the worker sends (stamped with the job's own credential,
 never one the worker names) before it picks. Never a limited, an off, a held or another harness's
 credential. When nothing is free the answer is *no credential* and the run ends exactly as § A limit
@@ -549,7 +607,8 @@ credential and its whole cost at its first start — exactly what both figures s
 
 `daily_limit` is shown beside it and **enforced nowhere**, as `identity.md` § Credentials
 decided. The ticket allowance and the node-wide daily cap keep enforcing exactly as before. The
-pick does read spend, but only to prefer a credential among those of one priority; a credential
+pick does read spend, but only to prefer a credential among those of one priority, divided by the
+credential's size (§ A credential's plan); a credential
 over its limit is still picked when it is the only one. **A rule may read it too**: *used today above
 4M* is the owner's own rule about their credential, and it does not make the limit enforced.
 `Forge.Credentials.used_today/2` is the query.
@@ -571,15 +630,37 @@ reported, a reset from any known one, neutral and never accent — and laid out 
 - **The usage lines** frame the top bar on every signed-in page, one per window, **of a set of
   credentials chosen by the page**: on a page about a project — the project, a ticket, a job, a
   conversation in it — that project's pool, which is what its work draws on; everywhere else the
-  viewer's own credentials. For each window the line is the **mean utilization** of the credentials
-  in the set that have reported one, a limited credential counting as full. Where it is written out
-  it says what it averages over — *2 of 3 reporting*: of the credentials that have a known window of
-  that kind, how many gave a utilization — because a mean over the ones that happen to have
+  viewer's own credentials. For each window the line is the **weighted mean utilization** of the
+  credentials in the set that have reported one (ticket 116): the sum of each one's utilization times its
+  plan's weight for that window, over the sum of those weights (§ A credential's plan). **A limited
+  credential counts as full at its own weight**; one that reported nothing for the window is left out of
+  both sums. **With every weight equal it is exactly the plain mean it was** — each weight is divided by the
+  smallest in the set before the sum, so that equal weights are 1.0 and not, at 5 or 6.25, a float a hair
+  off — so a set with no plan set anywhere draws what it drew. Where it is written out it says what it averages over — *2 of 3
+  reporting · weighted by plan*: of the credentials that have a known window of that kind, how many gave
+  a utilization (it counts credentials, not weight) — because a mean over the ones that happen to have
   reported is a different claim from one over all of them, and the **soonest reset** in the set. A
-  set in which nothing has reported a window draws nothing.
-- **The usage panel and `/usage`** break the windows down per credential, and **name only the
-  viewer's own**. On a page about a project, the rest of its pool is one line that names nobody.
-  `/usage` itself is about the viewer's own credentials.
+  set in which nothing has reported a window draws nothing. **It is the one figure wherever a set's
+  window is drawn**: the lines and the desktop digits, the usage panel, the cards on `/usage`, the
+  pace and the shares that split the figure among items. What reads one credential's own figures
+  stays unweighted (§ A credential's plan).
+- **The usage panel** (opened from either line or from the desktop digits) breaks the set down: its two
+  windows, and **the viewer's own credentials, named, soonest five-hour reset first**, each with its plan,
+  its state (free, limited until a time, off by a rule, in use by another run) and one line per window
+  with its figure and reset. It names only the viewer's own: on a page about a project, the rest of its
+  pool is one unnamed line with its weighted figure and soonest reset. It no longer says what is
+  spending the window: that stays on `/usage`.
+- **`/usage`** is about the viewer's own credentials and **lists every live one as a card** (ticket 116):
+  its name and plan, its two windows and their resets as far as it reported them, whether it can take
+  work now (free, limited until a time, off by its rules, in use by another run), its priority now as the
+  settings row's *now* line works it out, and what is running on it, jobs and chats counted apart and
+  linked. A running item in a project the viewer is not in is counted and never named or linked. **It is
+  live**: an ordinary LiveView on the platform's `"credentials"` topic, redrawn when a run starts or ends
+  on one of the viewer's credentials, a window report arrives for one, or its plan is changed, and — in
+  a second message that carries its owner, since a credential just added is in no set the page drew —
+  when one is **added or revoked**; its handler drops a message that names none of the viewer's
+  credentials, or another owner, before it reads anything. A rule switching a credential
+  on or off is the clock passing, not an event, and shows within a minute.
 
 A project's pool holds other people's credentials, and the line over it is an aggregate of their
 accounts' usage. That is shown to the project's members, whose work those credentials fund; with
@@ -684,10 +765,12 @@ and one still on the old layout needs `bin/worker-update` or a reinstall.
   decide when it goes on; the pick moves it to a free credential when they do. With another credential
   free it is swapped in place (§ Swapping a credential in place); with none it stays on its own, and
   does not try again at its next message or hold its machine until the reset.
-- **A pick weighted by anything but spend and priority.** Inside a priority tier, least spent today
-  is a spread and not a share. **Weights** — spreading in proportion to account size, so that a big
-  account takes more of the work than a small one at the same priority — are a possible later step;
-  a pool whose members differ in size is served meanwhile by ranking them.
+- **A pick weighted by anything but spend, priority and size.** Inside a priority tier, least spent
+  today for its size (§ A credential's plan, ticket 116) is a spread in proportion to account size, and
+  not a share of a window the provider reports. Priority still comes first: a plan never lifts a
+  credential over a better priority. A pick by the provider's own room left (which would count use
+  outside forge) is not built: it is missing for a credential that has not reported.
+- **Detecting a plan.** A Claude token reports none, and a Codex login's own `plan` is not used.
 - **Refusing to pool a subscription across people.** A subscription is individual-use, and
   assigning one to a project other people work in lets their jobs spend it. The owner does that
   on purpose now, where before it happened because a machine was shared; that is narrower, and it
@@ -792,6 +875,15 @@ and one still on the old layout needs `bin/worker-update` or a reinstall.
     with the request's `ref`, `run_id` on `job.rate_limited`, and the credential's name drawn to its
     owner on the chat and the job page (`ui.md`). **Not verified here:** § Swapping a credential in
     place, *Not verified here*.
+
+13. **Built** (ticket 116). A credential's plan: `weight_plan` and the two Custom weights, one table in
+    `Forge.Credentials.Plans`, `Credentials.set_plan/3` and `credential.plan_changed`; the weighted
+    figure in `Credentials.gauge/2` and so everywhere a set's window is drawn; step 4 of the pick by
+    spend over size (`Forge.Credentials.Pick`, the swap through it); `/usage` listing the viewer's
+    credentials as cards, live on the `"credentials"` topic (`Forge.Events.notify_credentials/1`); the
+    usage panel by resets and the digits opening it; *Plan* on the settings row and the add form
+    (`ui.md`). **Not verified here:** what a real Ultra or Team account reports, and whether the
+    numbers in the table match what the providers now sell.
 
 ## Codex kinds, holds and returns (ticket 43)
 

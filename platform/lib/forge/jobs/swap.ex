@@ -65,8 +65,11 @@ defmodule Forge.Jobs.Swap do
            Workers.get(worker_id),
          true <- protocol >= @swap_protocol,
          ref when is_binary(ref) and byte_size(ref) in 1..128 <- request["ref"],
-         {:ok, job, wire} <- transact(job_id, worker, ref, request) do
+         {:ok, job, wire, was} <- transact(job_id, worker, ref, request) do
       Events.notify_changed(job)
+      # The credential it left is drawn on `/usage` too: its run closed, and a repeated answer
+      # leaves it where it was (`Events.notify_credentials/1` drops nothing but nils and repeats).
+      Events.notify_credentials([was])
       wire
     else
       _no_credential -> nil
@@ -83,14 +86,15 @@ defmodule Forge.Jobs.Swap do
         with true <- live?(job, worker),
              true <- not_held?(job),
              {:ok, run} <- live_run(job, worker) do
-          decide(job, run, worker, ref, request)
+          {job_after, wire} = decide(job, run, worker, ref, request)
+          {job_after, wire, job.credential_id}
         else
           _refused -> Repo.rollback(:refused)
         end
       end)
 
     case result do
-      {:ok, {job, wire}} -> {:ok, job, wire}
+      {:ok, {job, wire, was}} -> {:ok, job, wire, was}
       {:error, _refused} -> :error
     end
   end

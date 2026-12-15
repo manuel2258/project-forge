@@ -11,23 +11,47 @@ defmodule ForgeWeb.UsageLive do
   on this page is the viewer's credentials, so the page and the lines over it cannot disagree.
   What spent them is `Forge.Usage`'s, which names nothing in a project the viewer is not in.
 
-  It reads again once a minute, as the lines do; nothing announces usage being written.
+  **Between the window cards and what spent them, a card per credential the viewer owns** (ticket
+  116, `docs/design/ui.md` § Usage): its plan, windows, state, priority now and what runs on it.
+
+  **It is live.** A run starting or ending on one of the viewer's credentials, a window report
+  arriving for one, or its plan changing, is announced on the `"credentials"` topic
+  (`Forge.Events.notify_credentials/1`), and so is a credential **added or revoked**, with its owner
+  (`Forge.Events.notify_credentials_owner/1`): the page has not drawn an added one. The page redraws
+  the lines and then itself, so that the cards, the list and the lines over them never disagree. The handler holds the ids of the viewer's own credentials, and **drops a
+  message that names none of them, or another owner's, before it reads anything** (`CLAUDE.md` § Rules). The first change
+  is drawn at once and the rest of that second are one redraw at its end, as the frame recounts the
+  queue. A rule switching a credential on or off is the clock passing and no message: it shows on
+  the minute's tick, which also reads again as the lines do.
   """
 
   use ForgeWeb, :live_view
 
-  alias Forge.Usage
-  alias ForgeWeb.{Format, UsagePanel}
+  alias Forge.Credentials.Plans
+  alias Forge.{Events, Usage}
+  alias ForgeWeb.{Capacity, Format, UsagePanel}
 
   @refresh :timer.minutes(1)
+  @coalesce :timer.seconds(1)
   @named 5
   @by %{"item" => :item, "project" => :project, "model" => :model}
 
   @impl true
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Process.send_after(self(), :usage_tick, @refresh)
+    if connected?(socket) do
+      Process.send_after(self(), :usage_tick, @refresh)
+      Events.subscribe_credentials()
+    end
 
-    {:ok, assign(socket, page_title: "Usage", by: :item)}
+    {:ok,
+     assign(socket,
+       page_title: "Usage",
+       by: :item,
+       own: MapSet.new(),
+       throttled: false,
+       dirty: false,
+       coalesce: @coalesce
+     )}
   end
 
   @impl true
@@ -47,6 +71,47 @@ defmodule ForgeWeb.UsageLive do
     {:noreply, load(socket)}
   end
 
+  # Before any read: a message that names none of the viewer's credentials is dropped on the ids
+  # alone. The set is the one the last load drew.
+  def handle_info({:credentials_changed, ids}, socket) do
+    if Enum.any?(ids, &MapSet.member?(socket.assigns.own, &1)),
+      do: {:noreply, changed(socket)},
+      else: {:noreply, socket}
+  end
+
+  # A credential added or revoked: it is in no set the page drew, or it is no longer to be drawn, so
+  # the message carries its owner and the page asks whether that is the viewer.
+  def handle_info({:credentials_owner, user_id}, socket) do
+    if user_id == socket.assigns.current_scope.user.id,
+      do: {:noreply, changed(socket)},
+      else: {:noreply, socket}
+  end
+
+  # A test sets the second: a timing a test asserts is driven by the test, not by the clock.
+  def handle_info({:usage_coalesce, ms}, socket), do: {:noreply, assign(socket, coalesce: ms)}
+
+  # The second's end: what changed meanwhile is drawn once.
+  def handle_info(:usage_redraw, socket) do
+    if socket.assigns.dirty do
+      {:noreply, socket |> assign(dirty: false) |> start_throttle() |> redraw()}
+    else
+      {:noreply, assign(socket, throttled: false)}
+    end
+  end
+
+  # One redraw a second: the first change in it is drawn at once, the rest together at its end.
+  defp changed(%{assigns: %{throttled: true}} = socket), do: assign(socket, dirty: true)
+  defp changed(socket), do: socket |> start_throttle() |> redraw()
+
+  # Leading edge: the first change in a second is drawn at once.
+  defp start_throttle(socket) do
+    Process.send_after(self(), :usage_redraw, socket.assigns.coalesce)
+    assign(socket, throttled: true)
+  end
+
+  # The lines first, then the page, so that they are read in the one order and agree.
+  defp redraw(socket), do: socket |> Capacity.redraw() |> load()
+
   defp load(socket) do
     %{capacity: capacity, current_scope: %{user: user}, by: by} = socket.assigns
     ids = (capacity[:set] || %{ids: []}).ids
@@ -57,8 +122,13 @@ defmodule ForgeWeb.UsageLive do
     week = windows["seven_day"]
     lines = ids |> Usage.breakdown(five.start, by, user, of: five.mean) |> fold(by)
 
+    credentials = Usage.credentials(ids, user, now)
+
     assign(socket,
       now: now,
+      own: MapSet.new(ids),
+      credentials: credentials.own,
+      running: Usage.running(ids, user, now),
       windows: windows,
       series:
         Map.new(windows, fn {type, window} -> {type, Usage.spend_series(ids, window, now)} end),
@@ -149,6 +219,25 @@ defmodule ForgeWeb.UsageLive do
           />
         </div>
 
+        <section id="usage-credentials" class="usage-creds">
+          <.eyebrow>Your credentials</.eyebrow>
+          <p :if={@credentials == []} id="usage-no-credentials" class="usage-creds-none">
+            You have no credentials.
+            <.link navigate={~p"/users/settings"} class="usage-creds-link">
+              Add one on your settings page
+            </.link>
+            to fund your projects' jobs.
+          </p>
+          <div :if={@credentials != []} class="cc-grid">
+            <.credential_card
+              :for={row <- @credentials}
+              row={row}
+              running={Map.get(@running, row.credential.id)}
+              now={@now}
+            />
+          </div>
+        </section>
+
         <div class="usage-below">
           <section id="usage-spent" class="usage-spent">
             <div class="usage-spent-head">
@@ -229,6 +318,7 @@ defmodule ForgeWeb.UsageLive do
         <span :if={@percent} class={tone(@percent)} style={"width: #{min(@percent, 100)}%"} />
       </div>
       <UsagePanel.reset_line window={@window} now={@now} />
+      <p :if={@window.known > 0} class="usage-weighted">{UsagePanel.reporting(@window)}</p>
       <p :if={@window.known == 0} class="usage-empty">No credential has reported this window.</p>
 
       <div class="usage-chart" aria-label={"Spend in #{@label}"}>
@@ -260,6 +350,113 @@ defmodule ForgeWeb.UsageLive do
     """
   end
 
+  attr :row, :map, required: true, doc: "one of `Forge.Usage.credentials/3`'s own"
+
+  attr :running, :map,
+    default: nil,
+    doc: "`Forge.Usage.running/3`'s entry, none when nothing runs"
+
+  attr :now, :any, required: true
+
+  # A credential's card (option D of ticket 116's `workbench` page): its name and state, its plan
+  # and weights, its two windows as far as it reported them, what its priority is now and what runs
+  # on it. Everything on it is its owner's, and the page lists only the viewer's own.
+  defp credential_card(assigns) do
+    assigns = assign(assigns, :credential, assigns.row.credential)
+
+    ~H"""
+    <article
+      id={"usage-credential-#{@credential.id}"}
+      class={["cc", @row.state != :free && "cc--warning"]}
+    >
+      <div class="cc-head">
+        <span class="cc-name" title={@credential.name}>{@credential.name}</span>
+        <UsagePanel.state_pill state={@row.state} now={@now} />
+      </div>
+      <div class="cc-plan">
+        <b>{Plans.chip_label(@credential.weight_plan)}</b>
+        <span>{Plans.weights_text(@credential)}</span>
+      </div>
+      <div class="cc-wins">
+        <.credential_window
+          :for={{type, label} <- [{"five_hour", "5-hour"}, {"seven_day", "Week"}]}
+          :if={@row.windows[type]}
+          type={type}
+          label={label}
+          window={@row.windows[type]}
+          now={@now}
+        />
+        <div
+          :if={is_nil(@row.windows["five_hour"]) and is_nil(@row.windows["seven_day"])}
+          class="cc-none"
+        >
+          no windows reported
+        </div>
+      </div>
+      <div class="cc-foot">
+        <span class={@row.priority.off? && "cc-foot--off"}>{@row.priority.foot}</span>
+        <span>{running_text(@running)}</span>
+      </div>
+      <div :if={@running} class="cc-runs">
+        <div :for={line <- @running.items} class="usage-line usage-line--running">
+          <UsagePanel.item line={line} />
+        </div>
+        <div :if={@running.elsewhere} class="usage-line usage-line--running">
+          <span class="usage-line-what">
+            <span class="usage-line-sub">
+              <ForgeWeb.Indicators.mark topology={:job} running /> elsewhere
+            </span>
+            <span class="usage-line-sub">{elsewhere_text(@running.elsewhere)}</span>
+          </span>
+        </div>
+      </div>
+    </article>
+    """
+  end
+
+  attr :type, :string, required: true
+  attr :label, :string, required: true
+  attr :window, :map, required: true, doc: "the credential's own window, unweighted"
+  attr :now, :any, required: true
+
+  defp credential_window(assigns) do
+    assigns = assign(assigns, :percent, UsagePanel.own_percent(assigns.window))
+
+    ~H"""
+    <div class="cc-win">
+      <div class="cc-win-top">
+        <span class="cc-win-label">{@label}</span>
+        <span class={["cc-win-fig", tone(@percent)]}>{if @percent, do: "#{@percent}%", else: "—"}</span>
+      </div>
+      <div class="cc-bar">
+        <span :if={@percent} class={tone(@percent)} style={"width: #{min(@percent, 100)}%"} />
+      </div>
+      <div :if={@window.resets_at} class="cc-reset">
+        ↻ {UsagePanel.reset_clock(@type, @window.resets_at)} · {Format.until_phrase(
+          @window.resets_at,
+          @now
+        )}
+      </div>
+    </div>
+    """
+  end
+
+  # `2 jobs · 1 chat`, apart because a conversation and a workflow job are different things to be
+  # running; `nothing running` when none is.
+  defp running_text(nil), do: "nothing running"
+  defp running_text(%{jobs: jobs, chats: chats}), do: counted(jobs, chats, " · ")
+
+  defp elsewhere_text(%{jobs: jobs, chats: chats}) do
+    where = if jobs + chats == 1, do: "a project you are not in", else: "projects you are not in"
+    counted(jobs, chats, " and ") <> " in " <> where
+  end
+
+  defp counted(jobs, chats, joiner) do
+    [{jobs, "job"}, {chats, "chat"}]
+    |> Enum.reject(fn {n, _word} -> n == 0 end)
+    |> Enum.map_join(joiner, fn {n, word} -> "#{n} #{word}#{if n == 1, do: "", else: "s"}" end)
+  end
+
   # What a line's figure is a share of: the card's figure above it, split by usage, or — with no
   # figure reported — one window, estimated from weighted tokens (`Forge.Usage.breakdown/5`).
   # Use outside forge is in the figure and not in any forge usage, so it is split in with them, and the
@@ -272,8 +469,7 @@ defmodule ForgeWeb.UsageLive do
   defp legend(%{type: "five_hour"}), do: "share of one 5h window, estimated from tokens used"
   defp legend(_week), do: "in 5h windows, estimated from tokens used"
 
-  defp tone(nil), do: nil
-  defp tone(percent), do: "usage-tone--#{usage_tone(percent)}"
+  defp tone(percent), do: UsagePanel.tone(percent)
 
   # A bucket's bar against the largest. One that spent nothing is a stub on the baseline, so the
   # steps still read as steps; one that spent anything is never shorter than a sliver.

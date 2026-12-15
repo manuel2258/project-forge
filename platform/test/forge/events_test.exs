@@ -1,6 +1,7 @@
 defmodule Forge.EventsTest do
   use Forge.DataCase, tier: :integration
 
+  import Ecto.Query, only: [from: 2]
   import Forge.ForgeFixtures
 
   alias Ecto.Multi
@@ -635,5 +636,84 @@ defmodule Forge.EventsTest do
     end
 
     assert_raise Postgrex.Error, ~r/events is append-only/, fn -> Repo.delete!(event) end
+  end
+
+  describe "the credentials topic (ticket 116)" do
+    # Everything announced to this process on the topic, for the one credential asked about: other
+    # tests on the node announce theirs on the same topic.
+    defp heard(id, acc \\ 0) do
+      receive do
+        {:credentials_changed, ids} -> heard(id, acc + Enum.count(ids, &(&1 == id)))
+      after
+        0 -> acc
+      end
+    end
+
+    setup do
+      :ok = Events.subscribe_credentials()
+    end
+
+    test "notify_credentials/1 sends the ids once each, and nothing for nothing or for nils" do
+      id = Ecto.UUID.generate()
+
+      assert :ok = Events.notify_credentials([nil, id, id, nil])
+      assert heard(id) == 1
+
+      assert :ok = Events.notify_credentials([nil])
+      assert :ok = Events.notify_credentials([])
+      refute_received {:credentials_changed, []}
+      refute_received {:credentials_changed, [nil]}
+      assert heard(id) == 0
+    end
+
+    # Other tests announce on the topic too, so what is looked for is this owner's.
+    defp heard_owner(user_id, acc \\ 0) do
+      receive do
+        {:credentials_owner, ^user_id} -> heard_owner(user_id, acc + 1)
+        {:credentials_owner, _other} -> heard_owner(user_id, acc)
+      after
+        0 -> acc
+      end
+    end
+
+    # (Adding one is announced by `Credentials.create/2`, which asks a provider: its test is the
+    # settings page's, where the provider is stubbed.)
+    test "revoking a credential announces its owner, and re-planning its id" do
+      user = Forge.AccountsFixtures.user_fixture()
+      credential = credential_fixture(user)
+      assert heard_owner(user.id) == 0
+
+      {:ok, _} = Forge.Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      assert heard(credential.id) == 1
+      assert heard_owner(user.id) == 0
+
+      # Nothing changed, nothing announced.
+      {:ok, _} = Forge.Credentials.set_plan(user, credential.id, %{"weight_plan" => "max"})
+      assert heard(credential.id) == 0
+
+      {:ok, _} = Forge.Credentials.revoke(user, credential.id)
+      assert heard_owner(user.id) == 1
+
+      # A second revoke finds nothing to revoke and says nothing.
+      {:error, :not_found} = Forge.Credentials.revoke(user, credential.id)
+      assert heard_owner(user.id) == 0
+    end
+
+    test "a job's change is announced on its credential, and a job with none on nobody's" do
+      user = Forge.AccountsFixtures.user_fixture()
+      credential = credential_fixture(user)
+      project = project_fixture()
+      chat = chat_fixture(%{project: project})
+
+      Repo.update_all(from(j in Forge.Jobs.Job, where: j.id == ^chat.id),
+        set: [credential_id: credential.id]
+      )
+
+      :ok = Events.notify_changed(Forge.Jobs.get!(chat.id))
+      assert heard(credential.id) == 1
+
+      :ok = Events.notify_changed(chat_fixture(%{project: project}))
+      assert heard(credential.id) == 0
+    end
   end
 end

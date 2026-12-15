@@ -881,7 +881,7 @@ defmodule ForgeWeb.FrameTest do
       {:ok, view, _html} = live(conn, ~p"/")
 
       assert line(view, "5h") == 90
-      assert text(view, "#usage-digits") == "90% 5h · — wk"
+      assert text(view, "#usage-digits") == "90% 5h · — wk▾"
       assert has_element?(view, "#usage-week.ui-usage--empty")
     end
 
@@ -974,12 +974,36 @@ defmodule ForgeWeb.FrameTest do
 
       view |> element("#usage-5h") |> render_click()
       assert text(view, "#usage-panel-five_hour .frame-usage-figure") == "90%"
-      assert text(view, "#usage-panel-five_hour") =~ "1 of 1 credential reporting"
+
+      assert text(view, "#usage-panel-five_hour") =~
+               "1 of 1 credential reporting · weighted by plan"
+
       assert text(view, "#usage-panel-seven_day") =~ "No credential has reported this window."
 
       view |> element("#usage-week") |> render_click()
       refute has_element?(view, "#usage-panel")
-      assert has_element?(view, ~s(a#usage-digits[href="/usage"]))
+    end
+
+    # Ticket 116: the desktop digits are a button that drops the same panel and folds it, their
+    # arrow turning with it, where they used to lead to `/usage`.
+    test "open and fold the panel from the desktop digits", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      assert has_element?(
+               view,
+               ~s(button#usage-digits[phx-click="frame:usage"][aria-expanded="false"])
+             )
+
+      refute has_element?(view, "a#usage-digits")
+
+      view |> element("#usage-digits") |> render_click()
+      assert has_element?(view, "#usage-panel")
+      assert has_element?(view, ~s(#usage-digits[aria-expanded="true"]))
+      assert text(view, "#usage-digits") == "90% 5h · — wk▴"
+
+      view |> element("#usage-digits") |> render_click()
+      refute has_element?(view, "#usage-panel")
+      assert text(view, "#usage-digits") == "90% 5h · — wk▾"
     end
   end
 

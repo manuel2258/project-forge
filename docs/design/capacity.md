@@ -112,16 +112,18 @@ bottom border (`ui.md` § Usage). A line fills left to right over a track of ink
 A window with no figure draws no fill and no track: inventing the first ninety percent of a
 meter's range is exactly the failure a quiet page avoids, and a quiet page should stay quiet until
 capacity binds. Its reset is said where the window is written out — the usage panel, the usage
-page, the desktop digits' title — as a mono time, whenever a reset is known.
+page — as a mono time, whenever a reset is known.
 
 The week is drawn like the five-hour window, from the newest report that names it — in
 `unifiedWindows`, or as a report's own type — until its reset passes; with no such report there is
 nothing truthful to draw, so it is not drawn.
 
 **The lines draw a set of credentials, not one.** With a pool there is no single window, so each
-line is, per window, the mean utilization of the credentials the page is about that have reported
-one, a limited credential counting as full; where it is written out it says how many of them it
-averages and the soonest reset among them. Which credentials is the page's: a project's pool on a
+line is, per window, the **weighted** mean utilization of the credentials the page is about that have
+reported one — each figure times its credential's plan weight for that window, over the weights
+(`credentials.md` § A credential's plan, ticket 116) — a limited credential counting as full at its own
+weight; with every weight equal it is the plain mean. Where it is written out it says how many of them
+it averages (credentials, not weight) and the soonest reset among them. Which credentials is the page's: a project's pool on a
 page about that project, the viewer's own everywhere else (`docs/design/credentials.md` § Showing
 the windows). The rules above hold for it unchanged — no figure, no fill; neutral, never accent. A
 set in which nothing reported draws nothing.
@@ -247,8 +249,10 @@ used*. A conversation's model is `jobs.model`, a workflow job's the one its spec
 was resolved to, and a job with neither is *the project's default*. **An item in a project the
 viewer is not a member of is counted and never named**: one line, *elsewhere*, because the viewer's
 credential paid for it and a project they are not in is not one they may learn about (`identity.md`
-§ Read scoping) — under every breakdown, the model one included. What is spending now, in the usage
-panel, is the items of that list with a run still open.
+§ Read scoping) — under every breakdown, the model one included. The window's figure that the shares
+split, and the pace, are the set's weighted one (ticket 116); the method is unchanged, since they read
+the window's figure. What is running on a credential now is `/usage`'s card for it (`ui.md` § Usage);
+the usage panel no longer lists what is spending.
 
 ## Spend caps
 

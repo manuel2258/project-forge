@@ -209,7 +209,9 @@
     .frame-switch > span { font-size: 11px; opacity: .6; }
     .frame-queue { display: flex; height: 34px; align-items: center; gap: 8px; padding: 0 8px; border-radius: var(--radius-sm); }
     .frame-header-gap { flex: 1 1 0%; }
-    .frame-digits { border: 0; background: none; color: var(--ink-3); cursor: pointer; font-family: var(--font-mono); font-size: 12px; }
+    .frame-digits { height: 34px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); cursor: pointer; font-family: var(--font-mono); font-size: 12px; }
+    .frame-digits > span[aria-hidden] { margin-left: 6px; font-size: 11px; opacity: .6; }
+    .frame-digits:hover { background: var(--surface-2); }
     .frame-digit--warning { color: var(--warning); }
     .frame-digit--danger { color: var(--danger); }
     .frame-account {

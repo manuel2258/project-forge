@@ -17,7 +17,7 @@ defmodule Forge.Credentials do
 
   alias Ecto.Multi
   alias Forge.Accounts.User
-  alias Forge.Credentials.{Credential, Pick, Priority, ProjectCredential, Rules}
+  alias Forge.Credentials.{Credential, Pick, Plans, Priority, ProjectCredential, Rules}
   alias Forge.{Engine, Events, Harness, Projects, Repo, Spend}
   alias Forge.Events.Event
   alias Forge.Jobs.{Job, Run}
@@ -106,6 +106,64 @@ defmodule Forge.Credentials do
     end
   end
 
+  @doc """
+  Sets the plan of one of the caller's live credentials, and for Custom its two weights
+  (`docs/design/credentials.md` § A credential's plan). `attrs` holds `weight_plan` and, for
+  `"custom"`, `weight_five_hour` and `weight_weekly`.
+
+  **The owner alone**: a credential that is not the caller's — a node admin's view of it included —
+  and a revoked one answer `{:error, :not_found}`, as for *Follows*, so the answer says nothing about
+  what is on the node. A plan the form would not offer, and a Custom weight that is missing, not a
+  number, not above 0, over 100 or with more than two decimals, is `{:error, changeset}` with the
+  reason on the field, and nothing is written. Setting what is already set is `{:ok, credential}` and
+  records nothing; a change is `credential.plan_changed`, by the owner, with no project and no
+  ticket, naming the credential and its old and new plan in one transaction with the update.
+  """
+  @spec set_plan(User.t(), String.t(), map()) ::
+          {:ok, Credential.t()} | {:error, :not_found | Ecto.Changeset.t()}
+  def set_plan(%User{} = user, id, attrs) do
+    case get(user, id) do
+      %Credential{revoked_at: nil} = credential -> change_plan(user, credential, stringify(attrs))
+      _missing_or_revoked -> {:error, :not_found}
+    end
+  end
+
+  defp change_plan(user, credential, attrs) do
+    changeset = Credential.plan_changeset(credential, attrs)
+
+    cond do
+      not changeset.valid? ->
+        {:error, Map.put(changeset, :action, :update)}
+
+      changeset.changes == %{} ->
+        {:ok, credential}
+
+      true ->
+        Multi.new()
+        |> Multi.update(:credential, changeset)
+        |> Events.log(:event, "credential.plan_changed", {:user, user.id}, fn %{credential: c} ->
+          %{
+            payload: %{
+              "credential_id" => c.id,
+              "name" => c.name,
+              "old" => Plans.describe(credential),
+              "new" => Plans.describe(c)
+            }
+          }
+        end)
+        |> Repo.transaction()
+        |> case do
+          {:ok, %{credential: credential}} ->
+            # It draws on `/usage`, whose card for it is in the viewer's set already.
+            Events.notify_credentials([credential.id])
+            {:ok, credential}
+
+          {:error, :credential, changeset, _changes} ->
+            {:error, changeset}
+        end
+    end
+  end
+
   defp insert(changeset, user_id) do
     Multi.new()
     |> Multi.insert(:credential, changeset)
@@ -114,8 +172,12 @@ defmodule Forge.Credentials do
     end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{credential: credential}} -> {:ok, credential}
-      {:error, :credential, changeset, _changes} -> {:error, changeset}
+      {:ok, %{credential: credential}} ->
+        Events.notify_credentials_owner(user_id)
+        {:ok, credential}
+
+      {:error, :credential, changeset, _changes} ->
+        {:error, changeset}
     end
   end
 
@@ -212,8 +274,12 @@ defmodule Forge.Credentials do
     })
     |> Repo.transaction()
     |> case do
-      {:ok, _changes} -> {:ok, %{credential | revoked_at: now}}
-      {:error, _step, _reason, _changes} -> {:error, :not_found}
+      {:ok, _changes} ->
+        Events.notify_credentials_owner(credential.user_id)
+        {:ok, %{credential | revoked_at: now}}
+
+      {:error, _step, _reason, _changes} ->
+        {:error, :not_found}
     end
   end
 
@@ -323,8 +389,10 @@ defmodule Forge.Credentials do
 
   **At a job's first start**, from its project's pool: drop the credentials that are rate-limited
   now, held by another run or switched off by their owner's rules now; keep the ones of the lowest
-  priority now (`Forge.Credentials.Priority`); of those take the one that has used least today, the
-  oldest on a tie, which is the pool's order (`Forge.Credentials.Pick`). **With nothing free the
+  priority now (`Forge.Credentials.Priority`); of those take the one that has used least today for its size, the
+  oldest on a tie, which is the pool's order (`Forge.Credentials.Pick`).
+  **Used least is for its size**: spend divided by the plan's five-hour weight (`Forge.Credentials.Plans`),
+  1 when no plan is set. **With nothing free the
   answer says why**: `{:limited, until}` (the earliest reset), `:off`, `{:limited_or_off, until}` or
   `{:held, harness}`, and the job waits, so nobody is being asked to do anything.
 
@@ -386,7 +454,8 @@ defmodule Forge.Credentials do
           limited_until: Map.get(limited, credential.id),
           held?: credential.id in held,
           priority: rules |> Map.get(credential.id, []) |> Priority.effect(facts),
-          used: Map.get(used, credential.id, 0)
+          used: Map.get(used, credential.id, 0),
+          size: Plans.size(credential)
         }
       end)
 
@@ -502,8 +571,12 @@ defmodule Forge.Credentials do
   @spec limited([String.t()], DateTime.t()) :: %{String.t() => DateTime.t()}
   def limited(ids, now \\ DateTime.utc_now()), do: ids |> windows(now) |> limited_from()
 
-  # `limited/2` over windows already read, which a pick reads once for the rules and the limit.
-  defp limited_from(windows) do
+  @doc """
+  `limited/2` over windows already read (`windows/2`), which a pick reads once for the rules and the
+  limit, and `/usage` for a card's state.
+  """
+  @spec limited_from(%{String.t() => %{String.t() => map()}}) :: %{String.t() => DateTime.t()}
+  def limited_from(windows) do
     for {id, windows} <- windows,
         blocking = for({_type, %{limited: true, resets_at: at}} <- windows, do: at),
         blocking != [],
@@ -688,32 +761,70 @@ defmodule Forge.Credentials do
   The top bar's gauge over these credentials, per window drawn — five-hour and weekly
   (`docs/design/credentials.md` § Showing the windows):
 
-    * `mean` — the mean utilization of the credentials that reported one, a limited credential
-      counting as full; `nil` when none did, and then there is no gauge to draw.
+    * `mean` — the **weighted** mean utilization of the credentials that reported one: each one's
+      utilization times its plan's weight for that window, over the sum of those weights
+      (`Forge.Credentials.Plans`, ticket 116), a limited credential counting as full at its own
+      weight; `nil` when none reported, and then there is no gauge to draw. With every weight
+      equal it is exactly the plain mean. The key stays `:mean`.
     * `reporting` of `known` — how many of those with a current window of the kind gave a
-      figure, which is what the mean is over.
+      figure, which is what the mean is over: credentials, not weight.
     * `soonest` — the earliest reset among them, which the countdown is to.
 
   A window no credential has a current report of is absent: there is nothing truthful to draw.
   """
   @spec gauge([String.t()], DateTime.t()) :: %{String.t() => map()}
   def gauge(ids, now \\ DateTime.utc_now()) do
-    windows = ids |> windows(now) |> Map.values()
+    windows = windows(ids, now)
+    weights = weights(Map.keys(windows))
 
     for type <- @gauged,
-        known = for(%{^type => window} <- windows, do: window),
+        known =
+          for({id, %{^type => window}} <- windows, do: {window, weight_of(weights, id, type)}),
         known != [],
         into: %{} do
-      figures = for window <- known, figure = figure(window), do: figure
+      figures = for {window, weight} <- known, figure = figure(window), do: {figure, weight}
 
       {type,
        %{
-         mean: if(figures == [], do: nil, else: Enum.sum(figures) / length(figures)),
+         mean: weighted_mean(figures),
          reporting: length(figures),
          known: length(known),
-         soonest: known |> Enum.map(& &1.resets_at) |> Enum.min(DateTime)
+         soonest:
+           known |> Enum.map(fn {window, _weight} -> window.resets_at end) |> Enum.min(DateTime)
        }}
     end
+  end
+
+  defp weighted_mean([]), do: nil
+
+  # Each weight is divided by the smallest in the set first, so that equal weights — 5 and 5, 6.25
+  # and 6.25 — become exactly 1.0 and the figure is the plain mean to the last digit, not a hair under
+  # it (two Ultras at 100 % and 99 % would otherwise draw 99 % where the plain mean draws 100 %).
+  # Weights are above 0 (`Plans`), so the smallest is never 0.
+  defp weighted_mean(figures) do
+    smallest = figures |> Enum.map(&elem(&1, 1)) |> Enum.min()
+    scaled = for {figure, weight} <- figures, do: {figure, weight / smallest}
+    total = scaled |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+    Enum.sum(for {figure, weight} <- scaled, do: figure * weight) / total
+  end
+
+  defp weight_of(weights, id, type), do: weights |> Map.get(id, %{}) |> Map.get(type, 1.0)
+
+  @doc """
+  What each of these credentials counts as in a figure over a set, by id: its weight per window type
+  (`Forge.Credentials.Plans.weights/1`). For a set whose credentials are not loaded, which is
+  where a weighted figure is drawn from; a credential that is not here is absent.
+  """
+  @spec weights([String.t()]) :: %{String.t() => %{String.t() => float()}}
+  def weights([]), do: %{}
+
+  def weights(ids) do
+    Repo.all(
+      from c in Credential,
+        where: c.id in ^ids,
+        select: struct(c, [:id, :weight_plan, :weight_five_hour, :weight_weekly])
+    )
+    |> Map.new(&{&1.id, Plans.weights(&1)})
   end
 
   # A limited window is full whatever it last said. A figure outside 0..1 is the worker's and is

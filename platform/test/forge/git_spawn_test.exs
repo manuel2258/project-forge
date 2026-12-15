@@ -86,6 +86,36 @@ defmodule Forge.GitSpawnTest do
     assert length(spawns) == 3, describe_spawns(spawns)
   end
 
+  # Ticket 117: a change is listed without reading any patch, and a row's own patch is one process
+  # that names that path alone — so a change of 157 files costs 157 processes only if all 157 rows
+  # are opened, and never a read of the whole change.
+  test "listing a change names no file, and opening one row reads that path alone" do
+    project = project()
+    repo = Projects.repo_path(project)
+    {:ok, base} = Git.resolve(repo, "main")
+
+    head =
+      commit_to(repo, "main", %{"a.txt" => "a\n", "b.txt" => "b\n", "c/d.txt" => "d\n"}, "three")
+
+    {diff, listed} = spawned(fn -> ForgeWeb.Diff.build(repo, base, head) end)
+
+    assert [_, _, _] = diff.files
+
+    refute Enum.any?(listed, fn spawn ->
+             Enum.any?(~w(a.txt b.txt c/d.txt), &(&1 in spawn.args))
+           end),
+           describe_spawns(listed)
+
+    {result, opened} = spawned(fn -> ForgeWeb.Diff.patch(repo, base, head, "b.txt") end)
+
+    assert {:ok, %{rows: rows}} = result
+    assert {:add, 1, "b"} in rows
+    assert [spawn] = opened, describe_spawns(opened)
+    assert "b.txt" in spawn.args
+    assert "--no-renames" in spawn.args
+    refute "a.txt" in spawn.args
+  end
+
   # `config` (the default branch), one `config` read for the mirrors, `symbolic-ref` (HEAD) and
   # the `rev-parse` that finds the default branch there. Seven at the base commit: a `config` read
   # for each of the mirrors' two questions and `Git.ensure_head/2`'s two more (three, on a

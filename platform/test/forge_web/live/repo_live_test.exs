@@ -474,23 +474,22 @@ defmodule ForgeWeb.RepoLiveTest do
       assert drawn(html, "README.md") =~ "# Game"
     end
 
-    test "a file is drawn highlighted, its markup escaped", %{
+    test "a file is named to the browser to colour, its markup escaped", %{
       conn: conn,
       project: project,
       repo: repo
     } do
-      # The page's half of `ForgeWeb.HighlightTest`: the file it read is the one highlighted, by
-      # its own name, and what the file says is text on the page and never markup in it.
+      # The page's half of `ForgeWeb.CodeTest`: the file it read is named to the browser as the
+      # language its own name says, and what the file says is text on the page and never markup in it.
       source = ~s|defmodule Evil do\n  # </span><script>alert(1)</script>\nend\n|
       commit_to(repo, "main", %{"evil.ex" => source})
 
       {:ok, view, _html} = live(conn, ~p"/projects/#{project.name}/repo?tab=files")
       html = view |> element(~s|li[data-path="evil.ex"] a|) |> render_click()
 
-      assert has_element?(view, ~s|[data-file="evil.ex"] .code-highlighted .l-comment|)
+      assert has_element?(view, ~s|[data-file="evil.ex"] [data-code-lang="elixir"]|)
       refute html =~ "<script>"
-      # Spaces aside: LiveViewTest's own tree drops the whitespace-only text between two spans,
-      # which a browser keeps (`ForgeWeb.HighlightTest` holds the exact text).
+      # Spaces aside: LiveViewTest's own tree drops the whitespace-only text between two spans.
       assert drawn(html, "evil.ex") |> String.replace(~r/\s/, "") ==
                source |> String.replace(~r/\s/, "")
     end

@@ -6,7 +6,11 @@ defmodule Forge.Look.Setups.Changes do
   its approval into `merged` waiting (`19d`, `19e`, `19g`, `18b`, `18f`); `wip` is implementing,
   with commits on its branch and no presentation yet (`19f`).
 
-  Users: `member`. Paths: `review`, `files`, `commits`, `whole`, `wip`. The project is made by
+  The review's changeset also holds what reading a change file by file has to show: a C# and a Visual
+  Basic file (coloured by the browser), a Latin-1 source file (drawn with U+FFFD and a note), and a
+  6,000-line table past the bound on a patch drawn in place (a row that links to its whole file).
+
+  Users: `member`. Paths: `review`, `files`, `commits`, `whole`, `whole_diff`, `big_diff`, `docs`, `wip`. The project is made by
   `Forge.Look.Setups.Decision`'s helper, and commits through plumbing by
   `Forge.ProjectFixtures.commit_files!/3`.
   """
@@ -140,6 +144,45 @@ defmodule Forge.Look.Setups.Changes do
   end
   """
 
+  @csharp """
+  using System;
+  using System.Collections.Generic;
+
+  namespace Game
+  {
+      /// <summary>The high score table.</summary>
+      public sealed class Scores
+      {
+          private readonly List<int> _points = new();
+
+          // Highest first; "ties" keep the order they were set in.
+          public IReadOnlyList<int> Top(int limit = 10)
+          {
+              var sorted = new List<int>(_points);
+              sorted.Sort((a, b) => b.CompareTo(a));
+              return sorted.GetRange(0, Math.Min(limit, sorted.Count));
+          }
+      }
+  }
+  """
+
+  @vb """
+  Imports System.Collections.Generic
+
+  ' The score board of the old front end.
+  Public Class Form1
+      Private ReadOnly points As New List(Of Integer)()
+
+      Private Sub Button1_Click(sender As Object, e As EventArgs) Handles Button1.Click
+          Dim best As Integer = 0
+          For Each p In points
+              If p > best Then best = p
+          Next
+          Label1.Text = "Best: " & best.ToString()
+      End Sub
+  End Class
+  """
+
   @presentation """
   ---
   outcome: done
@@ -201,6 +244,9 @@ defmodule Forge.Look.Setups.Changes do
         "files" => base <> "?tab=changes&sub=files",
         "commits" => base <> "?tab=changes&sub=commits",
         "whole" => base <> "?" <> whole,
+        "whole_diff" => base <> "?tab=changes&sub=files&file=lib/game/audio.ex&side=diff",
+        "big_diff" => base <> "?tab=changes&sub=files&file=data/table.csv&side=diff",
+        "docs" => base <> "?tab=docs",
         "wip" => "/tickets/#{project.name}/#{wip.number}?tab=changes"
       }
     }
@@ -220,6 +266,11 @@ defmodule Forge.Look.Setups.Changes do
       commit_files!(repo, ticket.branch, %{
         "lib/game/audio.ex" => @audio_after,
         "test/game/settings_test.exs" => @test,
+        "src/Scores.cs" => @csharp,
+        "src/Form1.vb" => @vb,
+        "legacy/latin1.ex" => "defmodule Caf" <> <<0xE9>> <> " do\n  def ok, do: :ok\nend\n",
+        "data/table.csv" =>
+          Enum.map_join(1..6_000, "\n", &"#{&1},player #{&1},#{&1 * 7}") <> "\n",
         "assets/audio/boom.ogg" => pointer(3_145_728),
         "assets/audio/theme.ogg" => pointer(14_680_064)
       })
@@ -251,6 +302,14 @@ defmodule Forge.Look.Setups.Changes do
       options: [{label: "On", detail: An old save sounds as it did}, {label: "Off", detail: Silent until switched on}]
       blocking: false
       assumption: "On"
+      ```
+
+      The check, as it will read:
+
+      ```elixir
+      def play(name) do
+        if Settings.get(:sound), do: Mixer.play(name)
+      end
       ```
       """)
 

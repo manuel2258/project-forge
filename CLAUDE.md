@@ -334,14 +334,15 @@ writes to a checkout: it can rewrite `mix.lock` where `mix.exs` has moved on. No
 relaxes a check — the suite runs against a real database either way.
 
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
-`installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs` and
-`sim_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
-UI ticket. Their 51 tests (23, 7, 2, 18 and 1: ticket 116 added the credential cards on Usage and a row's Custom weights on You, at 360px, to the fourth; ticket 114 added the archived notice and its Unpack dialog to the fourth; ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
+`installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs`,
+`sim_browser_test.exs` and `code_colour_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
+UI ticket. Their 64 tests (23, 7, 2, 18, 1 and 13: ticket 117 added the sixth, which colours C#, Visual Basic and Elixir in a real Chromium, keeps the reader's line across File · Diff, and follows a block that is drawn another file; ticket 116 added the credential cards on Usage and a row's Custom weights on You, at 360px, to the fourth; ticket 114 added the archived notice and its Unpack dialog to the fourth; ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
 chromedriver pool's size to the first; ticket 86 counted 29 in the first three) start a Chromium each, in the e2e tier, except that one,
 which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The
 phone). The fifth draws a simulation page as a refinement writes one (`bin/look-sim`,
-`docs/design/look.md` § Simulating a change).
+`docs/design/look.md` § Simulating a change). The sixth waits for Shiki's grammars, fetched from forge's own
+origin (`docs/design/ui.md` § Colour in the browser).
 The wall time, CPU and memory this note once gave (about 100 seconds, 110 CPU-seconds and 450 MiB)
 were timed at ticket 68's 25 tests and **have not been timed since**.
 The gate builds the assets it loads (`tailwind forge`, `esbuild forge`) first, and needs `FORGE_CHROMIUM` and `FORGE_CHROMEDRIVER`, which

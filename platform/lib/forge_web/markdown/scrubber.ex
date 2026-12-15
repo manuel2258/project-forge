@@ -1,9 +1,12 @@
 defmodule ForgeWeb.Markdown.Scrubber do
   @moduledoc """
   What `ForgeWeb.Markdown` lets through to the page: `HtmlSanitizeEx`'s Markdown allow-list, with
-  two additions for references (`docs/design/ui.md` § Documents → References) and two narrowings.
+  three additions and two narrowings.
 
-  Added: `loading` and `decoding` on an `img`, and the one class a note carries on a `span`.
+  Added: `loading` and `decoding` on an `img`, and the one class a note carries on a `span`
+  (references, `docs/design/ui.md` § Documents → References); and `data-code-lang` on a `code`,
+  kept only when it names a grammar the platform has (`ForgeWeb.CodeLanguage.known?/1`), which is
+  what the browser colours a fenced block by (§ Colour in the browser).
 
   Narrowed, and this is a line of defence of its own and not only a second one: an `img`'s `src`
   is kept only when it is exactly an artifact route of the product —
@@ -38,6 +41,12 @@ defmodule ForgeWeb.Markdown.Scrubber do
     end
   end
 
+  # A fenced block's language, which `ForgeWeb.Markdown` sets from its info string: kept only when it
+  # is the id of a grammar forge serves, so it is never a way to name a file the page would fetch.
+  def scrub_attribute("code", {"data-code-lang", value}) do
+    if ForgeWeb.CodeLanguage.known?(value), do: {"data-code-lang", value}
+  end
+
   def scrub_attribute("img", {"src", value}) do
     if artifact_route?(value), do: {"src", value}
   end
@@ -61,6 +70,10 @@ defmodule ForgeWeb.Markdown.Scrubber do
   end
 
   # An ordered list's first number, which `ForgeWeb.Markdown.Repair` reads from the source.
+  # `code` is registered here, as `span` is, or the parent's own rule for it answers and never asks
+  # `scrub_attribute/2` above: it keeps the class an info string leaves, which `ForgeWeb.Markdown`
+  # replaces with the language (`data-code-lang`).
+  allow_tag_with_these_attributes("code", ["class"])
   allow_tag_with_these_attributes("ol", ["start"])
   allow_tag_with_these_attributes("img", ["loading", "decoding"])
   allow_tag_with_these_attributes("a", ["name", "title"])

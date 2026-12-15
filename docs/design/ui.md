@@ -1159,20 +1159,29 @@ Getting these wrong makes the UI lie. They are acceptance criteria, not preferen
   presentation no special sections either** — *How it was checked*, *Worth a look* or a reviewer's
   summary are what a project's own workflow may write in it, not slots the page parses for or
   draws.
-- **The diff is bounded and says where.** Past the page's limit it offers the `git diff` command
-  for the exact range instead of trailing off. **So does a patch that is not valid UTF-8** — a
-  latin-1 source file is diffed in full by git, and those bytes in a rendered page are a response
-  body that is not UTF-8 and, through the socket, a serializer that raises in the transport
-  process and takes every LiveView on the connection down. One rule, two reasons, and the same
-  `git diff` line either way; it holds wherever a change is drawn, which is a ticket's and a
-  chat's Changes and a repository commit. A *path* that is not UTF-8 is a different answer — it is
-  made printable rather than withheld, because a change whose file list is missing is not a map
-  (`Forge.Git.printable_path/1`). So is a commit's *subject* and *author* — made text rather than withheld:
-  `Forge.Git.log/4` and `history/5` replace each run of bytes that is not UTF-8 with U+FFFD at the
-  source (`ForgeCore.Document.printable/1`), so a commit another tool wrote in Latin-1 shows its �
-  and never reaches a page, an event or a spec as bytes. The file list above the patch is never
-  truncated: it is the map of the change. Dollars do not appear here either — the Changes view is the surface where they
-  are most tempting and least useful.
+- **A change is read file by file, and it is a file that is bounded — never the change** (ticket 117).
+  *Reverses "the diff is bounded and says where": a change past 512 KB or 60 files used to be replaced by the
+  `git diff` command for its range, so a reviewer of a 157-file, 649 KB change (the one that prompted this) could open none of it.*
+  The file list is read without any patch (`ForgeWeb.Diff.build/3`) and is never truncated; **a row's
+  own patch is read when the row is opened**, and only that file's, so the cost of a change is the
+  cost of the files read and no limit on the sum of them can stop any file from opening. **The bound
+  is per file**: a file whose change is more than 5,000 lines, or whose patch is over 1 MiB, is not
+  drawn in place — its row says **Too large to show here · Read it whole ›** and links to the file's
+  whole-file view on its Diff side, which has no limit (§ Reading a change file by file). A table
+  holds at most 16 MiB of open patches; past that the earliest opened is closed. **A patch that is
+  not valid UTF-8** — a latin-1 source file is diffed in full by git, and those bytes in a rendered
+  page are a response body that is not UTF-8 and, through the socket, a serializer that raises in the
+  transport process and takes every LiveView on the connection down — **is drawn with each run of
+  bytes that is not as U+FFFD, and says so** (*This file is not UTF-8; what could not be read is
+  shown as �.*) instead of being withheld: the change stays readable and the bytes never reach the
+  page (`ForgeCore.Document.printable/1`). It holds wherever a change is drawn, which is a ticket's
+  and a chat's Changes and a repository commit. A *path* that is not UTF-8 is made printable the same
+  way (`Forge.Git.printable_path/1`), as is a commit's *subject* and *author*: `Forge.Git.log/4` and
+  `history/5` replace each run of bytes that is not UTF-8 with U+FFFD at the source, so a commit another
+  tool wrote in Latin-1 shows its � and never reaches a page, an event or a spec as bytes. **Renames
+  are off** (`--no-renames`): a moved file is a removal and an addition, two rows each with its own
+  patch, so a row's patch is the change to that path and nothing more. Dollars do not appear here
+  either — the Changes view is the surface where they are most tempting and least useful.
 
 ## A reconnect is not a reload
 
@@ -2149,18 +2158,20 @@ image is drawn and each is fetched only when scrolled near (`loading="lazy"`), s
 naming a hundred files costs the reader a hundred requests only if they scroll past a hundred. An
 image past the prose bound is absent because the prose it was in is.
 
-**An excerpt is highlighted as the file it was cut from**, numbered from where it was cut, with the
-lines the change added tinted. **Every excerpt links to its whole file** (`19e`): the changeset
-head's blob, through the same bounded `Forge.Git` reads the repository page uses (512 KB, text
-only), highlighted (§ The project's repository), the lines the change added tinted and the
-excerpt's lines marked in the margin, its neighbours in the change at the foot, and *‹
-Presentation* back to the paragraph it came from. **Its head — the way back, the path and its
-`+ −` — stays at the top of the view while the file scrolls**, and the file opens three lines above
-the first marked line, under that head, so the lines arrive with their context and their name. The file is the changeset's commit's and no
-other's: a path the branch gained later, or one outside the tree, is a miss like a path that never
-existed. **On a wide screen** the presentation reads at 680px on the left, its excerpts become
-links, and the right pane shows the whole file the paragraph in view points at, those lines
-marked, following as the reader scrolls; a file tab switches it by hand (`19g`).
+**An excerpt is coloured as the file it was cut from** (§ Colour in the browser), numbered from where it
+was cut, with the lines the change added tinted — **at any size of change**, because the tint is read
+from the hunks of the quoted files alone (`Forge.Git.hunks/4`, the headers of `git diff -U0` for one
+path from the ticket's base to the changeset's head), and not from a patch of the whole change. **Every
+excerpt links to its whole file** (`19e`): the file as the changeset's head has it, read a slice at a
+time with no size limit (§ Reading a change file by file), the lines the change added tinted and the
+excerpt's lines marked in the margin, its neighbours in the change at the foot, and *‹ Presentation*
+back to the paragraph it came from. **Its head — the way back, the path and its `+ −` — stays at the
+top of the view while the file scrolls**, and the file opens three lines above the first marked line,
+under that head, so the lines arrive with their context and their name. The file is the changeset's
+commit's and no other's: a path the branch gained later, or one outside the tree, says it is in
+neither of the two commits. **On a wide screen** the presentation reads at 680px on the left, its
+excerpts become links, and the right pane shows the whole file the paragraph in view points at, those
+lines marked, following as the reader scrolls; a file tab switches it by hand (`19g`).
 
 **The presentation ends where it ends.** It once ended in *What next*, the approval's two choice rows
 and a button of its own — a second control for the act the row beneath the top bar held, and a third
@@ -2169,7 +2180,7 @@ foot bar is on screen on every view, so a person who read to the end decides fro
 the sheet it opens asks for the note a rejection needs.
 
 **Files** is the file list with each file's `+ −` (`DiffStat`), never truncated; a row opens its
-patch in place, rows tinted for added and removed lines (16 % in dark, where 10 % was a few percent
+patch in place — read when it is opened, not before (§ Semantics that must not be lost) — rows tinted for added and removed lines (16 % in dark, where 10 % was a few percent
 of lightness, about 10 % in light) with a 2px edge in the line's own colour, numbered on their own
 side, lines wrapping rather than scrolling sideways. **An open patch keeps its file's row at the
 top while it is read.** When the approval
@@ -2185,8 +2196,9 @@ view with the inset edge, the first patch opens by itself, and the patches besid
 the counts — the two columns are not the same list twice.
 
 **Ask about this** is on each file row and each hunk header: a control beside the row, never inside
-a navigating region (§ The affordance rule). While a file's patch is open it is the hunks' alone —
-two of them 30px apart asked the same thing. On a chat it puts `path:line` into the composer's draft
+a navigating region (§ The affordance rule). **A row's names the file by its path alone**: the hunks are
+not read until the row is opened, and the first hunk's line is not the file's. While a file's patch is open
+it is the hunks' alone (`path:line`) — two of them 30px apart asked the same thing. On a chat it puts `path:line` into the composer's draft
 and switches to Talk. On a ticket there is no composer, so it goes to the ticket's most recent live
 conversation with the reference in its draft, or to `/chats/new` for the ticket with it in the
 first message when none is live — the reference travels in the URL and nothing is sent until the
@@ -3354,6 +3366,102 @@ with the reason in its title. **On a wide screen** New project (`/projects/new`)
 form in the column beside it, where after *Create it* the next steps (`11d`) take the form's
 place. Below a wide screen `/projects/new` is the form alone.
 
+### Reading a change file by file
+
+*Ticket 117; it holds for a ticket's Changes, a conversation's Changes and a repository commit alike.*
+
+**Files** opens as a list and nothing more: every file with its `+ −`, read from `git diff --numstat`
+with renames off, and no patch (`ForgeWeb.Diff.build/3`). **A row is a `<details>`** the reader owns (a
+patch of the page leaves it as it was left); opening it asks the list's component
+(`ForgeWeb.Diff.Files`) for that one file's patch at the pair of commits the list was drawn at, and
+closing it forgets the patch. An `open` that names another pair — the branch moved after the tap — does
+nothing, and the page asks again at the new pair; when the pair of a list moves, every open row is read
+again at the new pair, and one no longer in the change is dropped. A row that is open and has no patch is
+asked for on every patch of the page, which is how a reconnect and the wide screen's first row (opened by
+`.FilesIndex`) end with their patch. A binary file and a Git LFS file have no patch to read and their
+rows are as they were.
+
+**Past a file's bound** (5,000 changed lines or 1 MiB of patch; § Semantics that must not be lost) the
+row has no `<details>` and says *Too large to show here · Read it whole ›*; a patch over the byte bound
+found only when it is opened says the same in its place, with how large it is.
+
+**The whole-file view** (`ForgeWeb.WholeFile`) is where that link, an excerpt's *Whole file ›* and the
+commit page's `?whole=` lead; the repository page draws a file in one piece, up to 512 KB, and does not use it. It is a stream of rows read 400 at a time, in either direction, as the
+reader scrolls (an `IntersectionObserver` on the two ends with a screen's margin; the server answers
+`next` and `prev` for the window it drew), at most 1,600 in the page — loading past that drops the rows
+at the other end — and it opens at the place the address names: the line the reader was at (`at`, with
+`off` the pixels the line was from the head), an excerpt's lines, the first change on the Diff side or the
+first line. A file of 250,000 lines opens with nothing sent or drawn but the slice around that place
+(`Forge.Git.blob_lines/5` stops reading the blob after the slice — from its top, git cannot start in the
+middle of one — and `Forge.Git.hunks/4` reads the whole of git's diff of the file to keep only its
+headers). **A line is cut at 4,000 bytes** (`Forge.Git.max_line_bytes/0`) and ends with
+*… [line cut here]*, at a character: only that much of a line is ever *held* by the process that reads it, so a
+minified file of one line of 300 MB is not copied, coloured or sent whole (its bytes still pass through the
+read, so a window of it takes the time git takes to write them: memory is bounded, time is not).
+**No limit on the file's size.** A name git quotes (a tab, a quote, bytes that are not UTF-8) is carried by
+its row as `Forge.Git.printable_path/1` writes it and read back to what git has (`unquote_path/1`), and a
+name that begins with a dash is a path after `--` like any other (`{:path, …}`, `Forge.Git.Cli`). A binary file, a Git
+LFS file and a path in neither commit say so and have no rows; a deleted file says the change deletes it
+on the File side and has its lines on Diff; a file that is not UTF-8 is drawn with U+FFFD and says so.
+
+**File · Diff** is a two-link switch beside the path, changing nothing else: **File** is the file as the
+change leaves it, the lines it added tinted; **Diff** is the same file with the lines the change removed
+put back in place, each hunk's removed lines before the lines it added, as `git diff` prints them, tinted
+as a patch's removed lines are, with their own numbers and a `−` in the sign column. The address names
+the side, the pair of commits (`base`, `head`, read once and never looked up again, so a branch that
+moves under a reader changes nothing they are reading), the lines to mark and the line the reader is at,
+so a reload or a shared link shows the same place; the hook adds the line the reader is at to the
+switch's link when it is followed, so the other side opens at the same line within a few pixels.
+`ForgeWeb.WholeFile.Rows` is the arithmetic (pure, from the hunks of `git diff -U0`).
+
+**Assumptions written down because the refinement left them to the implementation:** the Files row's
+words are *Too large to show here · Read it whole ›*; the non-UTF-8 note is *This file is not UTF-8; what
+could not be read is shown as �.*; the removed lines on Diff are tinted with the removed-line tint of a
+patch and carry the number of the old line; a row's *Ask* names the path alone; the whole-file view
+inherits its head, back link and foot from the host page, which says whether *Files* or *‹ Presentation*
+is back; the colouring of the removed lines of Diff is by runs of consecutive removed lines, each from a
+fresh grammar state — approximate where a removed run opens inside a comment or a string, never wrong text.
+
+### Colour in the browser
+
+*Ticket 117. Reverses "highlighted on the server" (§ The project's repository).*
+
+The server **colours nothing**. It draws code as numbered plain rows (`ForgeWeb.Code`) and names the
+block's language as `data-code-lang`, the id of a grammar forge serves (`ForgeWeb.CodeLanguage`: whole
+names, an extension table written by hand — `.cs` is C#, `.vb`, `.bas`, `.cls`, `.frm` and `.vbs` are Visual
+Basic, `.heex` and `.eex` are HTML — and a shebang's interpreter; for a fenced block of a document, the
+info string's first word against the grammars' ids and the aliases they declare, so `cs`, `c#` and
+`csharp` are one). **The browser colours the lines near the screen** with Shiki (`assets/js/shiki.js`,
+loaded the first time a block needs it; its regular-expression engine is WebAssembly, so the page's
+Content-Security-Policy gains `'wasm-unsafe-eval'` and nothing else), by `assets/js/code_colour.js`:
+
+- **Only near the screen.** A block is coloured in pieces of 200 lines when one comes within 800px of the
+  viewport, a block at a time with a yield between blocks, so a file of any length costs what is on screen; the grammar's state is
+  carried from piece to piece, learnt from at most 2,000 lines (256 KiB) before a place the reader jumped
+  to (the whole-file view asks the server for them, `context`), and, in the whole-file view's stream, a piece coloured again from a changed
+  state when the state after it differs from what the next piece was coloured from.
+- **Four kinds of block** (`data-code-kind`): *lines* (a file or an excerpt), *patch* (a file's patch:
+  each hunk on its own, the removed lines as the old file and the rest as the new), *stream* (the whole-file
+  view's rows, by line number) and a document's *fence*.
+- **The colour follows the file, not the element.** The repository page draws each file it opens into the
+  same element, and the presentation's follow pane is one whole-file view whose path changes, so a block's
+  `data-code-lang` is read each time it is seen: a block whose language changed is a new block (its grammar,
+  its states and its colour dropped), and a line whose text changed under an element the browser already
+  watches (which fires no intersection of its own) queues its block again with the states it kept thrown
+  away. A Visual Basic file opened after a C# one is coloured as Visual Basic.
+- **Colour can only be added.** An unknown language, a grammar that does not load, a line of 2,000
+  characters or more, a script that fails: the code stays as the server drew it, numbered and tinted, and the
+  failure is a `console.warn`. A coloured run is applied only when the element's text is still what was
+  tokenised, and `LiveSocket`'s `dom.onBeforeElUpdated` keeps the colour of an element whose text a patch
+  did not change, so a redraw never leaves coloured code plain.
+- **Everything is served by forge itself**, never a CDN: the runtime is bundled into
+  `priv/static/assets/js/shiki.js`, and the grammars are the 361 files of `priv/static/shiki/langs/`
+  (9 MB; alias files re-export their grammar), vendored by `bin/vendor-shiki` from five pinned npm packages
+  whose integrity hashes the script checks; `bin/vendor-shiki` is the only thing that reads the network.
+- **Colours** are forge's own theme: seven marker colours the tokenizer gives and `code.css` maps to
+  `.syn-keyword`, `.syn-module`, `.syn-function`, `.syn-string`, `.syn-atom`, `.syn-number` and
+  `.syn-comment` over the `--syntax-*` tokens, at chroma 0.08 at most.
+
 ## The project's repository
 
 `/projects/:name/repo`, `10a`–`10f`, reached from the project's details. The project page says what
@@ -3417,8 +3525,8 @@ project page's figure, read there.
 
 **A file is drawn only when it is small enough and is text.** Its size is asked of git before its
 content ever is, so a file at or over **512 KB** says so instead and is never partially loaded.
-The whole file Changes opens is read by the same function (`ForgeWeb.Blob.read/3`), so the two
-cannot drift apart on either rule. A
+That is this page's rule (`ForgeWeb.Blob.read/3`); **the whole-file view Changes opens has no size
+limit** and is read a slice at a time instead (§ Reading a change file by file). A
 **binary** file is listed by name and its content is never rendered — not garbled, not previewed,
 not offered as a download. **A file whose content is a valid Git LFS pointer** — under 1024 bytes and one git-lfs's own decoder
 accepts (`ForgeWeb.Blob.read/3` answers `{:lfs, size}`) — is listed with a muted **LFS · 2.3 MB**
@@ -3427,7 +3535,7 @@ its pointer text is never drawn, and the content is not read from the object, re
 a download. **A file that only looks like a pointer is the ordinary file it is.** A commit's page
 lists an LFS file the same way. Neither limit is a failure the page reports: both are the row saying
 what the file is. Lines wrap rather than scrolling sideways, numbers take 28px, ligatures are off.
-A wrapped line's rest **hangs under its own indent and two more** (`Highlight.hang/1`), so it
+A wrapped line's rest **hangs under its own indent and two more** (`ForgeWeb.Code.hang/1`), so it
 never starts back at the code's first column, where it read as a new line of code.
 
 **Binary here means `ForgeCore.Document.text?/1`** — valid UTF-8 with no NUL, over the whole file —
@@ -3437,23 +3545,21 @@ with no NUL in it at all was drawn garbled, and one whose invalid byte reached t
 made the socket's serializer raise and took every LiveView on that connection down. The product
 already wrote this rule down, for this reason, where a document is read and where one is served.
 
-**Code is highlighted, on the server.** *Reverses an earlier decision ("no syntax colouring, by
-language or by anything else"), settled on the repository's ticket by the person who answered it,
-on the grounds that § Colour gives a hue only to something about the work and "this word is a
-keyword" would be a seventh meaning. The redesign's refinement reverses it, and keeps that
-reasoning's point by the palette: syntax colours are chroma 0.08 at most, so code never reads as
-status, and they are spent on nothing else.* `ForgeWeb.Highlight.file/2` highlights with Lumis in
-the language the file's name says — a shebang where the name says nothing, as for `bin/check` —
-emitting classes (no inline colours) that `code.css` maps to `--syntax-*`, and
-**falls back to plain, escaped text** over 100 KB, for a language it has no parser for, and on any
-error — logged as a warning, never an error. A file drawn in Changes' whole-file view is highlighted
-the same way.
+**Code is coloured, in the browser.** *Reverses "code is highlighted, on the server" (ticket 117), which
+itself reversed an earlier decision ("no syntax colouring, by language or by anything else"), settled
+on the repository's ticket by the person who answered it, on the grounds that § Colour gives a hue only
+to something about the work and "this word is a keyword" would be a seventh meaning. The redesign's
+refinement reversed that, and kept the reasoning's point by the palette: syntax colours are chroma 0.08
+at most, so code never reads as status, and they are spent on nothing else. The server's highlighter
+(Lumis, a NIF per language, a 100 KB bound and no C# or Visual Basic) is gone; § Colour in the browser
+says what replaced it.* A file the page draws is plain text the moment it arrives, in the language its
+name says (`ForgeWeb.CodeLanguage` — a shebang where the name says nothing, as for `bin/check`).
 
 **Opening a commit is its own page** (`10e`), `/projects/:name/repo/commits/:sha`: a back row,
 the commit's subject, short sha, author and age, the parent it is read against (a link to the
 parent's own page, carrying the same origin; *root commit* when there is none) and the size of the
 change, then the files it changed in the same file list a ticket's Changes draws
-(`ForgeWeb.Diff.file_table/1`, each row opening its wrapped patch in place), so a binary file in a
+(`ForgeWeb.Diff.file_table/1`, each row reading and opening its wrapped patch when it is opened, and linking to the file read whole — `?whole=<path>&side=diff` — when it is too large to open), so a binary file in a
 commit already reads *binary* with no attempted content. A commit is shown against its first parent, and a
 root commit against the empty tree, so the first commit in a repository opens like any other. Two
 arbitrary commits are not diffed against each other; only a commit's own change. The back row
@@ -3480,7 +3586,9 @@ of the sha**, which is the harder half of the same question: git reads any argum
 `/projects/:name/repo/commits/--output=config` truncated the project's own `HEAD` with one GET and
 `--output=../../x` wrote outside the repositories directory. Two guards answer it now. The general
 one is `Forge.Git.run/3`, which refuses a value the caller was handed when it begins with a dash,
-marked `{:data, value}` wherever one is passed as a whole argument. **The mark is fail-open and
+marked `{:data, value}` wherever one is passed as a whole argument (a path after `--` is `{:path, value}`
+instead, ticket 117: git reads no option after `--`, and `argv/1` accepts the mark only after a literal `--`
+in the same call, so a file named `-dash.txt` opens). **The mark is fail-open and
 that is a known trade-off, not a claim about safety**: a future caller who forgets it gets a hole
 and no error. The alternative — `run/3` refusing *any* dashed argument unless it is in a
 module-level allowlist of the flags this module uses — replaces an obligation at every call site
@@ -4677,6 +4785,15 @@ looked.
 
 ## Not built yet
 
+- **Reading a change file by file and colour in the browser** (ticket 117): headless Chromium checks that
+  C#, Visual Basic and Elixir are coloured, that colour survives a patch of the page and a reconnect, that
+  every request is to forge's own origin and that the File · Diff switch keeps the reader's line within a
+  few pixels. **Not verified:** a real phone's scroll (the slices load by an `IntersectionObserver` a
+  headless Chromium drives only by scrolling), iPhone Safari's WebAssembly under the new policy, the
+  grammars' timing on a slow phone and a real 649 KB / 157-file change from a real project.
+  `flake.nix`'s `platformDeps` hash changed with `mix.lock` (Lumis and the packages that came with it
+  are gone); it was learned with `nix build .#packages.x86_64-linux.forge.mixFodDeps` and the build
+  repeated with it.
 - **Pages** (ticket 66): what `pages.md` § Not built yet lists is not built here either.
 - **Access, on a real phone** (ticket 109): headless Chromium at a phone's size checks that the grant
   sheet's **Grant** is under no other element and inside the viewport at 375×667 and with the
@@ -4730,8 +4847,8 @@ previous note describes it.
 - **Talk**: the person's and the agent's bubbles are told apart by ground and by the speaker's
   heading, both full width, not by side — though on a phone the person's is set in 24px from the
   left, so a glance down the column says who spoke.
-- **Changes**: the whole file draws the lines the change added, tinted, and not the lines it took
-  out between them (`19e` draws both); the foot's neighbouring files are links, not a swipe.
+- **Changes**: the foot's neighbouring files are links, not a swipe. (The whole file's *Diff* side
+  draws the lines a change took out between the rest, as `19e` does.)
 - **The job page**: the job's chip sits in the dock above the strip, as the ticket's does, rather
   than in the strip's right slot.
 - **The repository**: the branch sheet's fold of a long group (`10b`'s *2 more*) and the age of a

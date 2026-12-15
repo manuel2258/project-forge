@@ -39,7 +39,7 @@ defmodule ForgeWeb.RepoLive do
 
   alias Forge.{Git, Projects, Tickets}
   alias Forge.Git.Url
-  alias ForgeWeb.{Blob, Diff, Format, Highlight}
+  alias ForgeWeb.{Blob, CodeLanguage, Diff, Format}
 
   # A page of history. Thirty because a repository with thousands of commits must never load
   # them all, and paging because every commit still has to be reachable.
@@ -664,7 +664,12 @@ defmodule ForgeWeb.RepoLive do
 
       <%= case @file do %>
         <% {:text, lines, _bytes} -> %>
-          <Highlight.code lines={lines} class="repo-code" id="file-code" />
+          <ForgeWeb.Code.code
+            lines={lines}
+            lang={CodeLanguage.for_path(@path, List.first(lines))}
+            class="repo-code"
+            id="file-code"
+          />
         <% {:lfs, _size} -> %>
           <p class="repo-empty" id="file-lfs">
             This file is stored with Git LFS. Its content is not shown here.
@@ -678,7 +683,7 @@ defmodule ForgeWeb.RepoLive do
     """
   end
 
-  defp size({:text, {_kind, lines}, bytes}),
+  defp size({:text, lines, bytes}),
     do: "#{bytes(bytes)} · #{count(length(lines), "line", "lines")}"
 
   defp size({:lfs, size}), do: Blob.lfs_label(size)

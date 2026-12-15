@@ -21,7 +21,7 @@ defmodule ForgeWeb.ChatViews do
 
   alias Forge.{Events, Jobs}
   alias ForgeCore.Workflow.Resources
-  alias ForgeWeb.{AccessWords, Actions, Diff, FileType, Format, Transcript, WorkScreen}
+  alias ForgeWeb.{AccessWords, Actions, Diff, FileType, Format, Transcript, WholeFile, WorkScreen}
   alias ForgeWeb.Components.{Access, StepAccept}
   alias ForgeWeb.Operator.Actions, as: OperatorActions
 
@@ -523,14 +523,24 @@ defmodule ForgeWeb.ChatViews do
       <p class="text-sm text-ink-3">The files and commits are below, unchanged.</p>
     </section>
 
-    <section class={@conflict && "mt-8"}>
+    <section :if={!whole?(assigns)} class={@conflict && "mt-8"}>
       <.eyebrow>What it changed</.eyebrow>
       <div class="mt-3">
-        <Diff.file_table :if={@diff} diff={@diff} ask="ask" />
+        <Diff.file_table
+          :if={@diff}
+          repo={Forge.Projects.repo_path(@project)}
+          diff={@diff}
+          ask="ask"
+          whole_href={whole_href(@chat_id, @diff)}
+        />
         <p :if={!@diff} class="text-sm/[1.55] text-ink-2">
           There is no branch to compare: a merge deletes it, and so does ending.
         </p>
       </div>
+    </section>
+
+    <section :if={whole?(assigns)} id="chat-whole-file" class={["changes-file", @conflict && "mt-8"]}>
+      <.whole_file {assigns} />
     </section>
 
     <WorkScreen.commits commits={@commits} now={@at} />
@@ -539,6 +549,71 @@ defmodule ForgeWeb.ChatViews do
     <p :if={@diff && @merged} id="chat-merged" class="mt-8 text-sm/[1.55] text-ink-2">
       Already on {@project.default_branch}.
     </p>
+    """
+  end
+
+  # A file opened whole, when the address names one and there is a branch to read it from.
+  defp whole?(%{whole: %{file: file}, diff: %{base: _base}}), do: file != nil
+  defp whole?(_assigns), do: false
+
+  @doc """
+  Where a path's whole-file view is, on its diff side, from the conversation's list: at the pair
+  the list was read at (`ForgeWeb.Changes.whole_href/2` is the ticket's).
+  """
+  @spec whole_href(String.t(), map()) :: (String.t() -> String.t())
+  def whole_href(chat_id, diff) do
+    fn path ->
+      ~p"/chats/#{chat_id}" <>
+        "?" <>
+        URI.encode_query(
+          tab: "changes",
+          file: path,
+          side: "diff",
+          base: diff.base,
+          head: diff.head
+        )
+    end
+  end
+
+  defp whole_file(assigns) do
+    whole = assigns.whole
+    {base, head} = whole.pair || {assigns.diff.base, assigns.diff.head}
+    chat = ~p"/chats/#{assigns.chat_id}"
+
+    assigns =
+      assign(assigns,
+        base: base,
+        head: head,
+        stat:
+          case Enum.find(assigns.diff.files, &(elem(&1, 0) == whole.file)) do
+            {_path, added, removed} when is_integer(added) -> {added, removed}
+            _binary_or_none -> nil
+          end,
+        address: fn extra ->
+          chat <>
+            "?" <>
+            URI.encode_query(
+              [tab: "changes", file: whole.file] ++ extra ++ [base: base, head: head]
+            )
+        end,
+        back: chat <> "?tab=changes"
+      )
+
+    ~H"""
+    <WholeFile.page
+      id="chat-file-view"
+      repo={Forge.Projects.repo_path(@project)}
+      base={@base}
+      head={@head}
+      path={@whole.file}
+      side={@whole.side}
+      at={@whole.at}
+      off={@whole.off}
+      back_label="Files"
+      back_href={@back}
+      stat={@stat}
+      address={@address}
+    />
     """
   end
 
@@ -598,7 +673,13 @@ defmodule ForgeWeb.ChatViews do
           <.eyebrow>What it changed</.eyebrow>
           <Diff.stat diff={@diff} />
         </div>
-        <Diff.file_table :if={@diff} diff={@diff} id="aside-files" />
+        <Diff.file_table
+          :if={@diff}
+          repo={Forge.Projects.repo_path(@project)}
+          diff={@diff}
+          id="aside-files"
+          whole_href={whole_href(@chat_id, @diff)}
+        />
         <p :if={!@diff} class="mt-2 text-sm/[1.55] text-ink-2">
           There is no branch to compare: a merge deletes it, and so does ending.
         </p>

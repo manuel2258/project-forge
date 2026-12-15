@@ -75,7 +75,7 @@ Two lines frame the top bar on every signed-in screen:
 - Grouped lists (proposals): source header with select-all checkbox, members indented on a 1px rail (`8a`).
 
 ### 3.8 Code
-Server-side highlighting (`10g` plan): `ForgeWeb.Highlight.file/2`, `:lumis`, classes → `--syntax-*` vars, plain fallback over 100 KB / unknown / error. Lines wrap, ligatures off, 28px gutter. Diffs: green/red row tints at 10%.
+Colour in the browser (ticket 117, which reverses the `10g` plan's server-side highlighting): the server draws code plain and names its language (`ForgeWeb.CodeLanguage`); Shiki (vendored, served by forge) colours the lines near the screen with markers → `.syn-*` classes → `--syntax-*` vars, plain when anything fails. Lines wrap, ligatures off, 28px gutter. Diffs: green/red row tints at 10%.
 
 ## 4. Colour
 
@@ -133,7 +133,7 @@ Syntax (dark): keyword `76% .08 320`, module `84% .05 200`, function `88% .04 26
 - Reject requires a note (`18c`); reviewer summary (`18a`).
 - Usage pace projection, 15-minute and per-day spend history, per-item / project / model breakdown (`22e`, `23a`).
 - Remember last sign-in method on the device (`21m`, optional).
-- `:lumis` precompiled binary on the deploy image (`10g`).
+- ~~`:lumis` precompiled binary on the deploy image (`10g`)~~ — gone with the server-side highlighting (ticket 117).
 
 ## 8. Check against the code
 - Project naming rule (`11c`); new-ticket fields (`12e`); machine states (`12f`).

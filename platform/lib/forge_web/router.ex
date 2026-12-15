@@ -6,7 +6,11 @@ defmodule ForgeWeb.Router do
 
   # Documents are agent-written: no remote images or scripts, whatever the sanitizer lets
   # through. Inline script and style are what the generated layout and LiveView need.
-  @csp "default-src 'self'; img-src 'self' data:; script-src 'self' 'unsafe-inline'; " <>
+  # `'wasm-unsafe-eval'` is for the highlighter's regular-expression engine (WebAssembly, compiled
+  # from bytes inlined in `shiki.js`, which forge serves itself): it allows WebAssembly and no `eval`
+  # (`docs/design/ui.md` § Colour in the browser).
+  @csp "default-src 'self'; img-src 'self' data:; " <>
+         "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; " <>
          "style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; " <>
          "base-uri 'self'; form-action 'self'"
 

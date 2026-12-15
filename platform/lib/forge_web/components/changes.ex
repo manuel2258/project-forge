@@ -12,14 +12,16 @@ defmodule ForgeWeb.Changes do
   the questions answered and the ticket's usage.
 
   What each sub-view reads is read only while that sub-view is on screen: a presentation is
-  paragraphs of Markdown and some git, the whole file a bounded read and a highlight, the
-  documents a render each, and the ticket's page loads again on every change to the ticket.
+  paragraphs of Markdown and some git, Files the list of the change and nothing of any file's patch
+  (a row's own is read when it is opened, `ForgeWeb.Diff.Files`), the whole file a slice at a time
+  as it is scrolled (`ForgeWeb.WholeFile`), the documents a render each, and the ticket's page loads
+  again on every change to the ticket.
   """
 
   use ForgeWeb, :html
 
   alias Forge.{Artifacts, Projects}
-  alias ForgeWeb.{Blob, Diff, FileType, Format, Highlight, Presentation, WorkScreen}
+  alias ForgeWeb.{Diff, FileType, Format, Presentation, WholeFile, WorkScreen}
   alias Phoenix.LiveView.JS
 
   @subs ~w(presentation files commits)
@@ -27,8 +29,14 @@ defmodule ForgeWeb.Changes do
   # -- the page's state ----------------------------------------------------------------------
 
   @doc """
-  What the address says about Changes: the sub-view, the file opened whole, the lines to mark in
-  it and the paragraph it was opened from. Anything else in the address is ignored.
+  What the address says about Changes: the sub-view, the file opened whole, the lines to mark
+  in it and the paragraph it was opened from, and for the whole file its `side` (`file` or `diff`),
+  the pair of commits `base` and `head` it is read at, and where the reader was (`at`, `off`).
+  Anything else in the address is ignored.
+
+  **The pair is full-length hex or nothing** (`pair/1`): it is read in the repository of this
+  project, which any member can already read at any commit, and it goes into no command but git's
+  object names. A link without one reads the file at the pair the list was read at.
   """
   @spec params(map()) :: map()
   def params(params) do
@@ -36,7 +44,11 @@ defmodule ForgeWeb.Changes do
       sub: if(params["sub"] in @subs, do: params["sub"]),
       file: blank_to_nil(params["file"]),
       lines: Presentation.range(params["lines"]),
-      para: para(params["para"])
+      para: para(params["para"]),
+      side: if(params["side"] == "diff", do: :diff, else: :file),
+      pair: pair(params["base"], params["head"]),
+      at: number(params["at"]),
+      off: number(params["off"])
     }
   end
 
@@ -45,6 +57,22 @@ defmodule ForgeWeb.Changes do
     do: if(Regex.match?(~r/\Apara-\d{1,4}-\d{1,6}\z/, value), do: value)
 
   defp para(_none), do: nil
+
+  defp pair(base, head) when is_binary(base) and is_binary(head),
+    do: if(object_name?(base) and object_name?(head), do: {base, head})
+
+  defp pair(_base, _head), do: nil
+
+  # A commit's name in full — 40 hex digits, or 64 — and not an abbreviation or a ref: the pair comes
+  # off the address and is what every slice is read at.
+  defp object_name?(value), do: Regex.match?(~r/\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/, value)
+
+  # Seven digits at most, as a range's: a number off the address is never arithmetic on a megabyte.
+  defp number(value) when is_binary(value) do
+    if Regex.match?(~r/\A\d{1,7}\z/, value), do: String.to_integer(value)
+  end
+
+  defp number(_none), do: nil
 
   defp blank_to_nil(value) when value in [nil, ""], do: nil
   defp blank_to_nil(value) when is_binary(value), do: value
@@ -136,16 +164,21 @@ defmodule ForgeWeb.Changes do
   defp head(changeset), do: Artifacts.commit(changeset)
 
   defp presentations(assigns, base, repo) do
-    added = if assigns.diff[:head] == base.head, do: Diff.added_lines(assigns.diff), else: %{}
-
     key =
-      {base.head, assigns.diff[:head],
+      {base.head, assigns.ticket.base_commit,
        for(a <- assigns.artifacts, a.artifact.kind == :presentation, a.latest, do: a.latest.id)}
 
     shown =
       if key == assigns.changes_key and assigns.changes,
         do: assigns.changes.presentations,
-        else: Presentation.build(assigns.project, assigns.ticket, repo, base.head, added)
+        else:
+          Presentation.build(
+            assigns.project,
+            assigns.ticket,
+            repo,
+            base.head,
+            assigns.ticket.base_commit
+          )
 
     {%{base | presentations: shown}, key}
   end
@@ -157,11 +190,11 @@ defmodule ForgeWeb.Changes do
     })
   end
 
-  # The whole file, at the changeset's commit — or, before there is one, at the branch's head,
-  # which is what Files is showing then.
-  defp files(%{changes_params: %{file: path}} = assigns, base, repo) do
-    at = base.head || assigns.diff[:head]
-    %{base | file: %{path: path, at: at, whole: Blob.read(repo, at, path)}}
+  # The whole file, at the pair the address names — or, with none, at the ticket's base and the
+  # changeset's commit, or before there is one the branch's head, which is what Files is showing then.
+  defp files(%{changes_params: %{file: path} = params} = assigns, base, _repo) do
+    {from, to} = params.pair || {assigns.ticket.base_commit, base.head || assigns.diff[:head]}
+    %{base | file: %{path: path, base: from, head: to}}
   end
 
   # The chain the change was built from, in the order it was written, each marked with whether a
@@ -185,22 +218,16 @@ defmodule ForgeWeb.Changes do
 
   @doc """
   `changes:follow`: the file the wide screen's pane shows (`19g`), sent by the paragraph that
-  comes into view and by the pane's file tabs. Reads one bounded file at the changeset's commit
-  and writes nothing.
+  comes into view and by the pane's file tabs. Reads nothing: the pane is a whole-file view
+  (`ForgeWeb.WholeFile`) of the changeset's commit, which reads its own slices as it is scrolled.
   """
   @spec follow(Phoenix.LiveView.Socket.t(), map()) :: Phoenix.LiveView.Socket.t()
   def follow(%{assigns: assigns} = socket, %{"path" => path} = params) when is_binary(path) do
     lines = Presentation.range(params["lines"])
 
     case assigns.follow do
-      %{path: ^path, lines: ^lines} ->
-        socket
-
-      _other ->
-        head = head(assigns.changeset)
-        repo = Projects.repo_path(assigns.project)
-        whole = Blob.read(repo, head, path)
-        Phoenix.Component.assign(socket, follow: %{path: path, lines: lines, whole: whole})
+      %{path: ^path, lines: ^lines} -> socket
+      _other -> Phoenix.Component.assign(socket, follow: %{path: path, lines: lines})
     end
   end
 
@@ -213,6 +240,7 @@ defmodule ForgeWeb.Changes do
     assigns =
       assign(assigns,
         path: ~p"/tickets/#{assigns.project.name}/#{assigns.ticket.number}",
+        repo: Projects.repo_path(assigns.project),
         files: Diff.file_count(assigns.diff)
       )
 
@@ -285,7 +313,10 @@ defmodule ForgeWeb.Changes do
               sub: "files",
               file: quoted.path,
               lines: "#{quoted.from}-#{quoted.to}",
-              para: para
+              para: para,
+              side: "file",
+              base: assigns.ticket.base_commit,
+              head: assigns.changes.head
             )
         end
       )
@@ -323,12 +354,16 @@ defmodule ForgeWeb.Changes do
           </button>
           <span class="changes-follow-hint">follows the paragraph in view</span>
         </nav>
-        <.file_body
-          :if={@follow}
+        <.live_component
+          :if={@follow && @changes.head}
+          module={WholeFile}
+          id="changes-follow-file"
+          repo={@repo}
+          base={@ticket.base_commit}
+          head={@changes.head}
           path={@follow.path}
-          whole={@follow.whole}
-          lines={@follow.lines}
-          added={added(@diff, @changes.head, @follow.path)}
+          side={:file}
+          marked={@follow.lines}
         />
       </aside>
     </div>
@@ -376,163 +411,86 @@ defmodule ForgeWeb.Changes do
     """
   end
 
-  defp added(diff, head, path) do
-    if diff[:head] == head,
-      do: Map.get(Diff.added_lines(diff), path, MapSet.new()),
-      else: MapSet.new()
-  end
-
   defp whole_file(assigns) do
     file = assigns.changes.file
     paths = for {path, _added, _removed} <- assigns.diff[:files] || [], do: path
     index = Enum.find_index(paths, &(&1 == file.path))
+    params = assigns.changes_params
+    path = assigns.path
+
+    # The address of this same view, which `WholeFile.page/1` adds the side to.
+    address = fn extra ->
+      "#{path}?" <>
+        URI.encode_query(
+          [tab: "changes", sub: "files", file: file.path] ++
+            extra ++ [base: file.base, head: file.head]
+        )
+    end
 
     assigns =
       assign(assigns,
         file: file,
-        stat: Enum.find(assigns.diff[:files] || [], &(elem(&1, 0) == file.path)),
+        stat: stat(assigns.diff, file.path),
         index: index,
         count: length(paths),
         previous: index && index > 0 && Enum.at(paths, index - 1),
         next: index && Enum.at(paths, index + 1),
+        marked: params.lines,
+        address: address,
+        neighbour: fn file_path ->
+          "#{path}?" <>
+            URI.encode_query(
+              tab: "changes",
+              sub: "files",
+              file: file_path,
+              side: params.side,
+              base: file.base,
+              head: file.head
+            )
+        end,
         back:
-          if(assigns.changes_params.para,
-            do: "#{assigns.path}?tab=changes&sub=presentation##{assigns.changes_params.para}"
+          if(params.para,
+            do: "#{path}?tab=changes&sub=presentation##{params.para}"
           )
       )
 
     ~H"""
-    <section
-      id="changes-file"
-      class="changes-file"
-      data-path={@file.path}
-      phx-hook=".ScrollToMark"
-    >
-      <header class="changes-file-head">
-        <.link :if={@back} id="changes-back" patch={@back} class="changes-back">‹ Presentation</.link>
-        <.link
-          :if={!@back}
-          id="changes-back"
-          patch={"#{@path}?tab=changes&sub=files"}
-          class="changes-back"
-        >
-          ‹ Files
-        </.link>
-        <Diff.path_name path={@file.path} />
-        <span :if={@stat && is_integer(elem(@stat, 1))} class="changes-file-stat">
-          <.diff_stat added={elem(@stat, 1)} removed={elem(@stat, 2)} />
-        </span>
-      </header>
-
-      <.file_body
+    <section id="changes-file" class="changes-file" data-path={@file.path}>
+      <WholeFile.page
+        id="changes-file-view"
+        repo={@repo}
+        base={@file.base}
+        head={@file.head}
         path={@file.path}
-        whole={@file.whole}
-        lines={@changes_params.lines}
-        added={added(@diff, @file.at, @file.path)}
+        side={@changes_params.side}
+        at={@changes_params.at}
+        off={@changes_params.off}
+        marked={@marked}
+        back_label={if @back, do: "Presentation", else: "Files"}
+        back_href={@back || "#{@path}?tab=changes&sub=files"}
+        stat={@stat}
+        address={@address}
       />
+      <p :if={@marked} class="changes-file-note">The lines the presentation showed are marked.</p>
 
       <nav :if={@index} class="changes-file-foot" aria-label="Neighbouring files">
-        <.link
-          :if={@previous}
-          patch={"#{@path}?#{URI.encode_query(tab: "changes", sub: "files", file: @previous)}"}
-          class="changes-file-prev"
-        >
+        <.link :if={@previous} patch={@neighbour.(@previous)} class="changes-file-prev">
           ‹ {Path.basename(@previous)}
         </.link>
         <span class="changes-file-at">{@index + 1} of {@count}</span>
-        <.link
-          :if={@next}
-          patch={"#{@path}?#{URI.encode_query(tab: "changes", sub: "files", file: @next)}"}
-          class="changes-file-next"
-        >
+        <.link :if={@next} patch={@neighbour.(@next)} class="changes-file-next">
           {Path.basename(@next)} ›
         </.link>
       </nav>
     </section>
-
-    <script :type={Phoenix.LiveView.ColocatedHook} name=".ScrollToMark">
-      // A file opened from an excerpt opens at the lines it showed (`19e`), once per file: a
-      // patch of the same file leaves the reader where they scrolled to. It lands three lines
-      // above the first marked one, under the sticky head, so the file's name and the way back
-      // are on screen with the lines and the lines are read in their context (UX pass, B3).
-      const ABOVE = 3
-
-      export default {
-        mounted() { this.go() },
-        updated() { if (this.el.dataset.path !== this.path) this.go() },
-        go() {
-          this.path = this.el.dataset.path
-          let line = this.el.querySelector(".code-line--marked")
-          for (let i = 0; line && i < ABOVE && line.previousElementSibling; i++) {
-            line = line.previousElementSibling
-          }
-          if (line) line.scrollIntoView({block: "start"})
-        }
-      }
-    </script>
     """
   end
 
-  attr :path, :string, required: true
-  attr :whole, :any, required: true
-  attr :lines, :any, required: true, doc: "the range to mark, or nil"
-  attr :added, :any, required: true, doc: "the lines the change added"
-
-  # One file, whole: highlighted, the lines the change added tinted and the lines an excerpt
-  # showed marked in the margin — or why it is not drawn.
-  defp file_body(%{whole: {:text, lines, _bytes}} = assigns) do
-    # The marked range off the address is cut to the file before it is walked: seven digits
-    # is a range of ten million lines. Without the cut the same rows are marked, only after a
-    # walk of the whole range — time and memory, which no assertion here can see, so dropping it
-    # is an equivalent mutant as far as a test goes.
-    marked =
-      case assigns.lines do
-        first..last//_ ->
-          Map.new(max(first, 1)..min(last, length(elem(lines, 1)))//1, &{&1, "code-line--marked"})
-
-        nil ->
-          %{}
-      end
-
-    marks =
-      assigns.added
-      |> Map.new(&{&1, "code-line--add"})
-      |> Map.merge(marked, fn _number, added, mark -> "#{added} #{mark}" end)
-
-    assigns = assign(assigns, code: lines, marks: marks)
-
-    ~H"""
-    <Highlight.code lines={@code} marks={@marks} class="changes-file-code" id="changes-file-code" />
-    <p :if={@lines} class="changes-file-note">The lines the presentation showed are marked.</p>
-    """
-  end
-
-  defp file_body(%{whole: {:too_large, bytes}} = assigns) do
-    assigns = assign(assigns, bytes: bytes)
-
-    ~H"""
-    <p class="changes-empty">{Blob.too_large(@path, @bytes)}</p>
-    """
-  end
-
-  defp file_body(%{whole: {:lfs, size}} = assigns) do
-    assigns = assign(assigns, label: Blob.lfs_label(size))
-
-    ~H"""
-    <p class="changes-empty">{@path} is stored with Git LFS ({@label}); it is not shown here.</p>
-    """
-  end
-
-  defp file_body(%{whole: :binary} = assigns) do
-    ~H"""
-    <p class="changes-empty">{@path} is not text this page can draw.</p>
-    """
-  end
-
-  defp file_body(assigns) do
-    ~H"""
-    <p class="changes-empty">{@path} is not in this changeset's commit.</p>
-    """
+  defp stat(diff, path) do
+    case Enum.find(diff[:files] || [], &(elem(&1, 0) == path)) do
+      {_path, added, removed} when is_integer(added) -> {added, removed}
+      _binary_or_none -> nil
+    end
   end
 
   defp files_view(assigns) do
@@ -572,7 +530,13 @@ defmodule ForgeWeb.Changes do
 
         <.will_commit decision={@decision} />
 
-        <Diff.file_table :if={@diff} diff={@diff} ask="ask" />
+        <Diff.file_table
+          :if={@diff}
+          repo={@repo}
+          diff={@diff}
+          ask="ask"
+          whole_href={whole_href(@path, @diff)}
+        />
         <p :if={!@diff} class="changes-empty">Its branch is not in the repository.</p>
 
         <.needs {assigns} />
@@ -616,6 +580,26 @@ defmodule ForgeWeb.Changes do
       }
     </script>
     """
+  end
+
+  @doc """
+  Where a path's whole-file view is, on its diff side, opened at its first change: a Files row whose
+  patch is too large to draw in place leads here. The pair is the list's, so the view reads what the
+  list counted, whatever the branch does meanwhile.
+  """
+  @spec whole_href(String.t(), map()) :: (String.t() -> String.t())
+  def whole_href(path, diff) do
+    fn file ->
+      "#{path}?" <>
+        URI.encode_query(
+          tab: "changes",
+          sub: "files",
+          file: file,
+          side: "diff",
+          base: diff.base,
+          head: diff.head
+        )
+    end
   end
 
   attr :decision, :any, required: true

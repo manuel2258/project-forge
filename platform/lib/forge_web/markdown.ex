@@ -155,6 +155,22 @@ defmodule ForgeWeb.Markdown do
     end
   end
 
+  # A fenced block's info string (`md` keeps it as the `code`'s class) becomes the language the
+  # browser colours it in (`ForgeWeb.CodeLanguage.for_fence/1`, `docs/design/ui.md` § Colour in the
+  # browser): the id of a grammar forge serves, or nothing. What the author typed is never a class.
+  defp walk({:pre, attrs, [{:code, %{class: info} = code, children}]}, resolved, in_link?)
+       when is_list(children) do
+    code = Map.delete(code, :class)
+
+    code =
+      case ForgeWeb.CodeLanguage.for_fence(info) do
+        nil -> code
+        id -> Map.put(code, :"data-code-lang", id)
+      end
+
+    [{:pre, attrs, Enum.flat_map([{:code, code, children}], &walk(&1, resolved, in_link?))}]
+  end
+
   defp walk({tag, attrs, children}, resolved, in_link?) when is_list(children),
     do: [{tag, attrs, Enum.flat_map(children, &walk(&1, resolved, in_link?))}]
 

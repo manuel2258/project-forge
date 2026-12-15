@@ -147,12 +147,12 @@
   --overlay-soft: oklch(30% 0.020 255 / .25);
   --toast-bg: oklch(23% 0.020 255);
   --toast-ink: oklch(97% 0.004 250);
-  --syntax-keyword: oklch(45% 0.10 320);
+  --syntax-keyword: oklch(45% 0.08 320);
   --syntax-module: oklch(45% 0.07 200);
   --syntax-function: oklch(40% 0.06 260);
-  --syntax-string: oklch(45% 0.09 110);
+  --syntax-string: oklch(45% 0.08 110);
   --syntax-atom: oklch(45% 0.08 175);
-  --syntax-number: oklch(45% 0.10 345);
+  --syntax-number: oklch(45% 0.08 345);
   --syntax-comment: oklch(22% 0.025 255 / .45);
 }
 

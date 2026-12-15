@@ -1,6 +1,6 @@
-/* Highlighted code (docs/design/ui.md § The project's repository): the --syntax-* tokens.
+/* Code (docs/design/ui.md § The project's repository, § Colour in the browser): the --syntax-* tokens.
 
-   `ForgeWeb.Highlight.code/1` draws a file as rows of a 28px number gutter and the line's text.
+   `ForgeWeb.Code.code/1` draws a file as rows of a 28px number gutter and the line's text.
    Lines wrap rather than scroll sideways, and the gutter is never part of a selection, so what a
    reader copies is the file. Ligatures are off, as for every `pre` (base.css): `|>` drawn as a
    triangle is not what the file says. */
@@ -29,7 +29,7 @@
 .code-text {
   flex: 1;
   min-width: 0;
-  /* A wrapped line hangs under its own indent (`Highlight.hang/1`): the first row starts where
+  /* A wrapped line hangs under its own indent (`Code.hang/1`): the first row starts where
      the file says, the rest from `--hang`. */
   padding-left: var(--hang, 2ch);
   text-indent: calc(-1 * var(--hang, 2ch));
@@ -37,40 +37,20 @@
   overflow-wrap: anywhere;
 }
 
-/* Lumis's classes are its capture names with the dots made dashes (`l-keyword-function`,
-   `l-string-special-symbol`), one class per span. Each rule takes a capture and everything under
-   it by prefix; a later, longer prefix overrides an earlier, shorter one. What is not named here —
-   variables, operators, punctuation, properties — stays ink: six hues for the words that carry
-   the structure, at chroma .08 at most, so code never reads as status (tokens.css). */
-.code [class^="l-keyword"] { color: var(--syntax-keyword); }
-
-.code [class^="l-module"],
-.code [class^="l-type"],
-.code [class^="l-constructor"],
-.code [class^="l-namespace"],
-.code [class^="l-tag"] { color: var(--syntax-module); }
-
-.code [class^="l-function"] { color: var(--syntax-function); }
-
-.code [class^="l-string"],
-.code [class^="l-character"],
-.code [class^="l-markup-raw"],
-.code [class^="l-markup-link"],
-.code [class^="l-diff-plus"] { color: var(--syntax-string); }
-
-/* Elixir's atoms and keyword keys are `string.special.symbol`, so this follows `l-string`. */
-.code [class^="l-string-special-symbol"],
-.code [class^="l-constant"],
-.code [class^="l-boolean"],
-.code [class^="l-label"],
-.code [class^="l-attribute"],
-.code [class^="l-tag-attribute"] { color: var(--syntax-atom); }
-
-.code [class^="l-number"],
-.code [class^="l-diff-minus"] { color: var(--syntax-number); }
-
-.code [class^="l-markup-heading"] { color: var(--syntax-keyword); font-weight: 600; }
-.code [class^="l-markup-strong"] { font-weight: 600; }
-.code [class^="l-markup-italic"] { font-style: italic; }
-
-.code [class^="l-comment"] { color: var(--syntax-comment); font-style: italic; }
+/* The browser colours code (`assets/js/code_colour.js`, Shiki) and marks each coloured run with
+   one of these classes, which take the design's `--syntax-*` tokens in both themes. What is not
+   named here — variables, operators, punctuation, properties — stays ink: six hues for the words that
+   carry the structure, at chroma .08 at most, so code never reads as status (tokens.css). Code
+   with no class at all is plain, which is what every failure of the colouring leaves. */
+.code .syn-keyword, .diff-patch .syn-keyword, .doc pre .syn-keyword { color: var(--syntax-keyword); }
+.code .syn-module, .diff-patch .syn-module, .doc pre .syn-module { color: var(--syntax-module); }
+.code .syn-function, .diff-patch .syn-function, .doc pre .syn-function { color: var(--syntax-function); }
+.code .syn-string, .diff-patch .syn-string, .doc pre .syn-string { color: var(--syntax-string); }
+.code .syn-atom, .diff-patch .syn-atom, .doc pre .syn-atom { color: var(--syntax-atom); }
+.code .syn-number, .diff-patch .syn-number, .doc pre .syn-number { color: var(--syntax-number); }
+.code .syn-comment, .diff-patch .syn-comment, .doc pre .syn-comment {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+.code .syn-b, .diff-patch .syn-b, .doc pre .syn-b { font-weight: 600; }
+.code .syn-i, .diff-patch .syn-i, .doc pre .syn-i { font-style: italic; }

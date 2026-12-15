@@ -77,6 +77,35 @@
   /* A line the change added, a line an excerpt showed: the row tinted, the margin marked. */
   .code-line--add { background: var(--diff-add); }
   .code-line--marked { box-shadow: inset 2px 0 0 var(--link); }
+  /* The whole-file view's Diff side: a line the change removed, put back in place, tinted and edged
+     like a patch's own (`--danger` is the edge, the wash the row's). */
+  .code-line--del { background: var(--diff-del); box-shadow: inset 2px 0 0 var(--danger); }
+  .code-line--add.code-line--marked { box-shadow: inset 2px 0 0 var(--link); }
+  .code-sign { flex: none; width: 2ch; color: var(--ink-3); text-align: center; user-select: none; }
+  .code-line--add .code-sign { color: var(--success); }
+  .code-line--del .code-sign { color: var(--danger); }
+  .wf { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
+  .wf-switch { margin-left: auto; }
+  .changes-file-stat + .wf-switch { margin-left: 0; }
+  .wf-rows { min-width: 0; }
+  /* The end of what is loaded, while the next slice comes: one muted row, never a spinner. */
+  .wf-edge { padding: 8px 12px; color: var(--ink-3); font-family: var(--font-sans); font-size: 12.5px; }
+  .wf-note, .diff-note {
+    padding: 8px 12px;
+    border-left: 2px solid var(--border);
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+  .diff-note a { color: var(--link); }
+  .diff-note--past { margin: 0 0 8px; padding-top: 0; border-left: 0; color: var(--ink-3); }
+  /* An open row whose patch has not come yet says so, in its place (`ForgeWeb.Diff.Files`). */
+  .diff-details[open]:not([data-loaded])::after {
+    display: block;
+    padding: 8px 12px;
+    color: var(--ink-3);
+    content: "Reading this file's change…";
+    font-size: 12.5px;
+  }
 
   /* The wide pane is not drawn below 1440: the excerpts are the source there. */
   .changes-follow { display: none; }

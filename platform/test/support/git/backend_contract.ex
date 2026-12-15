@@ -898,6 +898,260 @@ defmodule Forge.Git.BackendContract do
         assert {:ok, %{}} = Git.lfs_changes(repo, gone, gone)
       end
 
+      # What the Files view reads ---------------------------------------------------------------
+
+      test "with renames off, a moved file is a removal and an addition, in the list and the patch",
+           %{repo: repo, base: base} do
+        head = commit(repo, %{"dir/b.txt" => nil, "moved.txt" => "bee\n"})
+
+        assert {:ok, [{"dir/b.txt", 0, 1}, {"moved.txt", 1, 0}]} =
+                 Git.diff_stat(repo, base, head, renames: false)
+
+        assert {:ok, patch} = Git.diff(repo, base, head, [], renames: false)
+        assert patch =~ "deleted file mode 100644"
+        assert patch =~ "new file mode 100644"
+        refute patch =~ "rename from"
+      end
+
+      test "a path given to diff is literal: a star is a star", %{repo: repo, base: base} do
+        head = commit(repo, %{"g*.txt" => "star\n", "gx.txt" => "ex\n"})
+
+        assert {:ok, patch} = Git.diff(repo, base, head, ["g*.txt"])
+        assert patch =~ "diff --git a/g*.txt b/g*.txt"
+        refute patch =~ "gx.txt"
+        assert {:ok, ""} = Git.diff(repo, base, head, ["g?.txt"])
+        assert {:ok, ""} = Git.diff(repo, base, head, [":(glob)*.txt"])
+      end
+
+      test "max_bytes accepts a patch of exactly that size and refuses one byte more", %{
+        repo: repo,
+        base: base
+      } do
+        head = commit(repo, %{"a.txt" => "one\ntwo\n", "new.txt" => "n\n"})
+        {:ok, patch} = Git.diff(repo, base, head)
+        size = byte_size(patch)
+
+        assert {:ok, ^patch} = Git.diff(repo, base, head, [], max_bytes: size)
+        assert {:error, {:too_large, max}} = Git.diff(repo, base, head, [], max_bytes: size - 1)
+        assert max == size - 1
+        assert {:ok, ^patch} = Git.diff(repo, base, head, [], max_bytes: size + 1)
+        assert {:error, {_, _}} = Git.diff(repo, base, "nope", [], max_bytes: 10)
+      end
+
+      defp numbered_lines(range, replace \\ %{}) do
+        Enum.map_join(range, fn n -> Map.get(replace, n, "l#{n}") <> "\n" end)
+      end
+
+      test "hunks of a modified, an added and a deleted file", %{repo: repo, base: base} do
+        head =
+          commit(repo, %{"a.txt" => "uno\n", "new.txt" => "n1\nn2\n", "dir/sub/c.txt" => nil})
+
+        assert {:ok, [{1, 1, 1, 1}]} = Git.hunks(repo, base, head, "a.txt")
+        assert {:ok, [{0, 0, 1, 2}]} = Git.hunks(repo, base, head, "new.txt")
+        assert {:ok, [{1, 1, 0, 0}]} = Git.hunks(repo, base, head, "dir/sub/c.txt")
+        assert {:ok, []} = Git.hunks(repo, base, head, "dir/b.txt")
+        assert {:ok, []} = Git.hunks(repo, base, head, "nope.txt")
+        assert {:error, {_, _}} = Git.hunks(repo, base, "nope", "a.txt")
+      end
+
+      test "hunks of a pure insertion, a pure deletion and two separate changes", %{repo: repo} do
+        first = commit(repo, %{"big.txt" => numbered_lines(1..30)})
+
+        inserted =
+          commit(repo, %{"big.txt" => numbered_lines(1..10) <> "NEW\n" <> numbered_lines(11..30)})
+
+        assert {:ok, [{10, 0, 11, 1}]} = Git.hunks(repo, first, inserted, "big.txt")
+
+        deleted =
+          commit(repo, %{"big.txt" => numbered_lines(1..30) |> String.replace("l5\n", "")})
+
+        assert {:ok, [{5, 1, 4, 0}]} = Git.hunks(repo, first, deleted, "big.txt")
+
+        two = commit(repo, %{"big.txt" => numbered_lines(1..30, %{3 => "X3", 25 => "X25"})})
+        assert {:ok, [{3, 1, 3, 1}, {25, 1, 25, 1}]} = Git.hunks(repo, first, two, "big.txt")
+
+        many = commit(repo, %{"big.txt" => numbered_lines(1..30, %{3 => "A\nB\nC"})})
+        assert {:ok, [{3, 1, 3, 3}]} = Git.hunks(repo, first, many, "big.txt")
+      end
+
+      test "hunks of a binary file and of an empty added file are none", %{repo: repo, base: base} do
+        head = commit(repo, %{"bin.dat" => <<0, 1, 2>>, "empty.txt" => ""})
+        assert {:ok, []} = Git.hunks(repo, base, head, "bin.dat")
+        assert {:ok, []} = Git.hunks(repo, base, head, "empty.txt")
+      end
+
+      test "blob_lines reads a window of a file, and says whether more follows", %{repo: repo} do
+        sha = commit(repo, %{"ten.txt" => Enum.map_join(1..10, &"line#{&1}\n")})
+
+        assert {:ok, %{lines: ["line1", "line2", "line3", "line4"], more: true, binary: false}} =
+                 Git.blob_lines(repo, sha, "ten.txt", 1, 4)
+
+        assert {:ok, %{lines: ["line8", "line9", "line10"], more: false}} =
+                 Git.blob_lines(repo, sha, "ten.txt", 8, 4)
+
+        assert {:ok, %{lines: ["line7", "line8", "line9", "line10"], more: false}} =
+                 Git.blob_lines(repo, sha, "ten.txt", 7, 4)
+
+        assert {:ok, %{lines: ["line6", "line7", "line8", "line9"], more: true}} =
+                 Git.blob_lines(repo, sha, "ten.txt", 6, 4)
+
+        assert {:ok, %{lines: [], more: false}} = Git.blob_lines(repo, sha, "ten.txt", 11, 4)
+      end
+
+      test "blob_lines takes off a carriage return, and a last line with no newline is a line", %{
+        repo: repo
+      } do
+        sha =
+          commit(repo, %{
+            "crlf.txt" => "a\r\nb\r\n",
+            "bare.txt" => "a\nb",
+            "blank.txt" => "a\n\n\nb\n",
+            "empty.txt" => ""
+          })
+
+        assert {:ok, %{lines: ["a", "b"], more: false}} =
+                 Git.blob_lines(repo, sha, "crlf.txt", 1, 5)
+
+        assert {:ok, %{lines: ["a", "b"], more: false}} =
+                 Git.blob_lines(repo, sha, "bare.txt", 1, 5)
+
+        assert {:ok, %{lines: ["b"], more: false}} = Git.blob_lines(repo, sha, "bare.txt", 2, 5)
+        assert {:ok, %{lines: ["a"], more: true}} = Git.blob_lines(repo, sha, "bare.txt", 1, 1)
+
+        assert {:ok, %{lines: ["a", "", ""], more: true}} =
+                 Git.blob_lines(repo, sha, "blank.txt", 1, 3)
+
+        assert {:ok, %{lines: ["a"], more: true}} = Git.blob_lines(repo, sha, "blank.txt", 1, 1)
+
+        assert {:ok, %{lines: [], more: false, binary: false}} =
+                 Git.blob_lines(repo, sha, "empty.txt", 1, 5)
+      end
+
+      test "blob_lines of a file much longer than a read crosses its chunks whole", %{repo: repo} do
+        sha = commit(repo, %{"long.txt" => Enum.map_join(1..60_000, &"line number #{&1}\n")})
+
+        assert {:ok, %{lines: lines, more: true}} =
+                 Git.blob_lines(repo, sha, "long.txt", 59_990, 5)
+
+        assert lines == for(n <- 59_990..59_994, do: "line number #{n}")
+
+        assert {:ok, %{lines: lines, more: false}} =
+                 Git.blob_lines(repo, sha, "long.txt", 59_999, 10)
+
+        assert lines == ["line number 59999", "line number 60000"]
+
+        assert {:ok, %{lines: ["line number 1"], more: true}} =
+                 Git.blob_lines(repo, sha, "long.txt", 1, 1)
+      end
+
+      test "blob_lines cuts a line past max_line_bytes, at a character, and marks it", %{
+        repo: repo
+      } do
+        max = Git.max_line_bytes()
+        mark = " … [line cut here]"
+        exact = String.duplicate("a", max)
+
+        sha =
+          commit(repo, %{
+            "cut.txt" =>
+              Enum.join(
+                [
+                  "short",
+                  exact,
+                  exact <> "b",
+                  exact <> "\r",
+                  # A `\r` in the middle of a long line is not the one a line ends with.
+                  exact <> "\rb",
+                  "x" <> String.duplicate("é", max),
+                  # Characters of three and four bytes, cut with two and three bytes of one inside the cut.
+                  "xx" <> String.duplicate("€", max),
+                  "x" <> String.duplicate("😀", max),
+                  "last"
+                ],
+                "\n"
+              ) <> "\n"
+          })
+
+        assert {:ok, %{lines: lines, more: false, binary: false}} =
+                 Git.blob_lines(repo, sha, "cut.txt", 1, 12)
+
+        assert lines == [
+                 "short",
+                 exact,
+                 exact <> mark,
+                 exact,
+                 exact <> mark,
+                 "x" <> String.duplicate("é", div(max, 2) - 1) <> mark,
+                 "xx" <> String.duplicate("€", div(max - 2, 3)) <> mark,
+                 "x" <> String.duplicate("😀", div(max - 1, 4)) <> mark,
+                 "last"
+               ]
+
+        # A window that begins after a long line is not affected by it, and one inside a long line's
+        # place says what follows.
+        assert {:ok, %{lines: ["last"], more: false}} = Git.blob_lines(repo, sha, "cut.txt", 9, 3)
+        assert {:ok, %{lines: [^exact], more: true}} = Git.blob_lines(repo, sha, "cut.txt", 4, 1)
+      end
+
+      test "blob_lines of a file that is one line of a megabyte is that line, cut", %{repo: repo} do
+        sha = commit(repo, %{"one.txt" => String.duplicate("z", 1_000_000)})
+        cut = String.duplicate("z", Git.max_line_bytes()) <> " … [line cut here]"
+
+        assert {:ok, %{lines: [^cut], more: false, binary: false}} =
+                 Git.blob_lines(repo, sha, "one.txt", 1, 400)
+      end
+
+      test "a path that begins with a dash is read like any other", %{repo: repo, base: base} do
+        head = commit(repo, %{"-dash.txt" => "one\ntwo\n", "-d/-in.txt" => "x\n"})
+
+        assert {:ok, %{lines: ["one", "two"], more: false}} =
+                 Git.blob_lines(repo, head, "-dash.txt", 1, 5)
+
+        assert {:ok, 8} = Git.blob_size(repo, head, "-dash.txt")
+        assert {:ok, "one\ntwo\n"} = Git.show(repo, head, "-dash.txt")
+        assert {:ok, [{0, 0, 1, 2}]} = Git.hunks(repo, base, head, "-dash.txt")
+        assert {:ok, patch} = Git.diff(repo, base, head, ["-dash.txt"])
+        assert patch =~ "+one"
+        assert {:ok, ["-dash.txt"]} = Git.changed_paths(repo, base, head, ["-dash.txt"])
+        assert {:ok, [%{path: "-d/-in.txt"}]} = Git.ls_dir(repo, head, "-d")
+        assert {:ok, [%{path: "-dash.txt"}]} = Git.ls_paths(repo, head, ["-dash.txt"])
+
+        assert {:ok, %{commits: [%{subject: "change"}]}} =
+                 Git.history(repo, "main", 0, 1, "-dash.txt")
+      end
+
+      test "hunks after a line that is longer than a read are all found", %{repo: repo} do
+        # The patch of this change is two hunks with a line of 300,000 bytes between them, which git
+        # writes in more than one read (a pipe's chunk is 64 KiB at most): the header of the second
+        # hunk follows the end of that line in a chunk of its own.
+        before = numbered_lines(1..150)
+        first = commit(repo, %{"gap.txt" => before})
+
+        long = String.duplicate("x", 300_000)
+
+        second =
+          commit(repo, %{
+            "gap.txt" => numbered_lines(1..150, %{3 => long, 100 => "X100", 140 => "X140"})
+          })
+
+        assert {:ok, [{3, 1, 3, 1}, {100, 1, 100, 1}, {140, 1, 140, 1}]} =
+                 Git.hunks(repo, first, second, "gap.txt")
+      end
+
+      test "blob_lines says binary for a NUL in the first bytes and has no lines", %{repo: repo} do
+        sha = commit(repo, %{"bin.dat" => "text\n" <> <<0>> <> "more\n"})
+
+        assert {:ok, %{lines: [], more: false, binary: true}} =
+                 Git.blob_lines(repo, sha, "bin.dat", 1, 5)
+      end
+
+      test "blob_lines is not found for a tree, a path that is not there and a commit that is not",
+           %{repo: repo, base: base} do
+        assert {:error, :not_found} = Git.blob_lines(repo, base, "dir", 1, 5)
+        assert {:error, :not_found} = Git.blob_lines(repo, base, "nope.txt", 1, 5)
+        assert {:error, :not_found} = Git.blob_lines(repo, "nope", "a.txt", 1, 5)
+      end
+
       # What the fixtures write ---------------------------------------------------------------
 
       test "the fixtures' commits carry the author and the message they were given", %{

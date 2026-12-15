@@ -8,7 +8,8 @@ defmodule ForgeWeb.Presentation do
   gives it no sections of its own — "How it was checked", "Worth a look" are prose a workflow may
   write, never slots this module looks for. What it adds is the excerpt: where a paragraph quotes
   `` `path:line` `` or `` `path:start-end` `` in backticks, those lines from the changeset's head
-  commit, highlighted, with the lines the change added tinted.
+  commit, with the lines the change added tinted — read from the hunks of the files it quotes alone,
+  at whatever size the change is — and coloured in the browser (`ForgeWeb.Code`).
 
   **What is drawn is bounded**, and every bound is on what the page draws rather than on what
   the document says, because the prose is an agent's: quotes per presentation, lines and bytes
@@ -20,7 +21,7 @@ defmodule ForgeWeb.Presentation do
   use Phoenix.Component
 
   alias Forge.{Artifacts, Git}
-  alias ForgeWeb.{FileType, Highlight}
+  alias ForgeWeb.{CodeLanguage, FileType}
 
   # A file and a line or range quoted in backticks, which the prose that quotes it has drawn
   # beneath it (`docs/design/ui.md` § Changes). No colon, backtick or space in the path, because
@@ -78,17 +79,18 @@ defmodule ForgeWeb.Presentation do
           to: pos_integer(),
           label: String.t(),
           lines: {:ok, String.t()} | :unresolved | :too_long | :not_text,
-          code: Highlight.lines() | nil
+          code: [String.t()] | nil,
+          lang: String.t() | nil
         }
 
   @doc """
   The latest version of every presentation on the ticket, oldest first, each cut into paragraphs
   with the quotes each makes resolved at `head` — the changeset's commit, or nil before there is
-  one, when every quote is a note. `added` is the lines the change added, `%{path => MapSet}`,
-  for tinting what an excerpt shows (`added_lines/1`).
+  one, when every quote is a note. `base` is what the change is read against: the lines it added
+  (`Forge.Git.hunks/4`, on the new side, for each file a quote draws) are what an excerpt tints.
   """
-  @spec build(map(), map(), String.t(), String.t() | nil, map()) :: [map()]
-  def build(project, ticket, repo, head, added \\ %{}) do
+  @spec build(map(), map(), String.t(), String.t() | nil, String.t() | nil) :: [map()]
+  def build(project, ticket, repo, head, base) do
     scope = Forge.References.ticket_scope(project.name, ticket)
 
     for artifact <- Artifacts.list(ticket.id),
@@ -102,7 +104,7 @@ defmodule ForgeWeb.Presentation do
     |> Enum.map(fn {{name, version}, index} ->
       Map.merge(
         %{name: name, version: version, index: index},
-        blocks(version, repo, head, scope, added)
+        blocks(version, repo, head, base, scope)
       )
     end)
   end
@@ -121,7 +123,7 @@ defmodule ForgeWeb.Presentation do
   # line, and a fenced block with a blank line in it is cut in two and its second half read as
   # prose. Both cost legibility in one paragraph and neither can fail the page. A bigger parser
   # would buy very little for prose this simple.
-  defp blocks(version, repo, head, scope, added) do
+  defp blocks(version, repo, head, base, scope) do
     {prose, truncated} = prose(version.content)
 
     paragraphs =
@@ -131,7 +133,7 @@ defmodule ForgeWeb.Presentation do
 
     # `files` and `read` are the reading budget, `drawn` and `dropped` the drawing cap: all four
     # are the presentation's and not the paragraph's, which is what the caps above say.
-    budget = %{files: %{}, read: 0, drawn: 0, dropped: 0}
+    budget = %{files: %{}, read: 0, drawn: 0, dropped: 0, added: %{}}
 
     # Parsed once, resolved together: the images and links of every paragraph in a constant
     # number of queries, against the moment the presentation version was written (`ui.md`
@@ -148,7 +150,7 @@ defmodule ForgeWeb.Presentation do
       |> Enum.with_index()
       |> Enum.map_reduce(budget, fn {{paragraph, md}, index}, acc ->
         {quotes, acc} = draw(Enum.uniq(tokens(paragraph)), repo, head, acc)
-        quotes = Enum.map(quotes, &excerpt(&1, added))
+        {quotes, acc} = Enum.map_reduce(quotes, acc, &excerpt(&1, &2, repo, base, head))
 
         {%{index: index, html: ForgeWeb.Markdown.render(md, resolved[index]), quotes: quotes},
          acc}
@@ -157,20 +159,53 @@ defmodule ForgeWeb.Presentation do
     %{blocks: blocks, dropped: counted.dropped, truncated: truncated}
   end
 
-  # The slice, highlighted as the file it came from, and which of its lines the change added.
-  # Highlighted here, once, and never in a template (`ForgeWeb.Highlight`); the slice and not the
-  # file, because the slice is bounded at 16 KiB and the file only by the read budget.
-  defp excerpt(%{lines: {:ok, text}} = quoted, added) do
+  # The slice and which of its lines the change added, which the hunks of this one file say (the
+  # new side of `git diff -U0`) — read once per path, for the paths that are drawn only, so a change
+  # of a thousand files costs a presentation the files it quotes. The slice and not the file is
+  # what is drawn, because the slice is bounded at 16 KiB and the file only by the read budget.
+  defp excerpt(%{lines: {:ok, text}} = quoted, acc, repo, base, head) do
+    {added, acc} = added_lines(acc, repo, base, head, quoted.path)
+
     marks =
       for number <- quoted.from..quoted.to//1,
-          MapSet.member?(Map.get(added, quoted.path, MapSet.new()), number),
+          added_line?(added, number),
           into: %{},
           do: {number, "code-line--add"}
 
-    Map.merge(quoted, %{code: Highlight.file(quoted.path, text), marks: marks})
+    {Map.merge(quoted, %{
+       code: String.split(text, "\n"),
+       lang: CodeLanguage.for_path(quoted.path, text),
+       marks: marks
+     }), acc}
   end
 
-  defp excerpt(quoted, _added), do: Map.merge(quoted, %{code: nil, marks: %{}})
+  defp excerpt(quoted, acc, _repo, _base, _head),
+    do: {Map.merge(quoted, %{code: nil, lang: nil, marks: %{}}), acc}
+
+  # `{new_start, new_count}` of each hunk that added lines, kept per path. A change that cannot be
+  # read tints nothing: the excerpt is still the file.
+  defp added_lines(acc, repo, base, head, path) do
+    case Map.fetch(acc.added, path) do
+      {:ok, added} ->
+        {added, acc}
+
+      :error ->
+        added = read_added(repo, base, head, path)
+        {added, %{acc | added: Map.put(acc.added, path, added)}}
+    end
+  end
+
+  defp read_added(repo, base, head, path) when is_binary(base) do
+    case Git.hunks(repo, base, head, path) do
+      {:ok, hunks} -> for {_old, _old_count, start, count} <- hunks, count > 0, do: {start, count}
+      {:error, _reason} -> []
+    end
+  end
+
+  defp read_added(_repo, _base, _head, _path), do: []
+
+  defp added_line?(added, number),
+    do: Enum.any?(added, fn {start, count} -> number >= start and number < start + count end)
 
   # The prose the page draws, and whether there was more of it. Cut at a whole character, since
   # a half of one is not a string any more and every caller downstream treats it as one.
@@ -411,11 +446,12 @@ defmodule ForgeWeb.Presentation do
           {Path.basename(@quoted.path)} {@quoted.from}–{@quoted.to} ›
         </button>
       </div>
-      <Highlight.code
+      <ForgeWeb.Code.code
         :if={@quoted.code}
         lines={@quoted.code}
         first={@quoted.from}
         marks={@quoted.marks}
+        lang={@quoted.lang}
         class="excerpt-code"
       />
       <p :if={!@quoted.code} class="excerpt-note">{note(@quoted)}</p>

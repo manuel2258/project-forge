@@ -28,6 +28,7 @@ import {PushSubscribe, registerServiceWorker} from "./push"
 import {Connection, listen, reconnectAfterMs, rejoinAfterMs} from "./connection"
 import {guard} from "./moved_guard"
 import {PageFrame} from "./page_frame"
+import {keepColour, start as colourCode} from "./code_colour"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 // The look a connected render of a ticket's page drew (`ForgeWeb.TicketLive`); none elsewhere.
@@ -60,6 +61,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // *All*).
   params: () => ({_csrf_token: csrfToken, ...ticketLook(), ...streamReach()}),
   hooks: {...colocatedHooks, PushSubscribe, Connection, PageFrame},
+  // Code coloured in the browser keeps its colour through a redraw that did not change its text.
+  dom: {onBeforeElUpdated: keepColour},
   // Given rather than Phoenix's own, so the top bar can count down to the next try.
   reconnectAfterMs,
   rejoinAfterMs,
@@ -89,6 +92,15 @@ window.addEventListener("forge:step", event => {
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 registerServiceWorker()
+
+// Code on the page is coloured in the browser, near the screen (assets/js/code_colour.js). After the
+// connect, and never able to stop it: colour only adds to a page, so a failure here is a page without
+// colour and not a page that never joined.
+try {
+  colourCode()
+} catch (error) {
+  console.warn("code colour did not start", error)
+}
 
 // expose liveSocket on window for web console debug logs and latency simulation:
 // >> liveSocket.enableDebug()

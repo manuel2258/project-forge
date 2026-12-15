@@ -20,6 +20,7 @@ defmodule ForgeWeb.ChatWorkScreenTest do
   import Forge.ForgeFixtures, only: [chat_started!: 1]
   import Forge.GitFixtures
   import Forge.MergeFixtures
+  import ForgeWeb.FilesHelpers
 
   alias Forge.{Conversations, Jobs, Projects}
 
@@ -631,6 +632,11 @@ defmodule ForgeWeb.ChatWorkScreenTest do
       assert row =~ "<details"
       # The tab is drawn again as the branch moves; a row the reader opened stays open.
       assert row =~ ~s(phx-mounted="[[&quot;ignore_attrs&quot;)
+      # The list is read without a patch; the row's own is read when it is opened.
+      refute row =~ "diff-line--add"
+
+      open_row(view, "lib/parser.ex")
+      row = view |> element(~s(#changes-files li[data-path="lib/parser.ex"])) |> render()
       assert row =~ ~r/diff-line--add.*defmodule Parser do/s
       assert row =~ ~s(data-hunk="1")
 
@@ -659,6 +665,37 @@ defmodule ForgeWeb.ChatWorkScreenTest do
       assert view |> element("#tab-changes") |> render() =~ ~r/>\s*2\s*</
     end
 
+    # A file read whole in a conversation: at the pair of commits the address names, on the side it
+    # names, with the way back to the list.
+    test "reads a file whole, at the pair the address names", %{
+      conn: conn,
+      chat: chat,
+      project: project,
+      sha: sha
+    } do
+      {:ok, base} = Forge.Git.resolve(Forge.Projects.repo_path(project), "refs/heads/main")
+      query = [tab: "changes", file: "lib/parser.ex", side: "diff", base: base, head: sha]
+
+      {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?#{query}")
+
+      assert has_element?(view, "#chat-file-view-rows .code-line--add", "defmodule Parser do")
+      assert has_element?(view, "#wf-side-diff[aria-current=page]")
+      assert has_element?(view, "#changes-back", "Files")
+      refute has_element?(view, "#changes-files")
+    end
+
+    test "answers an address with a pair that is not two commits with the list", %{
+      conn: conn,
+      chat: chat
+    } do
+      query = [tab: "changes", file: "lib/parser.ex", base: "main", head: "not-a-sha"]
+      {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?#{query}")
+
+      # Never looked up as a revision name: the file is read at the chat's own branch instead.
+      refute render(view) =~ "not-a-sha"
+      assert has_element?(view, "#chat-file-view-rows", "defmodule Parser do")
+    end
+
     test "lists the commits on the branch", %{conn: conn, chat: chat, sha: sha} do
       {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?tab=changes")
 
@@ -671,6 +708,7 @@ defmodule ForgeWeb.ChatWorkScreenTest do
     # draft is the person's to finish.
     test "asks about a hunk by putting it in the draft", %{conn: conn, chat: chat} do
       {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?tab=changes")
+      open_row(view, "lib/parser.ex")
 
       view
       |> element(~s(#changes-files [data-hunk="1"] button), "Ask")
@@ -688,6 +726,7 @@ defmodule ForgeWeb.ChatWorkScreenTest do
       view |> form("#say", text: "Why this?  ") |> render_change()
 
       view |> element("#tab-changes") |> render_click()
+      open_row(view, "lib/parser.ex")
 
       view
       |> element(~s(#changes-files [data-hunk="1"] button), "Ask")
@@ -718,8 +757,15 @@ defmodule ForgeWeb.ChatWorkScreenTest do
     test "offers Ask beside each file row and each hunk header", %{conn: conn, chat: chat} do
       {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}?tab=changes")
 
+      # The file's row asks about the file by its path alone: the hunks are not read until it is.
       row = view |> element(~s(#changes-files li[data-path="lib/parser.ex"])) |> render()
-      assert [_file, _hunk] = Regex.scan(~r/phx-value-ref="lib\/parser.ex:1"/, row)
+      assert [_file] = Regex.scan(~r/phx-value-ref="lib\/parser.ex"/, row)
+      refute row =~ ~s(phx-value-ref="lib/parser.ex:1")
+
+      open_row(view, "lib/parser.ex")
+      row = view |> element(~s(#changes-files li[data-path="lib/parser.ex"])) |> render()
+      assert [_file] = Regex.scan(~r/phx-value-ref="lib\/parser.ex"/, row)
+      assert [_hunk] = Regex.scan(~r/phx-value-ref="lib\/parser.ex:1"/, row)
 
       # Beside the summary, never inside it: the summary is a control of its own.
       refute row =~ ~r/<summary[^>]*>(?:(?!<\/summary>).)*phx-click="ask"/s

@@ -3,66 +3,71 @@ defmodule ForgeWeb.Diff do
   A change between two commits: how it is read out of the repository, and how it is drawn.
 
   Three pages show one, read the same way, in one drawing: a repository commit's page and the
-  Changes view of a ticket and of a conversation all draw `file_table/1`, whose rows each expand
-  to their own patch, tinted and numbered. What each says when there is no change to draw is the same sentence, from one
-  place.
+  Changes view of a ticket and of a conversation all draw `file_table/1` — `ForgeWeb.Diff.Files`,
+  a live component whose rows each read and draw their own patch **when the row is opened**, tinted
+  and numbered. What each says when there is no change to draw is the same sentence, from one place.
 
-  **A diff is bounded.** Past a size it is not rendered inline: a page nobody can read is not a
-  review, and the change is still named file by file with its counts. The same is true of a
-  patch that is not valid UTF-8, for a harder reason than readability — see `inline?/2`. In
-  both cases the map of the change survives and the patch gives way to the `git diff` that
-  reads it. See `docs/design/ui.md` § Semantics that must not be lost.
+  **The list is read without a patch** (`build/3`: `git diff --numstat`, and the Git LFS pointers),
+  so no limit on the change as a whole stops any file's patch from opening; the one file's patch is
+  read by `patch/4` and bounded **per file**. Past the bound the row says how large the change is and
+  links to the whole-file view (`ForgeWeb.WholeFile`), which has no limit. A patch that is not valid
+  UTF-8 is drawn with each run of bytes that is not as U+FFFD and says so; it never reaches a page
+  as it is. See `docs/design/ui.md` § Semantics that must not be lost and § Changes.
   """
 
   use Phoenix.Component
 
   alias Forge.Git
 
-  # Big enough for a real change, small enough that the page stays readable.
-  @max_patch_bytes 512 * 1024
-  @max_patch_files 60
+  # A hand-written file's change of a few thousand lines opens in place; a one-line minified file of
+  # megabytes does not. A test sets its own for its own processes (`Forge.Config`).
+  @max_patch_lines 5_000
+  @max_patch_bytes 1024 * 1024
+  @max_open_bytes 16 * 1024 * 1024
 
   @typedoc "What `build/3` returns: the change, or why it could not be read."
   @type t :: %{optional(:error) => term(), optional(atom()) => term()}
 
-  @doc "Reads the change from `base` to `head` out of `repo`."
+  @doc "Most changed lines (`+` and `−`) of a file that are drawn in place."
+  @spec max_patch_lines() :: pos_integer()
+  def max_patch_lines, do: bound(:max_patch_lines, @max_patch_lines)
+
+  @doc "Most bytes of one file's patch that are drawn in place."
+  @spec max_patch_bytes() :: pos_integer()
+  def max_patch_bytes, do: bound(:max_patch_bytes, @max_patch_bytes)
+
+  @doc "Most bytes of patches one Files table keeps open at once: past it, the earliest opened is closed."
+  @spec max_open_bytes() :: pos_integer()
+  def max_open_bytes, do: bound(:max_open_bytes, @max_open_bytes)
+
+  defp bound(key, default), do: Forge.Config.get_env(__MODULE__, []) |> Keyword.get(key, default)
+
+  @doc """
+  Reads the list of the change from `base` to `head` out of `repo`: every file with its counts, and
+  which are Git LFS. **No file's patch is read here**, and a rename is a removal and an addition
+  (`renames: false`), so a row's own patch (`patch/4`) is the change to that path and nothing more.
+  """
   @spec build(String.t(), String.t() | nil, String.t() | nil) :: t() | nil
   def build(_repo, nil, _head), do: nil
   def build(_repo, _base, nil), do: nil
 
   def build(repo, base, head) do
-    with {:ok, stat} <- Git.diff_stat(repo, base, head),
-         {:ok, patch} <- Git.diff(repo, base, head) do
-      text? = ForgeCore.Document.text?(patch)
-      lfs = lfs_changes(repo, base, head)
+    case Git.diff_stat(repo, base, head, renames: false) do
+      {:ok, stat} ->
+        lfs = lfs_changes(repo, base, head)
 
-      %{
-        head: head,
-        base: base,
-        files: stat,
-        lfs: lfs,
-        added: total(stat, 1, lfs),
-        removed: total(stat, 2, lfs),
-        patch: patch,
-        text: text?,
-        inline: text? and small?(patch, stat),
-        bytes: byte_size(patch)
-      }
-    else
-      {:error, reason} -> %{error: reason}
+        %{
+          head: head,
+          base: base,
+          files: stat,
+          lfs: lfs,
+          added: total(stat, 1, lfs),
+          removed: total(stat, 2, lfs)
+        }
+
+      {:error, reason} ->
+        %{error: reason}
     end
-  end
-
-  # A patch is drawn when it is small enough to read; `build/3` also requires that it be text the
-  # page can carry. git diffs a file it thinks is binary as one line, but a file that is merely
-  # not UTF-8 — `caf\xE9`, a latin-1 source file — it diffs in full, and those bytes then go out
-  # in the HTML. On a plain GET that is a response body that is not valid UTF-8; through the
-  # socket, `Phoenix.Socket.V2.JSONSerializer.encode!/1` raises on them in the socket's own
-  # process and takes every LiveView on the connection with it. `ForgeCore.Document.text?/1` is
-  # the rule the rest of the product already uses for exactly this question, and a *path* that is
-  # not text is answered a layer down, by `Forge.Git.printable_path/1`.
-  defp small?(patch, stat) do
-    byte_size(patch) <= @max_patch_bytes and length(stat) <= @max_patch_files
   end
 
   # Git LFS files read as a size and have no patch or counts: a pointer's three lines are not what
@@ -83,70 +88,71 @@ defmodule ForgeWeb.Diff do
   end
 
   @doc """
-  The change file by file, for a table whose rows expand to their own patch in place:
-  `%{path, added, removed, lines, hunks}`, in the file table's order. `lines` is the file's
-  patch, with each hunk header as `{:hunk, header, line}` — the first line of the new side, which
-  is what a reference to the hunk points at — and every other line as `{:line, text}`. It is nil
-  when there is no patch to draw: the change is too large to draw inline (the table still names
-  every file — it is the map), or the file is binary, or it is a Git LFS file, whose row says so in
-  `lfs: {old, new}` — the sizes of the objects its pointers stand for, nil on a side that has none —
-  and has no counts. `hunks` is each hunk's header and line.
+  The change file by file, for a table whose rows each open to their own patch:
+  `%{path, added, removed, lfs, openable, past_bound}`, in the file table's order. `lfs` is
+  `{old, new}` — the sizes of the objects a Git LFS file's pointers stand for, nil on a side that has
+  none — and such a file has no counts. `openable` is a text file with a change to read; `past_bound`
+  is one whose change is more than `max_patch_lines/0` lines, which is linked to its whole-file view
+  instead of opened in place.
   """
   @spec files(t() | nil) :: [map()]
   def files(%{files: files} = diff) when is_list(files) do
-    patches = if diff[:inline], do: split(diff.patch || ""), else: %{}
     lfs = diff[:lfs] || %{}
+    bound = max_patch_lines()
 
     for {path, added, removed} <- files do
-      lines = if Map.has_key?(lfs, path), do: nil, else: patch_lines(Map.get(patches, path))
-      hunks = for {:hunk, header, line} <- lines || [], do: %{header: header, line: line}
+      openable = not Map.has_key?(lfs, path) and is_integer(added) and added + removed > 0
 
-      %{path: path, added: added, removed: removed, lines: lines, hunks: hunks, lfs: lfs[path]}
+      %{
+        path: path,
+        added: added,
+        removed: removed,
+        lfs: lfs[path],
+        openable: openable,
+        past_bound: openable and added + removed > bound
+      }
     end
   end
 
   def files(_diff), do: []
 
-  # Keyed by the path on the `+++` line — the old side's, on `---`, for a file the change
-  # deletes — which is what `--numstat` names for anything but a rename. Not the `diff --git`
-  # header: with a space in the path, `a/a b/c b/a b/c` has more than one reading, and the lazy
-  # one put another file's patch under this one's name. Git marks a path with a space by a tab
-  # after it on `+++`, and quotes one with a quote or a control character in it, the same way
-  # `--numstat` does. A patch with neither line — a binary file, a mode change, a pure rename —
-  # has no key and its row does not expand.
-  defp split(patch) do
-    patch
-    |> String.split(~r/^(?=diff --git )/m, trim: true)
-    |> Enum.flat_map(fn chunk ->
-      case chunk_path(chunk) do
-        nil -> []
-        path -> [{path, String.trim_trailing(chunk, "\n")}]
-      end
-    end)
-    |> Map.new()
-  end
+  @typedoc "One file's patch, as `patch/4` reads it."
+  @type patch ::
+          {:ok, %{rows: [tuple()], text?: boolean(), bytes: non_neg_integer()}}
+          | {:too_large, pos_integer()}
+          | {:error, term()}
 
-  defp chunk_path(chunk) do
-    new = Regex.run(~r/^\+\+\+ (.*)$/m, chunk, capture: :all_but_first)
-    old = Regex.run(~r/^--- (.*)$/m, chunk, capture: :all_but_first)
+  @doc """
+  One file's patch from `base` to `head`, as rows to draw (`numbered/1`). `path` is a row's, which
+  is `Forge.Git.printable_path/1`'s form of git's, and is read back to what git has.
 
-    case {new, old} do
-      {["/dev/null"], [old]} -> side(old, "a/")
-      {[new], _old} -> side(new, "b/")
-      _neither -> nil
+  `{:too_large, max}` when the patch passes `max_patch_bytes/0` — it is not read past that. When the
+  patch is not valid UTF-8 (a latin-1 source file git diffs in full) each run of bytes that is not is
+  U+FFFD (`ForgeCore.Document.printable/1`) and `text?` is false, so the row says so: those bytes
+  would go out in the page's HTML, and through the socket
+  `Phoenix.Socket.V2.JSONSerializer.encode!/1` raises on them in the socket's own process and takes
+  every LiveView on the connection with it. It is this one file's patch that is changed.
+  """
+  @spec patch(String.t(), String.t(), String.t(), String.t()) :: patch()
+  def patch(repo, base, head, path) do
+    opts = [max_bytes: max_patch_bytes(), renames: false]
+
+    case Git.diff(repo, base, head, [Git.unquote_path(path)], opts) do
+      {:ok, text} ->
+        {:ok,
+         %{
+           rows: text |> ForgeCore.Document.printable() |> patch_lines() |> numbered(),
+           text?: ForgeCore.Document.text?(text),
+           bytes: byte_size(text)
+         }}
+
+      {:error, {:too_large, max}} ->
+        {:too_large, max}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
-
-  defp side(printed, prefix) do
-    printed
-    |> String.trim_trailing("\t")
-    |> Git.unquote_path()
-    |> String.replace_prefix(prefix, "")
-    # The same form `--numstat` gives the file table, so a row still finds its own patch.
-    |> Git.printable_path()
-  end
-
-  defp patch_lines(nil), do: nil
 
   defp patch_lines(patch) do
     for line <- String.split(patch, "\n") do
@@ -154,18 +160,6 @@ defmodule ForgeWeb.Diff do
         [_all, start] -> {:hunk, line, String.to_integer(start)}
         nil -> {:line, line}
       end
-    end
-  end
-
-  @doc """
-  The lines `diff` adds, by file: `%{path => MapSet.t(line)}`, numbered on the new side — what an
-  excerpt of the head commit tints as added (`docs/design/ui.md` § Changes). Empty for a file
-  whose patch is not drawn: too large, or binary.
-  """
-  @spec added_lines(t() | nil) :: %{String.t() => MapSet.t(pos_integer())}
-  def added_lines(diff) do
-    for %{path: path, lines: lines} <- files(diff), lines != nil, into: %{} do
-      {path, for({:add, number, _text} <- numbered(lines), into: MapSet.new(), do: number)}
     end
   end
 
@@ -201,87 +195,40 @@ defmodule ForgeWeb.Diff do
 
   @doc """
   The Changes view's file list (`docs/design/ui.md` § Changes): never truncated, each file's
-  `+ −`, each row opening its own patch in place — rows tinted at 10 % for lines added and taken
-  out, numbered, wrapping rather than scrolling sideways — and, when `ask` names an event,
-  *Ask about this* beside each row and each hunk header.
+  `+ −`, each row opening its own patch in place — read when the row is opened, rows tinted at 10 %
+  for lines added and taken out, numbered, wrapping rather than scrolling sideways — and, when `ask`
+  names an event, *Ask about this* beside each row and each hunk header. It is the live component
+  `ForgeWeb.Diff.Files`; `repo` is where it reads patches from, and `whole_href` says where a path's
+  whole-file view is, on its diff side.
 
   The control is beside the row and never inside it: a row that expands is a control of its
   own, and one tap meaning two things is what `ui.md` § The affordance rule exists to prevent.
   """
+  attr :repo, :string, required: true
   attr :diff, :map, required: true
   attr :id, :string, default: "changes-files"
   attr :ask, :string, default: nil, doc: "the event *Ask about this* sends, with `ref`"
-  attr :open, :string, default: nil, doc: "the path of a row drawn open"
+  attr :whole_href, :any, required: true, doc: "`(path -> where its whole-file view is)`"
 
   def file_table(assigns) do
-    assigns = assign(assigns, rows: files(assigns.diff))
-
     ~H"""
-    <.unreadable diff={@diff} />
-
-    <ul :if={@rows != []} id={@id} class="diff-files">
-      <li
-        :for={{row, index} <- Enum.with_index(@rows)}
-        id={"#{@id}-#{index}"}
-        class={["diff-file", @ask && "diff-file--ask"]}
-        data-path={row.path}
-      >
-        <%!-- Kept open across a patch: a conversation's Changes tab is drawn again as its
-              branch moves (`ui.md` § Motion and structure). --%>
-        <details
-          :if={row.lines}
-          class="diff-details"
-          open={@open == row.path}
-          phx-mounted={ForgeWeb.Actions.keep_open()}
-        >
-          <summary class="diff-summary">
-            <.path_name path={row.path} />
-            <.counts added={row.added} removed={row.removed} />
-            <span class="diff-chevron" aria-hidden="true">›</span>
-          </summary>
-          <%!-- No ligatures, as for every `pre` (base.css): `|>` drawn as a triangle is not
-                what the file says. --%>
-          <div class="diff-patch">
-            <%= for line <- numbered(row.lines) do %>
-              <%= case line do %>
-                <% {:hunk, header, number} -> %>
-                  <div class="diff-hunk" data-hunk={number}>
-                    <span class="diff-hunk-text">{header}</span>
-                    <.ask_button :if={@ask} event={@ask} ref={"#{row.path}:#{number}"} />
-                  </div>
-                <% {kind, number, text} -> %>
-                  <div class={["diff-line", "diff-line--#{kind}"]}>
-                    <span class="diff-num" aria-hidden="true">{number}</span><span
-                      class="diff-sign"
-                      aria-hidden="true"
-                    >{sign(kind)}</span><span class="diff-text">{text}</span>
-                  </div>
-              <% end %>
-            <% end %>
-          </div>
-        </details>
-
-        <div :if={!row.lines} class="diff-summary">
-          <.path_name path={row.path} />
-          <span :if={row.lfs} class="diff-lfs" data-lfs>
-            {ForgeWeb.Blob.lfs_label(elem(row.lfs, 0), elem(row.lfs, 1))}
-          </span>
-          <.counts :if={!row.lfs} added={row.added} removed={row.removed} />
-        </div>
-
-        <div :if={@ask} class="diff-ask">
-          <.ask_button event={@ask} ref={ref(row)} />
-        </div>
-      </li>
-    </ul>
-
-    <.not_drawn diff={@diff} />
+    <.live_component
+      module={ForgeWeb.Diff.Files}
+      id={"#{@id}-component"}
+      list_id={@id}
+      repo={@repo}
+      diff={@diff}
+      ask={@ask}
+      whole_href={@whole_href}
+    />
     """
   end
 
-  defp sign(:add), do: "+"
-  defp sign(:del), do: "−"
-  defp sign(_kind), do: ""
+  @doc "`+`, `−` or nothing: what a patch line's sign column says."
+  @spec sign(atom()) :: String.t()
+  def sign(:add), do: "+"
+  def sign(:del), do: "−"
+  def sign(_kind), do: ""
 
   @doc """
   A path as the design draws one: its directory muted, its name at full ink. It wraps after a `/`
@@ -311,14 +258,14 @@ defmodule ForgeWeb.Diff do
   attr :added, :any, required: true
   attr :removed, :any, required: true
 
-  # A binary file has no line counts: `--numstat` says `-`, which `Git` reads as `:binary`.
-  defp counts(%{added: :binary} = assigns) do
+  @doc "A row's `+ −`, or *binary*: `--numstat` says `-` for a binary file, which `Git` reads as `:binary`."
+  def counts(%{added: :binary} = assigns) do
     ~H"""
     <span class="diff-binary">binary</span>
     """
   end
 
-  defp counts(assigns) do
+  def counts(assigns) do
     ~H"""
     <ForgeWeb.UI.Data.diff_stat added={@added} removed={@removed} />
     """
@@ -327,8 +274,8 @@ defmodule ForgeWeb.Diff do
   attr :diff, :map, required: true
   attr :class, :string, default: nil
 
-  # Why a change has no rows: it could not be read, or it changes nothing.
-  defp unreadable(assigns) do
+  @doc "Why a change has no rows: it could not be read, or it changes nothing."
+  def unreadable(assigns) do
     ~H"""
     <p :if={@diff[:error]} class={["text-sm/[1.55] text-danger", @class]}>
       The change cannot be read from the repository: {inspect(@diff[:error])}
@@ -336,28 +283,6 @@ defmodule ForgeWeb.Diff do
 
     <p :if={@diff[:files] == []} class={["text-sm/[1.55] text-ink-2", @class]}>
       The branch changes nothing against its base.
-    </p>
-    """
-  end
-
-  attr :diff, :map, required: true
-
-  # Why the patch is not here, and where it can be read instead. Two reasons, one sentence each:
-  # too much of it, or bytes the page cannot carry.
-  defp not_drawn(assigns) do
-    ~H"""
-    <p
-      :if={@diff[:files] not in [nil, []] and @diff[:inline] == false}
-      class="mt-4 text-sm/[1.55] text-ink-2"
-    >
-      <span :if={@diff[:text] == false}>
-        Part of this change is not valid UTF-8, so it is not text this page can draw.
-      </span>
-      <span :if={@diff[:text] != false}>
-        This change is {bytes(@diff.bytes)} across {length(@diff.files)} files, too much to read on
-        one page.
-      </span>
-      Read it with <span class="font-mono text-[12.5px]">git diff {short(@diff.base)}..{short(@diff.head)}</span>.
     </p>
     """
   end
@@ -394,15 +319,11 @@ defmodule ForgeWeb.Diff do
     end
   end
 
-  # A file row points at its first hunk, which is where its change starts; a file with no hunk to
-  # point into — binary, or too large to draw — is named on its own.
-  defp ref(%{path: path, hunks: [%{line: line} | _]}), do: "#{path}:#{line}"
-  defp ref(%{path: path}), do: path
-
   attr :event, :string, required: true
   attr :ref, :string, required: true
 
-  defp ask_button(assigns) do
+  @doc "*Ask* about `ref` — a path, or `path:line` for a hunk."
+  def ask_button(assigns) do
     ~H"""
     <button
       type="button"
@@ -467,7 +388,9 @@ defmodule ForgeWeb.Diff do
   def short(nil), do: "—"
   def short(sha), do: String.slice(sha, 0, 12)
 
-  defp bytes(count) when count >= 1_048_576, do: "#{Float.round(count / 1_048_576, 1)} MB"
-  defp bytes(count) when count >= 1024, do: "#{div(count, 1024)} KB"
-  defp bytes(count), do: "#{count} bytes"
+  @doc "A size as a person reads it: `1.4 MB`, `12 KB`, `300 bytes`."
+  @spec bytes(non_neg_integer()) :: String.t()
+  def bytes(count) when count >= 1_048_576, do: "#{Float.round(count / 1_048_576, 1)} MB"
+  def bytes(count) when count >= 1024, do: "#{div(count, 1024)} KB"
+  def bytes(count), do: "#{count} bytes"
 end

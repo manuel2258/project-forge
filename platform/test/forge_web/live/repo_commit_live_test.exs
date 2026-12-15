@@ -14,6 +14,7 @@ defmodule ForgeWeb.RepoCommitLiveTest do
   import Forge.AccountsFixtures
   import Forge.GitFixtures
   import Forge.LfsFixtures
+  import ForgeWeb.FilesHelpers
   import Phoenix.LiveViewTest
 
   alias Forge.{Git, Projects}
@@ -64,6 +65,8 @@ defmodule ForgeWeb.RepoCommitLiveTest do
     # The same file list a ticket's Changes draws, its row opening the patch in place — which
     # is only this one line if the base was the parent: against the empty tree every seeded
     # file would be added too.
+    refute has_element?(view, "#commit-files .diff-line--add")
+    open_row(view, "score.txt", "#commit-files")
     assert has_element?(view, ~s|#commit-files li[data-path="score.txt"] .diff-line--add|, "high")
     refute has_element?(view, ~s|#commit-files li[data-path="README.md"]|)
   end
@@ -158,11 +161,18 @@ defmodule ForgeWeb.RepoCommitLiveTest do
   } do
     head = commit_to(repo, "main", %{"latin1.ex" => "def caf" <> <<0xE9>> <> ", do: :ok\n"})
 
-    {:ok, _view, html} = live(conn, ~p"/projects/#{project.name}/repo/commits/#{head}")
+    {:ok, view, html} = live(conn, ~p"/projects/#{project.name}/repo/commits/#{head}")
 
     assert String.valid?(html)
     assert html =~ "latin1.ex"
-    assert html =~ "not valid UTF-8"
+
+    # Its patch is read when its row is opened, and drawn with the byte that is not text as U+FFFD
+    # and a note saying so — in what goes out over the socket too.
+    opened = open_row(view, "latin1.ex", "#commit-files")
+    assert String.valid?(opened)
+    assert opened =~ "This file is not UTF-8"
+    assert has_element?(view, "#commit-files .diff-line--add", "def caf\u{FFFD}, do: :ok")
+    assert {:ok, _json} = Jason.encode(opened)
   end
 
   # The same bytes through the commit page, where the patch guard fires correctly and the

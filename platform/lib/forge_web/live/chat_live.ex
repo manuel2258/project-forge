@@ -69,6 +69,7 @@ defmodule ForgeWeb.ChatLive do
        project: project,
        ticket: ticket,
        draft: "",
+       whole: ForgeWeb.Changes.params(%{}),
        chat_error: nil,
        refusal: nil,
        drafts: ForgeWeb.Operator.Drafts.init(),
@@ -106,7 +107,10 @@ defmodule ForgeWeb.ChatLive do
     socket =
       if tab != socket.assigns.tab, do: assign(socket, decision_open: false), else: socket
 
-    {:noreply, socket |> assign(tab: tab) |> load_activity()}
+    # The whole file Changes opened, if one: the file, its side and the pair it is read at, as a
+    # ticket's Changes reads them (`ForgeWeb.Changes.params/1`).
+    {:noreply,
+     socket |> assign(tab: tab, whole: ForgeWeb.Changes.params(params)) |> load_activity()}
   end
 
   # Talk is read on mount: its newest ten turns and the open one, or — for a socket rejoining —

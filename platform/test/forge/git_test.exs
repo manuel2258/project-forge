@@ -283,10 +283,14 @@ defmodule Forge.GitTest do
 
       assert Enum.map(commits, & &1.subject) == ["touch one again", "touch one"]
 
-      # A path the branch never held has no history, and a path that git would read as an
-      # option is refused before git sees it.
+      # A path the branch never held has no history. One that begins with a dash is a path like
+      # any other — it goes after `--`, where git reads no options (`{:path, …}`) — so it has no
+      # history and is no option: nothing was written.
       assert {:ok, %{commits: []}} = Git.history(repo, "refs/heads/paths", 0, 30, "nope.txt")
-      assert {:error, _} = Git.history(repo, "refs/heads/paths", 0, 30, "--output=x")
+      before = tree_of(repo)
+      assert {:ok, %{commits: []}} = Git.history(repo, "refs/heads/paths", 0, 30, "--output=x")
+      assert tree_of(repo) == before
+      refute File.exists?(Path.join(repo, "x"))
     end
 
     test "parent/2 is the first parent, and a root commit has none", %{repo: repo} do

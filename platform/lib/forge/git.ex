@@ -180,15 +180,76 @@ defmodule Forge.Git do
 
   # Changes between two commits ------------------------------------------------------------------
 
-  @doc "The diff from `base` to `head`, as a patch. `paths` narrows it to those files."
-  @spec diff(repo(), sha(), String.t(), [String.t()]) :: {:ok, String.t()} | {:error, term()}
-  def diff(repo, base, head, paths \\ []), do: backend(repo).diff(repo, base, head, paths)
+  @doc """
+  The diff from `base` to `head`, as a patch. `paths` narrows it to those files, each read as a
+  literal path. Options: `renames: false` reads a rename as a removal and an addition, and
+  `max_bytes:` answers `{:error, {:too_large, max_bytes}}` the moment the patch passes that size
+  rather than reading all of it.
+  """
+  @spec diff(repo(), sha(), String.t(), [String.t()], keyword()) ::
+          {:ok, String.t()} | {:error, term()}
+  def diff(repo, base, head, paths \\ [], opts \\ []),
+    do: backend(repo).diff(repo, base, head, paths, opts)
 
-  @doc "Per-file line counts from `base` to `head`: `{path, added, removed}`."
-  @spec diff_stat(repo(), sha(), String.t()) ::
+  @doc """
+  Per-file line counts from `base` to `head`: `{path, added, removed}`. `renames: false` reads a
+  rename as a removal and an addition.
+  """
+  @spec diff_stat(repo(), sha(), String.t(), keyword()) ::
           {:ok, [{String.t(), non_neg_integer() | :binary, non_neg_integer() | :binary}]}
           | {:error, term()}
-  def diff_stat(repo, base, head), do: backend(repo).diff_stat(repo, base, head)
+  def diff_stat(repo, base, head, opts \\ []), do: backend(repo).diff_stat(repo, base, head, opts)
+
+  @doc """
+  The hunks of the change to one `path` from `base` to `head`, with no context lines and no
+  renames: `{old_start, old_count, new_start, new_count}`. Only the headers are kept, so a file whose
+  patch is enormous is answered without holding it.
+  """
+  @spec hunks(repo(), sha(), String.t(), String.t()) ::
+          {:ok, [Forge.Git.Backend.hunk()]} | {:error, term()}
+  def hunks(repo, base, head, path), do: backend(repo).hunks(repo, base, head, path)
+
+  @doc """
+  Lines `from..from + count - 1` (1-based) of the blob at `path` in `sha`: `%{lines, more, binary}`,
+  `more` being whether a line follows the window and `binary` git's rule (a NUL in the first 8,000
+  bytes), which gives no lines. A line has no trailing newline or `\\r`, and a final newline ends
+  the last line rather than starting another. The bytes are the file's, not made text. Only what the
+  window needs is read, and **a line past `max_line_bytes/0` is cut and says so** (`cut_line/1`),
+  so a file of one enormous line is not read whole into the process that asked.
+  `{:error, :not_found}` for anything that is not a blob there.
+  """
+  @spec blob_lines(repo(), sha(), String.t(), pos_integer(), pos_integer()) ::
+          {:ok, %{lines: [String.t()], more: boolean(), binary: boolean()}}
+          | {:error, :not_found}
+  def blob_lines(repo, sha, path, from, count),
+    do: backend(repo).blob_lines(repo, sha, path, from, count)
+
+  @max_line_bytes 4_000
+  @cut_mark " … [line cut here]"
+
+  @doc "The most bytes of one line `blob_lines/5` brings; the rest of a longer line is not read."
+  @spec max_line_bytes() :: pos_integer()
+  def max_line_bytes, do: @max_line_bytes
+
+  @doc """
+  `line` as `blob_lines/5` hands it back: unchanged up to `max_line_bytes/0`, and past it cut there
+  (at a character, not through one) and ended with a mark that says the line goes on. Every backend
+  gives this answer, so what a page draws does not depend on which one read the file.
+  """
+  @spec cut_line(String.t()) :: String.t()
+  def cut_line(line) when byte_size(line) <= @max_line_bytes, do: line
+
+  def cut_line(line),
+    do: line |> binary_part(0, @max_line_bytes) |> whole_characters(0) |> Kernel.<>(@cut_mark)
+
+  # Up to three bytes of a cut character are dropped; text that is not UTF-8 anyway is left as it is.
+  defp whole_characters(bytes, dropped) do
+    prefix = binary_part(bytes, 0, byte_size(bytes) - dropped)
+
+    if dropped == 3 or String.valid?(prefix),
+      do: prefix,
+      else: whole_characters(bytes, dropped + 1)
+  end
 
   @doc "The paths under `pathspec` that differ from `base` to `head`, unquoted."
   @spec changed_paths(repo(), sha(), sha(), [String.t()]) ::

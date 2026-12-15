@@ -373,8 +373,13 @@ test started reaches the same repository.
   `config_put`, `config_list`, `config_remove_section`), `install_hooks/2`, and merges (`merge_tree`,
   `commit_tree`, `^2`), including a file both sides changed (`Forge.Git.Memory.Merge3`: two changes
   conflict when they overlap or touch, unless they are the same change; a binary file conflicts).
+- Memory also answers the reads a change is read by file with (ticket 117): `diff_stat/4` and
+  `diff/5` with `renames: false` (a moved file is a removal and an addition, so Memory has no rename
+  to refuse there), `max_bytes` on a patch, `hunks/4` (the headers of `git diff -U0` for one path)
+  and `blob_lines/5` (a window of a blob's lines, with `more` and `binary`). The contract suite holds
+  both backends to the same answers, including a 60,000-line blob read across the real backend's chunks.
 - It raises `Forge.Git.Memory.Unsupported`, never guessing, for: a change set with both a deletion and
-  an addition (a rename), a `.gitattributes`, a change git may place a line up or down from where
+  an addition **read with renames on** (a rename), a `.gitattributes`, a change git may place a line up or down from where
   Memory would, a path git quotes, a side that deleted a file and added another, a path that is a file
   on one side and a directory on the other, no or several merge bases, a merge commit in a history walk,
   and a change over 2,000 lines to search.

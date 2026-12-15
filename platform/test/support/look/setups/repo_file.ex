@@ -1,9 +1,10 @@
 defmodule Forge.Look.Setups.RepoFile do
   @moduledoc """
   A project whose repository holds files to open on the repository page: an Elixir module, a
-  Markdown note, a shell script known only by its shebang, and a file in no language with markup
-  in it — highlighted, highlighted, highlighted and plain (`ForgeWeb.Highlight`). Users: `member`
-  (a project admin). Paths: `files` (the page's file tree).
+  Markdown note with a fenced block, a shell script known only by its shebang, a C# and a Visual
+  Basic file, and a file in no language with markup in it — all coloured by the browser
+  (`ForgeWeb.CodeLanguage`, `assets/js/code_colour.js`) but the last, which is drawn plain. Users:
+  `member` (a project admin). Paths: `files` (the page's file tree).
   """
 
   @behaviour Forge.Look.Setups
@@ -34,7 +35,40 @@ defmodule Forge.Look.Setups.RepoFile do
 
     - [x] ten rows
     - [ ] a weekly tab
+
+    ```elixir
+    Game.Scores.top(table, 3)
+    ```
     """,
+    "src/Scores.cs" => """
+    namespace Game
+    {
+        public sealed class Scores
+        {
+            // Highest first.
+            public int Best(int[] points) => points.Length == 0 ? 0 : System.Linq.Enumerable.Max(points);
+        }
+    }
+    """,
+    "src/Other.cs" => """
+    namespace Game
+    {
+        // Lowest first.
+        public sealed class Other { public int Worst(int[] points) => points.Length; }
+    }
+    """,
+    "src/Form1.vb" => """
+    Public Class Form1
+        ' The score board of the old front end.
+        Private Sub Button1_Click(sender As Object, e As EventArgs) Handles Button1.Click
+            Dim best As Integer = 0
+            Label1.Text = "Best: " & best.ToString()
+        End Sub
+    End Class
+    """,
+    "wide.ex" =>
+      "defmodule Wide do\n  @blob \"" <>
+        String.duplicate("a", 2_500) <> "\"\n  def ok, do: :ok\nend\n",
     "bin/reset" => """
     #!/usr/bin/env bash
     set -euo pipefail

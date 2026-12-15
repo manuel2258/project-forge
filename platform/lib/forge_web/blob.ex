@@ -12,8 +12,7 @@ defmodule ForgeWeb.Blob do
   **Text means `ForgeCore.Document.text?/1`** — valid UTF-8 with no NUL, over the whole file — and
   not git's own sniff: what is drawn goes out as JSON over the socket, and a byte that is not
   UTF-8 there makes the serializer raise in the socket's own process. A file that is text is
-  highlighted here, once, where it is read (`ForgeWeb.Highlight.file/2`), never in a template that
-  is drawn again on every patch.
+  drawn as plain lines (`ForgeWeb.Code`), which the browser colours (`assets/js/code_colour.js`).
 
   Read out of the commit's tree and nowhere else, so a path is git's and never the filesystem's:
   `..` in one matches nothing in a tree and is `:missing` like any other typo.
@@ -21,20 +20,20 @@ defmodule ForgeWeb.Blob do
 
   alias Forge.Git
   alias Forge.Git.Lfs.Pointer
-  alias ForgeWeb.Highlight
+  alias ForgeWeb.Code
 
   @max_bytes 512 * 1024
 
   @typedoc "What `read/3` found: the lines to draw, or what the file is instead."
   @type t ::
-          {:text, Highlight.lines(), non_neg_integer()}
+          {:text, [String.t()], non_neg_integer()}
           | {:lfs, non_neg_integer()}
           | {:too_large, non_neg_integer()}
           | :binary
           | :missing
 
   @doc """
-  The whole of `path` at `commit`: `{:text, lines, bytes}` highlighted, `{:lfs, size}` for a blob under
+  The whole of `path` at `commit`: `{:text, lines, bytes}`, `{:lfs, size}` for a blob under
   1024 bytes that is a valid Git LFS pointer — the size of the object it stands for, the pointer's
   own text never drawn — `{:too_large, bytes}` at or over 512 KB, `:binary` for bytes that are not text, and `:missing` for anything git cannot read there —
   no commit, a path not in that tree, a directory, a path out of it.
@@ -45,26 +44,26 @@ defmodule ForgeWeb.Blob do
   def read(repo, commit, path) do
     case Git.blob_size(repo, commit, path) do
       {:ok, bytes} when bytes >= @max_bytes -> {:too_large, bytes}
-      {:ok, bytes} -> content(Git.show(repo, commit, path), path, bytes)
+      {:ok, bytes} -> content(Git.show(repo, commit, path), bytes)
       {:error, :not_found} -> :missing
     end
   end
 
-  defp content({:ok, text}, path, bytes) do
+  defp content({:ok, text}, bytes) do
     case Pointer.parse(text) do
       {:ok, %{size: size}} -> {:lfs, size}
-      :error -> plain(text, path, bytes)
+      :error -> plain(text, bytes)
     end
   end
 
   # `blob_size/3` has just answered for this exact path at this exact commit, so a `show/3` that
   # then cannot find it is a repository rewritten between two reads. Here rather than left to
   # crash the page; no test can open that window, and its removal is an equivalent mutant.
-  defp content({:error, :not_found}, _path, _bytes), do: :missing
+  defp content({:error, :not_found}, _bytes), do: :missing
 
-  defp plain(text, path, bytes) do
+  defp plain(text, bytes) do
     if ForgeCore.Document.text?(text),
-      do: {:text, Highlight.file(path, text), bytes},
+      do: {:text, Code.lines(text), bytes},
       else: :binary
   end
 

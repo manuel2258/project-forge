@@ -228,9 +228,17 @@ config :esbuild,
   path: esbuild_path,
   forge: [
     args:
-      ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
+      ~w(js/app.js js/shiki.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
-    env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
+    # `assets/vendor/shiki` holds the highlighter's runtime, vendored by `bin/vendor-shiki`;
+    # `js/shiki.js` is its own entry, loaded by `app.js` only when code is near the screen.
+    env: %{
+      "NODE_PATH" => [
+        Path.expand("../deps", __DIR__),
+        Path.expand("../assets/vendor/shiki", __DIR__),
+        Mix.Project.build_path()
+      ]
+    }
   ]
 
 # `tailwindcss --version` is not a flag it has; the banner it prints before its help is where the

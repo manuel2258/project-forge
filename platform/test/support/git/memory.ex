@@ -967,10 +967,8 @@ defmodule Forge.Git.Memory do
   # Changes between two commits -------------------------------------------------------------
 
   @impl true
-  def diff(repo, base, head, paths) do
-    Enum.each(paths, &refuse_glob!/1)
-
-    with {:ok, state, changes} <- changes(repo, base, head) do
+  def diff(repo, base, head, paths, opts) do
+    with {:ok, state, changes} <- changes(repo, base, head, renames?(opts)) do
       changes =
         for %{path: path} = change <- changes,
             paths == [] or Enum.any?(paths, &under?(path, &1)),
@@ -980,9 +978,16 @@ defmodule Forge.Git.Memory do
                 new: with_content(state.objects, change.new)
             }
 
-      {:ok, Patch.render(changes)}
+      patch = Patch.render(changes)
+
+      case Keyword.fetch(opts, :max_bytes) do
+        {:ok, max} when byte_size(patch) > max -> {:error, {:too_large, max}}
+        _within -> {:ok, patch}
+      end
     end
   end
+
+  defp renames?(opts), do: Keyword.get(opts, :renames, true)
 
   defp with_content(_objects, nil), do: nil
 
@@ -992,17 +997,60 @@ defmodule Forge.Git.Memory do
   end
 
   @impl true
-  def diff_stat(repo, base, head) do
-    with {:ok, state, changes} <- changes(repo, base, head) do
+  def diff_stat(repo, base, head, opts) do
+    with {:ok, state, changes} <- changes(repo, base, head, renames?(opts)) do
       {:ok, Enum.map(changes, &stat(state.objects, &1))}
     end
   end
 
   @impl true
+  def hunks(repo, base, head, path) do
+    with {:ok, state, changes} <- changes(repo, base, head, false) do
+      hunks =
+        for %{path: ^path, old: old, new: new} <- changes,
+            old_text = blob_text(state.objects, old),
+            new_text = blob_text(state.objects, new),
+            not (binary?(old_text) or binary?(new_text)),
+            %{i1: i1, del: del, i2: i2, ins: ins} <-
+              Patch.edits(lines(old_text), lines(new_text)),
+            do: hunk(i1, length(del), i2, length(ins))
+
+      {:ok, hunks}
+    end
+  end
+
+  # What `git diff -U0` writes: a run of none starts at the line *before* where it would be.
+  defp hunk(i1, del, i2, ins),
+    do: {if(del == 0, do: i1, else: i1 + 1), del, if(ins == 0, do: i2, else: i2 + 1), ins}
+
+  @impl true
+  def blob_lines(repo, rev, path, from, count) do
+    case object_at(state(repo), rev, path) do
+      {:ok, {:blob, content}} ->
+        if binary?(content) do
+          {:ok, %{lines: [], more: false, binary: true}}
+        else
+          all =
+            content
+            |> lines()
+            |> Enum.map(&(&1 |> String.trim_trailing("\n") |> trim_cr() |> Forge.Git.cut_line()))
+
+          window = all |> Enum.drop(from - 1) |> Enum.take(count)
+          {:ok, %{lines: window, more: length(all) > from - 1 + count, binary: false}}
+        end
+
+      _other ->
+        {:error, :not_found}
+    end
+  end
+
+  defp trim_cr(line), do: String.replace_suffix(line, "\r", "")
+
+  @impl true
   def changed_paths(repo, base, head, pathspec) do
     Enum.each(pathspec, &refuse_glob!/1)
 
-    with {:ok, _state, changes} <- changes(repo, base, head) do
+    with {:ok, _state, changes} <- changes(repo, base, head, true) do
       paths =
         for %{path: path} <- changes,
             pathspec == [] or Enum.any?(pathspec, &under?(path, &1)),
@@ -1014,7 +1062,8 @@ defmodule Forge.Git.Memory do
 
   @impl true
   def lfs_changes(repo, base, head) do
-    with {:ok, state, changes} <- changes(repo, base, head) do
+    # Read without renames, as `Forge.Git.Cli.lfs_changes/3` is (`diff --raw --no-renames`).
+    with {:ok, state, changes} <- changes(repo, base, head, false) do
       found =
         for %{path: path, old: old, new: new} <- changes,
             sides = {pointer_size(state.objects, old), pointer_size(state.objects, new)},
@@ -1072,7 +1121,7 @@ defmodule Forge.Git.Memory do
   # `[%{path, old, new}]` in git's order, each side `{mode, blob sha}` or nil. A change set with a
   # deletion and an addition is refused: git may pair them as a rename, by a similarity this does
   # not measure. A `.gitattributes` anywhere is refused: it can change what a diff says.
-  defp changes(repo, base, head) do
+  defp changes(repo, base, head, renames?) do
     state = state(repo)
 
     with {:ok, base_sha} <- rev_commit(state, base) |> ok_or({:bad, base}),
@@ -1091,7 +1140,7 @@ defmodule Forge.Git.Memory do
         |> Enum.map(&%{path: &1, old: Map.get(old, &1), new: Map.get(new, &1)})
         |> Enum.reject(&(&1.old == &1.new))
 
-      if Enum.any?(changes, &is_nil(&1.new)) and Enum.any?(changes, &is_nil(&1.old)) do
+      if renames? and Enum.any?(changes, &is_nil(&1.new)) and Enum.any?(changes, &is_nil(&1.old)) do
         raise Unsupported,
               "a deletion and an addition in one change: git may pair them as a rename"
       end

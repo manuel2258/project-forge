@@ -16,6 +16,7 @@ defmodule ForgeWeb.TicketChangesTest do
   import ForgeWeb.Operator.Components, only: [commit_message_id: 1]
   import Phoenix.LiveViewTest
   import ForgeTest.Way
+  import ForgeWeb.FilesHelpers
 
   alias Forge.{Artifacts, Git, Projects, Tickets}
 
@@ -52,6 +53,9 @@ defmodule ForgeWeb.TicketChangesTest do
     {:ok, view, _html} = live(conn, files(context))
 
     assert has_element?(view, ~s(#changes-files li[data-path="score.ex"]))
+    # The list is read without a patch: a row's own is read when it is opened.
+    refute has_element?(view, "#changes-files .diff-line--add")
+    open_row(view, "score.ex")
     assert has_element?(view, "#changes-files .diff-line--add", "def persist")
     assert has_element?(view, "#changes-built-from", "report.md")
     assert has_element?(view, "#changes-answers", "No question stopped a job")
@@ -68,6 +72,37 @@ defmodule ForgeWeb.TicketChangesTest do
     assert has_element?(view, ~s(#changes-files-view[phx-hook$="FilesIndex"]))
     assert has_element?(view, ~s(#changes-index .changes-index-row[data-index="0"]), "score.ex")
     refute has_element?(view, "#changes-files details[open]")
+  end
+
+  # The branch moves under a page that is open: the pair of commits of the list changes, a row that
+  # is open is read again at the new pair — the reader sees the file as it is now, not as it was when
+  # they opened it — and an `open` still addressed to the old pair is ignored.
+  test "a row that is open is read again when the branch moves", context do
+    %{conn: conn, ticket: ticket} = context
+    commit_on_branch(context, "a.txt", "one")
+
+    {:ok, view, _html} = live(conn, files(context))
+    %{"head" => old_head} = pair(view, "#changes-files")
+    open_row(view, "a.txt")
+    assert has_element?(view, ~s(#changes-files li[data-path="a.txt"] .diff-line--add), "one")
+
+    commit_on_branch(context, "a.txt", "one\ntwo")
+    commit_on_branch(context, "b.txt", "bee")
+    send(view.pid, {:ticket_changed, ticket.id})
+
+    assert has_element?(view, ~s(#changes-files li[data-path="a.txt"] .diff-line--add), "two")
+    refute has_element?(view, ~s(#changes-files li[data-path="b.txt"] .diff-line))
+    assert %{"head" => new_head} = pair(view, "#changes-files")
+    assert new_head != old_head
+
+    stale = %{
+      "path" => "b.txt",
+      "base" => pair(view, "#changes-files")["base"],
+      "head" => old_head
+    }
+
+    render_hook(element(view, "#changes-files"), "open", stale)
+    refute has_element?(view, ~s(#changes-files li[data-path="b.txt"] .diff-line))
   end
 
   test "the approval pins the changeset version and merges", context do
@@ -625,8 +660,9 @@ defmodule ForgeWeb.TicketChangesTest do
   # either edge.
   test "the last line and a range of exactly the cap are drawn", context do
     %{conn: conn, ticket: ticket} = context
-    # Text, which is drawn plain: a highlighted line is spans, and the space between two of
-    # them is a text node `Phoenix.LiveViewTest` leaves out.
+
+    # Text, which has no grammar and is drawn plain: the browser colours a line into spans, and the
+    # space between two of them is a text node `Phoenix.LiveViewTest` leaves out.
     sha = commit_on_branch(context, "score.txt", Enum.map_join(1..61, "\n", &"line #{&1}"))
     changeset!(ticket, sha)
 
@@ -1311,9 +1347,9 @@ defmodule ForgeWeb.TicketChangesTest do
   end
 
   describe "an excerpt" do
-    # Highlighted as the file it was cut from, and the lines the change added tinted — not the
-    # ones it was already there with.
-    test "is highlighted, with the lines the change added tinted", context do
+    # Drawn for the browser to colour as the file it was cut from, and the lines the change added
+    # tinted — not the ones it was already there with.
+    test "is for the browser to colour, with the lines the change added tinted", context do
       %{conn: conn, ticket: ticket, bare: bare} = context
       commit_on_branch(context, "score.ex", "defmodule Score do\nend")
       {:ok, base} = Git.resolve(bare, "refs/heads/" <> ticket.branch)
@@ -1331,12 +1367,41 @@ defmodule ForgeWeb.TicketChangesTest do
 
       {:ok, view, _html} = live(conn, changes(context))
 
-      assert has_element?(view, ".excerpt .code-highlighted")
+      assert has_element?(view, ~s(.excerpt [data-code-lang="elixir"]))
       assert has_element?(view, ~s(.excerpt [data-line="2"].code-line--add))
       refute has_element?(view, ~s(.excerpt [data-line="1"].code-line--add))
       refute has_element?(view, ~s(.excerpt [data-line="3"].code-line--add))
       # Numbered from where it was cut.
       assert has_element?(view, ~s(.excerpt [data-line="1"] .code-number), "1")
+    end
+
+    # The tint comes from the hunks of the quoted file alone, so a change too large to open in the
+    # Files table (here: past a one-line bound) tints the excerpt all the same.
+    test "is tinted however large the change is", context do
+      %{conn: conn, ticket: ticket, bare: bare} = context
+      ForgeTest.Config.put(:forge, ForgeWeb.Diff, max_patch_lines: 1, max_patch_bytes: 1)
+      commit_on_branch(context, "score.ex", "defmodule Score do\nend")
+      {:ok, base} = Git.resolve(bare, "refs/heads/" <> ticket.branch)
+      set_base!(ticket, base)
+
+      sha =
+        commit_on_branch(
+          context,
+          "score.ex",
+          "defmodule Score do\n  def persist, do: :ok\n  def more, do: :ok\nend"
+        )
+
+      changeset!(ticket, sha)
+      present!(ticket, "It persists: `score.ex:1-4`.\n")
+
+      {:ok, view, _html} = live(conn, changes(context))
+
+      {:ok, files_view, _html} = live(conn, files(context))
+      assert has_element?(files_view, "[data-past-bound]")
+
+      assert has_element?(view, ~s(.excerpt [data-line="2"].code-line--add))
+      assert has_element?(view, ~s(.excerpt [data-line="3"].code-line--add))
+      refute has_element?(view, ~s(.excerpt [data-line="4"].code-line--add))
     end
 
     # Tinted from the branch's diff only while the branch is at the changeset's commit: past it,
@@ -1359,7 +1424,9 @@ defmodule ForgeWeb.TicketChangesTest do
       sha = commit_on_branch(context, "score.ex", two)
       send(view.pid, {:ticket_changed, ticket.id})
 
-      refute has_element?(view, ".excerpt .code-line--add")
+      # The excerpt is the changeset's and is tinted by the change to the changeset's commit, so a
+      # branch that has moved on changes neither.
+      assert has_element?(view, ~s(.excerpt [data-line="2"].code-line--add))
       refute render(view) =~ "def load"
 
       changeset!(ticket, sha)
@@ -1392,13 +1459,19 @@ defmodule ForgeWeb.TicketChangesTest do
       for line <- [2, 3],
           do:
             assert(
-              has_element?(view, ~s(#changes-file-code [data-line="#{line}"].code-line--marked))
+              has_element?(
+                view,
+                ~s(#changes-file-view-rows [data-line="#{line}"].code-line--marked)
+              )
             )
 
       for line <- [1, 4, 5],
           do:
             refute(
-              has_element?(view, ~s(#changes-file-code [data-line="#{line}"].code-line--marked))
+              has_element?(
+                view,
+                ~s(#changes-file-view-rows [data-line="#{line}"].code-line--marked)
+              )
             )
 
       assert has_element?(view, "#changes-file", "The lines the presentation showed are marked.")
@@ -1420,34 +1493,32 @@ defmodule ForgeWeb.TicketChangesTest do
       commit_on_branch(context, "later.txt", "after the changeset")
 
       {:ok, view, _html} = live(conn, whole(context, "score.txt"))
-      assert has_element?(view, "#changes-file-code", "one")
+      assert has_element?(view, "#changes-file-view-rows", "one")
 
       for path <- ["later.txt", "../score.txt", "../../etc/passwd", "nope.txt"] do
         {:ok, view, _html} = live(conn, whole(context, path))
 
-        refute has_element?(view, "#changes-file-code"), path
-        assert has_element?(view, "#changes-file", "is not in this changeset's commit"), path
+        refute has_element?(view, "#changes-file-view-rows"), path
+        assert has_element?(view, "#changes-file", "is in neither of the two commits"), path
       end
     end
 
-    # The repository page's bound, at both edges: `commit_file_on_branch/5` adds the final newline.
-    test "draws a file under 512 KB and says so at 512 KB", context do
+    # No size limit (`docs/design/ui.md` § Changes): a file over what the repository page draws is
+    # drawn from its first lines, a slice at a time, and the rest is read as the reader scrolls.
+    test "has no size limit: a big file opens at its first slice", context do
       %{conn: conn, ticket: ticket} = context
-      commit_on_branch(context, "under.txt", String.duplicate("x", 512 * 1024 - 2), "under")
-      sha = commit_on_branch(context, "at.txt", String.duplicate("x", 512 * 1024 - 1), "at")
+      big = Enum.map_join(1..60_000, "\n", &"line number #{&1}")
+      assert byte_size(big) > 512 * 1024
+      sha = commit_on_branch(context, "big.txt", big)
       changeset!(ticket, sha)
 
-      {:ok, view, _html} = live(conn, whole(context, "under.txt"))
-      assert has_element?(view, "#changes-file-code")
+      {:ok, view, _html} = live(conn, whole(context, "big.txt"))
 
-      {:ok, view, _html} = live(conn, whole(context, "at.txt"))
-      refute has_element?(view, "#changes-file-code")
-
-      assert has_element?(
-               view,
-               "#changes-file",
-               "at.txt is 512 KB; this page draws a file under 512 KB. Read it with git."
-             )
+      rows = ~s(#changes-file-view-rows)
+      assert has_element?(view, ~s(#{rows} [data-line="1"]), "line number 1")
+      assert has_element?(view, ~s(#{rows} [data-line="400"]), "line number 400")
+      refute has_element?(view, ~s(#{rows} [data-line="401"]))
+      refute render(view) =~ "Read it with git"
     end
 
     test "says a file that is not text is not drawn", context do
@@ -1523,16 +1594,16 @@ defmodule ForgeWeb.TicketChangesTest do
     present!(ticket, "First `a.txt:2`.\n\nThen `b.txt:1`.\n")
 
     {:ok, view, _html} = live(conn, changes(context))
-    refute has_element?(view, "#changes-follow #changes-file-code")
+    refute has_element?(view, "#changes-follow-file-rows")
     assert has_element?(view, "#para-0-0[data-follow='a.txt'][data-follow-lines='2-2']")
 
     render_hook(view, "changes:follow", %{"path" => "a.txt", "lines" => "2-2"})
-    assert has_element?(view, "#changes-follow #changes-file-code", "alpha")
+    assert has_element?(view, "#changes-follow-file-rows", "alpha")
     assert has_element?(view, ~s(#changes-follow [data-line="2"].code-line--marked))
     refute has_element?(view, ~s(#changes-follow [data-line="1"].code-line--marked))
 
     view |> element("#changes-follow .changes-follow-tab", "b.txt") |> render_click()
-    assert has_element?(view, "#changes-follow #changes-file-code", "beta")
+    assert has_element?(view, "#changes-follow-file-rows", "beta")
 
     assert has_element?(
              view,

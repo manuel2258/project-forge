@@ -16,6 +16,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
   import ForgeTest.Way
   import Forge.GitFixtures
   import Forge.MergeFixtures
+  import ForgeWeb.FilesHelpers
   import ForgeWeb.Operator.Components, only: [commit_message_id: 1]
 
   alias Forge.{Artifacts, Conversations, Jobs, Projects, Tickets}
@@ -643,6 +644,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       ticket: ticket
     } do
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=changes"))
+      open_row(view, "lib/score.ex")
 
       {:error, {:live_redirect, %{to: to}}} =
         view |> element(~s(#changes-files [data-hunk="1"] button)) |> render_click()
@@ -677,6 +679,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
       {:ok, chat} = Conversations.open(project, "the old question", ticket: ticket)
       {:ok, _ended} = Conversations.ended(chat, nil, "idle")
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=changes"))
+      open_row(view, "lib/score.ex")
 
       {:error, {:live_redirect, %{to: to}}} =
         view |> element(~s(#changes-files [data-hunk="1"] button)) |> render_click()
@@ -691,6 +694,7 @@ defmodule ForgeWeb.TicketWorkScreenTest do
     } do
       {:ok, chat} = Conversations.open(project, "about the score", ticket: ticket)
       {:ok, view, _html} = live(conn, page(project, ticket, "?tab=changes"))
+      open_row(view, "lib/score.ex")
 
       {:error, {:live_redirect, %{to: to}}} =
         view |> element(~s(#changes-files [data-hunk="1"] button)) |> render_click()

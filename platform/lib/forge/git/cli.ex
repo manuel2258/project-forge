@@ -536,12 +536,280 @@ defmodule Forge.Git.Cli do
     |> Enum.uniq()
   end
 
-  @doc "The diff from `base` to `head`, as a patch. `paths` narrows it to those files."
-  @spec diff(repo(), sha(), String.t(), [String.t()]) :: {:ok, String.t()} | {:error, term()}
-  def diff(repo, base, head, paths \\ []) do
-    args = @paths_as_written ++ ["diff", {:data, "#{base}..#{head}"}]
-    paths = Enum.map(paths, &{:data, &1})
-    run(repo, if(paths == [], do: args, else: args ++ ["--"] ++ paths), stderr: :separate)
+  @doc """
+  The diff from `base` to `head`, as a patch. `paths` narrows it to those files, **each as a literal
+  pathspec** (`--literal-pathspecs`): a path with a `*` or a `?` in it is that file and no glob, and
+  one starting with `:` is a path and no magic.
+
+  Options: `renames: false` reads a rename as a removal and an addition (`--no-renames`), the way
+  `diff_stat/4` was asked, so a patch of one path and the list it came from agree. `max_bytes:`
+  reads the patch through `stream/4` and stops the moment it passes that many bytes, answering
+  `{:error, {:too_large, max_bytes}}` — a patch is not read whole to be refused.
+  """
+  @spec diff(repo(), sha(), String.t(), [String.t()], keyword()) ::
+          {:ok, String.t()} | {:error, term()}
+  def diff(repo, base, head, paths \\ [], opts \\ []) do
+    args = diff_args("diff", [], base, head, paths, opts)
+
+    case Keyword.fetch(opts, :max_bytes) do
+      {:ok, max} -> bounded_diff(repo, args, max)
+      :error -> run(repo, args, stderr: :separate)
+    end
+  end
+
+  defp diff_args(command, flags, base, head, paths, opts) do
+    renames = if Keyword.get(opts, :renames, true), do: [], else: ["--no-renames"]
+    paths = Enum.map(paths, &{:path, &1})
+
+    @paths_as_written ++
+      ["--literal-pathspecs", command] ++
+      flags ++
+      renames ++
+      [{:data, "#{base}..#{head}"}] ++
+      if(paths == [], do: [], else: ["--"] ++ paths)
+  end
+
+  defp bounded_diff(repo, args, max) do
+    reducer = fn chunk, {size, acc} ->
+      size = size + byte_size(chunk)
+      if size > max, do: {:halt, {size, acc}}, else: {:cont, {size, [acc | chunk]}}
+    end
+
+    case stream(repo, args, {0, []}, reducer) do
+      {:ok, {size, _acc}} when size > max -> {:error, {:too_large, max}}
+      {:ok, {_size, acc}} -> {:ok, IO.iodata_to_binary(acc)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  The hunks of the change to one `path`, as `{old_start, old_count, new_start, new_count}`, read
+  from `git diff -U0` and keeping only the `@@` lines as they stream by: a file whose patch is
+  hundreds of megabytes is answered without holding it. A count git leaves out is 1. Renames are
+  off, so a path that was renamed is a deletion at one name and an addition at the other. `[]` for
+  a file with no text change (binary, a mode, a path not in the change).
+  """
+  @spec hunks(repo(), sha(), String.t(), String.t()) ::
+          {:ok, [{non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()}]}
+          | {:error, term()}
+  def hunks(repo, base, head, path) do
+    args = diff_args("diff", ["-U0", "--no-ext-diff"], base, head, [path], renames: false)
+
+    reducer = fn chunk, state -> {:cont, Forge.Git.Hunks.feed(state, chunk)} end
+
+    with {:ok, state} <- stream(repo, args, Forge.Git.Hunks.new(), reducer) do
+      {:ok, Forge.Git.Hunks.finish(state)}
+    end
+  end
+
+  @max_binary_probe 8000
+
+  @doc """
+  Lines `from..from + count - 1` (1-based) of the blob at `path` in `sha`, read as a stream that is
+  stopped after the first line past the window: `{:ok, %{lines, more, binary}}`, `more` being
+  whether a line follows the window. A line has its trailing `\\r` taken off, and a final newline
+  ends the last line without starting another. **A line is cut at `Forge.Git.max_line_bytes/0`**
+  and says so (`Forge.Git.cut_line/1`): only that much of it is kept, so a one-line file of
+  300 MB is never held, copied or sent whole by the process that asked. **Memory is bounded, time
+  is not**: git still writes the whole line and the rest of it passes through the port, in chunks
+  that are split and dropped, before the next line is found.
+  `binary` is git's rule, a NUL in the first 8,000 bytes, and then there are no lines. `{:error, :not_found}` for anything that is not a blob there
+  (`blob_size/3`'s rule: a tree and a gitlink are no file).
+  """
+  @spec blob_lines(repo(), sha(), String.t(), pos_integer(), pos_integer()) ::
+          {:ok, %{lines: [String.t()], more: boolean(), binary: boolean()}}
+          | {:error, :not_found}
+  def blob_lines(repo, sha, path, from, count)
+      when is_integer(from) and from >= 1 and is_integer(count) and count >= 1 do
+    with {:ok, "blob"} <- object_type(repo, sha, path),
+         {:ok, state} <-
+           stream(
+             repo,
+             ["cat-file", "blob", {:data, "#{sha}:#{path}"}],
+             %{
+               seen: 0,
+               partial: [],
+               begun: false,
+               done: 0,
+               size: 0,
+               lines: [],
+               more: false,
+               binary: false
+             },
+             &read_lines(&1, &2, from, count)
+           ) do
+      {:ok, finish_lines(state, from, count)}
+    else
+      _other -> {:error, :not_found}
+    end
+  end
+
+  defp read_lines(chunk, state, from, count) do
+    probe = max(min(byte_size(chunk), @max_binary_probe - state.seen), 0)
+    state = %{state | seen: state.seen + byte_size(chunk)}
+
+    if :binary.match(binary_part(chunk, 0, probe), <<0>>) != :nomatch do
+      {:halt, %{state | binary: true, lines: []}}
+    else
+      take_lines(state, :binary.split(chunk, "\n", [:global]), {from, from + count - 1})
+    end
+  end
+
+  # `partial` is the line begun and not finished, as iodata kept only while the line is inside the
+  # window (so a long line outside it costs nothing); `begun` is whether any of it was seen.
+  defp take_lines(state, [piece], window) do
+    state = add_piece(state, piece, window)
+    {if(state.more, do: :halt, else: :cont), state}
+  end
+
+  defp take_lines(state, [piece | rest], window) do
+    state = state |> add_piece(piece, window) |> complete_line(window)
+    if state.more, do: {:halt, state}, else: take_lines(state, rest, window)
+  end
+
+  defp add_piece(state, "", _window), do: state
+
+  defp add_piece(state, piece, {from, last}) do
+    number = state.done + 1
+    state = %{state | begun: true}
+
+    cond do
+      # A line past the window, begun, is what `more` says.
+      number > last -> %{state | more: true}
+      number >= from -> keep_piece(state, piece)
+      true -> state
+    end
+  end
+
+  # Two bytes more than `Forge.Git.max_line_bytes/0` of a line are kept: all `cut_line/1` needs to
+  # know the line is longer, after `trim_cr/1` has taken a `\r` off (which is one of them). A line
+  # of 300 MB in the window is never held: its chunks are read, split and dropped.
+  #
+  # Equivalent mutant, for what `blob_lines/5` answers: `max + 2` without `- state.size` keeps up to
+  # that much of *each* piece of a line, and `cut_line/1` then takes the first `max` bytes, which are
+  # the line's own (the first piece cut is cut past them). What it changes is the memory held for a
+  # line of many chunks, which no answer shows; so no test of the answer can fail it.
+  defp keep_piece(state, piece) do
+    room = Forge.Git.max_line_bytes() + 2 - state.size
+    kept = binary_part(piece, 0, max(min(room, byte_size(piece)), 0))
+    %{state | partial: [kept | state.partial], size: state.size + byte_size(kept)}
+  end
+
+  defp complete_line(state, {from, last}) do
+    number = state.done + 1
+    text = if number in from..last//1, do: line_text(state.partial)
+    state = %{state | done: number, partial: [], begun: false, size: 0}
+
+    cond do
+      number > last -> %{state | more: true}
+      text -> %{state | lines: [text | state.lines]}
+      true -> state
+    end
+  end
+
+  defp line_text(partial),
+    do: partial |> Enum.reverse() |> IO.iodata_to_binary() |> trim_cr() |> Forge.Git.cut_line()
+
+  defp finish_lines(%{binary: true}, _from, _count), do: %{lines: [], more: false, binary: true}
+
+  defp finish_lines(state, from, count) do
+    # The stream ended on a line with no newline: it is the last line, when it is in the window.
+    lines =
+      if state.begun and not state.more and (state.done + 1) in from..(from + count - 1)//1,
+        do: [line_text(state.partial) | state.lines],
+        else: state.lines
+
+    %{lines: Enum.reverse(lines), more: state.more, binary: false}
+  end
+
+  defp trim_cr(line), do: String.replace_suffix(line, "\r", "")
+
+  @doc """
+  Runs git with `args` in `dir` as a stream: each chunk of its stdout goes to `fun`, with `acc`,
+  which answers `{:cont, acc}` or `{:halt, acc}`. On a halt the port is closed — git is sent
+  SIGPIPE at its next write — and `{:ok, acc}` returned. `{:error, {status, stderr}}` when git
+  exits non-zero before that. The same `{:data, …}` guard, environment, executable and
+  `[:forge, :git, :spawn]` announcement as `run/3`.
+
+  Closing the port is what ends git early: without it git runs to its end into a port nobody
+  reads, and the process that asked is sent what git wrote after the halt (a LiveView would be
+  handed megabytes of messages it does not expect). Tested: `Forge.Git.CliStreamTest`.
+  """
+  @spec stream(String.t(), [arg()], acc, (binary(), acc -> {:cont, acc} | {:halt, acc})) ::
+          {:ok, acc} | {:error, {integer(), String.t()} | {:not_a_rev, String.t()}}
+        when acc: term()
+  def stream(dir, args, acc, fun) do
+    env =
+      [{"GIT_TERMINAL_PROMPT", "0"}] ++ Forge.Config.get_env(:git_env, []) ++ spawn_env()
+
+    with {:ok, argv} <- argv(args) do
+      case with_scratch_file("git", "", &streamed(dir, argv, env, &1, acc, fun)) do
+        {:error, {:scratch_file, _reason}} -> {:error, {1, "no scratch file for stderr"}}
+        result -> result
+      end
+    end
+  end
+
+  defp spawn_env, do: Forge.Config.get_env(:spawn_env, [])
+
+  defp streamed(dir, argv, env, err, acc, fun) do
+    path = executable("sh")
+    args = ["-c", ~s(exec git "$@" 2>"$0"), err | argv]
+    :telemetry.execute([:forge, :git, :spawn], %{}, %{executable: path, args: args})
+
+    port =
+      Port.open({:spawn_executable, path}, [
+        :binary,
+        :exit_status,
+        :use_stdio,
+        :hide,
+        args: args,
+        cd: dir,
+        env: for({key, value} <- env, do: {String.to_charlist(key), String.to_charlist(value)})
+      ])
+
+    case collect(port, acc, fun) do
+      {:halted, acc} -> {:ok, acc}
+      {:done, acc} -> {:ok, acc}
+      {:failed, status} -> {:error, {status, File.read!(err)}}
+    end
+  end
+
+  defp collect(port, acc, fun) do
+    receive do
+      {^port, {:data, data}} ->
+        case fun.(data, acc) do
+          {:cont, acc} -> collect(port, acc, fun)
+          {:halt, acc} -> halt(port, acc)
+        end
+
+      {^port, {:exit_status, 0}} ->
+        {:done, acc}
+
+      {^port, {:exit_status, status}} ->
+        {:failed, status}
+    end
+  end
+
+  defp halt(port, acc) do
+    # git may have exited between the last data and this close, and a port that has exited is closed
+    # already: closing it again raises `ArgumentError`, and that is not a failure of the read.
+    try do
+      Port.close(port)
+    rescue
+      ArgumentError -> :ok
+    end
+
+    flush(port)
+    {:halted, acc}
+  end
+
+  defp flush(port) do
+    receive do
+      {^port, _message} -> flush(port)
+    after
+      0 -> :ok
+    end
   end
 
   @doc """
@@ -641,15 +909,14 @@ defmodule Forge.Git.Cli do
 
   @doc """
   Per-file line counts from `base` to `head`: `{path, added, removed}`, binary files as `:binary`.
+  `renames: false` reads a rename as a removal and an addition (`--no-renames`).
   """
-  @spec diff_stat(repo(), sha(), String.t()) ::
+  @spec diff_stat(repo(), sha(), String.t(), keyword()) ::
           {:ok, [{String.t(), non_neg_integer() | :binary, non_neg_integer() | :binary}]}
           | {:error, term()}
-  def diff_stat(repo, base, head) do
+  def diff_stat(repo, base, head, opts \\ []) do
     with {:ok, out} <-
-           run(repo, @paths_as_written ++ ["diff", "--numstat", {:data, "#{base}..#{head}"}],
-             stderr: :separate
-           ) do
+           run(repo, diff_args("diff", ["--numstat"], base, head, [], opts), stderr: :separate) do
       {:ok, out |> String.split("\n", trim: true) |> Enum.map(&numstat_line/1)}
     end
   end
@@ -679,7 +946,7 @@ defmodule Forge.Git.Cli do
   def ls_dir(repo, sha, dir) do
     # The repository's root is no pathspec at all: `ls-tree -z <sha> -- "/"` is a path that
     # matches nothing, not "everything at the top", so a root asked for with one came back empty.
-    pathspec = if dir == "", do: [], else: ["--", {:data, dir <> "/"}]
+    pathspec = if dir == "", do: [], else: ["--", {:path, dir <> "/"}]
 
     with {:ok, out} <-
            run(repo, ["ls-tree", "-z", "-l", {:data, sha}] ++ pathspec, stderr: :separate) do
@@ -700,7 +967,7 @@ defmodule Forge.Git.Cli do
     with {:ok, out} <-
            run(
              repo,
-             ["ls-tree", "-z", "-l", {:data, sha}, "--"] ++ Enum.map(paths, &{:data, &1})
+             ["ls-tree", "-z", "-l", {:data, sha}, "--"] ++ Enum.map(paths, &{:path, &1})
            ) do
       {:ok, out |> String.split(<<0>>, trim: true) |> Enum.map(&tree_entry/1)}
     end
@@ -906,7 +1173,7 @@ defmodule Forge.Git.Cli do
   @spec changed_paths(repo(), sha(), sha(), [String.t()]) ::
           {:ok, [String.t()]} | {:error, term()}
   def changed_paths(repo, base, head, pathspec) do
-    pathspec = Enum.map(pathspec, &{:data, &1})
+    pathspec = Enum.map(pathspec, &{:path, &1})
 
     args =
       @paths_as_written ++ ["diff", "--name-only", {:data, "#{base}..#{head}"}, "--" | pathspec]
@@ -1013,8 +1280,7 @@ defmodule Forge.Git.Cli do
   pass over every commit in the repository. The extra row is trimmed before it is returned.
 
   `path` is git's own: a path in the ref's tree, after `--`, so it is never read as a revision.
-  It is still marked `{:data, …}`, which refuses one beginning with a dash; a file whose name
-  does has no history here, which is the price of the rule having no exceptions.
+  It is marked `{:path, …}`, which may begin with a dash: after `--` git reads no options.
   """
   @spec history(repo(), String.t(), non_neg_integer(), pos_integer(), String.t() | nil) ::
           {:ok, %{commits: [commit()], more: boolean()}} | {:error, term()}
@@ -1024,7 +1290,7 @@ defmodule Forge.Git.Cli do
     # marked `{:data, …}` — a flag's own value is not a position git reads an option in. The
     # guard is what makes that safe rather than lucky: a binary here would put whatever it held
     # inside `--skip=`, and the mark cannot be used on something that is not a whole argument.
-    only = if path, do: ["--", {:data, path}], else: []
+    only = if path, do: ["--", {:path, path}], else: []
 
     args =
       ["log", @log_format, "--skip=#{skip}", "--max-count=#{limit + 1}", {:data, ref}] ++ only
@@ -1073,10 +1339,10 @@ defmodule Forge.Git.Cli do
   end
 
   @typedoc """
-  One argument to git: a literal written at the call site, or `{:data, value}` for a ref, a rev,
-  a range or a path the caller was handed.
+  One argument to git: a literal written at the call site, `{:data, value}` for a ref, a rev or a
+  range the caller was handed, or `{:path, value}` for a path after a `--`.
   """
-  @type arg :: String.t() | {:data, String.t()}
+  @type arg :: String.t() | {:data, String.t()} | {:path, String.t()}
 
   @doc """
   Runs git with `args` in `dir`. Public so contexts can do the odd extra call.
@@ -1093,8 +1359,13 @@ defmodule Forge.Git.Cli do
   for the *next* caller too, and because it is greppable: every value in this module that is not
   a literal carries it, so a new one that does not is visible in review. The refusal is the whole
   rule — `--end-of-options` would close the same hole, but only on the subcommands that parse it,
-  and there is no position in any git command line where a leading dash is a legitimate rev, ref
-  or path.
+  and there is no position in any git command line where a leading dash is a legitimate rev or
+  ref.
+
+  **A path after `--` is `{:path, value}` and may begin with a dash**: after `--` git reads no
+  options, so a file named `-dash.txt` is a path like any other and refusing it made the file
+  unopenable. The mark is accepted only after a literal `--` in the same call, so a path in an
+  option's place is refused as a `{:data, …}` is.
 
   Options: `:env` adds variables to the child's environment, and `:stderr` set to `:separate`
   keeps stderr out of the returned output — a hook's messages arrive there, and a caller that
@@ -1132,21 +1403,31 @@ defmodule Forge.Git.Cli do
   end
 
   defp argv(args) do
-    Enum.reduce_while(args, {:ok, []}, fn arg, {:ok, acc} ->
-      case arg do
-        {:data, "-" <> _rest = value} -> {:halt, {:error, {:not_a_rev, value}}}
-        {:data, value} when is_binary(value) -> {:cont, {:ok, [value | acc]}}
-        # A `{:data, …}` that is not a binary is the same mistake one line later: git is given
-        # a term it cannot be given, and `System.cmd/3` raises rather than refusing.
-        {:data, value} -> {:halt, {:error, {:not_a_rev, inspect(value)}}}
-        literal when is_binary(literal) -> {:cont, {:ok, [literal | acc]}}
+    args
+    |> Enum.reduce_while({:ok, [], false}, fn arg, {:ok, acc, dashes?} ->
+      case argument(arg, dashes?) do
+        {:ok, value} -> {:cont, {:ok, [value | acc], dashes? or value == "--"}}
+        {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
     |> case do
-      {:ok, reversed} -> {:ok, Enum.reverse(reversed)}
+      {:ok, reversed, _dashes?} -> {:ok, Enum.reverse(reversed)}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # One argument as git is given it, or the refusal. `dashes?` is whether a `--` came before.
+  defp argument({:data, "-" <> _rest = value}, _dashes?), do: {:error, {:not_a_rev, value}}
+  defp argument({:data, value}, _dashes?) when is_binary(value), do: {:ok, value}
+
+  # A `{:data, …}` that is not a binary is the same mistake one line later: git is given a term it
+  # cannot be given, and `System.cmd/3` raises rather than refusing.
+  defp argument({:data, value}, _dashes?), do: {:error, {:not_a_rev, inspect(value)}}
+  # A path is whatever it is, once git has been told that no option follows.
+  defp argument({:path, value}, true) when is_binary(value), do: {:ok, value}
+  defp argument({:path, value}, _dashes?) when is_binary(value), do: {:error, {:not_a_rev, value}}
+  defp argument({:path, value}, _dashes?), do: {:error, {:not_a_rev, inspect(value)}}
+  defp argument(literal, _dashes?) when is_binary(literal), do: {:ok, literal}
 
   @doc """
   Runs `fun` with the path of a scratch file holding `content`, and removes the file afterwards —

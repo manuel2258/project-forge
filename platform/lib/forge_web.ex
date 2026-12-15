@@ -17,7 +17,7 @@ defmodule ForgeWeb do
   those modules here.
   """
 
-  def static_paths, do: ~w(assets fonts images favicon.ico robots.txt manifest.webmanifest)
+  def static_paths, do: ~w(assets fonts images shiki favicon.ico robots.txt manifest.webmanifest)
 
   @doc """
   The first-segment prefixes at which a release also serves a top-level file of `static_paths/0`

@@ -20,6 +20,8 @@ defmodule Forge.Git.Backend do
   @type sha :: String.t()
   @type commit :: %{sha: sha(), subject: String.t(), author: String.t(), at: DateTime.t()}
   @type entry :: map()
+  @typedoc "A hunk of `git diff -U0`: `{old_start, old_count, new_start, new_count}`."
+  @type hunk :: {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()}
 
   @callback create_repository(repo(), Forge.Projects.Project.t()) :: :ok | {:error, term()}
   @callback drop_repository(repo()) :: :ok
@@ -50,10 +52,16 @@ defmodule Forge.Git.Backend do
   @callback ls_dir(repo(), sha(), String.t()) :: {:ok, [entry()]} | {:error, term()}
   @callback ls_paths(repo(), sha(), [String.t()]) :: {:ok, [entry()]} | {:error, term()}
   @callback small_blobs(repo(), [sha()]) :: [sha()]
-  @callback diff(repo(), sha(), String.t(), [String.t()]) :: {:ok, String.t()} | {:error, term()}
-  @callback diff_stat(repo(), sha(), String.t()) ::
+  @callback diff(repo(), sha(), String.t(), [String.t()], keyword()) ::
+              {:ok, String.t()} | {:error, term()}
+  @callback diff_stat(repo(), sha(), String.t(), keyword()) ::
               {:ok, [{String.t(), non_neg_integer() | :binary, non_neg_integer() | :binary}]}
               | {:error, term()}
+  @callback hunks(repo(), sha(), String.t(), String.t()) ::
+              {:ok, [hunk()]} | {:error, term()}
+  @callback blob_lines(repo(), sha(), String.t(), pos_integer(), pos_integer()) ::
+              {:ok, %{lines: [String.t()], more: boolean(), binary: boolean()}}
+              | {:error, :not_found}
   @callback changed_paths(repo(), sha(), sha(), [String.t()]) ::
               {:ok, [String.t()]} | {:error, term()}
   @callback lfs_changes(repo(), sha(), String.t()) ::

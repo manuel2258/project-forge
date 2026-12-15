@@ -12,6 +12,39 @@ defmodule ForgeWeb.MarkdownTest do
     assert out =~ "<pre>" and out =~ "IO.puts(1)"
   end
 
+  describe "a fenced block's language, for the browser to colour it in" do
+    test "is the id of the grammar the info string names, as data and never as a class" do
+      assert html("```elixir\nIO.puts(1)\n```\n") =~ ~s|<code data-code-lang="elixir">|
+      assert html("```cs\nvar x = 1;\n```\n") =~ ~s|data-code-lang="csharp"|
+      assert html("```vb\nDim x\n```\n") =~ ~s|data-code-lang="vb"|
+      refute html("```elixir\nx\n```\n") =~ "class="
+    end
+
+    test "is nothing for a name no grammar has, and nothing the author typed is kept" do
+      out = html("```nonsense\nx\n```\n")
+      refute out =~ "data-code-lang"
+      refute out =~ "nonsense"
+      out = html("```\"onmouseover=alert(1)\nx\n```\n")
+      refute out =~ "data-code-lang"
+      refute out =~ "onmouseover"
+      refute html("```\nplain\n```\n") =~ "data-code-lang"
+    end
+
+    test "is not set on inline code" do
+      out = html("use `elixir` here\n")
+      refute out =~ "data-code-lang"
+      assert out =~ ~s|<code class="code-inline">elixir</code>|
+    end
+
+    test "the scrubber keeps a language only when it is a grammar's id" do
+      assert Markdown.Scrubber.scrub_attribute("code", {"data-code-lang", "csharp"}) ==
+               {"data-code-lang", "csharp"}
+
+      assert Markdown.Scrubber.scrub_attribute("code", {"data-code-lang", "../x"}) == nil
+      assert Markdown.Scrubber.scrub_attribute("div", {"data-code-lang", "csharp"}) == nil
+    end
+  end
+
   test "strips front matter, with or without a BOM, and leaves a lone rule alone" do
     assert html("---\noutcome: done\n---\n# Plan\n") =~ "<h1>Plan</h1>"
     refute html("---\noutcome: done\n---\n# Plan\n") =~ "outcome"

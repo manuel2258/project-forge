@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Vendors Shiki, the highlighter the browser colours code with, into the platform.
+#
+#   bin/vendor-shiki
+#
+# Shiki (VS Code's TextMate grammars on an Oniguruma engine compiled to WebAssembly) replaced Lumis
+# on the server (`docs/design/ui.md` § The project's repository). Five npm packages, pinned below to
+# a version and to the SRI integrity npm publishes for its tarball, which is checked here before a
+# byte of it is unpacked:
+#
+#   - the runtime (`@shikijs/primitive`, `types`, `vscode-textmate`, `engine-oniguruma`) goes to
+#     `platform/assets/vendor/shiki/@shikijs/<package>/`, with its `package.json` and its `dist`
+#     modules, where `esbuild forge` finds it through NODE_PATH and bundles it into
+#     `assets/js/shiki.js`;
+#   - the grammars (`@shikijs/langs`, 361 languages, about 9 MB of text) go to
+#     `platform/priv/static/shiki/langs/<id>.mjs`, which forge serves itself and the browser
+#     imports one at a time, only for a language that is shown (`ForgeWeb.CodeLanguage` reads the
+#     same files to know which ids exist).
+#
+# No `node_modules`, no npm: a tarball is fetched with curl, checked and unpacked with tar, and only
+# the runtime files and the licences are copied. Running it again replaces what it wrote and
+# nothing else. Bump a version by changing the version and the integrity of its line and running
+# it; the README names the version of the first line, Shiki's own.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+runtime="$root/platform/assets/vendor/shiki"
+langs="$root/platform/priv/static/shiki"
+registry="${SHIKI_REGISTRY:-https://registry.npmjs.org}"
+
+# <registry path> <tarball name> <version> <SRI integrity>
+packages=(
+  "@shikijs/primitive primitive 4.6.1 sha512-iOKuil68JfiDNmdbPojpOCv0tuznlJVy2vQJv5RBrREw7mpQIedcvzMLjk+kWoHzIor80Xqq2BEv30QFnhc4fQ=="
+  "@shikijs/types types 4.6.1 sha512-0YTw9HSOBrPd+z8JzPr/z5HUWd8MqDDnud3zPtovcjtn+qxdEr03eWNRIN63PFDPZHfWeDEsi1J8r15LuENaPA=="
+  "@shikijs/vscode-textmate vscode-textmate 10.1.0 sha512-cVBuhDQjBZaNMTwBquYfPydrUP+E3hE6oYGasx8h6ZrODIM7/r+gxLDXdd66oszbrggZHEntdE6j+5gYIVyMWQ=="
+  "@shikijs/engine-oniguruma engine-oniguruma 4.6.1 sha512-wunjYWBE9BPCWoGzS/kKFBJ9u0sX1a9nnxngZVXqvkF4/VwYwNmeBGxGKh329jNW6Y1U1B5mNyySedWVMPIPbA=="
+  "@shikijs/langs langs 4.6.1 sha512-i03/MF+GCF4BlafJuojpJEcq6oDXNSRJ3BECJbts/C+s/EZG7m/T76RVxzOZloiKgxLyEt4pmfOvXgl2fJno7Q=="
+)
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# The SRI is `sha512-` and the base64 of the digest; sha512sum prints it in hex.
+verify() {
+  local file="$1" integrity="$2" expected actual
+  expected="$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')"
+  actual="$(sha512sum "$file" | cut -d' ' -f1)"
+  [ "$expected" = "$actual" ]
+}
+
+rm -rf "$runtime" "$langs"
+mkdir -p "$runtime/@shikijs" "$runtime/LICENSES" "$langs/langs"
+
+for entry in "${packages[@]}"; do
+  read -r name short version integrity <<< "$entry"
+  : "${shiki_version:=$version}"
+  tarball="$work/$short-$version.tgz"
+  # The registry path of a scoped package keeps its slash in the file's name only.
+  curl -fsS --retry 3 -o "$tarball" "$registry/$name/-/$short-$version.tgz"
+
+  if ! verify "$tarball" "$integrity"; then
+    echo "bin/vendor-shiki: $name $version does not match its pinned integrity" >&2
+    exit 1
+  fi
+
+  unpacked="$work/$short"
+  mkdir -p "$unpacked"
+  tar -xzf "$tarball" -C "$unpacked"
+  package="$unpacked/package"
+
+  licence="$(find "$package" -maxdepth 1 -iname 'LICENSE*' | head -n 1)"
+  cp "$licence" "$runtime/LICENSES/$short.LICENSE"
+
+  if [ "$short" = "langs" ]; then
+    cp "$package"/dist/*.mjs "$langs/langs/"
+    cp "$licence" "$langs/LICENSE"
+  else
+    dest="$runtime/$name"
+    mkdir -p "$dest/dist"
+    cp "$package/package.json" "$dest/"
+    # `.js` for vscode-textmate, which ships its one module that way; `.d.*ts` are types, which
+    # nothing here reads.
+    find "$package/dist" -maxdepth 1 \( -name '*.mjs' -o -name '*.js' \) -exec cp {} "$dest/dist/" \;
+  fi
+  echo "vendored $name $version"
+done
+
+printf 'Shiki %s, vendored by bin/vendor-shiki.\n' "$shiki_version" > "$runtime/README"

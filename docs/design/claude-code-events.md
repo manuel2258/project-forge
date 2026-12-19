@@ -111,9 +111,9 @@ Each stdout line is JSON with a top-level `type`. The types the driver knows and
 | `user` | | For each `tool_result` block -> `harness.tool_result` (`tool_use_id`, `is_error`, byte size, first 4 KB). For each `text` block -> `harness.delivered` (`text`): the echo `--replay-user-messages` writes when the harness takes a message, so only a conversation produces one. |
 | `control_response` | | Emit `harness.control` with the response's `request_id` and `subtype`: the acknowledgement of an interrupt a conversation asked for. |
 | `stream_event` | | Ignored. Not requested (`--include-partial-messages` is off). |
-| `result` | `success` | Emit `harness.finished`. |
-| `result` | `error_max_turns` | Emit `harness.finished`. Outcome `budget_exhausted`. |
-| `result` | anything else | Emit `harness.finished`. Outcome `error`. |
+| `result` | `success` | Emit a `usage` event that settles the run (below; none when the result lacks `model_usage_since_last_result`), then `harness.finished`. |
+| `result` | `error_max_turns` | The same settling `usage` event, then `harness.finished`. Outcome `budget_exhausted`. |
+| `result` | anything else | The same settling `usage` event, then `harness.finished`. Outcome `error`. |
 | unknown | | Emit `harness.unknown` with its `type` and the raw message. Never crash. |
 | unparseable line | | Emit `harness.malformed` with the raw line. Never crash. |
 
@@ -125,8 +125,8 @@ An event that stands for a whole message keeps it in `payload.raw`: `started`, `
 `control`, `rate_limit`, `finished` and `unknown`, and `malformed` keeps the raw line. The per-block events —
 `text`, `tool_use`, `tool_result`, `delivered` — carry their block's fields and not the message;
 the whole line is in the run's transcript regardless (below). The documentation does not list
-all `result` subtypes nor every field (`duration_api_ms`, `modelUsage` and the shape of
-`permission_denials` are undocumented), which is why `finished` keeps the whole message rather
+all `result` subtypes nor every field (`duration_api_ms`, `modelUsage`, `model_usage_since_last_result` and the shape of
+`permission_denials` are undocumented; forge reads `model_usage_since_last_result`, the one that says what a process used), which is why `finished` keeps the whole message rather
 than only the fields named here.
 
 ## Emitted events
@@ -254,14 +254,31 @@ saying so (`session.cost.below`).
 
 ### Usage, counted during the run
 
-The figure that governs is **weighted tokens, counted per model call as the stream arrives**
-(`capacity.md` § Usage in weighted tokens). Each `assistant` line carries `message.usage`; the
-driver emits a `usage` event keyed by `message.id`, and the worker's meter
-(`ForgeWorker.Job.Meter`) keeps a map of id to what has been counted, so a
-line that repeats a call adds only its increase and a call is counted once. Lines with
-`parent_tool_use_id` (subagents) count the same. The runner keeps the weighted sum and the result
-carries `usage` and `tokens` (by kind). A resumed run's usage is its own by construction: only
-this run's calls are summed. `total_cost_usd`, baseline-corrected as above, is kept as
+The figure that governs is **weighted tokens** (`capacity.md` § Usage in weighted tokens), from two
+things, because the stream alone does not hold the whole of a call. Each `assistant` line carries
+`message.usage`, and the driver emits a `usage` event keyed by `message.id`; the worker's meter
+(`ForgeWorker.Job.Meter`) keeps a map of id to what has been counted, so a line that repeats a call
+adds only its increase and a call is counted once. Lines with `parent_tool_use_id` (subagents) count
+the same. **Those lines are written as each content block ends, before the API's `message_delta`
+carries the call's output**, so every line of a call holds the `message_start` usage: the right
+input and cache figures and an output of a few tokens (measured on 127 runs of eight tickets, 43 to 119:
+recorded output a median of 7% of the result's, 1–3% on runs that wrote more than 50k). Nothing
+later in the stream restates a call.
+
+**Each `result` carries the rest**: `model_usage_since_last_result`, a map of model to
+`inputTokens`, `cacheCreationInputTokens`, `cacheReadInputTokens` and `outputTokens`, for the calls
+the process made since its previous result. Every model, subagent and internal call is in it, it
+starts at zero in a resumed process, and a result queued behind another carries `{}`. The driver
+emits it as a `usage` event with `settled` and no id, ahead of `finished` (a conversation reads its
+total when `finished` is handled), and the meter sums them: a run's tokens, per kind, are the calls
+streamed plus what the settlements hold above what had been streamed at the last one
+(`ForgeCore.Usage.from_model_usage/1` reads the field; `Forge.Jobs.Restate` reads kept results by the
+same rule). **Not read:** `modelUsage`, the session's total, which a resume carries over exactly as
+it does `total_cost_usd` (`docs/measurements.md` § Session resume); and `usage`, which covers the main
+thread only (in one run of ticket 101, five forked subagents: 15,627 output against 343,117). A run
+with no result is what it streamed. The runner keeps the weighted sum and the result carries
+`usage` and `tokens` (by kind). A resumed run's usage is its own by construction: only this
+process's calls and results are summed. `total_cost_usd`, baseline-corrected as above, is kept as
 `claude_cost_usd` and is information only, read by no cap and no pick.
 
 So `jobs.turns` and `jobs.usage` are the job's running totals over every invocation it has had,

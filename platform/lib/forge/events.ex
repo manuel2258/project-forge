@@ -748,6 +748,13 @@ defmodule Forge.Events do
        ),
        do: "#{n} harness events of #{jobs} jobs removed (older than #{days} days)"
 
+  defp describe(
+         %Event{type: "usage.restated", payload: %{"runs" => runs, "usage" => usage}},
+         _bound
+       ),
+       do:
+         "usage of #{count(runs, "past run")} restated from their results, #{ForgeCore.Usage.format(usage)} weighted tokens more"
+
   # A version written, by its name and number: the id beside them is for a machine to follow, and
   # read as a 36-character string wrapped over a phone's width (UX pass, B10).
   defp describe(

@@ -3,6 +3,37 @@ defmodule ForgeCore.UsageTest do
 
   alias ForgeCore.Usage
 
+  describe "from_model_usage/1" do
+    test "sums every model's four kinds" do
+      by_model = %{
+        "a" => %{
+          "inputTokens" => 1,
+          "cacheCreationInputTokens" => 2,
+          "cacheReadInputTokens" => 3,
+          "outputTokens" => 4
+        },
+        "b" => %{"inputTokens" => 10, "outputTokens" => 40, "costUSD" => 1.5}
+      }
+
+      assert Usage.from_model_usage(by_model) ==
+               %{input: 11, cache_write: 2, cache_read: 3, output: 44}
+    end
+
+    test "an empty map is zero tokens, and what is not a map says nothing" do
+      assert Usage.from_model_usage(%{}) == Usage.empty()
+      assert Usage.from_model_usage(nil) == nil
+      assert Usage.from_model_usage("x") == nil
+    end
+
+    test "a figure that is not a count, and a model that is not a map, are zero" do
+      assert Usage.from_model_usage(%{
+               "a" => %{"outputTokens" => -3, "inputTokens" => "x"},
+               "b" => 5
+             }) ==
+               Usage.empty()
+    end
+  end
+
   describe "weigh/1" do
     test "weights each kind: input 1, cache write 1.25, cache read 0.1, output 5" do
       assert Usage.weigh(%{input: 1000}) == 1000

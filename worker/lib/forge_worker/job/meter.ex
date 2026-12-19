@@ -1,15 +1,24 @@
 defmodule ForgeWorker.Job.Meter do
   @moduledoc """
-  Counts what a run uses, call by call, as the harness streams it, in weighted tokens
-  (`ForgeCore.Usage`; `docs/design/capacity.md` § Usage in weighted tokens).
+  Counts what a run uses, in weighted tokens (`ForgeCore.Usage`;
+  `docs/design/capacity.md` § Usage in weighted tokens), from two things a harness driver emits as
+  `usage` events.
 
-  A harness driver emits a `usage` event for each model call it sees — `message_id`, and `tokens`
-  by kind. **One call is counted once**: Claude Code's stream repeats a call across several
-  `assistant` lines, each carrying the call's `usage` as it stood, so the meter keeps what it has
-  counted per `message_id` and a repeated line adds only its increase (per kind, never a
-  decrease). A subagent's lines count like any other, because they carry their own ids. Only
-  calls this process made are in the sum, so a resumed run's usage is its own and never its
-  session's running total.
+  **A call's lines.** `message_id` and `tokens` by kind, for each model call the driver sees.
+  **One call is counted once**: Claude Code's stream repeats a call across several `assistant`
+  lines, so the meter keeps what it has counted per `message_id` and a repeated line adds only its
+  increase (per kind, never a decrease). A subagent's lines count like any other, because they
+  carry their own ids. **Those lines are not the whole of a call**: Claude Code writes each one
+  before the call's last figures arrive, so `output` on them is the start-of-message placeholder
+  (a few tokens), and a call or two the stream never shows are missing from the other kinds too.
+
+  **A settlement.** `settled`, the tokens a result says the process used since its previous
+  result, which is the whole of it: every model and subagent, output at its real figure. The meter
+  adds the settlements up and a run's tokens, per kind, are the calls streamed plus whatever the
+  settlements hold above what had been streamed at the last one. That equals the result at each
+  result, keeps a call streamed after the last result (a run killed with none records what it
+  streamed), and counts a call once however many results the process writes. Only this process's
+  calls are in the sum, so a resumed run's usage is its own and never its session's running total.
 
   `over?/2` is the whole of "forge stops a run itself": the runner asks it after every line and
   stops the process once usage has passed its budget. The call that crosses the line has already
@@ -20,9 +29,17 @@ defmodule ForgeWorker.Job.Meter do
 
   alias ForgeCore.Usage
 
-  defstruct counted: %{}, tokens: %{input: 0, cache_write: 0, cache_read: 0, output: 0}
+  defstruct counted: %{},
+            streamed: %{input: 0, cache_write: 0, cache_read: 0, output: 0},
+            settled: %{input: 0, cache_write: 0, cache_read: 0, output: 0},
+            streamed_at_settle: %{input: 0, cache_write: 0, cache_read: 0, output: 0}
 
-  @type t :: %__MODULE__{counted: %{String.t() => Usage.tokens()}, tokens: Usage.tokens()}
+  @type t :: %__MODULE__{
+          counted: %{String.t() => Usage.tokens()},
+          streamed: Usage.tokens(),
+          settled: Usage.tokens(),
+          streamed_at_settle: Usage.tokens()
+        }
 
   @doc "A meter that has counted nothing."
   @spec new() :: t()
@@ -39,18 +56,32 @@ defmodule ForgeWorker.Job.Meter do
     kept = Map.new(Usage.kinds(), fn kind -> {kind, max(seen[kind], now[kind])} end)
     added = Map.new(Usage.kinds(), fn kind -> {kind, kept[kind] - seen[kind]} end)
 
-    %{meter | counted: Map.put(meter.counted, id, kept), tokens: Usage.add(meter.tokens, added)}
+    %{
+      meter
+      | counted: Map.put(meter.counted, id, kept),
+        streamed: Usage.add(meter.streamed, added)
+    }
+  end
+
+  def observe(%__MODULE__{} = meter, %{settled: %{} = tokens}) do
+    %{meter | settled: Usage.add(meter.settled, tokens), streamed_at_settle: meter.streamed}
   end
 
   def observe(%__MODULE__{} = meter, _payload), do: meter
 
   @doc "Weighted tokens counted so far."
   @spec usage(t()) :: non_neg_integer()
-  def usage(%__MODULE__{tokens: tokens}), do: Usage.weigh(tokens)
+  def usage(%__MODULE__{} = meter), do: meter |> tokens() |> Usage.weigh()
 
   @doc "Tokens counted so far, by kind."
   @spec tokens(t()) :: Usage.tokens()
-  def tokens(%__MODULE__{tokens: tokens}), do: tokens
+  def tokens(%__MODULE__{} = meter) do
+    Map.new(Usage.kinds(), fn kind ->
+      # Never below what was streamed; above it by what the settlements hold beyond the stream as
+      # it stood at the last one.
+      {kind, meter.streamed[kind] + max(0, meter.settled[kind] - meter.streamed_at_settle[kind])}
+    end)
+  end
 
   @doc """
   Whether usage has passed `budget`. A run with no budget (`nil`) is never over, and a run is over

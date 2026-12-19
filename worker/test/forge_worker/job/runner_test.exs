@@ -225,10 +225,12 @@ defmodule ForgeWorker.Job.RunnerTest do
              "model" => "fake-model",
              "turns" => 3,
              "cost_usd" => 0.0421,
-             # One model call across two lines is counted once, and the subagent's call beside it
-             # counts: 3000 + 150 (see `test/support/fake_claude.sh`).
-             "usage" => 3150,
-             "tokens" => %{input: 1100, cache_write: 400, cache_read: 5000, output: 210},
+             # What the result says the process used, output at its real figure and not the
+             # placeholder on each streamed line, the subagent's calls in it, and not the session's
+             # larger `modelUsage` beside it: 1100 + 500 + 500 + 3000 (see
+             # `test/support/fake_claude.sh`).
+             "usage" => 5100,
+             "tokens" => %{input: 1100, cache_write: 400, cache_read: 5000, output: 600},
              "subtype" => "success"
            } = result.harness
 
@@ -393,19 +395,49 @@ defmodule ForgeWorker.Job.RunnerTest do
     assert result.exhausted == :tokens
     assert result.reason == "token budget reached"
 
-    # The call that crossed the line was paid for: the 3,150 every run starts with and then calls of
-    # 50,000, the third of which is the first to pass 120,000.
-    assert result.harness["usage"] == 153_150
+    # The call that crossed the line was paid for: the 2,155 every run streams before its result
+    # (placeholder output, and no result here to settle it) and then calls of 50,000, the third of
+    # which is the first to pass 120,000.
+    assert result.harness["usage"] == 152_155
     assert result.harness["subtype"] == nil
   end
 
   test "a run exactly at its budget is not over it", context do
-    spec = %{spec() | budget: %{turns: 40, tokens: 3150}}
+    spec = %{spec() | budget: %{turns: 40, tokens: 5100}}
     {:ok, result} = context |> run("success", spec: spec) |> Runner.await(30_000)
 
     assert result.killed == nil
     assert result.outcome == :converged
-    assert result.harness["usage"] == 3150
+    assert result.harness["usage"] == 5100
+  end
+
+  # The output of a prompt-mode job is counted when its one result is written, so the result is
+  # what can take it past its budget (the stream alone, 2,155, is under 5,000). The harness has
+  # already finished by then: the stop only hurries its exit and must not relabel the run
+  # (`docs/design/capacity.md` § Stopping a job already running).
+  test "a run whose final result passes its budget keeps the outcome it earned", context do
+    spec = %{spec() | budget: %{turns: 40, tokens: 5_000}}
+    {:ok, result} = context |> run("success", spec: spec) |> Runner.await(30_000)
+
+    assert result.harness["usage"] == 5100
+    assert result.killed == nil
+    assert result.outcome == :converged
+    assert result.exhausted == nil
+  end
+
+  # **A result that passes the budget with outputs that would have been corrected ends the run as
+  # over budget, and starts no correction.** A correction is given what is left of the budget,
+  # which is nothing; the run is reported stopped as it was asked to, as any run asked to stop
+  # whose outputs would have been corrected is.
+  test "a final result that passes the budget starts no correction", context do
+    spec = %{spec() | budget: %{turns: 40, tokens: 5_000}}
+    {:ok, result} = context |> run("invalid_document", spec: spec) |> Runner.await(30_000)
+
+    # One process's 5,100, not two.
+    assert result.harness["usage"] == 5100
+    assert result.killed == :tokens
+    assert result.outcome == :budget_exhausted
+    assert result.exhausted == :tokens
   end
 
   # **And the result says which ceiling it was**, because the outcome cannot
@@ -1249,6 +1281,25 @@ defmodule ForgeWorker.Job.RunnerTest do
       assert_in_delta result.harness["session_cost_usd"], 9.0421, 1.0e-9
     end
 
+    # `modelUsage` carries the session's tokens across a resume as `total_cost_usd` carries its
+    # dollars (`docs/measurements.md` § Session resume), and the fake's is far larger than what
+    # this process used. A run that read it would record the session's past as its own.
+    test "reports its own tokens and never the session's carried total", context do
+      {:ok, result} =
+        context
+        |> run("success", harness_opts: resumed(9.0), extra_env: [{"FAKE_CARRY", "9.0"}])
+        |> Runner.await(30_000)
+
+      assert result.harness["tokens"] == %{
+               input: 1100,
+               cache_write: 400,
+               cache_read: 5000,
+               output: 600
+             }
+
+      assert result.harness["usage"] == 5100
+    end
+
     # A run that resumed and then died reports no result, so no total: there is nothing to take the
     # baseline off, and `nil - 9.0` would raise in the middle of building the result and lose it.
     test "a resumed run that reports no total reports none, and is not lost", context do
@@ -1316,16 +1367,16 @@ defmodule ForgeWorker.Job.RunnerTest do
         |> Runner.await(30_000)
 
       assert result.harness["corrections"] == 2
-      assert result.harness["usage"] == 3 * 3150
+      assert result.harness["usage"] == 3 * 5100
       assert result.killed == nil
     end
 
     # Each correction round is a new process with a new meter, and is given what the rounds before
-    # it left of the job's budget — 7,000 less the 3,150 of one round leaves 3,850, and less two
-    # leaves 700, which the third round passes on its first call. Given the whole 7,000 it would
-    # not have been stopped.
+    # it left of the job's budget — 12,000 less the 5,100 of one round leaves 6,900, and less two
+    # leaves 1,800, which the third round passes on its first call (2,155 streamed). Given the
+    # whole 12,000 it would not have been stopped.
     test "a correction is given what is left of the budget, not the whole of it", context do
-      spec = %{spec() | budget: %{turns: 40, tokens: 7_000}}
+      spec = %{spec() | budget: %{turns: 40, tokens: 12_000}}
       {:ok, result} = context |> run("invalid_document", spec: spec) |> Runner.await(30_000)
 
       assert result.harness["corrections"] == 2
@@ -1527,7 +1578,7 @@ defmodule ForgeWorker.Job.RunnerTest do
                "rate_limit_type" => "five_hour"
              }
 
-      assert request["harness"]["usage"] == 3150
+      assert request["harness"]["usage"] == 5100
       assert request["harness"]["session_id"] == "sess-42"
       assert is_binary(request["ref"])
 
@@ -1560,8 +1611,8 @@ defmodule ForgeWorker.Job.RunnerTest do
       send(pid, {:credential, request["ref"], answer("key-two", job.job_id)})
       {:ok, result} = Runner.await(pid, 30_000)
 
-      # 3,150 of the second process, not 6,300: the first was counted when the request was answered.
-      assert result.harness["usage"] == 3150
+      # 5,100 of the second process, not 10,200: the first was counted when the request was answered.
+      assert result.harness["usage"] == 5100
       assert result.harness["credential_request"] == nil
     end
 

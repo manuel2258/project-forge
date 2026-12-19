@@ -368,11 +368,11 @@ case "$first" in
       esac
 
       turn_calls=$((${turn_calls:-0} + 1))
-      emit "{\"type\":\"assistant\",\"message\":{\"id\":\"c$turn_calls\",\"usage\":{\"input_tokens\":100,\"output_tokens\":10},\"content\":[{\"type\":\"text\",\"text\":\"reply to $(json_escape "$text")\"}]}}"
+      emit "{\"type\":\"assistant\",\"message\":{\"id\":\"c$turn_calls\",\"usage\":{\"input_tokens\":100,\"output_tokens\":3},\"content\":[{\"type\":\"text\",\"text\":\"reply to $(json_escape "$text")\"}]}}"
       # Cumulative, as measured. A platform that adds this per turn over-counts every turn but
       # the first, and the number stays plausible while it does.
       cost=$(awk -v c="$cost" 'BEGIN { printf "%.4f", c + 0.01 }')
-      emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"duration_ms\":12,\"total_cost_usd\":$cost,\"usage\":{\"input_tokens\":1,\"output_tokens\":2},\"result\":\"reply to $(json_escape "$text")\",\"session_id\":\"$sid\"}"
+      emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"duration_ms\":12,\"total_cost_usd\":$cost,\"usage\":{\"input_tokens\":1,\"output_tokens\":2},\"model_usage_since_last_result\":{\"fake-model\":{\"inputTokens\":100,\"outputTokens\":40}},\"modelUsage\":{\"fake-model\":{\"inputTokens\":9100,\"outputTokens\":99999}},\"result\":\"reply to $(json_escape "$text")\",\"session_id\":\"$sid\"}"
     done
     # Stdin closed: the one moment the real process writes its total down.
     [ -f "$here/$sid.jsonl" ] && write_cost_state "$here/$sid.jsonl" "$sid" "$cost"
@@ -389,12 +389,14 @@ if [ -n "${FAKE_COMMIT-}" ]; then
 fi
 
 emit '{"type":"system","subtype":"init","session_id":"sess-42","model":"fake-model","tools":["Read","Edit"]}'
-# One model call repeated across two lines, as the real stream does: counted once. It weighs
-# 1000 + 400 * 1.25 + 5000 * 0.1 + 200 * 5 = 3000. The subagent's call beside it (it carries
-# `parent_tool_use_id`) weighs 100 + 10 * 5 = 150, so a run's usage is 3150.
-emit '{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1000,"cache_creation_input_tokens":400,"cache_read_input_tokens":5000,"output_tokens":100},"content":[{"type":"text","text":"Reading the plan."}]}}'
-emit '{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1000,"cache_creation_input_tokens":400,"cache_read_input_tokens":5000,"output_tokens":200},"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"path":"plan.md"}}]}}'
-emit '{"type":"assistant","parent_tool_use_id":"t0","message":{"id":"s1","usage":{"input_tokens":100,"output_tokens":10},"content":[{"type":"text","text":"A subagent looks."}]}}'
+# One model call repeated across two lines, as the real stream does, and the output on both lines
+# the placeholder the real stream carries (a few tokens; the call's real output reaches only the
+# result). The subagent's call beside it carries `parent_tool_use_id` and a placeholder of its own.
+# The result below says what the process really used: 1100 input, 400 cache write, 5000 cache read
+# and 600 output, which weigh 1100 + 500 + 500 + 3000 = 5100, and a run's usage is that.
+emit '{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1000,"cache_creation_input_tokens":400,"cache_read_input_tokens":5000,"output_tokens":8},"content":[{"type":"text","text":"Reading the plan."}]}}'
+emit '{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1000,"cache_creation_input_tokens":400,"cache_read_input_tokens":5000,"output_tokens":8},"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"path":"plan.md"}}]}}'
+emit '{"type":"assistant","parent_tool_use_id":"t0","message":{"id":"s1","usage":{"input_tokens":100,"output_tokens":3},"content":[{"type":"text","text":"A subagent looks."}]}}'
 emit '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"contents of plan.md"}]}}'
 emit '{"type":"stream_event","event":{"type":"message_start"}}'
 
@@ -412,7 +414,9 @@ case " $* " in
 esac
 printf '%s' "$total" > "$FORGE_JOB/fake-total.txt"
 
-result_success='{"type":"result","subtype":"success","is_error":false,"num_turns":3,"duration_ms":1234,"total_cost_usd":'"$total"',"usage":{"input_tokens":10,"output_tokens":20},"result":"Done.","session_id":"sess-42"}'
+# `modelUsage` is the session's own total, which a resume carries and this process's figure does
+# not (`docs/measurements.md` § Session resume), so it is larger than what was used here.
+result_success='{"type":"result","subtype":"success","is_error":false,"num_turns":3,"duration_ms":1234,"total_cost_usd":'"$total"',"usage":{"input_tokens":10,"output_tokens":20},"model_usage_since_last_result":{"fake-model":{"inputTokens":1100,"cacheCreationInputTokens":400,"cacheReadInputTokens":5000,"outputTokens":600}},"modelUsage":{"fake-model":{"inputTokens":9100,"cacheCreationInputTokens":9400,"cacheReadInputTokens":95000,"outputTokens":99999}},"result":"Done.","session_id":"sess-42"}'
 
 case "${FAKE_SCENARIO:-success}" in
   success)
@@ -519,7 +523,7 @@ case "${FAKE_SCENARIO:-success}" in
       # An agent that printed the login it was given (FAKE_AUTH) before the limit stopped it.
       [ -n "${FAKE_AUTH-}" ] && emit "{\"type\":\"assistant\",\"message\":{\"id\":\"login\",\"content\":[{\"type\":\"text\",\"text\":\"the login is $(json_escape "$FAKE_AUTH")\"}]}}"
       emit '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"},"session_id":"sess-42"}'
-      emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"num_turns\":2,\"duration_ms\":99,\"total_cost_usd\":$total,\"result\":\"You have hit your session limit\",\"session_id\":\"sess-42\"}"
+      emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"num_turns\":2,\"duration_ms\":99,\"total_cost_usd\":$total,\"model_usage_since_last_result\":{\"fake-model\":{\"inputTokens\":1100,\"cacheCreationInputTokens\":400,\"cacheReadInputTokens\":5000,\"outputTokens\":600}},\"result\":\"You have hit your session limit\",\"session_id\":\"sess-42\"}"
       # With FAKE_LINGER it waits to be stopped after its result, the window in which an operator's
       # cancel arrives before the process has ended.
       [ -n "${FAKE_LINGER-}" ] && sleep 30

@@ -404,6 +404,11 @@ everything together cost under five cents.
 - **`total_cost_usd` after a resume starts from the restored session's total, forked or not.** r3,
   forked from S after r2, carries r1 and r2. The result's `modelUsage` is cumulative the same way
   (r2's `outputTokens` is 3145 = 3138 + 7). `usage` and `num_turns` are the run's own.
+- **`model_usage_since_last_result` is the process's own** (ticket 122, from kept results rather
+  than a new run: ticket 101's implementing job, run 2, a resume): it says 3,074 output where
+  `modelUsage` says 346,191, and its input and cache equal what the stream carried. A result
+  queued behind another in the same process carries `{}`, as in run 1 of that job, whose seven results
+  had it empty after the first.
 - **`--max-budget-usd` counts what the process spent, not the carried total.** With a three-step
   Bash task: a new session at a $0.0005 ceiling stopped (`error_max_budget_usd`) after one call;
   a resume at $0.003 on a session already at 0.00406 ran to the end, and so did a fork at $0.003

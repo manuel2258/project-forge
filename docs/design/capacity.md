@@ -34,11 +34,25 @@ window consumed, which is the price of needing nothing per model. Output alone w
 was a fifth of the weighted total on the figures of the conversation that settled this, and blind to the reading that dominates an agent's
 work.
 
-**Each model call is counted once.** Claude Code's stream repeats one call across several
-`assistant` lines, so the worker's meter (`ForgeWorker.Job.Meter`) keeps a map of `message.id` to what has been counted and a
-repeated line adds only its increase. A subagent's calls (lines with `parent_tool_use_id`) count
-the same. A resumed run's usage is its own: only this run's calls are summed, never its session's
-running total (ticket 36).
+**Each model call is counted once, and output is counted from the result.** Claude Code's stream
+repeats one call across several `assistant` lines, so the worker's meter (`ForgeWorker.Job.Meter`)
+keeps a map of `message.id` to what has been counted and a repeated line adds only its increase. A
+subagent's calls (lines with `parent_tool_use_id`) count the same. **But the lines are written
+before the call's last figures arrive**: input and the two cache kinds on them are right, and
+`output_tokens` is the start-of-message placeholder of a few tokens, repeated on every line of the
+call. The real output reaches the stream only in each `result`, whose
+`model_usage_since_last_result` says what the process used since its previous result, every model,
+subagent and internal call included, and nothing of the session's past (`modelUsage` beside it
+carries that across a resume, and `usage` leaves subagents out; neither is read). The meter settles
+to it at each result: per kind, the calls streamed plus what the results hold above what had been
+streamed at the last one (`docs/design/claude-code-events.md` § Usage, counted during the run). A
+run that ends with no result is what it streamed, output at its placeholder, and so a lower bound.
+A resumed run's usage is its own: only this process's calls and results are summed, never its
+session's running total (ticket 36). Until 0.36.0 output came from the placeholders and every Claude
+run recorded a median of 7% of the output it wrote (ticket 122); past runs that had closed were restated once from the
+results the platform kept (`Forge.Jobs.Restate`). **A machine still on an older worker keeps recording the
+placeholder**: no protocol minimum was raised for it (a machine below it would take no job), and the
+platform does not settle an older worker's report; the machine's worker updates with the release.
 
 **Notation.** An integer, or a number with `k` or `M`: `800k`, `4M`, `84.2M`
 (`ForgeCore.Usage.parse/1`, shown the same way). Workflows write `budget: { turns: 80, tokens:
@@ -277,8 +291,8 @@ the day to it would pause work that can run (`workflow-grammar-v1.md` § Holding
 already running on a held ticket still counts, because it is spending.
 
 **Stopping a job already running** is forge's own, during the run, for both harnesses. The driver
-emits a `usage` event per model call; the runner (and a chat's process) keeps the weighted sum and,
-once it passes the effective budget, stops the process through the time-limit path and the run ends
+emits a `usage` event per model call and one per result that says what the process used; the runner (and a chat's process) keeps
+the weighted sum and, once it passes the effective budget, stops the process through the time-limit path and the run ends
 `budget_exhausted`, stopped `:tokens`. The effective token budget of a job is the least of what its
 state declared, what the ticket has left and what the day has left; a conversation's is what is
 left of the day. For a run an extension reopened, what the state declared is replaced by the tokens
@@ -287,7 +301,15 @@ the person gave. **The ticket's allowance is the workflow's `limits.ticket_token
 a job, the lowering, the manifest's line and every page that draws it. The stored spec is not touched — a job's budget is written once — and the
 difference is recorded as `job.budget_lowered`, without which a job stopping at a tenth of its
 declared budget is inexplicable to anyone reading the log later. Claude Code is no longer given
-`--max-budget-usd`. This is what a worker needs protocol 11 for.
+`--max-budget-usd`. This is what a worker needs protocol 11 for. **A Claude run's output is
+counted when a result is written, not while it streams** (see above): during a turn the stop sees
+input and cache at their real figures and output at the placeholder, so a run can pass its budget by
+its output since the last result, which ticket 122 measured at 11–21% of a job's weighted total
+(its ticket's figures, not a bound), before the stop is asked again. A conversation is stopped at
+the result of the turn that passed the line. **A prompt-mode job has one result, at its end**, so
+until then the stop counts no output at all and the overrun can be the whole of the job's output;
+the result then settles the recorded figure, which the next gate reads. Counting output
+mid-turn would need `--include-partial-messages`, whose cost in lines nobody has measured.
 
 **The job is told as well.** The manifest's budget says what a lowered cost was lowered from and
 by which cap, and names what the ticket has left of its allowance for every job still to run on

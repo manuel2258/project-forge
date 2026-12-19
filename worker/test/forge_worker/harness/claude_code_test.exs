@@ -45,6 +45,44 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
     end
   end
 
+  # The output on a streamed line is the placeholder Claude Code writes before the call's last
+  # figures arrive; what a process really used is in each `result`'s
+  # `model_usage_since_last_result`, which is what the driver settles to, ahead of `finished`.
+  describe "settled usage" do
+    defp result(extra) do
+      ~s({"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":5,"total_cost_usd":0.1#{extra},"result":"ok","session_id":"s"})
+    end
+
+    test "a result settles what it used since the last one, summed over models, ahead of finished" do
+      since =
+        ~s(,"model_usage_since_last_result":{"opus":{"inputTokens":3,"cacheCreationInputTokens":4,"cacheReadInputTokens":5,"outputTokens":600},"haiku":{"inputTokens":1,"outputTokens":40}})
+
+      assert [%{type: "usage", payload: payload}, %{type: "finished"}] =
+               ClaudeCode.parse_line(result(since))
+
+      assert payload == %{settled: %{input: 4, cache_write: 4, cache_read: 5, output: 640}}
+    end
+
+    test "the session's carried modelUsage beside it is not read" do
+      line =
+        result(
+          ~s(,"model_usage_since_last_result":{"opus":{"outputTokens":7}},"modelUsage":{"opus":{"inputTokens":9,"outputTokens":99999}})
+        )
+
+      assert [%{payload: %{settled: settled}}, _] = ClaudeCode.parse_line(line)
+      assert settled == %{input: 0, cache_write: 0, cache_read: 0, output: 7}
+    end
+
+    test "a result queued behind another settles nothing, and one that does not say settles no figure" do
+      assert [%{payload: %{settled: settled}}, _] =
+               ClaudeCode.parse_line(result(~s(,"model_usage_since_last_result":{})))
+
+      assert settled == %{input: 0, cache_write: 0, cache_read: 0, output: 0}
+
+      assert [%{type: "finished"}] = ClaudeCode.parse_line(result(""))
+    end
+  end
+
   describe "command/3" do
     test "builds the documented headless invocation with budgets from the spec" do
       {exe, args, env} =

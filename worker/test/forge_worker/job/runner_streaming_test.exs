@@ -90,7 +90,7 @@ defmodule ForgeWorker.Job.RunnerStreamingTest do
   defp wait_spawned(pid), do: assert(is_pid(:sys.get_state(pid).port))
 
   # **Forge stops a conversation past what was left of the day** (`docs/design/capacity.md` §
-  # Stopping a job already running). The fake's reply weighs 150 weighted tokens, so a ceiling of
+  # Stopping a job already running). The fake's reply streams 115 weighted tokens, so a ceiling of
   # 100 is passed by the first reply: the process is killed and the result says why.
   test "a conversation past its token ceiling is stopped, and says why", context do
     {pid, _spec} = chat(context, max_tokens: 100)
@@ -102,13 +102,43 @@ defmodule ForgeWorker.Job.RunnerStreamingTest do
     assert result.reason == "token budget reached"
   end
 
+  # The stream alone (a call of 100 input and a placeholder of 3 output, 115) is under 250; the
+  # result's real output takes the turn to 300. Only counting the result ends it.
+  test "a conversation is stopped by what its turn's result says it used", context do
+    {pid, _spec} = chat(context, max_tokens: 250)
+
+    assert Runner.send_message(pid, "hello") == :ok
+    assert_receive {:ended, _job_id, result}, 5_000
+
+    assert result.killed == :tokens
+    assert result.reason == "token budget reached"
+  end
+
+  # Each turn's result settles that turn's calls only: the second turn's total is the first's and
+  # its own, output included, and a result is never counted twice.
+  test "a conversation's total across turns counts each turn's output once", context do
+    {pid, _spec} = chat(context, max_tokens: 10_000)
+
+    assert Runner.send_message(pid, "one") == :ok
+    assert_receive {:turn, _job_id, 1, _event}, 5_000
+    assert Runner.send_message(pid, "two") == :ok
+    assert_receive {:turn, _job_id, 2, event}, 5_000
+
+    assert event.payload.usage_total == 600
+    assert event.payload.tokens_total == %{input: 200, cache_write: 0, cache_read: 0, output: 80}
+
+    Runner.close(pid)
+  end
+
   test "a conversation under its token ceiling is not stopped", context do
     {pid, _spec} = chat(context, max_tokens: 1_000)
 
     assert Runner.send_message(pid, "hello") == :ok
     assert_receive {:turn, _job_id, 1, event}, 5_000
-    assert event.payload.usage_total == 150
-    assert event.payload.tokens_total == %{input: 100, cache_write: 0, cache_read: 0, output: 10}
+    # The turn's result says what it used, 100 input and 40 output, and not the placeholder of 3
+    # output on the line it streamed: 100 + 40 * 5.
+    assert event.payload.usage_total == 300
+    assert event.payload.tokens_total == %{input: 100, cache_write: 0, cache_read: 0, output: 40}
 
     Runner.close(pid)
     assert_receive {:ended, _job_id, result}, 5_000

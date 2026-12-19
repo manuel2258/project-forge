@@ -387,27 +387,39 @@ defmodule ForgeWorker.Harness.ClaudeCode do
     ]
   end
 
+  # A result settles the process's usage: what it used since its previous result, from the
+  # result's own `model_usage_since_last_result` (every model, subagents and internal calls
+  # included, counted from zero in a resumed process, unlike `modelUsage`, which carries the session's).
+  # Emitted ahead of `finished`, which a conversation reads the meter at.
   defp normalise(%{"type" => "result"} = m) do
-    [
-      event("finished", %{
-        subtype: m["subtype"],
-        is_error: m["is_error"] == true,
-        num_turns: m["num_turns"],
-        duration_ms: m["duration_ms"],
-        total_cost_usd: m["total_cost_usd"],
-        claude_usage: m["usage"],
-        result: m["result"],
-        session_id: m["session_id"],
-        raw: m
-      })
-    ]
+    settled =
+      case ForgeCore.Usage.from_model_usage(m["model_usage_since_last_result"]) do
+        nil -> []
+        tokens -> [event("usage", %{settled: tokens})]
+      end
+
+    settled ++
+      [
+        event("finished", %{
+          subtype: m["subtype"],
+          is_error: m["is_error"] == true,
+          num_turns: m["num_turns"],
+          duration_ms: m["duration_ms"],
+          total_cost_usd: m["total_cost_usd"],
+          claude_usage: m["usage"],
+          result: m["result"],
+          session_id: m["session_id"],
+          raw: m
+        })
+      ]
   end
 
   defp normalise(m), do: [event("unknown", %{type: m["type"], raw: m})]
 
   # One `usage` event per `assistant` line that carries a call's usage, ahead of the line's
-  # content. The line says which call it belongs to (`message.id`) and the usage as it stood; the
-  # same call repeats across lines, and `ForgeWorker.Job.Meter` counts it once. `ForgeCore.Usage`
+  # content. The line says which call it belongs to (`message.id`); the same call repeats across
+  # lines, and `ForgeWorker.Job.Meter` counts it once. **Its `output_tokens` is the placeholder of
+  # the call's start, on every line**: the real figure is in the result (above). `ForgeCore.Usage`
   # kinds: `input_tokens` is fresh input, the two cache fields are the cache's write and read.
   defp usage_events(m, parent) do
     case m["message"] do

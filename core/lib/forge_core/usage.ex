@@ -58,6 +58,36 @@ defmodule ForgeCore.Usage do
     div(sum + 50, 100)
   end
 
+  @doc """
+  Tokens from a Claude Code `result` line's `model_usage_since_last_result`: a map of model name to
+  that model's `inputTokens`, `cacheCreationInputTokens`, `cacheReadInputTokens` and
+  `outputTokens`, summed over the models. `{}` is zero tokens, which is a result that follows
+  another with nothing in between; anything that is not a map is `nil`, a result that does not say.
+
+  The worker settles a run against it and the platform restates past runs by it, so the two share
+  this one reading (`docs/design/claude-code-events.md` § Usage, counted during the run).
+  """
+  @spec from_model_usage(term()) :: %{kind() => non_neg_integer()} | nil
+  def from_model_usage(%{} = by_model) do
+    Enum.reduce(by_model, empty(), fn
+      {_model, %{} = used}, acc ->
+        add(acc, %{
+          input: whole(used["inputTokens"]),
+          cache_write: whole(used["cacheCreationInputTokens"]),
+          cache_read: whole(used["cacheReadInputTokens"]),
+          output: whole(used["outputTokens"])
+        })
+
+      _other, acc ->
+        acc
+    end)
+  end
+
+  def from_model_usage(_), do: nil
+
+  defp whole(n) when is_integer(n) and n >= 0, do: n
+  defp whole(_), do: 0
+
   @doc "Two token maps added kind by kind."
   @spec add(tokens(), tokens()) :: %{kind() => non_neg_integer()}
   def add(a, b), do: Map.new(@kinds, &{&1, count(a, &1) + count(b, &1)})

@@ -55,6 +55,68 @@ defmodule ForgeWorker.Job.MeterTest do
              0
   end
 
+  # Claude Code writes each line of a call before the call's real output is known: the output on a
+  # line is a few tokens, the same on every line, and only the result has the figure.
+  describe "a result's settlement" do
+    defp settle(meter, tokens), do: Meter.observe(meter, %{settled: tokens})
+
+    defp streamed do
+      Meter.new()
+      |> call("m1", %{input: 1000, output: 8})
+      |> call("m1", %{input: 1000, output: 8})
+      |> call("s1", %{input: 100, output: 3})
+    end
+
+    test "takes the real output where the stream had a placeholder" do
+      assert Meter.tokens(streamed()).output == 11
+
+      meter = settle(streamed(), %{input: 1100, cache_write: 0, cache_read: 50, output: 900})
+
+      assert Meter.tokens(meter) == %{input: 1100, cache_write: 0, cache_read: 50, output: 900}
+      assert Meter.usage(meter) == 1100 + 5 + 4500
+    end
+
+    test "never takes streamed input back: a call still in flight is not in the result yet" do
+      meter = settle(streamed(), %{input: 1000, output: 900})
+      assert Meter.tokens(meter).input == 1100
+      assert Meter.tokens(meter).output == 900
+    end
+
+    test "a call streamed after the settlement adds its own figures" do
+      meter =
+        streamed() |> settle(%{input: 1100, output: 900}) |> call("m2", %{input: 50, output: 2})
+
+      assert Meter.tokens(meter) == %{input: 1150, cache_write: 0, cache_read: 0, output: 902}
+    end
+
+    test "results that follow with nothing in between add nothing" do
+      once = settle(streamed(), %{input: 1100, output: 900})
+      many = once |> settle(%{}) |> settle(%{})
+      assert Meter.tokens(many) == Meter.tokens(once)
+    end
+
+    test "each result counts the calls since the last once" do
+      meter =
+        streamed()
+        |> settle(%{input: 1100, output: 900})
+        |> call("m2", %{input: 50, output: 2})
+        |> settle(%{input: 50, output: 300})
+
+      assert Meter.tokens(meter) == %{input: 1150, cache_write: 0, cache_read: 0, output: 1200}
+    end
+
+    test "a run that never settles is what it streamed" do
+      assert Meter.tokens(streamed()) == %{input: 1100, cache_write: 0, cache_read: 0, output: 11}
+    end
+
+    test "over? reads the settled figure" do
+      meter = settle(streamed(), %{input: 1100, output: 900})
+      assert Meter.usage(meter) == 5600
+      assert Meter.over?(meter, 5599)
+      refute Meter.over?(streamed(), 5599)
+    end
+  end
+
   test "over? is past the budget, not at it, and never without one" do
     meter = call(Meter.new(), "a", %{input: 1000})
 

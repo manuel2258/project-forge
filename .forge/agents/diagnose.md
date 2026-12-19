@@ -21,3 +21,8 @@ that round-trip is bounded at `max: 2` in `bug.yml` and a third sticks the ticke
 re-diagnosis reads `implementation.md` to find out why the last one failed; if what it says is
 that the defect is not where either of you looked, widen the search rather than re-deriving the
 same cause from the same place.
+
+**Exploring.** To find where something lives or what calls it, use a `scout` (or a `worker` at most),
+never an Explore agent: it inherits this job's model and effort. Read files in the line ranges `grep`
+finds, not whole, look at a diff with `git diff --stat` first, and do not read again what you have
+already seen.

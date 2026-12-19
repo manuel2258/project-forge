@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/no-fork.sh" }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "PushNotification",
+      "RemoteTrigger", "Workflow", "DesignSync", "PublishPlugin", "ShareOnboardingGuide",
+      "EnterWorktree", "ExitWorktree", "NotebookEdit"
+    ]
+  }
+}

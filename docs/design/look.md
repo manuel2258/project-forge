@@ -306,7 +306,7 @@ reads the result.
 - `implementation.md` lists the ones its run kept under `## Screenshots`. **Only the list counts**:
   a name an earlier round kept and this one did not is still on the ticket and nothing it can read
   says which job wrote which version, so the list is what tells a current picture from a leftover.
-- `reviewing` has a fifth lens, *Screenshots*, on `sonnet` (`agents/review.md` § The lenses). It
+- `reviewing` has a fifth lens, *Screenshots*, as a `checker` (Sonnet) (`agents/review.md` § The lenses). It
   reads the listed pictures through forge's MCP server (`read_document`, which returns a stored image as an image) from the ticket's `screenshots/` and judges them against
   `ui.md` and the criteria; a rejection is a finding and sends the ticket back, drawn beside the
   finding with `![](screenshots/<name>)`. From round two a screenshot finding is only a criterion

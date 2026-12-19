@@ -89,6 +89,24 @@ has the tool; this is how to use it here.
   Say so and why in `implementation.md` and finish without screenshots; do not stop, and do not
   retry past one more try.
 
+## Subagents, edits, reads and the shell
+
+- **Subagents.** Use one only when the work splits into independent parts, when answering needs a
+  lot of reading but the answer is small, or when you want a reading not anchored on yours. A
+  `scout` locates things and boils a large output (a test log, a big diff) down; a `worker` makes
+  one self-contained piece of the change; a `checker` checks mutations, fidelity and criteria.
+  Every brief names the goal, the files, what is ruled out, and what to return, with a size limit.
+  Forks are refused: a fork copies your whole context. For parallel work, brief a `worker`, and
+  remember that a worker never commits and never invokes `check`: integrating, committing and the
+  gate are yours.
+- **Edits.** Edit however you like, but a scripted edit must fail loudly when its old text is not
+  there (assert it matched exactly once). A silent no-op is the defect.
+- **Reads.** Look at a diff with `git diff --stat` first, then file by file. Read files in the line
+  ranges `grep` finds, not whole, and do not read again what you have already seen.
+- **The shell.** Never `pkill -f` a pattern that also matches your own command (use
+  `pkill -f '[m]ix test'`, or `pgrep` then `kill`). `/tmp` is not executable in jobs: put a script
+  under the worktree's `.cache/` and run it with `bash script`.
+
 ## Check your own claims before you declare done
 
 The cheapest finding is the one a $40 review never has to pay for. Ticket 7's second review
@@ -99,9 +117,9 @@ lines from the one the same commit had corrected, five new guards with no failin
 of them under a comment asserting that the ordering "is asserted". Every one of those is a
 comparison against the diff, and none of them needed a reviewer to find.
 
-So before you write the outcome, dispatch a **`sonnet` subagent** over your own diff and
+So before you write the outcome, dispatch a **`checker`** over your own diff and
 `implementation.md`, and wait for it in the same turn. What it buys is not a bigger or a smaller
-mind — this job runs on `sonnet` too — it is a reader who did not write the diff and has no memory
+mind — a `checker` runs on Sonnet, as this job does — it is a reader who did not write the diff and has no memory
 of having meant something by it, which is the whole reason the `review` skill exists at all. Give it exactly this to do, and nothing
 else — it is not a reviewer and must not fix anything:
 

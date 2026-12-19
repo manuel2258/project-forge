@@ -132,9 +132,10 @@ touches the web layer.
 
 How many reviewers that is, the skill's step 1 decides from the size of the diff, and it still
 does — but the split follows the models and not only the size, because a reviewer cannot run on
-two. Below a few hundred lines: **two reviewers**, one on `sonnet` carrying every comparison
-(mutation, design fidelity, the criteria and, when the diff touches the web layer, the screenshots) and one on this job's model carrying correctness and
-security alone. Past that, split the `sonnet` one into its lenses; correctness stays its own
+two. Below a few hundred lines: **two reviewers**, one `checker` carrying every comparison
+(mutation, design fidelity, the criteria and, when the diff touches the web layer, the screenshots) and one on this job's model — a
+`general-purpose` agent with no model named, so it runs on this one — carrying correctness and
+security alone. Past that, split the `checker` into one per lens; correctness stays its own
 either way, and the mutation lens stays its own whenever it is not the small-diff case, because its
 evidence is a command's output rather than a reading.
 
@@ -144,7 +145,7 @@ follow, or "scoped" means reading the same 3,000 lines through five lenses again
 ticket 7's $21.96 second round was. So, from round two:
 
 - *Correctness and security over the new commits*, on this job's model. Always.
-- *The mutation lens over the tests the new commits add*, on `sonnet`. Always, because each round
+- *The mutation lens over the tests the new commits add*, as a `checker`. Always, because each round
   brings new tests and they are the claim this round has to defend.
 - *DRY, KISS and design-note fidelity, and the criteria* — **only if the new commits touched a
   `docs/design/` note, a moduledoc or comment that asserts something, or the subject of a
@@ -161,8 +162,9 @@ ticket 7's $21.96 second round was. So, from round two:
 Verifying the previous round's findings is not a lens and is not delegated: it is yours, by hand,
 a command each, as § A later round is not the first round again and the skill's step 4 both say.
 
-**Four of the five lenses run on `sonnet`, and for the same reason: their answer is a
-comparison, not a judgement.**
+**Four of the five lenses run as `checker`, and for the same reason: their answer is a
+comparison, not a judgement.** The agent type fixes the model (Sonnet, at medium effort, in
+`.claude/agents/checker.md`); do not name a model in the brief.
 
 - *The mutation lens.* Breaking a line, re-running the tests it covers and reporting which
   noticed is mechanical, with a right answer the output shows.
@@ -222,6 +224,14 @@ comment already saying so (`CLAUDE.md` § Testing).
 findings before repeating them, and it means by hand, a command each — not by dispatching a
 reviewer per finding. A verifier per finding is both the thing that eats this state's budget and a
 delegation of the one judgement step 4 exists to keep.
+
+**Every brief names the goal, the files, what is ruled out, and what to return, with a size
+limit.** A lens has no memory of this job: what it needs is in its brief or in the files it names.
+Forks are refused (`.claude/hooks/no-fork.sh`): a fork copies your whole context into the lens. To
+locate something or boil a long log down, use a `scout`.
+
+**Read a diff by its shape first.** `git diff --stat` before the diff, then file by file; read files
+in the line ranges `grep` finds, not whole, and do not read again what you have already seen.
 
 **A lens you dispatch is a lens you wait for, in the same turn.** Never leave a reviewer running
 in the background and end your turn: the job ends when your turn does, and the subagent is killed

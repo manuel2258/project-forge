@@ -18,3 +18,8 @@ with an `implementation.md` in your inputs you are on one of those two, and the 
 now is the one that has to survive: read why the last one did not before deciding anything, and
 if the reason is that the ticket itself is unclear rather than that the plan was, say so plainly
 in `plan.md` rather than writing a third plan with the same gap in it.
+
+**Exploring.** To find where something lives or what calls it, use a `scout` (or a `worker` at most),
+never an Explore agent: it inherits this job's model and effort. Read files in the line ranges `grep`
+finds, not whole, look at a diff with `git diff --stat` first, and do not read again what you have
+already seen.

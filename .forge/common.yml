@@ -217,7 +217,7 @@ states:
     # built with (`docs/design/workflow-grammar-v1.md` § Effort) — so a project set to `low` would
     # quietly buy a cheap review of a diff nobody else reads critically. Naming it here is what
     # makes the state's thinking a property of the workflow rather than of the node it lands on.
-    # It is not `max`: the lenses are dispatched as subagents, four of the five on `sonnet` by
+    # It is not `max`: the lenses are dispatched as subagents, four of the five as `checker` (Sonnet) by
     # their own prompt (`agents/review.md` § The lenses, and the model each runs on), and a later
     # round runs two lenses rather than five. So what this dial buys is the one lens left on this
     # model — correctness and security — plus the top-level reading that decides which lens sees

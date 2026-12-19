@@ -32,7 +32,10 @@ claims.
    beats one lens over 3,000 lines three times.
 
 2. **Dispatch the reviewers in parallel**, one message, several agents. Each gets the range, one
-   lens, and the standing instructions below. The lenses:
+   lens, and the standing instructions below. **Correctness and security** runs as a
+   `general-purpose` agent with no model named, so it reads on your own model; the other lenses
+   are comparisons with a right answer and run as `checker` (`.claude/agents/checker.md` fixes
+   their model, so name none in the brief). Never a fork: it copies your whole context. The lenses:
 
    - **Correctness and security.** New endpoints and their authentication; anything that
      validates then acts; totality of new pattern matches; queries without an index; secrets that
@@ -57,14 +60,15 @@ claims.
      `platform/assets/`, with pictures kept as `screenshots/*` on its ticket and listed in its
      `implementation.md`. Reads those pictures and nothing else, against `docs/design/ui.md` and
      the ticket's "What a person sees" criteria; reports a rejected picture beside the finding.
-     A look that could not run is named, and is not a finding. Cheap and on `sonnet`; skip it
+     A look that could not run is named, and is not a finding. A `checker`, and cheap; skip it
      for work with no web code. A web change that comes with **no** pictures and no stated reason
      is itself a finding, and is the lens's to report.
 
    Name the riskiest files explicitly in each prompt. A reviewer told where to look finds more
    than one told to look everywhere.
 
-3. **Standing instructions for every reviewer**, in the prompt:
+3. **Standing instructions for every reviewer**, in the prompt, after a brief naming the goal,
+   the riskiest files, what is ruled out, and what to return, with a size limit:
 
    - Verify; do not speculate. Every finding carries a concrete failure scenario — specific
      inputs or state, and the specific wrong outcome.

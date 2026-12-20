@@ -11,7 +11,7 @@ This is a web application written using the Phoenix web framework.
 ### Phoenix v1.8 guidelines
 
 - **Always** begin your LiveView templates with `<Layouts.app flash={@flash} ...>` which wraps all inner content
-- The `MyAppWeb.Layouts` module is aliased in the `my_app_web.ex` file, so you can use it without needing to alias it again
+- `ForgeWeb.Layouts` is aliased in `lib/forge_web.ex`, so you can use it without aliasing it again
 - Anytime you run into errors with no `current_scope` assign:
   - You failed to follow the Authenticated Routes guidelines, or you failed to pass `current_scope` to `<Layouts.app>`
   - **Always** fix the `current_scope` error by moving your routes to the proper `live_session` and ensure you pass `current_scope` as needed
@@ -58,15 +58,10 @@ fail when they are swapped.
 
 ### JS and CSS guidelines
 
-- **Use Tailwind CSS classes and custom CSS rules** to create polished, responsive, and visually stunning interfaces.
-- Tailwindcss v4 **no longer needs a tailwind.config.js** and uses a new import syntax in `app.css`:
-
-      @import "tailwindcss" source(none);
-      @source "../css";
-      @source "../js";
-      @source "../../lib/my_app_web";
-
-- **Always use and maintain this import syntax** in the app.css file for projects generated with `phx.new`
+- Use Tailwind CSS classes and custom CSS rules, within the tokens and the quiet design of `docs/design/ui.md`.
+- Tailwind v4 has no `tailwind.config.js`; its sources and imports are the head of `assets/css/app.css`
+  (`@import "tailwindcss" source(none)`, `@source "../../lib/forge_web"`, the colocated hooks and the
+  token files). Keep that head as it is when editing the file
 - **Never** use `@apply` when writing raw css
 - **No component library.** Colours, type, spacing and radii are the tokens of `docs/design/ui.md`
   § Tokens, dark on `:root` and light under `[data-theme="light"]`; components are HEEx function
@@ -121,7 +116,7 @@ The short version, because these are the rules most easily broken by habit:
   - `live_session :page` (a page's own view, `:require_approved` with no frame: the page's script is sandboxed and the document is its own)
   - In every case, a `@current_scope` is assigned to the Plug connection and LiveView socket
   - **A new route fails `test/forge_web/authorization_inventory_test.exs` until it is classified there** with the guard it carries
-- **Always let the user know in which router scopes, `live_session`, and pipeline you are placing the route, AND SAY WHY**
+- When you add a route, say which router scope, `live_session` and pipeline it goes in, and why
 - `phx.gen.auth` assigns the `current_scope` assign - it **does not assign a `current_user` assign**
 - Always pass the assign `current_scope` to context modules as first argument. When performing queries, use `current_scope.user` to filter the query results
 - To derive/access `current_user` in templates, **always use the `@current_scope.user`**, never use **`@current_user`** in templates or LiveViews
@@ -495,10 +490,9 @@ Where the server handled it via:
 
 - `Phoenix.LiveViewTest` module and `LazyHTML` (included) for making your assertions
 - Form tests are driven by `Phoenix.LiveViewTest`'s `render_submit/2` and `render_change/2` functions
-- Come up with a step-by-step test plan that splits major test cases into small, isolated files. You may start with simpler tests that verify content exists, gradually add interaction tests
 - **Always reference the key element IDs you added in the LiveView templates in your tests** for `Phoenix.LiveViewTest` functions like `element/2`, `has_element/2`, selectors, etc
-- **Never** tests again raw HTML, **always** use `element/2`, `has_element/2`, and similar: `assert has_element?(view, "#my-form")`
-- Instead of relying on testing text content, which can change, favor testing for the presence of key elements
+- Prefer `element/2` and `has_element?/2` (`assert has_element?(view, "#my-form")`) over matching raw HTML; § Testing above says when `=~` is right
+- Assert on elements scoped to where they belong (§ Testing above: placement, not presence)
 - Focus on testing outcomes rather than implementation details
 - Be aware that `Phoenix.Component` functions like `<.form>` might produce different HTML than expected. Test against the output HTML structure, not your mental model of what you expect it to be
 - When facing test failures with element selectors, add debug statements to print the actual HTML, but use `LazyHTML` selectors to limit the output, ie:
@@ -567,7 +561,7 @@ And **never** do this:
       <.input field={@changeset[:field]} type="text" />
     </.form>
 
-- You are FORBIDDEN from accessing the changeset in the template as it will cause errors
+- Don't access the changeset in the template; it causes errors
 - **Never** use `<.form let={f} ...>` in the template, instead **always use `<.form for={@form} ...>`**, then drive all form references from the form assign as in `@form[:field]`. The UI should **always** be driven by a `to_form/2` assigned in the LiveView module that is derived from a changeset
 <!-- phoenix:liveview-end -->
 

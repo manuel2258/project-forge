@@ -20,8 +20,9 @@
 # it for the release, so a run from a later commit that did not bump it would put a second build
 # under the same tag. An image tag is worth pinning only if it means one build, so a version the
 # registry already holds stops the run before anything is built. It used to be a git tag,
-# `v<version>`, made and pushed first; a release runs unattended now (the `land` skill), from
-# machines that may push branches and not tags, so the guard moved to the registry it protects.
+# `v<version>`, made and pushed first; a release runs unattended now (`publishing` in
+# `.forge/workflows/release.yml`), from machines that may push branches and not tags, so the guard
+# moved to the registry it protects.
 # In git, the `chore(release): X.Y.Z` commit on `main` is what marks a release — `Version X.Y.Z`
 # up to 0.16.0, so anything looking for the last one matches both (`CLAUDE.md` § Commit messages).
 # Nothing in this script parses it; the two places that do are prose.
@@ -39,7 +40,7 @@
 # digest is refused: the checksum in the platform is the image's identity. `oras` pushes it,
 # because skopeo copies container images and cannot push a lone file as a blob. The package has to
 # be public for a builder in someone else's account to download it; GitHub offers no way to do
-# that from here, so it is done once by hand (the `release` skill says so).
+# that from here, so it is done once by hand (`CLAUDE.md` § Landing says so).
 #
 # **No Docker daemon.** `nix build` writes a gzipped docker-archive tarball and `skopeo` copies it
 # straight to the registry; containers/image auto-decompresses a docker-archive, so the gzip
@@ -115,7 +116,7 @@ trap 'rm -f "$digest_file" "$auth_file"' EXIT
 # image. It is optional and stays optional — `gh` is not in the devshell, so `command -v` decides,
 # and a machine without it falls through to whatever `skopeo login` stored.
 # `GITHUB_TOKEN` is read here rather than left to `gh`, which honours it too, because `gh` is not
-# in the devshell: an unattended release (the `land` skill) has the variable and may not have `gh`.
+# in the devshell: an unattended release has the variable and may not have `gh`.
 #
 # **Logged in before the build**, because the registry is asked below whether the version is
 # already there, and a build that ends in a refused login is a long way to find that out.

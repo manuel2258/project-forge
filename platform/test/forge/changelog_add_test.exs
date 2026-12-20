@@ -1,6 +1,6 @@
 defmodule Forge.ChangelogAddTest do
   @moduledoc """
-  `bin/changelog-add`, which `publishing` and the `release` skill use to file a release's section
+  `bin/changelog-add`, which `publishing` uses to file a release's section
   (`docs/design/changelog.md` § Writing a section). It is shell, so it is run as the release runs
   it, over files of its own.
 

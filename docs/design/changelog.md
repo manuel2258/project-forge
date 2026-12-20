@@ -56,9 +56,8 @@ A release with nothing for projects still has a section, and it says exactly
 
 A release writes its own section; the forge changes it covers write nothing. `refining` in
 `release.yml` writes it as `changelog-section.md` beside `release-notes.md`, and the one approval
-covers both. The `release` skill, which releases forge without a ticket, writes it too. No release
-reaches `main` without one: `Forge.ChangelogTest` fails when the newest section is not the version
-`VERSION` names.
+covers both. No release reaches `main` without one: `Forge.ChangelogTest` fails when the newest
+section is not the version `VERSION` names.
 
 **The range** is everything since the last release, read from the history of `VERSION`, not from
 commit subjects, because 0.13.0 to 0.15.0 have none (`publishing: attempt 1`):

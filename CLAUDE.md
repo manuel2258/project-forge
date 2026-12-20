@@ -351,8 +351,7 @@ relaxes a check — the suite runs against a real database either way.
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
 `installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs`,
 `sim_browser_test.exs` and `code_colour_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
-UI ticket. Their 65 tests (23, 7, 2, 19, 1 and 13: ticket 119 added the switch for how an attempt begins at 375px to the fourth; ticket 117 added the sixth, which colours C#, Visual Basic and Elixir in a real Chromium, keeps the reader's line across File · Diff, and follows a block that is drawn another file; ticket 116 added the credential cards on Usage and a row's Custom weights on You, at 360px, to the fourth; ticket 114 added the archived notice and its Unpack dialog to the fourth; ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
-chromedriver pool's size to the first; ticket 86 counted 29 in the first three) start a Chromium each, in the e2e tier, except that one,
+UI ticket. Their tests start a Chromium each, in the e2e tier, except the one testing the chromedriver pool's size,
 which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The
 phone). The fifth draws a simulation page as a refinement writes one (`bin/look-sim`,
@@ -479,8 +478,8 @@ trailers.
 
 **The commits this governs are the ones that survive**, because the rest do not: a branch lands as
 one squashed commit (§ Landing), and a conversation's turn is squashed into one by the platform.
-So it is the merge commit an agent writes as `commit-message`, the squash `land` writes, and the
-release commit — not a job's working commits, which are thrown away.
+So it is the merge commit an agent writes as `commit-message`, the squash a direct push lands, and
+the release commit — not a job's working commits, which are thrown away.
 
 **A release is `chore(release): X.Y.Z`**, and that subject is also a marker several places parse.
 Anything looking for the last release must match it *and* the `Version X.Y.Z` subject used up to
@@ -493,7 +492,7 @@ git log -1 --format=%h --grep='^chore(release): [0-9]' --grep='^Version [0-9]'
 Multiple `--grep` are OR'd, and the parentheses are literal in git's default basic regex — both
 checked against a throwaway repository rather than assumed. **The marker does not decide the
 bump**: that stays the diff of `platform/priv/repo/migrations` and the worker protocol
-(`.claude/skills/release/SKILL.md` § Steps), because a guard must use the same model as the
+(`.forge/agents/release-plan.md`, *Decide the bump*), because a guard must use the same model as the
 operation it guards and a `!` in a subject is a claim.
 
 ## Reviewing
@@ -515,18 +514,24 @@ Finishing the work, passing the gate and committing to the branch are not a reas
 neither is having landed something earlier in the same session. If the work looks ready, say so
 and stop. Push the branch if it should be safe from a lost machine — that is not landing.
 
-When asked, work lands on `main` directly, as one squashed commit per branch, fast-forward only.
-Use the `land` skill (`.claude/skills/land/SKILL.md`); it rebases, resolves conflicts, squashes
-and pushes. No pull requests, no merge commits.
+Work reaches `main` as one squashed commit, fast-forward only, with no pull requests and no merge
+commits, in one of two ways. Most work is a ticket of forge's own workflows (`.forge/workflows/`),
+which the platform merges once a person approves it. Work done outside forge lands, when a person
+asks, as a direct push: rebase onto `origin/main`, resolve conflicts by keeping both sides' intent,
+squash into one commit whose message follows § Commit messages, pass `bin/check`, and push it to
+`origin`'s `main`.
 
-**A landing is released without a second question.** `land` goes on to the `release` skill
-(`.claude/skills/release/SKILL.md`), which decides the bump, publishes the platform image with
-`GITHUB_TOKEN`, and publishes the worker image the platform is built knowing the checksum of —
-checking every credential before it writes anything, and stopping to report only when something
-fails. A release builds no Hetzner snapshot and needs no Hetzner credential: the platform builds one in
-each account that needs it, on that account's own credential, the first time a template naming
-`latest` asks for a machine there (`docs/design/provisioning.md` § Putting the release's image into
-an account). The package holding the image has to be public, made so once by hand on GitHub.
+**A landing is not a release.** Forge releases through its own `release` workflow
+(`.forge/workflows/release.yml`), which a project admin starts from the project page: `refining`
+decides the bump and writes the notes and the changelog section, a person approves them, and
+`publishing` runs `bin/release`, which publishes the platform image and the worker image the
+platform is built knowing the checksum of, from a branch named `main` only. A landed commit waits
+for the next release. A release builds no Hetzner snapshot and needs no Hetzner credential: the
+platform builds one in each account that needs it, on that account's own credential, the first time
+a template naming `latest` asks for a machine there (`docs/design/provisioning.md` § Putting the
+release's image into an account). `release.yml` still checks Hetzner credentials and may build a
+snapshot, which this no longer calls for. The package holding the image has to be public, made so
+once by hand on GitHub.
 
 ## Rules
 

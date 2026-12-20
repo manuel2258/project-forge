@@ -38,7 +38,7 @@ git diff --name-only "$last"..HEAD -- platform/priv/repo/migrations
 git diff "$last"..HEAD -- core/priv/worker_protocol core/lib/forge_core/worker_protocol.ex
 ```
 
-**Decide the Hetzner verdict**, the same way the `release` skill does:
+**Decide the Hetzner verdict:**
 
 ```
 git diff --stat "$last"..HEAD -- worker core nix/worker-image.nix flake.nix flake.lock \

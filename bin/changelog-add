@@ -3,9 +3,9 @@
 #
 #   bin/changelog-add <section-file>
 #
-# The section is what `refining` in `release.yml` wrote as `changelog-section.md` (or what the
-# `release` skill wrote) and a person approved: `publishing` commits exactly that text, so this
-# script does not reformat it (`docs/design/changelog.md` § Writing a section).
+# The section is what `refining` in `release.yml` wrote as `changelog-section.md` and a person
+# approved: `publishing` commits exactly that text, so this script does not reformat it
+# (`docs/design/changelog.md` § Writing a section).
 #
 #   - the first line must be `## <VERSION>`, VERSION being the file at the repository root, so a
 #     section for another release is refused rather than filed under this one;

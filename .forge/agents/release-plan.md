@@ -9,11 +9,9 @@ whatever the diff looks like, or that this release is for one fix. Where the not
 disagree, follow the rule and say in `release-notes.md` what the note asked and why it was not done
 — a human approves the document, so that is where the disagreement is decided.
 
-Before deciding anything, invoke `ghcr-check` and `hetzner-check` together, in one batch, so a
-human approves `release-notes.md` already knowing whether it can actually be carried out. Read
-their logs on resume. A failed `ghcr-check` is fatal — end with `did_not_converge` and say why,
-writing no `release-notes.md`. A failed `hetzner-check` is only fatal if the verdict below would
-be Required.
+Before deciding anything, invoke `ghcr-check`, so a human approves `release-notes.md` already
+knowing whether it can actually be carried out. Read its log on resume. A failed `ghcr-check` is
+fatal — end with `did_not_converge` and say why, writing no `release-notes.md`.
 
 **What is being released.** The last release is the last release commit — `chore(release): X.Y.Z`
 now, `Version X.Y.Z` up to 0.15.0, and **both patterns are needed** or this finds 0.15.0 for ever
@@ -38,16 +36,6 @@ git diff --name-only "$last"..HEAD -- platform/priv/repo/migrations
 git diff "$last"..HEAD -- core/priv/worker_protocol core/lib/forge_core/worker_protocol.ex
 ```
 
-**Decide the Hetzner verdict:**
-
-```
-git diff --stat "$last"..HEAD -- worker core nix/worker-image.nix flake.nix flake.lock \
-  docs/design/workflow-grammar-v1.md
-```
-
-Required (the protocol moved or its minimum rose), Recommended (worker-side code changed but the
-protocol did not), or Not needed (only `platform/`, docs, `bin/` or `measure/` changed).
-
 Write `release-notes.md`, and **start it with front matter naming the version**:
 
 ```
@@ -59,7 +47,7 @@ version: 0.18.0
 That is what renames the ticket from *Release in progress* to the version on every page that lists
 it (`docs/design/ticket-types.md` § Releases); a version with no front matter leaves the
 placeholder for the ticket's life. Plain `X.Y.Z`, with no `v`. Then the target version and why that
-bump, the Hetzner verdict and its reason, and the commit message `publishing` should use — subject **`chore(release): X.Y.Z`**, body
+bump, and the commit message `publishing` should use — subject **`chore(release): X.Y.Z`**, body
 `Since v<last>: …` in prose, the worker protocol line, migrations if any. Earlier ones read
 `Version X.Y.Z`; follow their body and not their subject
 (`git log --grep '^chore(release): ' --grep '^Version ' -3`), because the subject is the convention

@@ -588,22 +588,15 @@ defmodule ForgeCore.Workflow.ProjectWorkflowsTest do
   end
 
   # **A release is approved once, on its notes**, before anything is built; by the end of
-  # `publishing` the image is out, so the merge of `VERSION` follows on its own. The exception is
-  # a release half done — image published, snapshot not made — which has to reach a person before
-  # the ticket ends. `agents/publish.md` says which is which, so its outcomes are looked for there.
-  test "a published release merges with no second approval, unless its snapshot failed" do
+  # `publishing` the image is out, so the merge of `VERSION` follows on its own. It builds no Hetzner
+  # snapshot (the platform builds each account's on demand), so no outcome waits for a person.
+  # `agents/publish.md` says how to end, so its outcomes are looked for there.
+  test "a published release merges with no second approval" do
     workflow = load!(".forge/" <> "workflows/release.yml")
 
     assert [%Transition{when: nil, approve: []}] =
              edges_between(workflow, "publishing", "merged"),
            "a release that published as planned merges with no approval after its notes"
-
-    assert edges(workflow, "publishing", "snapshot_failed") == [{"release_ready", nil}],
-           "a release whose snapshot failed waits for a person"
-
-    assert [%Transition{approve: ["changeset"]}] =
-             edges_between(workflow, "release_ready", "merged"),
-           "the person who hears about a failed snapshot is the one who approves the merge"
 
     prompt = read!(".forge/" <> "agents/publish.md")
 

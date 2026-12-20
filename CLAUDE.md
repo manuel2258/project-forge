@@ -529,8 +529,7 @@ platform is built knowing the checksum of, from a branch named `main` only. A la
 for the next release. A release builds no Hetzner snapshot and needs no Hetzner credential: the
 platform builds one in each account that needs it, on that account's own credential, the first time
 a template naming `latest` asks for a machine there (`docs/design/provisioning.md` § Putting the
-release's image into an account). `release.yml` still checks Hetzner credentials and may build a
-snapshot, which this no longer calls for. The package holding the image has to be public, made so
+release's image into an account). The package holding the image has to be public, made so
 once by hand on GitHub.
 
 ## Rules

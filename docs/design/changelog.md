@@ -139,16 +139,15 @@ agent job and a chat alike; a command does not get it. The worker writes it to
 absent. The `platform/` folder is removed and rewritten on every prepare, so a resume gets the
 platform's current text.
 
-**It is not compiled into `forge_core` as `platform.md` is**, for two reasons. A release whose
-Hetzner verdict is *Not needed* builds no new worker, so a compiled-in copy would lag the platform
-it must match. And a file under `core/` would put `core` into every release's verdict diff, so every
-verdict would come out *Recommended*.
+**It is not compiled into `forge_core` as `platform.md` is**: a worker runs the build it was started
+with until it is replaced, which is not at every release, so a compiled-in copy would lag the
+platform it must match.
 
 **No protocol bump.** `worker-channel.md` § What needs a bump counts a new field whose absence
 already has a meaning the receiver honours as no bump. An older worker drops the field; its
 compiled-in `platform.md` does not mention the changelog either, so its agent is not misled, it
-just is not told. The first release after this one changes `worker/`, so its verdict is
-*Recommended*, which is how a running fleet gets the change.
+just is not told. The first release after this one changed `worker/`, which is how a running fleet
+got the change.
 
 ## The project page
 

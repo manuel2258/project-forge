@@ -27,16 +27,12 @@ what it printed — that is fatal: end with `did_not_converge`, say why, and pro
 `publish-report.md` nor the changeset. `VERSION` stays bumped on this ticket's branch, so the next
 attempt finds that part already done.
 
-Once `release-build` succeeds, act on the Hetzner verdict `release-notes.md` recorded. Required or
-Recommended: invoke `hetzner-snapshot` with args `["--name", "forge-worker-X.Y.Z"]`. A snapshot
-failure here is not fatal to the release already published — read its log, report that it needs a
-retry and why, rather than discarding the image push that already succeeded. Not needed: skip it
-and say so.
+Build no Hetzner snapshot: the platform builds one in each account from the worker image
+`release-build` published, when a template naming `latest` next needs a machine
+(`docs/design/provisioning.md` § Putting the release's image into an account).
 
-Produce `publish-report.md` — the digest from `release-build`'s log and that `:latest` names it,
-the snapshot's verdict and either its name/build/protocol from `hetzner-snapshot`'s log or why it
-was skipped or failed, and the reminder that pointing a template at a new snapshot is still the
-operator's own action on `/templates` — and the changeset.
+Produce `publish-report.md` — the digest from `release-build`'s log and that `:latest` names it —
+and the changeset.
 
 **`publish-report.md` carries `links:` in its front matter**, which the release record lists
 (`docs/design/ticket-types.md` § The record, the tag, the history):
@@ -47,37 +43,18 @@ outcome: done
 links:
   - label: "ghcr.io/manuel2258/forge:X.Y.Z (sha256:…)"
     url: "https://github.com/users/manuel2258/packages/container/package/forge"
-  - label: "forge-worker-X.Y.Z (image 123456)"
-    url: "https://console.hetzner.cloud/…"
 ---
 ```
 
-One link for the platform image, labelled with its tag and digest. One for the Hetzner snapshot,
-labelled with its name and id, **only when `hetzner-snapshot` made one** — a release that built no
-snapshot has no snapshot link, and a snapshot that failed has none either. Each `url` must be an
-absolute `https` URL. Neither command's log prints one, so they are built, and only from what the
-logs do print:
+One link, for the platform image, labelled with its tag and digest. The `url` must be an absolute
+`https` URL. `release-build`'s log prints none, so it is built from what the log does print:
+`ghcr.io/<owner>/<name>` is the package page
+`https://github.com/users/<owner>/packages/container/package/<name>`, with the owner and name of
+the reference the log prints. Never write a link you did not build this way.
 
-- the image: `ghcr.io/<owner>/<name>` is the package page
-  `https://github.com/users/<owner>/packages/container/package/<name>`, with the owner and name of
-  the reference `release-build`'s log prints;
-- the snapshot: the project's snapshots page `https://console.hetzner.cloud/projects/<id>/snapshots`
-  when `hetzner-snapshot`'s log or its environment names the Hetzner project's id, and otherwise
-  `https://console.hetzner.cloud/`, saying in `publish-report.md` that the link is the console and
-  not the snapshot, because no URL for one image exists without the project.
-
-Never write a link you did not build this way, and never one for a snapshot that was not made.
-
-**How you end decides whether a person sees this before it lands.** The release notes were the
-one approval; what you leave merges on its own.
-
-- `outcome: done` in `publish-report.md`'s front matter when the image is published and the
-  snapshot was made or not needed. The release merges as soon as the merge queue reaches it, and
-  the ticket is finished.
-- `outcome: snapshot_failed` when the verdict called for a snapshot and none was made. The image
-  is out, so `VERSION` still has to land, but the ticket stops in `release_ready` until a person
-  has read your report, retried the snapshot and approved the merge. Say there exactly what failed
-  and the command that retries it.
+**What you leave merges on its own**: the release notes were the one approval. Write
+`outcome: done` in `publish-report.md`'s front matter once the image is published; the release
+merges as soon as the merge queue reaches it, and the ticket is finished.
 
 Produce **`commit-message`** too — and **do not write a new one**. `release-notes.md`, in your
 inputs, already carries the message this release's commit should use, and a human approved that
@@ -91,8 +68,7 @@ the next release greps for to decide what has changed since
 (`agents/release-plan.md`, `CLAUDE.md` § Commit messages) — so a subject of your own composition
 does not merely read differently, it makes the next release compute the wrong range.
 
-Where the notes and what you actually built disagree — a snapshot that was skipped, say — correct
-that line and say so in `publish-report.md`, rather than composing the message afresh.
+Where the notes and what you actually built disagree, correct that line and say so in `publish-report.md`, rather than composing the message afresh.
 
 It is written to the commit exactly as you leave it, nobody edits it, and it is never optional, so
 a run that finishes without it sticks the ticket here.

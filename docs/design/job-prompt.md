@@ -468,8 +468,8 @@ committed and pushed on the way to parking and the commands run at that commit; 
 declares none pushes nothing, so they run against the branch as the run found it, without its
 edits (`commands.md` § The ensured commit). `Prompt.may_invoke/2` composes the sentence either
 way, and the second branch is live rather than hypothetical: `.forge/workflows/release.yml`'s
-`refining` has `may_invoke` of `ghcr-check` and `hetzner-check` and `produces:
-[release-notes.md]`, so its commands already run against the branch as the run found them.
+`refining` has `may_invoke` of `ghcr-check` and `produces:
+[release-notes.md, changelog-section.md]`, so its commands already run against the branch as the run found them.
 
 **The results come back in the manifest, under *Commands you ran*.** Each invocation of the batch
 that parked it: the command and its arguments, the commit it ran at, its exit status or why it has

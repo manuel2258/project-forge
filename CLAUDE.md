@@ -143,6 +143,21 @@ worker protocol 21; its *Not verified here* is in `tokens.md`.
 defaults and state templates a type imports, and a proposal that may suggest a type a person
 confirms. **It is built**; nothing yet has run on a real project with types.
 
+`docs/design/workflow-grammar-v1.md` § How a return starts is the standard for how the next attempt of
+an agent state begins (ticket 119): `on_return` on a state and on `defaults`, `start` on a transition,
+each `auto | resume | fresh | compact | { resume_below: <tokens>, otherwise: fresh | compact }`, nearest
+first, `auto` where none is written; `auto` carries a converged or budget-exhausted attempt's session
+(same instructions, a session the store still serves) and resumes below 150k tokens of context,
+compacts at or above it or where none was recorded; a person's Run again (opens on *Fresh*), Extend
+(*Carry on*), move, jump and hand-back offer the choice, and a carried start **never starts cold**: a
+session that cannot be reopened and a compaction that fails end the job `error`
+(`docs/design/ui.md` § How a return starts, `claude-code-events.md` § Compaction and the size a run
+reports, `worker-channel.md` § Protocol 22). **It is built** (ticket 119), a migration and worker
+protocol 22 without a new minimum; forge's own workflows say nothing, so they run on `auto`. **Not
+verified here:** a compaction of a real session, an account's own stop, anything on Codex against
+OpenAI (`docs/measurements.md` § Compaction and account switch), and a real agent run through any of
+it.
+
 `docs/design/schedules.md` is the standard for tickets admitted on a clock: a `schedules:` list in a
 workflow file (a name, a five-field cron line read in UTC, a title and a body), a `schedules` row for
 each one a project admin has switched on, and a runner that admits an ordinary ticket in that
@@ -336,7 +351,7 @@ relaxes a check — the suite runs against a real database either way.
 The gate drives Chromium from the devshell: `platform/test/forge/look/browser_test.exs`,
 `installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs`,
 `sim_browser_test.exs` and `code_colour_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
-UI ticket. Their 64 tests (23, 7, 2, 18, 1 and 13: ticket 117 added the sixth, which colours C#, Visual Basic and Elixir in a real Chromium, keeps the reader's line across File · Diff, and follows a block that is drawn another file; ticket 116 added the credential cards on Usage and a row's Custom weights on You, at 360px, to the fourth; ticket 114 added the archived notice and its Unpack dialog to the fourth; ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
+UI ticket. Their 65 tests (23, 7, 2, 19, 1 and 13: ticket 119 added the switch for how an attempt begins at 375px to the fourth; ticket 117 added the sixth, which colours C#, Visual Basic and Elixir in a real Chromium, keeps the reader's line across File · Diff, and follows a block that is drawn another file; ticket 116 added the credential cards on Usage and a row's Custom weights on You, at 360px, to the fourth; ticket 114 added the archived notice and its Unpack dialog to the fourth; ticket 109 added the grant sheet's Grant in reach to the fourth; counted when ticket 107 added four to the fourth — the foot bar, the strip, the keyboard on a phone and the bar at 360px; ticket 106 counted 44 — 23, 7, 2, 11 and 1 — when it added Later's menu times and the ticket page's snooze entry to the first and its reach on a phone to the fourth; ticket 105 counted 41 — 21, 7, 2, 10 and 1 — when it added a swap's words to the fourth, nine before it, and a test of the
 chromedriver pool's size to the first; ticket 86 counted 29 in the first three) start a Chromium each, in the e2e tier, except that one,
 which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The

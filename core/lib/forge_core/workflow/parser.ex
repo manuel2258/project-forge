@@ -42,13 +42,13 @@ defmodule ForgeCore.Workflow.Parser do
   @top_keys ~w(version description initial states transitions limits defaults commands schedules
                 release release_files release_notes)
   @state_keys ~w(prompt env model effort harness inputs produces optional outcomes budget on_enter
-                 on_conflict resources os timeout invoke exit may_invoke secrets chat opens)
+                 on_conflict resources os timeout invoke exit may_invoke secrets chat opens on_return)
   @command_keys ~w(run env produces timeout resources os secrets keep_build warm_start)
   @grant_keys ~w(max concurrent)
-  @transition_keys ~w(from to when approve max queue)
+  @transition_keys ~w(from to when approve max queue start)
   @budget_keys ~w(turns tokens cost)
   @limit_keys ~w(ticket_tokens ticket_cost)
-  @defaults_keys ~w(resources os timeout)
+  @defaults_keys ~w(resources os timeout on_return)
   @resources_keys ~w(memory cpu)
 
   # Named here rather than left to `unknown_keys/3`, so the message says *why* the key is not
@@ -467,10 +467,17 @@ defmodule ForgeCore.Workflow.Parser do
         {resources, e1} = resources(defaults, "defaults")
         {timeout_ms, e2} = agent_timeout(defaults, "defaults")
         {os, e3} = os(defaults, "defaults")
-        errors = unknown_keys(defaults, @defaults_keys, "defaults") ++ e1 ++ e2 ++ e3
+        {on_return, e4} = start_value(defaults, "on_return", "defaults")
+        errors = unknown_keys(defaults, @defaults_keys, "defaults") ++ e1 ++ e2 ++ e3 ++ e4
 
-        {if(errors == [], do: %Defaults{resources: resources, os: os, timeout_ms: timeout_ms}),
-         errors}
+        {if(errors == [],
+           do: %Defaults{
+             resources: resources,
+             os: os,
+             timeout_ms: timeout_ms,
+             on_return: on_return
+           }
+         ), errors}
 
       _ ->
         {nil, [Error.new("defaults", "must be a mapping")]}
@@ -520,6 +527,7 @@ defmodule ForgeCore.Workflow.Parser do
     {opens, e19} = optional_string(definition, "opens", path)
     {timeout_ms, e20} = agent_timeout(definition, path)
     {os, e21} = os(definition, path)
+    {on_return, e22} = start_value(definition, "on_return", path)
 
     state = %State{
       name: name,
@@ -543,7 +551,8 @@ defmodule ForgeCore.Workflow.Parser do
       on_conflict: on_conflict,
       secrets: secrets || [],
       chat: chat,
-      opens: opens
+      opens: opens,
+      on_return: on_return
     }
 
     {state,
@@ -556,7 +565,8 @@ defmodule ForgeCore.Workflow.Parser do
        e6 ++
        e7 ++
        e8 ++
-       e9 ++ e10 ++ e11 ++ e12 ++ e13 ++ e14 ++ e15 ++ e16 ++ e17 ++ e18 ++ e19 ++ e20 ++ e21}
+       e9 ++
+       e10 ++ e11 ++ e12 ++ e13 ++ e14 ++ e15 ++ e16 ++ e17 ++ e18 ++ e19 ++ e20 ++ e21 ++ e22}
   end
 
   defp state(name, _definition) do
@@ -761,6 +771,76 @@ defmodule ForgeCore.Workflow.Parser do
     end
   end
 
+  # How a return starts: a state's `on_return`, `defaults`', or a transition's `start`
+  # (`docs/design/workflow-grammar-v1.md` § How a return starts). A word, or the by-size map
+  # `{resume_below: <tokens>, otherwise: fresh | compact}`, which needs both keys. Nil when the key is
+  # absent. Where it may be written is the validator's.
+  @start_help "must be one of auto, resume, fresh or compact, or " <>
+                "{ resume_below: <tokens>, otherwise: fresh | compact }"
+
+  defp start_value(definition, key, path) do
+    key_path = Error.join(path, key)
+
+    case Map.fetch(definition, key) do
+      :error ->
+        {nil, []}
+
+      {:ok, nil} ->
+        {nil, []}
+
+      {:ok, %{} = map} ->
+        by_size(map, key_path)
+
+      {:ok, word} ->
+        case ForgeCore.Workflow.Start.word(word) do
+          {:ok, value} -> {value, []}
+          :error -> {nil, [Error.new(key_path, @start_help)]}
+        end
+    end
+  end
+
+  defp by_size(map, key_path) do
+    keys = map |> Map.keys() |> Enum.map(&to_string/1)
+    unknown = Enum.reject(keys, &(&1 in ~w(resume_below otherwise)))
+    below = Map.get(map, "resume_below")
+    otherwise = Map.get(map, "otherwise")
+
+    unknown_errors =
+      Enum.map(unknown, fn key ->
+        Error.new(
+          Error.join(key_path, key),
+          "unknown key (a by-size start takes resume_below and otherwise)"
+        )
+      end)
+
+    {tokens, below_errors} =
+      case ForgeCore.Usage.parse(below) do
+        {:ok, tokens} when tokens > 0 ->
+          {tokens, []}
+
+        _ ->
+          {nil,
+           [
+             Error.new(
+               Error.join(key_path, "resume_below"),
+               "must be a positive number of tokens such as 200k"
+             )
+           ]}
+      end
+
+    {other, other_errors} =
+      case ForgeCore.Workflow.Start.word(otherwise) do
+        {:ok, word} when word in [:fresh, :compact] ->
+          {word, []}
+
+        _ ->
+          {nil, [Error.new(Error.join(key_path, "otherwise"), "must be fresh or compact")]}
+      end
+
+    errors = unknown_errors ++ below_errors ++ other_errors
+    {if(errors == [], do: {:resume_below, tokens, other}), errors}
+  end
+
   defp transitions(map) do
     case Map.get(map, "transitions") do
       transitions when is_list(transitions) ->
@@ -783,6 +863,7 @@ defmodule ForgeCore.Workflow.Parser do
     {approve, e4} = string_list(definition, "approve", path)
     {max, e5} = positive_integer(definition, "max", path, required: false)
     {queue, e6} = boolean(definition, "queue", path)
+    {start, e7} = start_value(definition, "start", path)
 
     transition = %Transition{
       from: from,
@@ -790,11 +871,12 @@ defmodule ForgeCore.Workflow.Parser do
       when: when_outcome,
       approve: approve || [],
       max: max,
-      queue: queue
+      queue: queue,
+      start: start
     }
 
     {transition,
-     unknown_keys(definition, @transition_keys, path) ++ e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6}
+     unknown_keys(definition, @transition_keys, path) ++ e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6 ++ e7}
   end
 
   defp transition(_definition, path) do

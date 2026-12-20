@@ -946,6 +946,42 @@ chat is not gated**: its `moving` field gains `jumps`, which an older worker dro
 request is made and applied by the platform, so it works unchanged. The scheduler's *Waiting for a
 newer worker image* reason and the workers page say so as they do for the other numbers.
 
+## Protocol 22 (ticket 119)
+
+Protocol 21 → 22: **how an attempt begins**, which a worker below 22 cannot honour. A fresh start
+and every job that carries nothing run on the protocol they always did: `Forge.Jobs.protocol_needs/1`
+gains `start: 22` for a `:workflow` job whose `start` is `resume` or `compact`, and for a job with an
+extension that recorded a start (every run of it, since a later run resumes the session the first one
+left). A worker below 22 is given none of them — it would resume or compact nothing and start cold,
+which a carried start never does — and takes any other job as before; **`minimum` is unchanged**.
+The scheduler's *Waiting for a newer worker image* reason and the workers page say it as they do for
+the other numbers. A migration (`return_starts`) rides with it. The design is
+`workflow-grammar-v1.md` § How a return starts.
+
+- **The spec gains `start`** (`ForgeCore.Job.Spec`), a map the platform composes: `way` (`resume` or
+  `compact`), `previous_attempt`, `previous_ended`, `size` (the previous attempt's context, nil where
+  none was recorded) and `instructions_changed`. The worker draws it into the opening of the first
+  run's prompt (`job-prompt.md` § The continuation prompt) and, for `compact`, plans the compaction
+  from `way`; it acts on nothing else.
+- **The assignment gains `session_required`** — true for a carried start's first run and an
+  extension's. The worker refuses to start such a run without the session, and ends it `error`:
+  `ForgeWorker.Job.Session.restore/5` returns `{:refused, why}` for a session that cannot be fetched
+  (no file named, the download failing, a file that is not the session's own, a Codex rollout another
+  version wrote), and the run's result carries `start_failed: {step, reason}` inside `harness`.
+  A resume inside a job does not carry the key and may still fall back to a fresh session.
+- **The result's `harness` gains** `context_tokens`, `compaction: {before, after}` and
+  `start_failed: {step, reason}` (`step` is `session` or `compaction`); the platform records the
+  first two on the run and the third on the job's `job.finished`, and reads it before anything else
+  to end the job `error` (`Forge.Jobs.complete/2`).
+- **The timeline gains `job.harness.compacted`**, swept with the rest of a job's stream when its
+  ticket is archived (`storage.md` § Retention and archiving); the run keeps the sizes.
+- **Compaction in the assignment.** A compacting attempt's worker runs two processes (§
+  `claude-code-events.md` Compaction); the result is the run's, with the compaction's tokens counted
+  as its own. No new message is sent: the platform sees one run.
+- **The platform checks the store before a machine is spoken to.** `Forge.Jobs.assign/2` asks whether
+  the store still serves the session a carried start (or an extension's first run) names and ends the
+  job `error` with `start_failed: {session, "its file is no longer kept"}` where it does not.
+
 ## Protocol 21 (ticket 109)
 
 Protocol 20 → 21, a breaking change: **there is no archive folder, and every agent is handed forge's

@@ -68,12 +68,16 @@ defmodule Forge.SessionCarryTest do
 
   # What the worker reports when it uploaded the run's session: the first file under the prefix
   # the assignment named, and the version that wrote it.
-  defp uploaded(assignment, id \\ "sess-42"),
-    do: %{
-      "session_id" => id,
-      "session_blob" => assignment["store"]["session_prefix"] <> "1.jsonl",
-      "version" => "2.1.284"
-    }
+  #
+  # **The file is written to the store**, as the worker's upload does: a carried start asks the store
+  # whether it still serves the session (`Forge.Jobs.Start.session_served?/1`).
+  defp uploaded(assignment, id \\ "sess-42") do
+    key = assignment["store"]["session_prefix"] <> "1.jsonl"
+    # Once: a run that uploads a second time over the same prefix finds the file there.
+    _ = Storage.put(key, "session")
+
+    %{"session_id" => id, "session_blob" => key, "version" => "2.1.284"}
+  end
 
   # One run of `ticket`'s pending job, writing `name` with `outcome` and uploading its session.
   defp run(ticket, worker, name, outcome, id \\ "sess-42") do
@@ -555,14 +559,63 @@ defmodule Forge.SessionCarryTest do
       assert pending(ticket).resume_from_id == nil
     end
 
-    # A fork the machine could not honour is re-queued as any refused resume is, and tried once.
-    test "whose fork is refused is re-queued fresh, and forks no more", context do
+    # **A carried start the harness would not reopen fails the job** (`docs/design/workflow-grammar-v1.md`
+    # § How a return starts): it does not start cold in its place, as it used to. A resume inside a job,
+    # which has a session of its own, is re-queued fresh as any refused resume is (below).
+    test "whose session the harness would not reopen ends in error, and does not start cold",
+         context do
       {ticket, _first, _} = run(context.ticket, context.worker, "implementation.md", "done")
       {ticket, _review, _} = run(ticket, context.worker, "review.md", "changes_requested")
       second = pending(ticket)
       assignment = FakeWorker.assign(second, context.worker)
+      assert assignment["session_required"] == true
 
-      {:ok, requeued} = FakeWorker.finish(assignment, "no_start")
+      {:ok, ended} = FakeWorker.finish(assignment, "no_start")
+
+      assert %Job{status: :finished, outcome: :error} = ended
+
+      assert %{"step" => "session", "reason" => reason} =
+               Events.latest_for_job(ended.id, "job.finished").payload["start_failed"]
+
+      assert reason =~ "would not reopen"
+    end
+
+    test "keeps the worker's own words for why a start failed, and the step it names", context do
+      {ticket, _first, _} = run(context.ticket, context.worker, "implementation.md", "done")
+      {ticket, _review, _} = run(ticket, context.worker, "review.md", "changes_requested")
+      assignment = FakeWorker.assign(pending(ticket), context.worker)
+
+      failed = %{"step" => "compaction", "reason" => "the compaction ended with no summary"}
+
+      {:ok, ended} =
+        FakeWorker.finish(assignment, "no_start", harness: %{"start_failed" => failed})
+
+      assert %Job{status: :finished, outcome: :error} = ended
+      assert Events.latest_for_job(ended.id, "job.finished").payload["start_failed"] == failed
+    end
+
+    test "a limit that stopped the compaction is an error naming it, not a requeue on the session",
+         context do
+      {ticket, _first, _} = run(context.ticket, context.worker, "implementation.md", "done")
+      {ticket, _review, _} = run(ticket, context.worker, "review.md", "changes_requested")
+      assignment = FakeWorker.assign(pending(ticket), context.worker)
+      failed = %{"step" => "compaction", "reason" => "the account's limit stopped it"}
+
+      {:ok, ended} =
+        FakeWorker.finish(assignment, "rate_limited", harness: %{"start_failed" => failed})
+
+      assert %Job{status: :finished, outcome: :error} = ended
+      assert Events.latest_for_job(ended.id, "job.finished").payload["start_failed"] == failed
+    end
+
+    test "a resume inside a job that holds a session of its own is re-queued fresh", context do
+      assignment = context.ticket |> pending() |> FakeWorker.assign(context.worker)
+      {:ok, parked} = FakeWorker.park(assignment, [], harness: uploaded(assignment, "sess-own"))
+      again = FakeWorker.assign(Jobs.get!(parked.id), context.worker)
+      assert again["resume_session"] == "sess-own"
+      refute Map.has_key?(again, "session_required")
+
+      {:ok, requeued} = FakeWorker.finish(again, "no_start")
 
       assert %Job{status: :pending, resume_from_id: nil, harness_session_id: nil} = requeued
       assert FakeWorker.assign(requeued, context.worker)["resume_session"] == nil

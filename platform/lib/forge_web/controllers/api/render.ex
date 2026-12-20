@@ -79,6 +79,7 @@ defmodule ForgeWeb.Api.Render do
           restart_need: facts.restart_need,
           retry: Forge.Engine.retryable?(t),
           extend: Forge.Jobs.Extensions.offer(t),
+          starts: Forge.Jobs.Start.previews(t, workflow),
           warm_build: warm_build(t),
           steps: steps(t, workflow),
           moved_branch: Forge.Engine.branch_moved_stop(t)
@@ -90,6 +91,7 @@ defmodule ForgeWeb.Api.Render do
           cap_raise: t.cap_raise,
           retry: false,
           extend: nil,
+          starts: nil,
           warm_build: nil,
           steps: nil,
           moved_branch: Forge.Engine.branch_moved_stop(t)
@@ -375,9 +377,37 @@ defmodule ForgeWeb.Api.Render do
       started_at: j.started_at,
       finished_at: j.finished_at,
       inserted_at: j.inserted_at,
-      warm: warm(j)
+      warm: warm(j),
+      start: start(j)
     }
   end
+
+  # How the attempt began (`Forge.Jobs.Start`): the way, who chose it and why, the size of the
+  # context it read, the person or token when a person chose, and what a compaction took from and
+  # to. Null for a job made before it was recorded, and for a command's and a chat's.
+  defp start(%Job{start: nil}), do: nil
+
+  defp start(%Job{} = j) do
+    %{
+      way: j.start,
+      chosen_by: j.start_by,
+      reason: j.start_reason,
+      size: j.start_size,
+      limit: j.start_limit,
+      person: start_person(j),
+      compacted: Forge.Jobs.compaction(j)
+    }
+  end
+
+  defp start_person(%Job{start_by: :person} = j) do
+    Forge.Jobs.Extensions.author(%{
+      user_id: j.start_user_id,
+      token_id: j.start_token_id,
+      via_token_id: j.start_via_token_id
+    })
+  end
+
+  defp start_person(%Job{}), do: nil
 
   @doc """
   A command job: a job's fields, and the command it ran, its arguments and its exit status. `warm`

@@ -1016,6 +1016,25 @@ defmodule ForgeWorker.Link do
       {:ok, {"result", result}} ->
         send(link, {:terminal, job_id, "result", %{"job_id" => job_id, "result" => result}})
 
+      # **A start that was told to carry a session on and could not** ends the job as an error that
+      # says so, with nothing started: no harness, and no fresh run in its place
+      # (`docs/design/worker-channel.md` § Protocol 22).
+      {:error, {:start_failed, step, why}} ->
+        reason = "the session could not be reopened: #{why}"
+        Log.line("job.refused", :error, reason, job_id: job_id)
+
+        result = %Result{
+          status: :finished,
+          outcome: :error,
+          reason: reason,
+          harness: %{"start_failed" => %{"step" => step, "reason" => why}}
+        }
+
+        send(
+          link,
+          {:terminal, job_id, "result", %{"job_id" => job_id, "result" => Result.to_map(result)}}
+        )
+
       {:ok, {message, payload}} ->
         send(link, {:terminal, job_id, message, Map.put(payload, "job_id", job_id)})
 
@@ -1641,10 +1660,38 @@ defmodule ForgeWorker.Link do
       |> Keyword.merge(resume_opts(assignment))
       |> put_model(spec)
       |> put_effort(spec)
+      |> put_compact(spec)
 
     # Before the credential goes in: the check asks the harness its version, and that needs none.
-    {harness_opts, session} =
-      Session.restore(assignment, job_dir(root, job_id), worktree, harness_opts, harness)
+    case Session.restore(assignment, job_dir(root, job_id), worktree, harness_opts, harness) do
+      {:refused, why} ->
+        {:error, {:start_failed, "session", why}}
+
+      {harness_opts, session} ->
+        run_harness(
+          link,
+          assignment,
+          {root, worktree, logs, user},
+          {spec, harness, harness_opts, session}
+        )
+    end
+  end
+
+  # What a start that carries a session on is asked to do before the run's own work: compact it
+  # (`docs/design/workflow-grammar-v1.md` § How a return starts). Read from the spec, which is what
+  # the prompt is composed from too, and kept out of the options of every run that does not.
+  defp put_compact(opts, %ForgeCore.Job.Spec{start: %{"way" => "compact"}}),
+    do: Keyword.put(opts, :compact, true)
+
+  defp put_compact(opts, _spec), do: opts
+
+  defp run_harness(
+         link,
+         assignment,
+         {root, worktree, logs, user},
+         {spec, harness, harness_opts, session}
+       ) do
+    job_id = assignment["job_id"]
 
     harness_opts =
       harness_opts

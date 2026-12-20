@@ -5,6 +5,55 @@ defmodule ForgeWorker.Job.MeterTest do
 
   defp call(meter, id, tokens), do: Meter.observe(meter, %{message_id: id, tokens: tokens})
 
+  describe "the context of the last main-thread call" do
+    test "is fresh input plus cache read plus cache write, and nil before any call" do
+      assert Meter.context(Meter.new()) == nil
+
+      meter =
+        call(Meter.new(), "a", %{input: 1000, cache_write: 400, cache_read: 5000, output: 90})
+
+      assert Meter.context(meter) == 6400
+    end
+
+    test "is the last call's, not the largest or the sum" do
+      meter =
+        Meter.new()
+        |> call("a", %{input: 100, cache_read: 9000})
+        |> call("b", %{input: 100, cache_read: 4000})
+
+      assert Meter.context(meter) == 4100
+    end
+
+    test "a call repeated across lines is the call's final size" do
+      meter =
+        Meter.new()
+        |> call("a", %{input: 100, cache_read: 500})
+        |> call("a", %{input: 100, cache_read: 500, output: 40})
+
+      assert Meter.context(meter) == 600
+    end
+
+    test "a subagent's call and a settlement (a compaction's spend) are counted in the usage and are not the context" do
+      meter =
+        Meter.new()
+        |> call("a", %{input: 100, cache_read: 500})
+        |> Meter.observe(%{
+          message_id: "s",
+          parent_tool_use_id: "t0",
+          tokens: %{input: 90_000, output: 10}
+        })
+        |> Meter.observe(%{settled: %{input: 490_100, cache_read: 500, output: 10}})
+
+      assert Meter.context(meter) == 600
+      assert Meter.tokens(meter).input == 490_100
+    end
+
+    test "a call with no input does not replace a size already seen" do
+      meter = Meter.new() |> call("a", %{input: 100}) |> call("b", %{output: 5})
+      assert Meter.context(meter) == 100
+    end
+  end
+
   test "a call repeated across lines is counted once" do
     meter =
       Meter.new()

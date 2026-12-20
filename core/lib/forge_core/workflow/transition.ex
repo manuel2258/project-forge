@@ -4,7 +4,7 @@ defmodule ForgeCore.Workflow.Transition do
   alias ForgeCore.Workflow
 
   @enforce_keys [:from, :to]
-  defstruct [:from, :to, :when, :max, approve: [], queue: false]
+  defstruct [:from, :to, :when, :max, :start, approve: [], queue: false]
 
   @type t :: %__MODULE__{
           from: String.t(),
@@ -12,7 +12,10 @@ defmodule ForgeCore.Workflow.Transition do
           when: String.t() | nil,
           max: pos_integer() | nil,
           approve: [String.t()],
-          queue: boolean()
+          queue: boolean(),
+          # How taking this edge into an agent state starts the new attempt, nil when not declared
+          # (`docs/design/workflow-grammar-v1.md` § How a return starts).
+          start: ForgeCore.Workflow.Start.t() | nil
         }
 
   @typedoc "Identifies a transition within a workflow, for counting how often it fired."

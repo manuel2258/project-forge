@@ -102,6 +102,26 @@ defmodule Forge.Jobs.Job do
     # came back to (`docs/design/claude-code-events.md` § Resume). Cleared when a resume is refused.
     belongs_to :resume_from, __MODULE__
 
+    # How the attempt began (`docs/design/workflow-grammar-v1.md` § How a return starts): the way
+    # (`fresh`, `resume` or `compact`), who chose it (`start_by`), why the rule said so
+    # (`start_reason`), the size of the previous attempt's context it read (`start_size`, tokens)
+    # and the limit it was set against (`start_limit`, where a size decided), and the person or
+    # token behind a choice a person made. Written once with the job; null on a
+    # job made before the columns, which means *not recorded*, and on a command's and a chat's.
+    field :start, Ecto.Enum, values: [:fresh, :resume, :compact]
+
+    field :start_by, Ecto.Enum,
+      values: [:first, :transition, :state, :defaults, :auto, :person, :engine]
+
+    field :start_reason, Ecto.Enum,
+      values: [:below, :at_or_above, :no_size, :ended, :nothing_to_carry, :instructions_changed]
+
+    field :start_size, :integer
+    field :start_limit, :integer
+    belongs_to :start_user, Forge.Accounts.User
+    belongs_to :start_token, Forge.Git.Token
+    belongs_to :start_via_token, Forge.Git.Token
+
     # The person's *Run again* that made this job, or released it from hold, so an attempt a person
     # restarted is told from one a transition sent back (`docs/design/archive.md` § The ledger).
     belongs_to :restart, Forge.Tickets.Restart
@@ -164,6 +184,14 @@ defmodule Forge.Jobs.Job do
       :parent_job_id,
       :resume_from_id,
       :restart_id,
+      :start,
+      :start_by,
+      :start_reason,
+      :start_size,
+      :start_limit,
+      :start_user_id,
+      :start_token_id,
+      :start_via_token_id,
       :spec,
       :worker_id,
       :model,

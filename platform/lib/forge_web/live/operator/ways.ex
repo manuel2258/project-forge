@@ -44,6 +44,7 @@ defmodule ForgeWeb.Operator.Ways do
       retry: Engine.retryable?(ticket),
       extend: Forge.Jobs.Extensions.offer(ticket),
       room: Forge.Jobs.Extensions.cap_facts(ticket, workflow),
+      starts: Forge.Jobs.Start.previews(ticket, workflow),
       human_state: human_state?(ticket, workflow),
       queue: Forge.MergeQueue.places(project.id)[ticket.id],
       questions: ticket.id |> Artifacts.open_questions() |> Enum.split_with(& &1.blocking),

@@ -129,7 +129,23 @@ defmodule Forge.FakeWorker do
       event(assignment, "finished", %{"subtype" => "success"})
     end
 
+    upload_session(opts)
     Jobs.complete(assignment["job_id"], result(assignment, scenario, opts))
+  end
+
+  # A run that reports a session file has uploaded it first, as the worker does: a carried start
+  # asks the store whether it still serves it (`Forge.Jobs.Start.session_served?/1`). Written once,
+  # for a run that reports the same key a second time, and a key the store refuses is left to the
+  # platform's own check.
+  defp upload_session(opts) do
+    case opts |> Keyword.get(:harness, %{}) |> Map.get("session_blob") do
+      key when is_binary(key) ->
+        _ = Storage.put(key, "session")
+        :ok
+
+      _none ->
+        :ok
+    end
   end
 
   @doc "Assign and answer in one go, which is what most tests want."

@@ -52,7 +52,10 @@ defmodule ForgeWorker.Harness.Codex do
       resume: true,
       permission_prompting: false,
       streaming_input: true,
-      session_layout: :rollout
+      session_layout: :rollout,
+      # Compacts the thread inside its own conversation, with `thread/compact/start`, before the
+      # run's first turn (`docs/design/codex.md` § Compaction). Claude Code's is a process of its own.
+      compact: :thread
     }
 
   @impl true
@@ -222,6 +225,13 @@ defmodule ForgeWorker.Harness.Codex do
       version: Keyword.get_lazy(opts, :codex_version, fn -> version(executable(opts)) end),
       thread: Keyword.get(opts, :resume_session),
       resume?: is_binary(Keyword.get(opts, :resume_session)),
+      # Asked to compact the thread it resumes before the first turn, and where that has got to:
+      # nil, `:running` once `thread/compact/start` is sent, `:seen` once the app-server has said a
+      # compaction happened (`notification/3`).
+      compact?:
+        Keyword.get(opts, :compact, false) == true and
+          is_binary(Keyword.get(opts, :resume_session)),
+      compaction: nil,
       model: blank_to_nil(Keyword.get(opts, :model)),
       effort: blank_to_nil(Keyword.get(opts, :effort)),
       turn: nil,
@@ -312,7 +322,7 @@ defmodule ForgeWorker.Harness.Codex do
         raw: result
       })
 
-    {bytes, state} = next_queued(state)
+    {bytes, state} = start_compaction_or_next(state)
     {[started], bytes, state}
   end
 
@@ -321,8 +331,31 @@ defmodule ForgeWorker.Harness.Codex do
 
   defp response(:turn, _ok, state), do: {[], [], state}
 
+  defp response(:compact, %{"error" => error}, state) do
+    failed("the thread could not be compacted: #{error_text(error)}", state)
+  end
+
+  defp response(:compact, _ok, state), do: {[], [], state}
+
   # An interrupt's answer, or one for something this driver no longer remembers.
   defp response(_other, _message, state), do: {[], [], state}
+
+  # A thread this run was asked to compact is compacted before anything is said to it: the request
+  # is sent in the turn's place, and the driver is busy until the compaction's own turn ends, so a
+  # message that arrives meanwhile is queued and not started beside it. The run's first turn goes on
+  # that turn's completion (`notification/3`'s `turn/completed`).
+  defp start_compaction_or_next(%{compact?: true, compaction: nil, thread: thread} = state)
+       when is_binary(thread) do
+    {id, state} = next_id(state)
+
+    {request(id, "thread/compact/start", %{"threadId" => thread}),
+     %{state | busy: true, compaction: :running, requests: Map.put(state.requests, id, :compact)}}
+  end
+
+  defp start_compaction_or_next(state), do: next_queued(state)
+
+  defp error_text(%{"message" => text}) when is_binary(text), do: text
+  defp error_text(other), do: inspect(other)
 
   # -- notifications ---------------------------------------------------------------------------
 
@@ -330,6 +363,13 @@ defmodule ForgeWorker.Harness.Codex do
     do: {[], [], %{state | turn: get_in(params, ["turn", "id"]) || state.turn, busy: true}}
 
   defp notification("item/started", %{"item" => item}, state), do: {item_started(item), [], state}
+
+  # The two ways the app-server says a compaction happened: an item of its own, and the
+  # notification the schema marks deprecated in its favour. Either is evidence; both may come.
+  defp notification("item/completed", %{"item" => %{"type" => "contextCompaction"}}, state),
+    do: {[], [], saw_compaction(state)}
+
+  defp notification("thread/compacted", _params, state), do: {[], [], saw_compaction(state)}
 
   defp notification("item/completed", %{"item" => item}, state),
     do: {item_completed(item), [], state}
@@ -389,6 +429,34 @@ defmodule ForgeWorker.Harness.Codex do
   end
 
   defp notification("account/rateLimits/updated", _params, state), do: {[], [], state}
+
+  # The turn that ended is the compaction's, not the run's: it is no `finished` — in a job that
+  # would close the process — and it is a failure when the turn failed or when the app-server never
+  # said a compaction happened. The run's own turn starts from the queue.
+  defp notification("turn/completed", %{"turn" => turn}, %{compaction: stage} = state)
+       when stage in [:running, :seen] do
+    detail = get_in(turn, ["error", "message"])
+
+    cond do
+      turn["status"] in ["failed", "interrupted"] ->
+        failed("the compaction ended #{turn["status"]}#{if detail, do: ": " <> detail}", state)
+
+      stage == :running ->
+        failed("the app-server reported no compaction", state)
+
+      true ->
+        {bytes, state} = next_queued(%{state | busy: false, turn: nil, compaction: :done})
+
+        {[
+           event("compacted", %{
+             trigger: "manual",
+             pre_tokens: nil,
+             post_tokens: nil,
+             raw: %{"thread" => state.thread}
+           })
+         ], bytes, state}
+    end
+  end
 
   defp notification("turn/completed", %{"turn" => turn}, state) do
     status = turn["status"]
@@ -507,6 +575,9 @@ defmodule ForgeWorker.Harness.Codex do
          requests: Map.put(state.requests, id, :turn)
      }}
   end
+
+  defp saw_compaction(%{compaction: :running} = state), do: %{state | compaction: :seen}
+  defp saw_compaction(state), do: state
 
   defp next_queued(%{queue: []} = state), do: {[], state}
 

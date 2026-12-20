@@ -18,9 +18,14 @@ defmodule Forge.Ledger do
   alias Forge.Repo
   alias Forge.Tickets.Ticket
 
-  @columns ~w(ticket state attempt kind outcome status started_at finished_at turns usage model effort memory_max cores runs extensions extension_tokens restarted extension_seconds)
+  @columns ~w(ticket state attempt kind outcome status started_at finished_at turns usage model effort memory_max cores runs extensions extension_tokens restarted extension_seconds start start_by start_reason start_size compacted_before compacted_after)
 
-  @doc "The nineteen column names, in the order the ledger has always had them."
+  @doc """
+  The twenty-five column names, in the order the ledger has always had them: the nineteen it began
+  with, then how the attempt began (`start`, who chose it, why, and the size it read) and the
+  context a compaction took from and to (the job's largest, where more than one run compacted).
+  Null where nothing was recorded.
+  """
   @spec columns() :: [String.t()]
   def columns, do: @columns
 
@@ -66,7 +71,12 @@ defmodule Forge.Ledger do
         on: rj.id == r.job_id,
         where: rj.project_id == ^project_id,
         group_by: r.job_id,
-        select: %{job_id: r.job_id, n: count(r.id)}
+        select: %{
+          job_id: r.job_id,
+          n: count(r.id),
+          before: max(r.compacted_before),
+          after: max(r.compacted_after)
+        }
 
     # What a person gave each job (`Forge.Jobs.Extension`): how many times, how many tokens and how
     # many seconds, and not who or why — the ledger names no person (`docs/design/archive.md` § The ledger).
@@ -118,7 +128,13 @@ defmodule Forge.Ledger do
           coalesce(x.n, 0),
           coalesce(x.tokens, 0),
           not is_nil(j.restart_id),
-          coalesce(x.seconds, 0)
+          coalesce(x.seconds, 0),
+          j.start,
+          j.start_by,
+          j.start_reason,
+          j.start_size,
+          r.before,
+          r.after
         ]
 
     query = if ticket_id, do: from([j] in query, where: j.ticket_id == ^ticket_id), else: query

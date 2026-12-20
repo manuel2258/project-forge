@@ -308,6 +308,8 @@ defmodule ForgeWeb.TicketLive do
       # again forms are drawn from these (`ForgeWeb.Components.MoreRoom`).
       extend: Forge.Jobs.Extensions.offer(ticket),
       room: Forge.Jobs.Extensions.cap_facts(ticket, workflow),
+      # How each way that starts an agent's attempt would begin it (`ForgeWeb.Components.StartSwitch`).
+      starts: Forge.Jobs.Start.previews(ticket, workflow),
       # Where the ticket stands in its project's merge queue, or nil (`ui.md` § Steps).
       queue: Forge.MergeQueue.places(project.id)[ticket.id],
       stuck_reason: Engine.why_stuck(ticket),
@@ -432,7 +434,7 @@ defmodule ForgeWeb.TicketLive do
     assigns
     |> Map.take(~w(ticket workflow project decision transitions jumps retry extend room
                    human_state queue questions step takeover hand_steps moved changeset diff
-                   archive)a)
+                   archive starts)a)
     |> Map.put(:ticket_path, ~p"/tickets/#{assigns.project.name}/#{assigns.ticket.number}")
   end
 

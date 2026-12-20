@@ -34,6 +34,7 @@ defmodule ForgeCore.Workflow.State do
     :exit,
     :on_conflict,
     :opens,
+    :on_return,
     chat: false,
     inputs: [],
     produces: [],
@@ -104,7 +105,10 @@ defmodule ForgeCore.Workflow.State do
           secrets: [String.t()],
           # A job state's: whether entering it opens a conversation instead of running a job
           # (`docs/design/workflow-grammar-v1.md` § Chat steps).
-          chat: boolean()
+          chat: boolean(),
+          # A job state's: how a ticket's return to it starts (`ForgeCore.Workflow.Start`), nil when
+          # not declared (`docs/design/workflow-grammar-v1.md` § How a return starts).
+          on_return: ForgeCore.Workflow.Start.t() | nil
         }
 
   @doc "The entry actions v1 knows."

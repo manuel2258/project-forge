@@ -36,6 +36,20 @@ defmodule Forge.Jobs.Extension do
     field :turns_before, :integer
     field :runs_before, :integer
 
+    # How the reopened run begins: `resume` (carry on) or `compact`, and who chose and why, as a
+    # job records its own (`Forge.Jobs.Start`). Null on an extension given before the choice
+    # existed, which carried on as a resume.
+    field :start, Ecto.Enum, values: [:fresh, :resume, :compact]
+
+    field :start_by, Ecto.Enum,
+      values: [:first, :transition, :state, :defaults, :auto, :person, :engine]
+
+    field :start_reason, Ecto.Enum,
+      values: [:below, :at_or_above, :no_size, :ended, :nothing_to_carry, :instructions_changed]
+
+    field :start_size, :integer
+    field :start_limit, :integer
+
     belongs_to :job, Forge.Jobs.Job
     belongs_to :ticket, Forge.Tickets.Ticket
     belongs_to :user, Forge.Accounts.User
@@ -66,7 +80,12 @@ defmodule Forge.Jobs.Extension do
       :stopped_at,
       :usage_before,
       :turns_before,
-      :runs_before
+      :runs_before,
+      :start,
+      :start_by,
+      :start_reason,
+      :start_size,
+      :start_limit
     ])
     |> validate_required([:job_id, :ticket_id, :tokens, :timeout_ms])
     |> validate_number(:tokens, greater_than: 0)

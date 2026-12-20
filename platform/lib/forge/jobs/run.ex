@@ -36,6 +36,14 @@ defmodule Forge.Jobs.Run do
     field :exclusive, :boolean, default: false
     field :finished_at, :utc_datetime
 
+    # What the run's context held when it ended, in tokens (the last main-thread model call's input
+    # and cache), nil where the run made no call; and, for a run that compacted its session first,
+    # the context before and after (`docs/design/workflow-grammar-v1.md` § How a return starts).
+    # Kept only as non-negative whole numbers (`Forge.Jobs.Runs`).
+    field :context_tokens, :integer
+    field :compacted_before, :integer
+    field :compacted_after, :integer
+
     timestamps(type: :utc_datetime)
   end
 end

@@ -689,7 +689,8 @@ defmodule Forge.Queue do
           # What a job that ran out may be given (`Forge.Jobs.Extensions.offer/1`), nil when the
           # ticket's job did not, and the figures the form and *Run again* are judged against.
           extend: Forge.Jobs.Extensions.offer(ticket),
-          room: room(ticket)
+          room: room(ticket),
+          starts: starts(ticket)
         }
       }
     ]
@@ -730,7 +731,8 @@ defmodule Forge.Queue do
           detail: %{
             state: ticket.state,
             transitions: transitions_from(ticket),
-            reviewable: reviewable?(ticket)
+            reviewable: reviewable?(ticket),
+            starts: starts(ticket)
           }
         }
       ]
@@ -753,6 +755,15 @@ defmodule Forge.Queue do
   defp room(%Ticket{} = ticket) do
     case Tickets.parsed_workflow(ticket) do
       {:ok, workflow} -> Forge.Jobs.Extensions.cap_facts(ticket, workflow)
+      {:error, _errors} -> nil
+    end
+  end
+
+  # How each way that starts an agent's attempt would begin it (`Forge.Jobs.Start.previews/2`), read
+  # as the room is: nil for a ticket whose definition no longer parses.
+  defp starts(%Ticket{} = ticket) do
+    case Tickets.parsed_workflow(ticket) do
+      {:ok, workflow} -> Forge.Jobs.Start.previews(ticket, workflow)
       {:error, _errors} -> nil
     end
   end

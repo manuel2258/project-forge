@@ -2409,8 +2409,9 @@ the person reads one that failed.
 - **Extensions**, oldest first, only when the job has any — no empty heading: who, when, the tokens,
   turns and time given (`+6M, +40 turns, +4h`), the cap raise that came with it, and the note drawn as text. Each run in the runs
   list says `extension N` when one started it and `started without its session` when the worker
-  reported that a run an extension reopened ran cold (a job's first run has no session to resume, and
-  is never said to have started without one). A restarted attempt's note is its arrival comment, which the
+  reported that a later run of a job an extension reopened ran cold (a job's first run has no session to
+  resume and is never said to have started without one; **an extension's own first run no longer does**,
+  it ends the job `error` and the page says so, § How a return starts). A restarted attempt's note is its arrival comment, which the
   *Manifest* pane draws under *How it arrived* (`#job-arrival`: where it came from and who took it,
   then the comment as text with its line breaks); a job that arrived from nothing — the ticket's first
   visit to its first state — has no such block, while a first state run again with a note has one
@@ -4783,8 +4784,55 @@ looked.
 
 **Built** (ticket 84). Not verified here: a real phone, and a real machine's answers.
 
+## How a return starts (ticket 119)
+
+The choice of how the next attempt of an agent state begins (`workflow-grammar-v1.md` § How a return
+starts), drawn by `ForgeWeb.Components.StartSwitch` wherever a person makes an attempt, and its
+record drawn where one is read.
+
+- **The switch** is the design system's segmented control (`forms/Segmented`): *Auto · Carry on ·
+  Compact · Fresh*, four radios in one row inside the sheet's form, so a change reaches the page and
+  a rejoin gives the pick back (the form's draft holds `start`, and `start_for` names the way it was
+  held for, so a choice made under Extend is never carried to Run again). Extend has the first three:
+  it continues its own job's session. It is drawn **under the facts** of Extend and Run again and
+  **above the note** of a move, a jump and a hand-back.
+- **What it opens on**: Run again *Fresh*; Extend *Carry on*; a move the way the workflow's own value
+  comes to now (a by-size value is drawn as the way it decides at this moment, and so is a workflow's
+  *Carry on* or *Compact* over instructions that changed, which comes to *Fresh*: the form is drawn on
+  what pressing it as it opened will do, and the person picks *Carry on* or *Compact* to carry anyway).
+  The line under the opened word is the workflow's own request decided now, not a person's choice. Leaving it on the word
+  it opened on is no choice (the form sends nothing), and the workflow decides under the lock; any
+  other word is the person's, and so is a *Carry on* or *Compact* named over the API even when it is
+  the workflow's own, because only a person may carry across changed instructions.
+- **The line under it** says what the picked word does now, from the same rule the act will use
+  (`Forge.Jobs.Start.offer/5`): *Carries on from attempt #1's session: its context is 120k, below
+  150k.* · *Compacts attempt #1's session first: its context is 412k, at or above 150k.* · *Starts
+  fresh: attempt #3 failed, which Auto does not carry on.* · *Starts fresh: the instructions changed
+  since attempt #1, so its session is not carried on.* (and, for a person who carries anyway, that
+  they chose to). Figures are rounded for reading (`412k`, `1.2M`) with the exact figure in a title.
+- **Nothing to carry**: where the attempt before kept no session there is no switch — only *Starts
+  fresh: attempt #1 kept no session to carry on.*, because a switch that could only refuse is noise.
+- **The way rows** say it at their end (*· carries on its session*, *· compacts its session first*,
+  *· starts fresh*), so the choice is seen before the sheet is opened.
+- **A refusal** — a carry with nothing to carry, a word that is none — is worded by
+  `Forge.Operator.Actions.describe/1` through `Forge.Jobs.Extensions.explain/1` and keeps what was
+  typed; the forms read their offer from the same `Forge.Jobs.Start.previews/2` on the ticket page,
+  the queue and the JSON API (`offers.starts`).
+- **The job page** has two rows under *attempt*: **began** (*Carried on from the previous attempt's
+  session — Auto: its context was 120k, below 150k*; *Compacted the previous attempt's session, then
+  carried on — chosen by a person*; *Started fresh — the first attempt of the state*) and **chosen
+  by** (the person's address, the workflow at the transition, state or defaults, Auto, or forge).
+- **Steps** adds *carried on*, *compacted* or *fresh* to an attempt's row where it is worth saying,
+  and nothing for a first attempt.
+- **The Workflow view** says a state's own `on_return` or `defaults`' at the end of its words
+  (*resumes on return*, *by size: below 150k resumes, else compacts*) and a transition's `start` after
+  its outcome; **Auto is said nowhere**. The map's drawn arrows do not carry it yet (§ Not built yet).
+
 ## Not built yet
 
+- **The Workflow view's map arrows do not say a transition's `start`** (ticket 119): the flow list
+  beside the map does, after the outcome, and the state's words are on the node; the drawn arrow is
+  not widened for a third label.
 - **Reading a change file by file and colour in the browser** (ticket 117): headless Chromium checks that
   C#, Visual Basic and Elixir are coloured, that colour survives a patch of the page and a reconnect, that
   every request is to forge's own origin and that the File · Diff switch keeps the reader's line within a

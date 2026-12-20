@@ -56,6 +56,16 @@ while IFS= read -r line; do
       printf '%s\n' "$line" >> "$FORGE_JOB/fake-thread.json"
       emit "{\"id\":$(id_of "$line"),\"result\":{\"thread\":{\"id\":\"th-fake\"}}}"
       ;;
+    *'"method":"thread/compact/start"'*)
+      # A thread asked to compact: the request is answered and the compaction's own turn starts. In
+      # `compact_limited` the account's limit stops that turn, the five-hour window full.
+      emit "{\"id\":$(id_of "$line"),\"result\":{}}"
+      emit '{"method":"turn/started","params":{"turn":{"id":"t-c"}}}'
+      if [ "${FAKE_CODEX_SCENARIO:-}" = "compact_limited" ]; then
+        emit '{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":4102444800}}}}'
+        emit '{"method":"turn/completed","params":{"turn":{"id":"t-c","status":"failed","error":{"message":"You have hit your usage limit"}}}}'
+      fi
+      ;;
     *'"method":"turn/start"'*)
       printf '%s\n' "$line" >> "$FORGE_JOB/fake-thread.json"
       turn=$((turn + 1))

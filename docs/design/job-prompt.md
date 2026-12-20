@@ -480,6 +480,16 @@ survive gets a cold start, and a cold start has to know what it asked for too.
 
 ### The continuation prompt
 
+**A new attempt that carries the previous attempt's session** (ticket 119, `spec.start`) opens with
+what it needs to know about that session: attempt *N*'s session is the one it is in; that it **was
+compacted before it began, so what it remembers is a summary** and a file should be read again before
+its exact content is relied on (for `compact`); one sentence on how the previous attempt ended
+(finished, ran out of budget, errored, did not converge, was cancelled, or *not known here*); and,
+when a person carried the session across a prompt or preamble that moved, that **the instructions
+changed since the session began and the ones given now are the ones that hold**. It is composed
+after any compaction, so the budget it prints has the compaction's tokens already taken off. An
+extension's first run says the same of its compaction. A start that is `fresh` gets the whole prompt.
+
 A run that resumes its harness session is handed a **continuation**, `Prompt.continuation/4`,
 rather than the whole prompt again. The session already holds the preamble and the state prompt;
 what it lacks is what happened while it was stopped:
@@ -494,8 +504,8 @@ what it lacks is what happened while it was stopped:
    the same section in `compose/2`, between the state prompt and the manifest. **Only for the run
    the extension was given to** (`spec.extension["later_run"]` is not true): a run after it — a
    resume after a question, a park or a limit — has the extension's ceiling and the generic opening,
-   because it did not just run out of budget. **A cold run carries the section whichever run of the job
-   it is**, since it has no memory of being told. The note is the
+   because it did not just run out of budget. **A run that starts cold inside the job carries the section whichever run of it it is**
+   (only a later run can: an extension's own first run never starts cold, § How a return starts), since it has no memory of being told. The note is the
    person's text and is carried, never interpreted.
 
 1. **The answers** — `answers.md` as the spec pins it: its version, its path, and its text
@@ -526,16 +536,18 @@ not resume. That rests on the harness failing a missing session rather than star
 and **that was measured** (`docs/measurements.md` § Session resume): a missing session ends
 before `system/init`. What the measurement also found is the case this does not cover — a file
 that is there and is not the session's own starts a session with no memory — which is why the
-worker checks a carried session file before it restores one, and drops the resume and runs the
-full prompt when the check fails (`claude-code-events.md` § Resume). That is the one place the
-worker changes which prompt a run gets: a resume it will not attempt is a cold start, decided
-before the runner is started, so the flag and the prompt still come from one value.
+worker checks a carried session file before it restores one. When the check fails it drops the
+resume and runs the full prompt (`claude-code-events.md` § Resume) — **unless the run was told to
+carry a start, which it refuses** (`start_failed`, the job ends `error`): a carried start never
+starts cold. Where it does drop the resume, that is the one place the worker changes which prompt a
+run gets: a resume it will not attempt is a cold start, decided before the runner is started, so the
+flag and the prompt still come from one value.
 
 **A new attempt that came back resumes its predecessor as a fork, and is told it is one.**
 `Prompt.continuation/4` with `fork: true` opens by saying this is attempt *n* of the state, that
-the session is the previous attempt's, that the ticket went on and came back — the manifest's
-*How you got here* says from where and why — and that nothing written last time counts for this
-attempt: `out/` is empty, and every declared output is written again. The answers and the branch
+the session is the previous attempt's, how that attempt ended, that the ticket went on and came
+back where it did — the manifest's *How you got here* says from where and why — and that nothing
+written last time counts for this attempt: `out/` is empty, and every declared output is written again. The answers and the branch
 follow as for any resume, then the manifest. When forking happens is `claude-code-events.md`
 § Resume's; that it is a continuation and not a composed prompt is what saves the context.
 

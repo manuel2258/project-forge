@@ -9,7 +9,7 @@ defmodule Forge.Engine do
   alias Ecto.Multi
   alias Forge.{Actor, Artifacts, Events, Jobs, Merge, MergeQueue, ReleaseRecords, Repo, Tickets}
   alias Forge.Events.Event
-  alias Forge.Jobs.{Extension, Extensions, Job}
+  alias Forge.Jobs.{Extension, Extensions, Job, Start}
   alias Forge.MergeQueue.Entry
   alias Forge.Spend
   alias Forge.Tickets.{CapRaise, Restart, Takeover, Ticket}
@@ -224,22 +224,57 @@ defmodule Forge.Engine do
       "comment" => with_rejection_note(comment, ticket)
     }
 
-    payload = %{
-      "from" => transition.from,
-      "to" => transition.to,
-      "outcome" => outcome || Transition.outcome(transition)
-    }
+    payload =
+      %{
+        "from" => transition.from,
+        "to" => transition.to,
+        "outcome" => outcome || Transition.outcome(transition)
+      }
+      |> put_start_word(opts[:start])
 
-    put_move(
-      multi,
+    request = start_request(workflow, transition.to, transition, opts[:start], actor)
+
+    multi
+    |> put_start_check(ticket, workflow, transition.to, opts[:start], :move)
+    |> put_move(
       ticket,
       workflow,
       transition.to,
       payload,
       actor,
       entered,
-      Keyword.put(opts, :comment, comment)
+      opts |> Keyword.put(:comment, comment) |> Keyword.put(:request, request)
     )
+  end
+
+  # What a person chose for how the attempt this move makes begins (`Forge.Jobs.Start`), on the
+  # act's event when they named one: the record that it was theirs and not the workflow's.
+  defp put_start_word(payload, nil), do: payload
+  defp put_start_word(payload, choice), do: Map.put(payload, "start", Atom.to_string(choice))
+
+  # The request the entry of `to` is made with: what the workflow declares for it (the
+  # transition's `start`, the state's `on_return`, `defaults`'), unless a person chose
+  # (`Forge.Jobs.Start.person_request/3`).
+  defp start_request(workflow, to, transition, choice, actor),
+    do: Start.person_request(choice, Start.resolve(workflow, to, transition), actor)
+
+  # A person's choice is asked of the same rule the form was drawn from (`Forge.Jobs.Start.check/5`),
+  # inside the transaction and on the rows it has locked, and is refused for a state that runs no
+  # agent: there is nothing there to start.
+  defp put_start_check(multi, _ticket, _workflow, _to, nil, _act), do: multi
+
+  defp put_start_check(multi, %Ticket{id: id}, workflow, to, choice, act) do
+    Multi.run(multi, :start_check, fn repo, _changes ->
+      checked_start(repo, id, workflow, to, choice, act)
+    end)
+  end
+
+  defp checked_start(repo, ticket_id, workflow, state, choice, act) do
+    if Start.agent_state?(workflow, state) do
+      with :ok <- Start.check(repo, ticket_id, state, choice, act), do: {:ok, choice}
+    else
+      {:error, {:start, :not_an_agent_state, []}}
+    end
   end
 
   # What every move of a ticket writes, whatever took it: a declared transition (`put_transition/7`)
@@ -269,7 +304,7 @@ defmodule Forge.Engine do
         |> put_comment(comment)
         |> put_source(ticket, workflow, to, opts)
     })
-    |> put_follow_up(ticket, workflow, to, target, terminal, entered)
+    |> put_follow_up(ticket, workflow, to, target, terminal, entered, opts[:request])
   end
 
   # Nil is a transition nothing checked, which reads the latest version as it is taken.
@@ -367,16 +402,16 @@ defmodule Forge.Engine do
     end
   end
 
-  defp put_follow_up(multi, ticket, _workflow, to, _target, true, _entered) do
+  defp put_follow_up(multi, ticket, _workflow, to, _target, true, _entered, _request) do
     Events.log(multi, :done_event, "ticket.done", :system, %{
       ticket_id: ticket.id,
       payload: %{"state" => to}
     })
   end
 
-  defp put_follow_up(multi, _ticket, workflow, to, _target, false, entered) do
+  defp put_follow_up(multi, _ticket, workflow, to, _target, false, entered, request) do
     Multi.merge(multi, fn %{ticket: ticket} ->
-      put_entry(Multi.new(), ticket, workflow, to, entered, true)
+      put_entry(Multi.new(), ticket, workflow, to, entered, true, start: request)
     end)
   end
 
@@ -392,7 +427,11 @@ defmodule Forge.Engine do
   committed a moment before this a hold this respects.
 
   `entered` is how the ticket came in (`Forge.Jobs.put_create/7`), and `came_back` says a transition
-  created it rather than a person asking for the state again.
+  created it rather than a person asking for the state again: it decides whether what its commands
+  said is added to the arrival (`put_batch/2`), and nothing else. **How the attempt begins is the
+  `start:` option** — a request (`Forge.Jobs.Start`), kept in the held entry beside the rest and
+  decided again when the hold is released, so a ticket released after the previous attempt's
+  session went is not refused a carry nobody is there to refuse.
 
   `restart_id` (an option) is the person's *Run again* that asked for it: it reaches every job made,
   now or at release from hold (`jobs.restart_id`).
@@ -426,7 +465,8 @@ defmodule Forge.Engine do
           "state" => state_name,
           "entered" => entered,
           "came_back" => came_back,
-          "restart_id" => opts[:restart_id]
+          "restart_id" => opts[:restart_id],
+          "start" => opts[:start] && Start.to_json(opts[:start])
         }
 
         Multi.update(
@@ -486,7 +526,7 @@ defmodule Forge.Engine do
     entered = if back, do: put_batch(entered, ticket), else: entered
 
     Jobs.put_create(multi, :next_job, ticket, workflow, state_name, entered,
-      came_back: back,
+      start: opts[:start],
       restart_id: opts[:restart_id]
     )
   end
@@ -878,8 +918,9 @@ defmodule Forge.Engine do
   def choose(%Ticket{} = ticket, user_id, to, opts) do
     workflow = Tickets.workflow(ticket)
 
-    with {:ok, route} <- chosen(ticket, workflow, to, opts) do
-      follow_route(route, ticket, workflow, user_id, to, opts)
+    with {:ok, start} <- Start.parse(opts[:start], :move),
+         {:ok, route} <- chosen(ticket, workflow, to, opts) do
+      follow_route(route, ticket, workflow, user_id, to, Keyword.put(opts, :start, start))
     end
   end
 
@@ -924,13 +965,14 @@ defmodule Forge.Engine do
     with :ok <- approving(workflow, transition, Keyword.get(opts, :approving, true)) do
       take(ticket, workflow, transition, nil, user_id, :approved, %{
         comment: Keyword.get(opts, :comment),
-        pinned: %{}
+        pinned: %{},
+        start: Keyword.get(opts, :start)
       })
     end
   end
 
   defp follow_route(:jump, ticket, workflow, user_id, to, opts),
-    do: jump(ticket, workflow, user_id, to, Keyword.get(opts, :comment))
+    do: jump(ticket, workflow, user_id, to, opts[:comment], opts[:start])
 
   # Where the request goes: the edge the ticket is offered to the target, or a jump. A caller that
   # names an outcome asks for that edge only and meets `no_such_transition` where there is none
@@ -1046,8 +1088,14 @@ defmodule Forge.Engine do
   # entering the target does what entering it does, and the target's required inputs are the ones
   # its job is created with, checked in the same transaction (`Forge.Jobs.put_create/7`), so a
   # missing one rolls the whole move back. A done ticket reopens (`carry/1`).
-  defp jump(ticket, workflow, user_id, to, comment) do
-    plan = %{from: ticket.state, to: to, comment: blank_to_nil(comment), user_id: user_id}
+  defp jump(ticket, workflow, user_id, to, comment, start) do
+    plan = %{
+      from: ticket.state,
+      to: to,
+      comment: blank_to_nil(comment),
+      user_id: user_id,
+      start: start
+    }
 
     with {:ok, carry} <- carry(ticket) do
       plan = Map.put(plan, :carry, carry)
@@ -1153,9 +1201,13 @@ defmodule Forge.Engine do
     payload =
       %{"from" => from, "to" => to, "jump" => true}
       |> then(&if(ticket.status == :done, do: Map.put(&1, "reopened", true), else: &1))
+      |> put_start_word(plan[:start])
+
+    request = start_request(workflow, to, nil, plan[:start], actor)
 
     multi
     |> put_held_inputs(ticket, workflow, to)
+    |> put_start_check(ticket, workflow, to, plan[:start], :move)
     |> put_move(
       ticket,
       workflow,
@@ -1163,7 +1215,7 @@ defmodule Forge.Engine do
       payload,
       actor,
       entered,
-      Keyword.put(opts, :comment, comment)
+      opts |> Keyword.put(:comment, comment) |> Keyword.put(:request, request)
     )
   end
 
@@ -1831,7 +1883,13 @@ defmodule Forge.Engine do
         )
 
         entered = if first.kind == :workflow, do: first.spec["entered"], else: nil
-        %{"state" => first.state, "entered" => entered, "came_back" => first.kind == :workflow}
+
+        %{
+          "state" => first.state,
+          "entered" => entered,
+          "came_back" => first.kind == :workflow,
+          "start" => if(first.kind == :workflow, do: Start.to_json(Start.request_of(first)))
+        }
     end
   end
 
@@ -1879,11 +1937,19 @@ defmodule Forge.Engine do
       state,
       entry["entered"],
       entry["came_back"] == true,
-      restart_id: entry["restart_id"]
+      restart_id: entry["restart_id"],
+      start: held_request(entry)
     )
   end
 
   defp put_replay_entry(multi, _before, _released), do: multi
+
+  # The request a held entry kept. An entry kept before the choice existed kept none: one a
+  # transition made is the workflow's own, and one a person's *Run again* or a stop made began
+  # fresh, as it always has.
+  defp held_request(%{"start" => %{} = json}), do: Start.from_json(json)
+  defp held_request(%{"came_back" => true}), do: nil
+  defp held_request(_entry), do: Start.request(:fresh, :person)
 
   @doc """
   What a ticket on hold waits to do when released, for a surface to say: `{:transition, from, to,
@@ -1995,7 +2061,13 @@ defmodule Forge.Engine do
   defp put_stop(%Ticket{} = locked, live, actor) do
     now = DateTime.utc_now(:second)
     ids = Enum.map(live, & &1.id)
-    entry = %{"state" => locked.state, "entered" => again(locked), "came_back" => false}
+
+    entry = %{
+      "state" => locked.state,
+      "entered" => again(locked),
+      "came_back" => false,
+      "start" => Start.to_json(Start.request(:fresh, :person, actor))
+    }
 
     Multi.new()
     |> Multi.update(
@@ -2172,14 +2244,19 @@ defmodule Forge.Engine do
 
   Options: `:to`, `:note` (text, at most `Forge.Tickets.Takeover.note_limit/0` codepoints, the
   caller's to check), `:via`, `:allow`, and `:allow_move` — asked as well, under the lock, only when
-  `:to` is a state other than the one the ticket rests in.
+  `:to` is a state other than the one the ticket rests in. `:start` is how the attempt the move
+  makes begins (`Forge.Jobs.Start`): it goes to `choose/4` or `retry/3` as the move does, and is
+  refused with `{:start, :held, []}` where the hold stays, because nothing starts then.
   """
   @spec hand_back(Ticket.t(), term(), keyword()) :: {:ok, Ticket.t()} | {:error, term()}
   def hand_back(%Ticket{id: id} = ticket, who, opts \\ []) do
     actor = actor(who)
 
-    with {:ok, fresh} <- fresh_taken(ticket),
+    with {:ok, start} <- Start.parse(opts[:start], :move),
+         {:ok, fresh} <- fresh_taken(ticket),
          {:ok, pushed} <- record_push(fresh, actor) do
+      opts = Keyword.put(opts, :start, start)
+
       Repo.transaction(fn -> close_and_move(id, actor, opts, pushed) end)
       |> case do
         {:ok, moved} ->
@@ -2355,11 +2432,16 @@ defmodule Forge.Engine do
     end
   end
 
-  defp move_back(%Ticket{} = cleared, %Ticket{state: state}, to, actor, _opts) when to == state do
-    if cleared.held_at == nil, do: retry(cleared, actor), else: release_hold(cleared, actor)
+  defp move_back(%Ticket{} = cleared, %Ticket{state: state}, to, actor, opts) when to == state do
+    cond do
+      cleared.held_at == nil -> retry(cleared, actor, start: opts[:start])
+      opts[:start] != nil -> {:error, {:start, :held, []}}
+      true -> release_hold(cleared, actor)
+    end
   end
 
-  defp move_back(%Ticket{} = cleared, _locked, to, actor, _opts), do: choose(cleared, actor, to)
+  defp move_back(%Ticket{} = cleared, _locked, to, actor, opts),
+    do: choose(cleared, actor, to, start: opts[:start])
 
   # -- keeping a job's work after the branch moved ---------------------------------------------
 
@@ -2590,6 +2672,11 @@ defmodule Forge.Engine do
   - `:allow` — a zero-arity function, called inside the transaction straight after the ticket is
     locked, returning `:ok` or `{:error, reason}`: the guard of the act (`Forge.Operator`), made in
     the transaction it guards (`identity.md`). Absent, nothing is asked.
+  - `:start` — how the attempt begins: `auto`, `resume`, `compact` or `fresh` (`Forge.Jobs.Start`).
+    **It opens on fresh**, which is what running a state again has always done; a person who wants
+    the session carried on says so. A carry is refused with `{:start, :nothing_to_carry, allowed}`
+    when the previous attempt kept no session, and any choice for a state that runs no agent with
+    `{:start, :not_an_agent_state, []}`.
 
   **The ticket is locked and everything is read from the locked row**: the state, the live jobs
   and the cap. A struct read before the lock may be stale.
@@ -2605,7 +2692,7 @@ defmodule Forge.Engine do
     |> Multi.run(:allowed, fn _repo, _changes -> allowed(allow) end)
     |> Multi.merge(fn %{locked: locked} -> put_retry(locked, actor, opts) end)
     |> Repo.transaction()
-    |> finish_act([:locked, :allowed, :retryable, :figures, :cap])
+    |> finish_act([:locked, :allowed, :retryable, :figures, :cap, :start_choice])
   end
 
   # The guard of an act, asked inside its transaction (`Forge.Operator`): `:ok` or the refusal.
@@ -2647,6 +2734,9 @@ defmodule Forge.Engine do
     |> Multi.run(:retryable, fn _repo, _changes ->
       with :ok <- retryable(locked, workflow), do: {:ok, :retryable}
     end)
+    |> Multi.run(:start_choice, fn repo, _changes ->
+      run_again_choice(repo, locked, workflow, opts[:start])
+    end)
     |> Multi.run(:figures, fn _repo, _changes ->
       Extensions.parse_restart(%{note: opts[:note], raise: opts[:raise]})
     end)
@@ -2674,13 +2764,17 @@ defmodule Forge.Engine do
         held_transition: nil
       })
     end)
-    |> Events.log(:retry_event, "ticket.retried", actor, fn %{restart: restart} ->
+    |> Events.log(:retry_event, "ticket.retried", actor, fn %{restart: restart} = changes ->
       %{
         ticket_id: locked.id,
-        payload: %{"state" => locked.state, "note" => restart.note, "restart_id" => restart.id}
+        payload:
+          put_start_word(
+            %{"state" => locked.state, "note" => restart.note, "restart_id" => restart.id},
+            changes.start_choice
+          )
       }
     end)
-    |> Multi.merge(fn %{ticket: ticket, restart: restart} ->
+    |> Multi.merge(fn %{ticket: ticket, restart: restart, start_choice: choice} ->
       put_entry(
         Multi.new(),
         ticket,
@@ -2688,9 +2782,21 @@ defmodule Forge.Engine do
         ticket.state,
         again(ticket, restart.note),
         false,
-        restart_id: restart.id
+        restart_id: restart.id,
+        start: Start.person_request(choice, Start.request(:fresh, :person), actor)
       )
     end)
+  end
+
+  # What a person asked of how a state run again begins, read under the lock: the word, and that a
+  # carry is something there is to carry (`Forge.Jobs.Start.check/5`, the rule the form is drawn
+  # from). Any word for a state that starts no agent is refused: there is no session there.
+  defp run_again_choice(repo, %Ticket{id: id, state: state}, workflow, raw) do
+    case Start.parse(raw, :again) do
+      {:ok, nil} -> {:ok, nil}
+      {:ok, choice} -> checked_start(repo, id, workflow, state, choice, :again)
+      {:error, _refusal} = refused -> refused
+    end
   end
 
   # The raise a person made with the act, as its own record: who, the cap before and after as the
@@ -2762,9 +2868,11 @@ defmodule Forge.Engine do
     |> Multi.run(:locked, fn repo, _changes -> lock_open(repo, ticket_id, :not_extendable) end)
     |> Multi.run(:allowed, fn _repo, _changes -> allowed(allow) end)
     |> Multi.run(:job, fn repo, %{locked: locked} -> lock_job(repo, locked, job_id) end)
-    |> Multi.merge(fn %{locked: locked, job: job} -> put_extension(locked, job, actor, attrs) end)
+    |> Multi.merge(fn %{locked: locked, job: job} ->
+      put_extension(locked, job, actor, attrs, opts[:start])
+    end)
     |> Repo.transaction()
-    |> finish_act([:locked, :allowed, :job, :extendable, :figures, :cap])
+    |> finish_act([:locked, :allowed, :job, :extendable, :figures, :cap, :start_choice])
   end
 
   # The job, locked, if it is this ticket's. Another ticket's job is not found, whatever the
@@ -2781,17 +2889,17 @@ defmodule Forge.Engine do
     end
   end
 
-  defp put_extension(%Ticket{} = locked, %Job{} = job, actor, attrs) do
+  defp put_extension(%Ticket{} = locked, %Job{} = job, actor, attrs, start) do
     case Tickets.parsed_workflow(locked) do
       {:ok, workflow} ->
-        put_extension(locked, job, actor, attrs, workflow)
+        put_extension(locked, job, actor, attrs, start, workflow)
 
       {:error, _errors} ->
         Multi.error(Multi.new(), :extendable, {:not_extendable, :workflow_broken})
     end
   end
 
-  defp put_extension(%Ticket{} = locked, %Job{} = job, actor, attrs, workflow) do
+  defp put_extension(%Ticket{} = locked, %Job{} = job, actor, attrs, start, workflow) do
     bounded = ForgeCore.Harness.bounds_turns?(job.harness)
     left = Spend.ticket_remaining(locked, workflow)
 
@@ -2799,12 +2907,17 @@ defmodule Forge.Engine do
     |> Multi.run(:extendable, fn _repo, _changes ->
       with :ok <- Extensions.extendable(locked, job, workflow), do: {:ok, :extendable}
     end)
+    |> Multi.run(:start_choice, fn _repo, _changes -> Extensions.start_choice(start) end)
     |> Multi.run(:figures, fn _repo, _changes -> Extensions.parse(attrs, bounded) end)
     |> Multi.run(:cap, fn _repo, %{figures: figures} ->
       Extensions.check_cap(figures.tokens, left, figures.raise, true)
     end)
-    |> Multi.insert(:extension, fn %{figures: figures} ->
-      Extension.changeset(%Extension{}, extension_attrs(figures, locked, job, actor))
+    |> Multi.run(:decision, fn repo, %{start_choice: choice} ->
+      Extensions.decide_start(repo, job, choice, actor)
+    end)
+    |> Multi.insert(:extension, fn %{figures: figures, decision: decision} ->
+      attrs = extension_attrs(figures, locked, job, actor)
+      Extension.changeset(%Extension{}, Map.merge(attrs, Start.extension_columns(decision)))
     end)
     |> put_cap_raise(locked, workflow, actor, :extension_id, :extension)
     # `finished → pending`, the one move a finished job makes: what the stop wrote is cleared, so
@@ -2831,8 +2944,12 @@ defmodule Forge.Engine do
         held_transition: nil
       })
     end)
-    |> Events.log(:extended_event, "job.extended", actor, fn %{extension: extension} ->
-      %{ticket_id: locked.id, job_id: job.id, payload: extended_payload(extension)}
+    |> Events.log(:extended_event, "job.extended", actor, fn %{extension: extension} = changes ->
+      %{
+        ticket_id: locked.id,
+        job_id: job.id,
+        payload: put_start_word(extended_payload(extension), changes.start_choice)
+      }
     end)
   end
 
@@ -3433,7 +3550,8 @@ defmodule Forge.Engine do
         :approved ->
           put_transition(multi, ticket, workflow, transition, outcome, actor(user_id),
             comment: comment,
-            source: source
+            source: source,
+            start: said[:start]
           )
 
         # `docs/design/workflow-grammar-v1.md` § Approval: "Rejection keeps the ticket in `from`

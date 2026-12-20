@@ -131,7 +131,7 @@ defmodule ForgeWorker.Job.SessionTest do
     # what `restore/5` returns.
     defp restore(body, harness, opts \\ []) do
       ForgeTest.Config.put(:forge_worker, :req_options,
-        plug: fn conn -> Plug.Conn.send_resp(conn, 200, body) end
+        plug: fn conn -> Plug.Conn.send_resp(conn, Keyword.get(opts, :status, 200), body) end
       )
 
       job_dir =
@@ -149,6 +149,11 @@ defmodule ForgeWorker.Job.SessionTest do
           "cost_usd" => Keyword.get(opts, :cost_usd)
         }
       }
+
+      assignment =
+        if Keyword.get(opts, :required, false),
+          do: Map.put(assignment, "session_required", true),
+          else: assignment
 
       harness_opts =
         [resume_session: Keyword.get(opts, :id, @sid)] ++ Keyword.get(opts, :opts, [])
@@ -193,6 +198,62 @@ defmodule ForgeWorker.Job.SessionTest do
       stdout = ~s({"type":"system","subtype":"init","session_id":"#{@sid}"}\n)
       assert {harness_opts, nil} = restore(stdout, ClaudeCode, version: "2.1.330")
       refute Keyword.has_key?(harness_opts, :resume_session)
+    end
+
+    # `docs/design/workflow-grammar-v1.md` § How a return starts: an attempt told to carry a session on
+    # never starts cold. Each of the ways a restore used to drop the resume is a refusal.
+    test "a required session: a restore that works is the same as one that is not required" do
+      assert {harness_opts, %{id: @sid}} = restore(@record, ClaudeCode, required: true)
+      assert harness_opts[:resume_session] == @sid
+    end
+
+    test "a required session: a file that is not the session's own is refused, with why" do
+      stdout = ~s({"type":"system","subtype":"init","session_id":"#{@sid}"}\n)
+
+      assert {:refused, why} = restore(stdout, ClaudeCode, required: true)
+      assert why =~ "the file is not session #{@sid}'s own"
+    end
+
+    test "a required session: a file that will not download is refused, where a job that does not require it resumes what the machine holds" do
+      assert {:refused, why} = restore("", ClaudeCode, required: true, status: 404)
+      assert why =~ "could not fetch the session"
+
+      assert {harness_opts, nil} = restore("", ClaudeCode, status: 404)
+      assert harness_opts[:resume_session] == @sid
+    end
+
+    test "a required session: a Codex rollout another version wrote is refused" do
+      rollout = ~s({"type":"session_meta","payload":{"id":"#{@thread}"}}\n)
+      opts = [id: @thread, opts: [codex_executable: "/nonexistent/codex", codex_version: nil]]
+
+      assert {:refused, why} =
+               restore(rollout, Codex, [{:version, "0.46.0"}, {:required, true} | opts])
+
+      assert why =~ "written by 0.46.0"
+    end
+
+    test "a required session: an assignment that names no session is refused, and one that does not require it is not" do
+      harness_opts = [resume_session: @sid]
+      job_dir = Path.join(ForgeTest.Case.tmp_dir(), "restore-none")
+      on_exit(fn -> File.rm_rf!(job_dir) end)
+
+      assert {:refused, "the assignment names no session file"} =
+               Session.restore(
+                 %{"job_id" => "job-1", "session_required" => true},
+                 job_dir,
+                 "/work",
+                 harness_opts,
+                 ClaudeCode
+               )
+
+      assert {^harness_opts, nil} =
+               Session.restore(
+                 %{"job_id" => "job-1"},
+                 job_dir,
+                 "/work",
+                 harness_opts,
+                 ClaudeCode
+               )
     end
 
     test "the baseline is what the restored file's last cost-state says, not what was reported" do

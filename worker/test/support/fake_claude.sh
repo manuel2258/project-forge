@@ -102,7 +102,7 @@ fi
 # `fake-run-<n>.args`, `.prompt`, `.env`, in the order they began (docs/design/credentials.md
 # § Swapping a credential in place).
 run_n=0
-if [ "${FAKE_SCENARIO:-success}" = "limited_until_swapped" ] || [ "${FAKE_SCENARIO:-success}" = "chat_limited" ]; then
+if [ "${FAKE_SCENARIO:-success}" = "limited_until_swapped" ] || [ "${FAKE_SCENARIO:-success}" = "chat_limited" ] || [ "${FAKE_SCENARIO:-success}" = "compacts" ] || [ "${FAKE_SCENARIO:-success}" = "compact_fails" ] || [ "${FAKE_SCENARIO:-success}" = "compact_limited" ] || [ "${FAKE_SCENARIO:-success}" = "compact_no_boundary" ] || [ "${FAKE_SCENARIO:-success}" = "compact_error_subtype" ] || [ "${FAKE_SCENARIO:-success}" = "compact_is_error" ]; then
   run_n=$(($(find "$FORGE_JOB" -maxdepth 1 -name 'fake-run-*.args' | wc -l) + 1))
   printf '%s\n' "$*" > "$FORGE_JOB/fake-run-$run_n.args"
   [ -n "${prompt+x}" ] && printf '%s' "$prompt" > "$FORGE_JOB/fake-run-$run_n.prompt"
@@ -127,8 +127,52 @@ echo "some diagnostics on stderr" >&2
 # `chat_limited` is `chat` whose first processes the account's limit stops (below).
 first="${FAKE_SCENARIO:-success}"
 [ "$first" = "chat_limited" ] && first="chat"
+# What the first process of a run told to compact does (below); the run's own goes on past it.
+compact_process() {
+  if [ "$prompt" = "/compact" ]; then
+    emit '{"type":"system","subtype":"status","status":"compacting","session_id":"sess-compacted"}'
+    emit '{"type":"system","subtype":"init","session_id":"sess-compacted","model":"fake-model","claude_code_version":"9.9.9","tools":[]}'
+    if [ "$first" = "compact_fails" ]; then
+      emit '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"duration_ms":1,"total_cost_usd":0,"result":"compaction refused","session_id":"sess-compacted"}'
+      exit 1
+    fi
+    if [ "$first" = "compact_limited" ]; then
+      emit '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"},"session_id":"sess-compacted"}'
+      emit '{"type":"result","subtype":"success","is_error":true,"num_turns":0,"duration_ms":1,"total_cost_usd":0,"result":"You have hit your session limit","session_id":"sess-compacted"}'
+      exit 1
+    fi
+    # A compaction that ends without a boundary (`compact_no_boundary`), or with one and a result that
+    # is not a success: its subtype (`compact_error_subtype`) or its `is_error` (`compact_is_error`).
+    if [ "$first" = "compact_no_boundary" ]; then
+      emit '{"type":"result","subtype":"success","is_error":false,"num_turns":0,"duration_ms":1,"total_cost_usd":0,"result":"","local_command":"compact","session_id":"sess-compacted"}'
+      exit 0
+    fi
+    emit '{"type":"system","subtype":"compact_boundary","session_id":"sess-compacted","compact_metadata":{"trigger":"manual","pre_tokens":412000,"post_tokens":31000}}'
+    emit '{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation."},"session_id":"sess-compacted","isSynthetic":true}'
+    emit '{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"session_id":"sess-compacted","isReplay":true,"local_command_run":{"command":"compact","args":""}}'
+    compact_subtype=success
+    compact_is_error=false
+    [ "$first" = "compact_error_subtype" ] && compact_subtype=error_during_execution
+    [ "$first" = "compact_is_error" ] && compact_is_error=true
+    emit '{"type":"result","subtype":"'"$compact_subtype"'","is_error":'"$compact_is_error"',"num_turns":0,"duration_ms":1,"total_cost_usd":0.5,"usage":{"input_tokens":0,"output_tokens":0},"result":"","local_command":"compact","session_id":"sess-compacted","model_usage_since_last_result":{"fake-model":{"inputTokens":400000,"outputTokens":3000,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}'
+    exit 0
+  fi
+}
+
 case "$first" in
   no_start) exit 1 ;;
+  # A run told to compact starts two processes in one job directory: the first is given `/compact`
+  # and writes what Claude Code 2.1.348 does for it (`docs/measurements.md` § Compaction and
+  # account switch) — a status, `init` under the fork's id, a `compact_boundary` with both sizes, the
+  # summary as a synthetic user message, and a result that has no usage of its own and says what the
+  # summarising call used. The second is the run's own, and goes on below as `success` does. With
+  # `compact_fails` the first is refused and ends in an error with no boundary.
+  compacts) compact_process ;;
+  compact_fails) compact_process ;;
+  compact_limited) compact_process ;;
+  compact_no_boundary) compact_process ;;
+  compact_error_subtype) compact_process ;;
+  compact_is_error) compact_process ;;
   # Never says it started: what a `nix develop` still building, or a harness stuck before its
   # first line, looks like from the worker. Two chats sat like this for 38 minutes in production.
   # More stderr than the tail a report carries, so the head and the tail differ.
@@ -418,7 +462,10 @@ printf '%s' "$total" > "$FORGE_JOB/fake-total.txt"
 # not (`docs/measurements.md` § Session resume), so it is larger than what was used here.
 result_success='{"type":"result","subtype":"success","is_error":false,"num_turns":3,"duration_ms":1234,"total_cost_usd":'"$total"',"usage":{"input_tokens":10,"output_tokens":20},"model_usage_since_last_result":{"fake-model":{"inputTokens":1100,"cacheCreationInputTokens":400,"cacheReadInputTokens":5000,"outputTokens":600}},"modelUsage":{"fake-model":{"inputTokens":9100,"cacheCreationInputTokens":9400,"cacheReadInputTokens":95000,"outputTokens":99999}},"result":"Done.","session_id":"sess-42"}'
 
-case "${FAKE_SCENARIO:-success}" in
+# The run's own process of a run told to compact goes on as `success` does.
+scenario="${FAKE_SCENARIO:-success}"
+[ "$scenario" = "compacts" ] && scenario="success"
+case "$scenario" in
   success)
     printf -- '---\noutcome: done\n---\n# Plan\n\nDo the thing.\n' > "$doc"
     # In the worktree, which is where the agent's actual work goes: the job directory is the

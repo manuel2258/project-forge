@@ -148,7 +148,7 @@ defmodule Forge.ExtendTest do
 
       assert [%{tokens: 6_000_000}, %{tokens: 3_000_000}] = Extensions.all(job.id)
       assert Jobs.get!(job.id).spec == job.spec
-      assert length(Repo.all(from r in Run, where: r.job_id == ^job.id)) == 2
+      assert length(Repo.all(from(r in Run, where: r.job_id == ^job.id))) == 2
       assert Extensions.number(Extensions.current(job)) == 2
     end
 
@@ -202,15 +202,55 @@ defmodule Forge.ExtendTest do
                assignment["spec"]["attachments"]["files"]
     end
 
-    test "an extended job needs a worker that speaks protocol 12, and no other does", context do
+    test "an extended job needs a worker that speaks protocol 12, and 22 for how it begins",
+         context do
       %{ticket: ticket, user: user, worker: worker} = context
       {ticket, job} = run_out(ticket, worker)
 
       assert Jobs.protocol_needs(job)[:extension] == 0
+      assert Jobs.protocol_needs(job)[:start] == 0
 
       {:ok, _} = extend(ticket, user, job)
       assert Jobs.protocol_needs(Jobs.get!(job.id))[:extension] == 12
-      assert protocol_before_attachments(Jobs.get!(job.id)) == 12
+      # The extension records how its run begins (`Forge.Jobs.Start`), which only a worker of
+      # protocol 22 refuses to start cold.
+      assert Jobs.protocol_needs(Jobs.get!(job.id))[:start] == 22
+      assert protocol_before_attachments(Jobs.get!(job.id)) == 22
+    end
+
+    test "an extension carries the session on unless the person chose another way", context do
+      %{ticket: ticket, user: user, worker: worker} = context
+      {ticket, job} = run_out(ticket, worker)
+
+      {:ok, _} = Operator.extend(ticket, user, job.id, %{"tokens" => "6M"})
+      assert %{start: :resume, start_by: :person} = Extensions.current(job.id)
+      assignment = ticket |> pending() |> FakeWorker.assign(worker)
+      assert assignment["session_required"] == true
+      assert assignment["spec"]["start"]["way"] == "resume"
+    end
+
+    test "a person may have the session compacted first, and it is recorded as theirs", context do
+      %{ticket: ticket, user: user, worker: worker} = context
+      {ticket, job} = run_out(ticket, worker)
+
+      {:ok, _} = Operator.extend(ticket, user, job.id, %{"tokens" => "6M"}, start: "compact")
+      extension = Extensions.current(job.id)
+      assert %{start: :compact, start_by: :person, user_id: user_id} = extension
+      assert user_id == user.id
+
+      assignment = ticket |> pending() |> FakeWorker.assign(worker)
+      assert assignment["spec"]["start"]["way"] == "compact"
+      assert Jobs.protocol_needs(Jobs.get!(job.id))[:start] == 22
+    end
+
+    test "Fresh is not a way to extend, and the refusal names the ways", context do
+      %{ticket: ticket, user: user, worker: worker} = context
+      {ticket, job} = run_out(ticket, worker)
+
+      assert {:error, {:start, {:invalid, "fresh"}, ~w(auto resume compact)}} =
+               Operator.extend(ticket, user, job.id, %{"tokens" => "6M"}, start: "fresh")
+
+      assert Extensions.current(job.id) == nil
     end
 
     # A Codex run is not bounded by `budget.turns` (`docs/design/codex.md`), so a turn figure sent
@@ -990,32 +1030,40 @@ defmodule Forge.ExtendTest do
   end
 
   describe "a session that cannot be restored" do
-    test "the run starts cold, still told of the extension, and records that it did", context do
+    # Ticket 58 ran such an extension cold; ticket 119 reverses it: the person chose to carry the session
+    # on, and a run that cannot is a failure they are told of (`docs/design/workflow-grammar-v1.md`
+    # § Extending a job).
+    test "the run the harness would not reopen ends the job in error, and says so", context do
       %{ticket: ticket, user: user, worker: worker} = context
       {ticket, job} = run_out(ticket, worker)
       {:ok, _} = extend(ticket, user, job, %{"note" => "Finish."})
 
       assignment = ticket |> pending() |> FakeWorker.assign(worker)
       assert assignment["resume_session"] == "sess-42"
-      {:ok, _} = FakeWorker.finish(assignment, "no_start")
+      assert assignment["session_required"] == true
+      {:ok, ended} = FakeWorker.finish(assignment, "no_start")
 
-      # Re-queued without its session, and its run says it did not resume.
-      assert %Job{status: :pending, harness_session_id: nil} = Jobs.get!(job.id)
-      # The run that never got going lets go of the extension, so the cold one that follows is the
-      # extension's first and is told as it would have been.
-      assert [%Run{resumed: false, extension_id: nil}] =
-               Enum.filter(Jobs.Runs.for_job(job.id), &(&1.resumed == false))
+      assert %Job{status: :finished, outcome: :error} = ended
+      refute Enum.any?(Jobs.for_ticket(ticket.id), &(&1.status == :pending))
 
-      second = ticket |> pending() |> FakeWorker.assign(worker)
-      assert second["resume_session"] == nil
-      assert second["spec"]["extension"]["note"] == "Finish."
-      assert second["spec"]["extension"]["later_run"] == false
-      assert second["spec"]["budget"]["tokens"] == 6_000_000
+      assert %{"step" => "session"} =
+               Events.latest_for_job(job.id, "job.finished").payload["start_failed"]
+    end
 
-      extension = Extensions.current(job.id)
-      runs = Jobs.Runs.for_job(job.id)
-      assert length(runs) == 3
-      assert [%Run{finished_at: nil}] = Enum.filter(runs, &(&1.extension_id == extension.id))
+    test "a session the store no longer serves fails the job before a machine is spoken to",
+         context do
+      %{ticket: ticket, user: user, worker: worker} = context
+      {ticket, job} = run_out(ticket, worker)
+      {:ok, _} = extend(ticket, user, job, %{"note" => "Finish."})
+      :ok = Forge.Storage.delete(Jobs.get!(job.id).session_blob["key"])
+
+      assert {:error, {:start_failed, "session", "its file is no longer kept"}} =
+               Jobs.assign(pending(Tickets.get!(ticket.id)), worker)
+
+      assert %Job{status: :finished, outcome: :error} = Jobs.get!(job.id)
+
+      assert %{"step" => "session", "reason" => "its file is no longer kept"} =
+               Events.latest_for_job(job.id, "job.finished").payload["start_failed"]
     end
 
     # A run the platform loses before it reported — its machine went away — never delivered the

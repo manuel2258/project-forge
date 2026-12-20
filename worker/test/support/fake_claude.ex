@@ -21,7 +21,9 @@ defmodule ForgeWorker.FakeClaude do
   @parity ~w(success plan_invalid blocking max_turns max_budget unauthenticated rate_limited
              leaks_secret crash proposes undeclared invalid_document noeol invokes invokes_badly
              no_start leaves_dirty fixes_when_resumed invokes_over_budget invokes_with_shots
-             invokes_is_error invokes_error_subtype reads_logs shots session dirties_then_fails limited_until_swapped)
+             invokes_is_error invokes_error_subtype reads_logs shots session dirties_then_fails limited_until_swapped
+             compacts compact_fails compact_limited compact_no_boundary compact_error_subtype
+             compact_is_error)
 
   @doc "The scenarios `ForgeWorker.HarnessStandInParityTest` holds to the script."
   @spec parity() :: [String.t()]
@@ -29,7 +31,8 @@ defmodule ForgeWorker.FakeClaude do
 
   # The scenarios a swap of credentials starts more than one process of, in one job directory: each
   # process's argv, stdin and credentials are kept as `fake-run-<n>.*`, in the order they began.
-  @numbered ~w(limited_until_swapped chat_limited)
+  @numbered ~w(limited_until_swapped chat_limited compacts compact_fails compact_limited
+                 compact_no_boundary compact_error_subtype compact_is_error)
 
   @git_scenarios ~w(moves_branch conflicted_merge pushes_then_invokes exits_unread)
 
@@ -222,9 +225,117 @@ defmodule ForgeWorker.FakeClaude do
     exit_with(0)
   end
 
+  # A run told to compact (the script's `compacts|compact_fails` arm says the same): the first
+  # process is given `/compact`, the second is the run's own and goes on as `success` does.
+  defp before("compacts", job) do
+    if File.read!(Path.join(job, "fake-prompt.txt")) == "/compact" do
+      compaction()
+      exit_with(0)
+    end
+  end
+
+  defp before("compact_fails", job) do
+    if File.read!(Path.join(job, "fake-prompt.txt")) == "/compact" do
+      emit(
+        ~s({"type":"system","subtype":"status","status":"compacting","session_id":"sess-compacted"})
+      )
+
+      emit(
+        ~s({"type":"system","subtype":"init","session_id":"sess-compacted","model":"fake-model","claude_code_version":"9.9.9","tools":[]})
+      )
+
+      emit(
+        ~s({"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"duration_ms":1,"total_cost_usd":0,"result":"compaction refused","session_id":"sess-compacted"})
+      )
+
+      exit_with(1)
+    end
+  end
+
+  # The account's limit stops the compaction itself (the script's `compact_limited` arm).
+  defp before("compact_limited", job) do
+    if File.read!(Path.join(job, "fake-prompt.txt")) == "/compact" do
+      emit(
+        ~s({"type":"system","subtype":"status","status":"compacting","session_id":"sess-compacted"})
+      )
+
+      emit(
+        ~s({"type":"system","subtype":"init","session_id":"sess-compacted","model":"fake-model","claude_code_version":"9.9.9","tools":[]})
+      )
+
+      emit(
+        ~s({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"},"session_id":"sess-compacted"})
+      )
+
+      emit(
+        ~s({"type":"result","subtype":"success","is_error":true,"num_turns":0,"duration_ms":1,"total_cost_usd":0,"result":"You have hit your session limit","session_id":"sess-compacted"})
+      )
+
+      exit_with(1)
+    end
+  end
+
+  # A compaction that ends oddly (the script's `compact_no_boundary`, `compact_error_subtype` and
+  # `compact_is_error` arms): no boundary at all, or one and a result that is not a success.
+  defp before("compact_no_boundary", job) do
+    if File.read!(Path.join(job, "fake-prompt.txt")) == "/compact" do
+      emit(
+        ~s({"type":"system","subtype":"status","status":"compacting","session_id":"sess-compacted"})
+      )
+
+      emit(
+        ~s({"type":"system","subtype":"init","session_id":"sess-compacted","model":"fake-model","claude_code_version":"9.9.9","tools":[]})
+      )
+
+      emit(
+        ~s({"type":"result","subtype":"success","is_error":false,"num_turns":0,"duration_ms":1,"total_cost_usd":0,"result":"","local_command":"compact","session_id":"sess-compacted"})
+      )
+
+      exit_with(0)
+    end
+  end
+
+  defp before("compact_error_subtype", job),
+    do: compaction_ending(job, "error_during_execution", false)
+
+  defp before("compact_is_error", job), do: compaction_ending(job, "success", true)
+
   defp before("chat", job), do: chat(job)
   defp before("chat_limited", job), do: chat(job)
   defp before(_scenario, _job), do: :ok
+
+  defp compaction_ending(job, subtype, is_error) do
+    if File.read!(Path.join(job, "fake-prompt.txt")) == "/compact" do
+      compaction(subtype, is_error)
+      exit_with(0)
+    end
+  end
+
+  defp compaction(subtype \\ "success", is_error \\ false) do
+    emit(
+      ~s({"type":"system","subtype":"status","status":"compacting","session_id":"sess-compacted"})
+    )
+
+    emit(
+      ~s({"type":"system","subtype":"init","session_id":"sess-compacted","model":"fake-model","claude_code_version":"9.9.9","tools":[]})
+    )
+
+    emit(
+      ~s({"type":"system","subtype":"compact_boundary","session_id":"sess-compacted","compact_metadata":{"trigger":"manual","pre_tokens":412000,"post_tokens":31000}})
+    )
+
+    emit(
+      ~s({"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation."},"session_id":"sess-compacted","isSynthetic":true})
+    )
+
+    emit(
+      ~s({"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"session_id":"sess-compacted","isReplay":true,"local_command_run":{"command":"compact","args":""}})
+    )
+
+    emit(
+      ~s({"type":"result","subtype":"#{subtype}","is_error":#{is_error},"num_turns":0,"duration_ms":1,"total_cost_usd":0.5,"usage":{"input_tokens":0,"output_tokens":0},"result":"","local_command":"compact","session_id":"sess-compacted","model_usage_since_last_result":{"fake-model":{"inputTokens":400000,"outputTokens":3000,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}})
+    )
+  end
 
   # The session a run resumes, kept as Claude Code keeps one: under
   # `$HOME/.claude/projects/<cwd, each character not a letter or digit a dash>/<id>.jsonl`, found on
@@ -605,6 +716,9 @@ defmodule ForgeWorker.FakeClaude do
     File.write!(Path.join(cwd(), "CHANGED.md"), "edited by the agent\n")
     emit(result)
   end
+
+  defp scenario("compacts", job, doc, prompt, result),
+    do: scenario("success", job, doc, prompt, result)
 
   defp scenario("plan_invalid", _job, doc, _prompt, result) do
     File.write!(doc, "---\noutcome: plan_invalid\n---\n# Plan\n\nThe plan cannot work.\n")

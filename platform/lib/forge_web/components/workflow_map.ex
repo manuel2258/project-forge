@@ -48,12 +48,32 @@ defmodule ForgeWeb.WorkflowMap do
 
   defp mark(%Workflow{} = workflow, %State{} = state, words) do
     cond do
-      State.command?(state) -> mark_commands(workflow, state, words)
-      State.updates?(state) -> words
+      State.command?(state) ->
+        mark_commands(workflow, state, words)
+
+      State.updates?(state) ->
+        words
+
       # A state with no job (a person's step, an end) has nothing to place, whatever `defaults` say.
-      not State.job?(state) -> words
-      Workflow.os(workflow, state.name) == :windows -> "on Windows · " <> words
-      true -> words
+      not State.job?(state) ->
+        words
+
+      Workflow.os(workflow, state.name) == :windows ->
+        "on Windows · " <> words <> returns(workflow, state)
+
+      true ->
+        words <> returns(workflow, state)
+    end
+  end
+
+  # How a return to the state starts, where the workflow says (the state's `on_return`, else
+  # `defaults`'): Auto, which is what nothing says, is said nowhere
+  # (`docs/design/workflow-grammar-v1.md` § How a return starts).
+  defp returns(%Workflow{} = workflow, %State{} = state) do
+    case state.on_return || (workflow.defaults && workflow.defaults.on_return) do
+      nil -> ""
+      :auto -> ""
+      choice -> " · " <> ForgeCore.Workflow.Start.describe(choice)
     end
   end
 
@@ -167,6 +187,9 @@ defmodule ForgeWeb.WorkflowMap do
               · approves {Enum.join(t.approve, ", ")}
             </span>
             <span :if={Transition.queues?(t)} class="wf-step-link">· queues</span>
+            <span :if={t.start && t.start != :auto} class="wf-step-link">
+              · {ForgeCore.Workflow.Start.describe(t.start)}
+            </span>
           </div>
           <div :if={row.out == [] and row.topology == :terminal} class="wf-step-on">terminal</div>
         </div>

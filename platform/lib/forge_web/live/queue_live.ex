@@ -389,6 +389,7 @@ defmodule ForgeWeb.QueueLive do
       retry: item.detail[:retry] == true,
       extend: item.detail[:extend],
       room: item.detail[:room],
+      starts: item.detail[:starts],
       human_state: kind == :review,
       # A branch that moved under a job: its ways out are rows of the sheet, as on the ticket's page.
       moved: detail[:moved],

@@ -797,7 +797,10 @@ defmodule ForgeWeb.TicketViews do
               <.ceiling job={job} />
             </span>
             <span id={"job-#{job.id}-harness"} class="ticket-job-harness">
-              {Forge.Jobs.harness_line(job, @project)}
+              {Forge.Jobs.harness_line(job, @project)}<span
+                :if={start_word(job)}
+                id={"job-#{job.id}-start"}
+              > · {start_word(job)}</span>
             </span>
             <%!-- Language, not an identifier: sans at body size, and never accent — a
                   machine is being waited on, not the operator. --%>
@@ -822,6 +825,13 @@ defmodule ForgeWeb.TicketViews do
     </ol>
     """
   end
+
+  # How the attempt began, where it is worth saying: *carried on*, *compacted*, or *fresh* for a
+  # later attempt that was begun so (`ForgeWeb.Components.StartSwitch.step_word/1`).
+  defp start_word(%{start: nil}), do: nil
+
+  defp start_word(job),
+    do: ForgeWeb.Components.StartSwitch.step_word(%{way: job.start, chosen_by: job.start_by})
 
   # `docs/design/ui.md` § Steps: `$` where an attempt goes, the command and its arguments, the
   # exit status where an outcome goes, the duration where turns and cost go. One an agent invoked

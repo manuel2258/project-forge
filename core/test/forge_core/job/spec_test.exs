@@ -54,6 +54,28 @@ defmodule ForgeCore.Job.SpecTest do
     assert spec().outside == []
   end
 
+  test "how a carried start began round-trips, and a spec without one has none" do
+    start = %{
+      "way" => "compact",
+      "previous_attempt" => 2,
+      "previous_ended" => "converged",
+      "size" => 412_000,
+      "instructions_changed" => true
+    }
+
+    assert {:ok, %Spec{start: ^start}} =
+             %{spec() | start: start} |> Spec.to_json() |> Spec.from_json()
+
+    # A boolean `false` is kept, not read as absent.
+    unchanged = %{start | "instructions_changed" => false}
+
+    assert {:ok, %Spec{start: ^unchanged}} =
+             %{spec() | start: unchanged} |> Spec.to_json() |> Spec.from_json()
+
+    assert Spec.from_map(%{"job_id" => "j", "branch" => "b"}).start == nil
+    assert spec().start == nil
+  end
+
   test "knows its groups of files, an agent's and a command's" do
     spec = %{spec() | produces: ["plan.md", "shots/*", "changeset", "pkg/*"]}
     assert Spec.group_outputs(spec) == ["shots", "pkg"]

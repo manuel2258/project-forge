@@ -126,7 +126,7 @@ defmodule ForgeWorker.HarnessStandInParityTest do
   end
 
   defp compare(harness, scenario) do
-    job = spec()
+    job = spec(budget_for(scenario))
     script = run(harness, scenario, job, Proc.Port, script_opts(harness))
     twin = run(harness, scenario, job, Proc.Memory, twin_opts(harness))
 
@@ -135,6 +135,15 @@ defmodule ForgeWorker.HarnessStandInParityTest do
     same!(scenario, "files", twin.files, script.files)
     same!(scenario, "worktree", twin.worktree, script.worktree)
   end
+
+  # A compaction that ends badly after its boundary spends 415000 tokens, over the spec's 400000: the
+  # runner then signals the process as it exits of itself, and the exit status read is 0 or 143 by
+  # whichever came first. These two are given room, so that what they compare is the failure and not
+  # the race (the budget's own end is `compacts`).
+  defp budget_for(scenario) when scenario in ~w(compact_error_subtype compact_is_error),
+    do: %{budget: %{turns: 40, tokens: 2_000_000}}
+
+  defp budget_for(_scenario), do: %{}
 
   # What differs, line by line (`-` the script, `+` the twin), and nothing of what does not.
   defp same!(scenario, what, twin, script) do
@@ -192,6 +201,14 @@ defmodule ForgeWorker.HarnessStandInParityTest do
     assert within_a_second("resets_at: 101", "no time") == "resets_at: 101"
   end
 
+  # A run told to compact carries a session on and is asked to compact it, as `Link` hands it over.
+  defp scenario_opts(scenario)
+       when scenario in ~w(compacts compact_fails compact_limited compact_no_boundary compact_error_subtype
+                      compact_is_error),
+       do: [resume_session: "sess-prior", fork_session: true, compact: true]
+
+  defp scenario_opts(_scenario), do: []
+
   defp script_opts(:claude), do: [executable: fake_executable()]
   defp script_opts(:codex), do: [codex_executable: fake_codex_executable()]
 
@@ -226,7 +243,7 @@ defmodule ForgeWorker.HarnessStandInParityTest do
         root: root,
         worktree: worktree,
         sink: fn event -> send(test_pid, {:event, event}) end,
-        harness_opts: executable_opts ++ [credential: credential],
+        harness_opts: executable_opts ++ [credential: credential] ++ scenario_opts(scenario),
         extra_env: extra_env
       ] ++ if(harness == :codex, do: [harness: Codex], else: [])
 

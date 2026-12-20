@@ -122,7 +122,11 @@ defmodule ForgeWeb.Components.MoreRoom do
     default: nil,
     doc: "the id of the form the fields belong to, when outside it"
 
-  @doc "The fields: the facts, the boxes, the note and, only when it matters, the cap raise."
+  slot :start,
+    doc:
+      "the switch for how the attempt begins (`ForgeWeb.Components.StartSwitch`), under the facts"
+
+  @doc "The fields: the facts, the switch, the boxes, the note and, only when it matters, the raise."
   def fields(assigns) do
     model =
       view(assigns.way, assigns.offer, assigns.room, Map.get(assigns.drafts, assigns.draft, %{}))
@@ -158,6 +162,7 @@ defmodule ForgeWeb.Components.MoreRoom do
           This is what the reopened run may spend <strong>on top of</strong>
           what the job has already spent. It is never a new total, and nothing here lowers anything.
         </p>
+        {render_slot(@start)}
         <.input
           id={"#{@prefix}-extend-tokens"}
           name="tokens"
@@ -196,12 +201,13 @@ defmodule ForgeWeb.Components.MoreRoom do
         />
       <% else %>
         <p id={"#{@prefix}-again-facts"} class="ui-room-facts">
-          A new job from scratch on the state's own budget{budget_phrase(@m.need)}. The ticket has
+          A new job on the state's own budget{budget_phrase(@m.need)}. The ticket has
           <span title={ForgeWeb.Format.exact(@room.left)}>
             {Usage.format(@room.left)} of {Usage.format(@room.cap)}
           </span>
           left.
         </p>
+        {render_slot(@start)}
       <% end %>
 
       <ForgeWeb.UI.Attach.field id={"#{@prefix}-#{@way}-attach"} project={@project} form={@form}>

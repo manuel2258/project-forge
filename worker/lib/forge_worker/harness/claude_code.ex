@@ -23,7 +23,11 @@ defmodule ForgeWorker.Harness.ClaudeCode do
       # A session another release wrote is read as the same one: `ForgeWorker.Job.Session` does
       # not hold a resume to the version that wrote the file (`docs/measurements.md` § Session
       # resume, measured on 2.1.330 and 2.1.332).
-      resume_across_versions: true
+      resume_across_versions: true,
+      # Compacts a session in a process of its own, before the run's: `claude -p --resume <id>`
+      # given `/compact`, which prompt mode honours (`docs/measurements.md` § Compaction and
+      # account switch). A Codex thread is compacted inside the driver (`:thread`).
+      compact: :process
     }
 
   @impl true
@@ -40,7 +44,12 @@ defmodule ForgeWorker.Harness.ClaudeCode do
     credential = resolve(Keyword.get(opts, :credential))
 
     {executable, args,
-     [{"FORGE_JOB", job_dir}, {"DISABLE_AUTOUPDATER", "1"} | credential_env(credential)]}
+     [
+       {"FORGE_JOB", job_dir},
+       {"DISABLE_AUTOUPDATER", "1"},
+       {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1"}
+       | credential_env(credential)
+     ]}
   end
 
   # Forge's MCP server, from the file `prepare/3` wrote (`ForgeWorker.Job.Mcp`). **Only the path is
@@ -75,6 +84,16 @@ defmodule ForgeWorker.Harness.ClaudeCode do
   # is set here because this is the module that knows the name means anything, and because every
   # route to a harness process — a workflow job and a conversation alike — comes through
   # `command/3`. `ForgeCore.Secret` reserves the name, so a project secret cannot set it back.
+
+  # **`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` is set on every process that may resume a session**, which
+  # is every process: Claude Code 2.1.341 stops a session another account wrote with a dialog that
+  # headless mode cannot answer, and a return, a compaction, Extend, a swap in place and a
+  # conversation's reopen all land on whichever credential the project's pool picks. The variable is
+  # the CLI's own for exactly that stop; a CLI too old to know it ignores it, where
+  # `--allow-account-switch` would fail one as an unknown option. The stop did not reproduce with two
+  # dummy API keys on 2.1.348, so the variable is set on the changelog's word
+  # (`docs/design/claude-code-events.md` § Compaction and the size a run reports, and § Environment
+  # and credentials). `ForgeCore.Secret` reserves the name (the `CLAUDE_` prefix), so a project secret cannot unset it.
 
   # A conversation has no turn ceiling — it ends when a person stops talking. **Neither mode is
   # given a money ceiling**: forge counts weighted tokens as the stream arrives and stops the
@@ -281,6 +300,22 @@ defmodule ForgeWorker.Harness.ClaudeCode do
   # still sends it.
   defp normalise(%{"type" => "system", "subtype" => "thinking_tokens"}), do: []
 
+  # What a compaction did, in the harness's own figures: the context before and after
+  # (`compact_metadata`, measured on 2.1.348, `docs/measurements.md` § Compaction and account
+  # switch). A boundary without them still says that it happened, with nil sizes.
+  defp normalise(%{"type" => "system", "subtype" => "compact_boundary"} = m) do
+    meta = m["compact_metadata"] || %{}
+
+    [
+      event("compacted", %{
+        trigger: meta["trigger"],
+        pre_tokens: count(meta["pre_tokens"]),
+        post_tokens: count(meta["post_tokens"]),
+        raw: m
+      })
+    ]
+  end
+
   defp normalise(%{"type" => "system"} = m),
     do: [event("notice", %{subtype: m["subtype"], raw: m})]
 
@@ -337,6 +372,12 @@ defmodule ForgeWorker.Harness.ClaudeCode do
     usage_events(m, parent) ++ blocks
   end
 
+  # What a compaction writes into the session — the summary it carries on with, and the
+  # `/compact` command's own echo — is the harness's and not a thing anyone said: a `delivered` event
+  # would keep the whole summary in the event log for good. The transcript file still holds both.
+  defp normalise(%{"type" => "user", "isSynthetic" => true}), do: []
+  defp normalise(%{"type" => "user", "local_command_run" => %{}}), do: []
+
   defp normalise(%{"type" => "user"} = m) do
     parent = m["parent_tool_use_id"]
 
@@ -390,7 +431,11 @@ defmodule ForgeWorker.Harness.ClaudeCode do
   # A result settles the process's usage: what it used since its previous result, from the
   # result's own `model_usage_since_last_result` (every model, subagents and internal calls
   # included, counted from zero in a resumed process, unlike `modelUsage`, which carries the session's).
-  # Emitted ahead of `finished`, which a conversation reads the meter at.
+  # Emitted ahead of `finished`, which a conversation reads the meter at. **A compaction's result is
+  # one of them**: its `usage` is all zeros, because no assistant message was written, and what the
+  # summarising call used is in that field, so it is settled like any other and counted as the
+  # attempt's own (`docs/design/capacity.md`). A settlement carries no call, so it is never the
+  # session's context (`ForgeWorker.Job.Meter`).
   defp normalise(%{"type" => "result"} = m) do
     settled =
       case ForgeCore.Usage.from_model_usage(m["model_usage_since_last_result"]) do
@@ -444,6 +489,9 @@ defmodule ForgeWorker.Harness.ClaudeCode do
 
   defp whole(n) when is_integer(n) and n >= 0, do: n
   defp whole(_), do: 0
+
+  defp count(n) when is_integer(n) and n >= 0, do: n
+  defp count(_), do: nil
 
   # Truncates on a character boundary so the excerpt stays valid UTF-8 for JSON.
   defp excerpt(content) when byte_size(content) <= @excerpt_bytes, do: content

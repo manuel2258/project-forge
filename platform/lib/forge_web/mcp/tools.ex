@@ -304,7 +304,7 @@ defmodule ForgeWeb.Mcp.Tools do
           },
           ["project"]
         ),
-        "The ledger of the jobs that ran in a project, or on one ticket, oldest first: for each its ticket, state, attempt, kind, outcome, status, times, turns, usage, model, effort, memory, cores, runs and extensions. `columns` names them in order and `total` says how many there are; a figure that was not recorded is null.",
+        "The ledger of the jobs that ran in a project, or on one ticket, oldest first: for each its ticket, state, attempt, kind, outcome, status, times, turns, usage, model, effort, memory, cores, runs and extensions, then how the attempt began (`start`: fresh, resume or compact; `start_by`: who chose it; `start_reason`; `start_size`: the context it read) and the context before and after a compaction. `columns` names them in order and `total` says how many there are; a figure that was not recorded is null.",
         &list_jobs/2
       ),
       tool(
@@ -453,7 +453,13 @@ defmodule ForgeWeb.Mcp.Tools do
           %{
             "to" =>
               str("The workflow state to continue from; default the one the ticket rests in."),
-            "note" => str("What was done, at most 2000 characters; every later job is told.")
+            "note" => str("What was done, at most 2000 characters; every later job is told."),
+            "start" =>
+              start_words(
+                "the step's next attempt",
+                "fresh where it continues the state the ticket rests in (that is a run again), " <>
+                  "else the workflow says"
+              )
           },
           []
         ),
@@ -507,7 +513,9 @@ defmodule ForgeWeb.Mcp.Tools do
           %{
             "to" => str("The workflow state to move to."),
             "outcome" => str("The outcome to record, when the move needs one."),
-            "comment" => str("A note on why.")
+            "comment" => str("A note on why."),
+            "start" =>
+              start_words("the next attempt of the state it moves to", "the workflow says")
           },
           ["to"]
         ),
@@ -520,7 +528,8 @@ defmodule ForgeWeb.Mcp.Tools do
         ticket_schema(
           %{
             "note" => str("A note the job is told."),
-            "raise" => int("Tokens to add to the ticket's cap.")
+            "raise" => int("Tokens to add to the ticket's cap."),
+            "start" => start_words("the new attempt", "fresh")
           },
           []
         ),
@@ -669,6 +678,19 @@ defmodule ForgeWeb.Mcp.Tools do
   end
 
   defp str(description), do: %{"type" => "string", "description" => description}
+
+  # How the attempt a move or a run again makes begins (`Forge.Jobs.Start`): the four words, and
+  # what happens when none is given.
+  defp start_words(what, default) do
+    enum(
+      "How #{what} begins: `auto` carries the previous session on only when it ended with an " <>
+        "outcome it declared or out of budget, resuming below " <>
+        "#{ForgeCore.Usage.format(Forge.Jobs.Start.auto_threshold())} tokens of context and compacting above; `resume` carries it on; `compact` compacts it first; `fresh` starts " <>
+        "a new one. Default: #{default}. A carry is refused when there is no session to carry.",
+      Forge.Jobs.Start.words(:move)
+    )
+  end
+
   defp int(description), do: %{"type" => "integer", "description" => description}
   defp bool(description), do: %{"type" => "boolean", "description" => description}
 
@@ -993,7 +1015,10 @@ defmodule ForgeWeb.Mcp.Tools do
   end
 
   defp hand_back(scope, args) do
-    opts = [note: args["note"], via: :mcp] ++ if(args["to"], do: [to: args["to"]], else: [])
+    opts =
+      [note: args["note"], start: args["start"], via: :mcp] ++
+        if(args["to"], do: [to: args["to"]], else: [])
+
     write(scope, args, &Operator.hand_back(&1, &2, opts))
   end
 
@@ -1022,12 +1047,18 @@ defmodule ForgeWeb.Mcp.Tools do
   end
 
   defp move_ticket(scope, %{"to" => to} = args) do
-    opts = [outcome: args["outcome"], comment: args["comment"], attachments: nil]
+    opts = [
+      outcome: args["outcome"],
+      comment: args["comment"],
+      start: args["start"],
+      attachments: nil
+    ]
+
     write(scope, args, &Operator.transition(&1, &2, to, opts))
   end
 
   defp run_again(scope, args) do
-    opts = [note: args["note"], raise: args["raise"], attachments: nil]
+    opts = [note: args["note"], raise: args["raise"], start: args["start"], attachments: nil]
 
     on_ticket(scope, args, fn ticket, project ->
       with {:ok, ticket} <- Operator.retry(ticket, actor(scope), opts) do

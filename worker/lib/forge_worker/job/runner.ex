@@ -295,6 +295,17 @@ defmodule ForgeWorker.Job.Runner do
       # a second turn from a first.
       turns: 0,
       hold: hold,
+      # What this run was asked to do to its session before its own work: `nil`, or
+      # `%{mode: :process | :thread | :unsupported, size: n | nil}` — `:process` when the driver compacts
+      # in a process of its own that runs first (`compacting` is then true until it ends), `:thread`
+      # when the driver does it inside its own conversation (`ForgeWorker.Harness.Codex`), and
+      # `size` the context the platform recorded for the session, which is the report's *before* when
+      # the harness gives none. `compacted` is what the harness said it did, once it has:
+      # `%{pre, post}`, the context before and after (`docs/design/claude-code-events.md` § Compaction).
+      compaction: nil,
+      compacting: false,
+      compacted: nil,
+      # The prompt the run's own work is given, when `prompt_path` is the compaction's.
       # How a held prompt is composed when the first message arrives: as a resume's, if this run
       # resumes, since a reopened conversation resuming its session is told only that it was
       # reopened (`ForgeCore.Prompt.continuation/4`). Only a conversation holds, and its
@@ -327,8 +338,36 @@ defmodule ForgeWorker.Job.Runner do
       Keyword.get(opts, :wall_clock_ms, @default_wall_clock_ms)
     )
 
-    {state, {:continue, {:spawn, opts}}}
+    {plan_compaction(state, harness_opts), {:continue, {:spawn, opts}}}
   end
+
+  # **A start that was told to compact**: `spec.start["way"]` is `"compact"` and the run resumes the
+  # session it was handed (`:compact` is put in the options by `ForgeWorker.Link` from the same
+  # value). A driver that says `compact: :process` has the compaction run first as a process of its
+  # own, fed `/compact` — the run's own prompt is composed when it has ended — and
+  # one that says `:thread` does it inside its conversation. A driver that says nothing cannot, and
+  # the run ends in `start_failed` rather than running without it (`with_compaction/2`).
+  defp plan_compaction(%{mode: :prompt, spec: spec} = state, harness_opts) do
+    if Keyword.get(harness_opts, :compact, false) and Keyword.get(harness_opts, :resume_session) do
+      mode = Map.get(state.harness.capabilities(), :compact, :unsupported)
+      state = %{state | compaction: %{mode: mode, size: start_size(spec)}}
+
+      if mode == :process do
+        path = Path.join(state.job_dir, "compact.md")
+        Dir.write_new!(path, "/compact\n")
+        %{state | compacting: true, prompt_path: path}
+      else
+        state
+      end
+    else
+      state
+    end
+  end
+
+  defp plan_compaction(state, _harness_opts), do: state
+
+  defp start_size(%Spec{start: %{"size" => size}}) when is_integer(size) and size >= 0, do: size
+  defp start_size(_spec), do: nil
 
   # An option, else the application's setting, else the default — so a conversation, which starts
   # its runner without naming these, is timed the way the machine is configured to time it.
@@ -715,6 +754,21 @@ defmodule ForgeWorker.Job.Runner do
   # **No test reaches the tag**: it needs a first round whose output pipe outlives its exit and a
   # second that is still running when the five-second backstop fires, which is a suite made slow
   # for one clause. Dropping it is a real bug, not an equivalent mutant — keep it.
+  # **The compaction process's end** is not the run's: when it compacted, the run's own process
+  # starts on the compacted session; when it did not, the run ends as a failed compaction and no
+  # second process starts (`compaction_ended/1`). Tagged by the same generation, so a stale timer is
+  # dropped the way it is for any process.
+  def handle_info(
+        {:conclude, gen},
+        %{result: nil, swap: nil, generation: gen, compacting: true} = state
+      ) do
+    state =
+      if state.buffer == "", do: state, else: handle_line(state.buffer, %{state | buffer: ""})
+
+    Exec.remove_secrets(state.job_dir)
+    compaction_ended(ended(state))
+  end
+
   def handle_info({:conclude, gen}, %{result: nil, swap: nil, generation: gen} = state) do
     state =
       if state.buffer == "", do: state, else: handle_line(state.buffer, %{state | buffer: ""})
@@ -868,6 +922,7 @@ defmodule ForgeWorker.Job.Runner do
       |> stalled(state)
       |> unstarted(state)
       |> killed_for_memory(state)
+      |> with_compaction(state)
       |> stage(state)
 
     Enum.each(state.waiters, &GenServer.reply(&1, {:ok, result}))
@@ -1024,6 +1079,8 @@ defmodule ForgeWorker.Job.Runner do
       opts
       |> Keyword.get(:harness_opts, [])
       |> Keyword.put(:resume_session, session)
+      # Compacted once, by the process that began the run.
+      |> Keyword.delete(:compact)
       |> carry_login(state)
 
     state = %{
@@ -1077,7 +1134,8 @@ defmodule ForgeWorker.Job.Runner do
   # is *reported* starts again, because the platform counted each part at its swap.
 
   # What a part reports to the platform when it asks, of what a result's harness summary holds.
-  @reported ~w(usage tokens cost_usd turns session_id session_cost_usd resumed credential_return)
+  @reported ~w(usage tokens cost_usd turns session_id session_cost_usd resumed credential_return
+               context_tokens)
 
   defp swap_or_finish(state, result) do
     case swap_wanted(state, result) do
@@ -1103,6 +1161,11 @@ defmodule ForgeWorker.Job.Runner do
        )
        when slice != nil and is_function(ask, 1) do
     with %DateTime{} <- RateLimit.blocks_until(result.harness["rate_limit"], DateTime.utc_now()),
+         # **Never across a compaction that has not happened**: a swap resumes the session without
+         # `:compact`, so the work would run on the uncompacted session and the run would then be
+         # reported as a failed compaction. The limit ends it as the failure it is, which says so
+         # (`with_compaction/2`).
+         false <- compaction_pending?(state),
          session when is_binary(session) <- result.harness["session_id"],
          # Replacing `time_left(state) > 0` with `true` is an equivalent mutant as far as a test can
          # say: the run's clock is a timer that kills the run, and the result of a killed run has
@@ -1120,6 +1183,9 @@ defmodule ForgeWorker.Job.Runner do
   end
 
   defp swap_wanted(_state, _result), do: :no
+
+  defp compaction_pending?(%{compaction: %{}, compacted: nil}), do: true
+  defp compaction_pending?(_state), do: false
 
   defp time_left(state),
     do: state.wall_clock_ms - (System.monotonic_time(:millisecond) - state.started_at)
@@ -1329,6 +1395,7 @@ defmodule ForgeWorker.Job.Runner do
       |> Keyword.put(:resume_session, session)
       # The session being resumed is this run's own, not a predecessor's to fork from.
       |> Keyword.put(:fork_session, false)
+      |> Keyword.delete(:compact)
 
     opts = Keyword.put(opts, :harness_opts, harness_opts)
     n = state.swaps + 1
@@ -1447,6 +1514,8 @@ defmodule ForgeWorker.Job.Runner do
     |> Map.put("tokens", Usage.add(prior["tokens"] || %{}, harness["tokens"] || %{}))
     |> Map.put("cost_usd", harness["cost_usd"] || prior["cost_usd"] || 0)
     |> Map.put("session_cost_usd", harness["session_cost_usd"] || prior["session_cost_usd"])
+    # A later round that made no call leaves the size the one before it reported.
+    |> Map.put("context_tokens", harness["context_tokens"] || prior["context_tokens"])
   end
 
   # The job's result is the last round's, with what every round spent. The platform adds the cost
@@ -1551,8 +1620,10 @@ defmodule ForgeWorker.Job.Runner do
 
   # A model call's usage is the meter's and no one else's: the timeline already has a line for
   # each thing the call said.
-  defp emit(%{type: "usage", payload: payload}, state),
-    do: %{state | meter: Meter.observe(state.meter, payload)}
+  defp emit(%{type: "usage", payload: payload}, state) do
+    state = %{state | meter: Meter.observe(state.meter, payload)}
+    after_compaction(state, payload)
+  end
 
   # A failing sink must not take the job down with it.
   defp emit(%{type: type, payload: payload} = event, state) do
@@ -1571,6 +1642,7 @@ defmodule ForgeWorker.Job.Runner do
 
     case type do
       "finished" -> finished(state, event)
+      "compacted" -> %{state | compacted: compacted(state, payload)}
       "started" -> %{state | started_event: event}
       "rate_limit" -> %{state | rate_limit: payload}
       _ -> state
@@ -1598,6 +1670,180 @@ defmodule ForgeWorker.Job.Runner do
     Logger.warning("event sink failed for #{type}: #{Exception.message(error)}")
     state
   end
+
+  # -- compacting the session before the run's own work ---------------------------------------------
+
+  # What the harness said a compaction did: its own figures, and where it gave none the size the
+  # platform recorded for the session (`pre`); `post` is what the first call after it read
+  # (`after_compaction/2`) when the harness did not say.
+  defp compacted(state, payload) do
+    %{
+      pre: Map.get(payload, :pre_tokens) || state.compaction[:size],
+      post: Map.get(payload, :post_tokens)
+    }
+  end
+
+  # The size of the compacted session, for a harness that does not report one (Codex): the context
+  # of the first call the main thread made after it. Only the first, and only a call: a settlement
+  # (`settled`, a result's spend, a compaction's included) is none.
+  defp after_compaction(%{compacted: %{post: nil} = compacted} = state, payload) do
+    if is_map_key(payload, :message_id) and Map.get(payload, :parent_tool_use_id) == nil do
+      case Meter.context(state.meter) do
+        nil -> state
+        size -> %{state | compacted: %{compacted | post: size}}
+      end
+    else
+      state
+    end
+  end
+
+  defp after_compaction(state, _payload), do: state
+
+  # The compaction process ended. It compacted — said so, and ended well, on a session it names — and
+  # the run's own process starts on that session, in the same slice and job directory, with what the
+  # compaction spent counted as the run's (`prior`) and taken off its budget, as a correction's round
+  # is. Anything else ends the run, as a failed compaction, with nothing started after it.
+  defp compaction_ended(state) do
+    finished = state.finished_event && state.finished_event.payload
+
+    cond do
+      # The compaction itself spent what the job had: the run is out of its budget, which is not a
+      # compaction that failed.
+      state.kill_requested == :tokens and state.compacted != nil ->
+        out_of_budget_in_compaction(state)
+
+      compacted_well?(state, finished) ->
+        compacted_start(state, compacted_session(state, finished))
+
+      true ->
+        failed_compaction(state)
+    end
+  end
+
+  # The session the compaction left, which its ending or its start names; nil where neither does.
+  defp compacted_session(state, finished) do
+    (finished && Map.get(finished, :session_id)) ||
+      (state.started_event && Map.get(state.started_event.payload, :session_id))
+  end
+
+  defp compacted_well?(state, finished) do
+    state.compacted != nil and state.killed == nil and state.kill_requested == nil and
+      finished != nil and finished.subtype == "success" and not finished.is_error and
+      is_binary(compacted_session(state, finished))
+  end
+
+  defp out_of_budget_in_compaction(state) do
+    state = %{state | compacting: false}
+    finish(state, out_of_budget(state, conclude(state)))
+  end
+
+  defp compacted_start(state, session) do
+    harness = compaction_summary(state)
+
+    case Correction.remaining(state.spec, spent(state, harness)) do
+      {:ok, budget} ->
+        opts = state.spawn_opts.()
+        fork = opts |> Keyword.get(:harness_opts, []) |> Keyword.get(:fork_session, false)
+
+        harness_opts =
+          opts
+          |> Keyword.get(:harness_opts, [])
+          |> Keyword.put(:resume_session, session)
+          # The compaction's own process was the fork; what it left is this run's session.
+          |> Keyword.put(:fork_session, false)
+          |> Keyword.delete(:compact)
+          |> carry_login(state)
+
+        # The run's own prompt is composed again, now that the compaction's tokens have come off the
+        # budget it prints (the one written at the start still says the whole of it).
+        spec = %{state.spec | budget: budget}
+        path = Path.join(state.job_dir, "compacted-run.md")
+
+        Dir.write_new!(
+          path,
+          Prompt.continuation(spec, state.job_dir, resolve_head(Keyword.get(opts, :head)),
+            fork: fork,
+            os: Host.os()
+          )
+        )
+
+        state = %{
+          state
+          | compacting: false,
+            prior: add_up(state.prior, harness),
+            budget_tokens: budget.tokens,
+            prompt_path: path
+        }
+
+        {:noreply, start_again(state, opts, harness_opts, spec)}
+
+      :exhausted ->
+        state = %{state | compacting: false}
+        finish(state, out_of_budget(state, conclude(state)))
+    end
+  end
+
+  # A boundary seen and a result that was not a success is a compaction that failed: what it
+  # reported (`compacted`) is dropped, so that `with_compaction/2` names the failure and not sizes.
+  defp failed_compaction(state) do
+    state = %{state | compacting: false, compacted: nil}
+    finish(state, conclude(state))
+  end
+
+  # The compaction process's own summary, as `conclude/1` reports a round's.
+  defp compaction_summary(state) do
+    finished = state.finished_event && state.finished_event.payload
+    started = state.started_event && state.started_event.payload
+
+    harness_summary(
+      started,
+      finished,
+      state.exit_status,
+      state.rate_limit,
+      Memory.summary(state.memory),
+      {state.baseline, state.spec.job_id},
+      state.meter,
+      state.resume
+    )
+  end
+
+  # What a run reports of its compaction, or the failure that ends it: a compaction asked for and not
+  # done is an `error` whose reason names it, with `start_failed` in the harness's summary — never
+  # a run that went on without it (`docs/design/workflow-grammar-v1.md` § How a return starts). A run
+  # someone stopped is left as it was stopped.
+  defp with_compaction(result, %{compaction: nil}), do: result
+
+  defp with_compaction(result, %{compacted: %{} = compacted}) do
+    report = %{"before" => compacted.pre, "after" => compacted.post}
+    %{result | harness: Map.put(result.harness, "compaction", report)}
+  end
+
+  defp with_compaction(result, %{killed: nil, kill_requested: nil} = state) do
+    why = compaction_reason(state)
+
+    %{
+      result
+      | status: :finished,
+        outcome: :error,
+        declared_outcome: nil,
+        exhausted: nil,
+        reason: "the compaction failed: " <> why,
+        harness:
+          Map.put(result.harness, "start_failed", %{"step" => "compaction", "reason" => why})
+    }
+  end
+
+  defp with_compaction(result, _state), do: result
+
+  defp compaction_reason(%{compaction: %{mode: :unsupported}}),
+    do: "this harness cannot compact a session"
+
+  defp compaction_reason(%{finished_event: %{payload: %{is_error: true, result: text}}})
+       when is_binary(text) and text != "",
+       do: text
+
+  defp compaction_reason(state),
+    do: with_stderr("the harness ended without compacting the session", state)
 
   # A turn ended. In prompt mode there is exactly one and this is the end of the run; in
   # streaming mode there is one per turn and the process carries on, so the count is kept and
@@ -1850,6 +2096,10 @@ defmodule ForgeWorker.Job.Runner do
       # (`ForgeWorker.Job.Meter`); the harness's own summary of its usage is kept beside them.
       "usage" => Meter.usage(meter),
       "tokens" => Meter.tokens(meter),
+      # The context of the last call this process's main thread made, nil when it made none: the
+      # size the platform keeps to decide how the next attempt starts
+      # (`docs/design/claude-code-events.md` § The size a run reports).
+      "context_tokens" => Meter.context(meter),
       "claude_usage" => Map.get(finished, :claude_usage),
       "exit_status" => exit_status,
       "rate_limit" => rate_limit && window_report(rate_limit),

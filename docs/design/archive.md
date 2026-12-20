@@ -60,7 +60,11 @@ total (0 when none), `restarted` is `true` for an attempt a person's *Run again*
 for every other job, and `extension_seconds` is the time they gave in total, a whole number of
 seconds (0 when none) — after `restarted` rather than beside `extension_tokens`, so that a column
 inserted there would not move `restarted` for a reader by position. Counts and amounts only: not
-who, and not the note. Where the platform recorded nothing (an old row, a job that never started)
+who, and not the note. Ticket 119 appends six more after `extension_seconds`, in this order: `start`
+(`fresh`, `resume` or `compact`: how the attempt began), `start_by` (who chose it: `first`,
+`transition`, `state`, `defaults`, `auto`, `person` or `engine`), `start_reason`, `start_size` (the
+context it read, in tokens), `compacted_before` and `compacted_after` (the context a compaction took
+the session from and to); null for a job that records none. Where the platform recorded nothing (an old row, a job that never started)
 the value is null where the file said `n/a`. **No credential, no machine, no owner**: it says what
 ran and not who paid (the person's answer on ticket 24), and no tool adds them. An artifact called
 `jobs.tsv` is an artifact like any other now: the ledger is a tool's answer and cannot be shadowed

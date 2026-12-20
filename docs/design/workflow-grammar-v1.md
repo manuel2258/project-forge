@@ -408,6 +408,9 @@ has nothing left of its cap unless the raise covers what the state's budget need
 left but less than the state's budget, it runs lowered to what is left (`job.budget_lowered`) unless
 the person raises the cap. A command state spends no tokens and is never refused for the cap.
 The act, its guard and its checks are one transaction, and the ticket is locked in it.
+**How it starts** is the person's: Run again opens on *Fresh*, the new job reading its inputs from
+scratch as it always did, and offers *Auto*, *Carry on* and *Compact* when the attempt before kept a
+session (§ How a return starts).
 
 **Extending a job.** A job that ended `budget_exhausted` on a ticket it stuck may be reopened by a
 person (`Forge.Engine.extend/5`): the same job row and attempt, a new run, on its own session. Only
@@ -435,8 +438,18 @@ with the extension (`job_runs.extension_id`) and its continuation opens with it,
 of the same job — resumed after a question, a park or a limit — keeps the extension's ceiling and is
 told what any resume is (`spec.extension.later_run`). A run the platform takes back with no
 result — the harness refused its session, its machine was lost or never reached, or it hibernated —
-lets go of the extension, and the run that follows takes it. **A cold run is told of the extension
-whichever run of the job it is**, having no memory of an earlier telling. **A
+lets go of the extension, and the run that follows takes it. **A later run that starts cold inside the job
+(its resume refused, § Resume) is told of the extension whichever run of the job it is**, having no
+memory of an earlier telling; the extension's own first run never starts cold (below).
+
+**How the extension's run begins** (ticket 119, § How a return starts): its first run carries the
+job's own session on by the word the person picked — *Carry on* (the default), *Compact* (the session
+is compacted first, in place) or *Auto* (by size: below 150k resumes, at or above it, or with no size
+recorded, compacts) — and never *Fresh*, since an extension continues the session it reopens. The
+word, who chose it and why are kept on the extension. **A session that cannot be reopened, and a
+compaction that fails, end the job `error`** and say which: this reverses ticket 58's *cold run* for
+the extension's own first run, which no longer starts without its session. A person who wants a new
+session runs the state again, which opens on *Fresh*. **A
 second Run again on a held ticket is refused as a live job is**, since the first one's entry waits for
 the release and a second would overwrite its note.
 
@@ -1566,6 +1579,99 @@ is inherited — an agent's secrets do not pass to the commands it invokes.
 one (`ForgeCore.Secret`, `secrets.md` § Names), and none is listed twice. Whether the project has
 set it is the platform's question, asked when the job is scheduled, because secrets change after a
 workflow is pinned: a job naming one the project lacks sticks its ticket until an admin sets it.
+
+## How a return starts
+
+A return to an agent state — the second attempt of a state, after a review sent work back, after a
+person ran it again, after a budget ran out — starts its session one of four ways, and a workflow
+chooses which (ticket 119). The choice is **how the attempt begins**, never whether it runs.
+
+**The words.** `auto`, `resume`, `fresh`, `compact`, or by size:
+`{ resume_below: <tokens>, otherwise: fresh | compact }`. Three places write one, **nearest first**:
+a transition's `start` (the edge the attempt arrives by), a state's `on_return` and `defaults`'
+`on_return`; where none is written the value is `auto`, which is said nowhere.
+
+```yaml
+defaults:
+  on_return: auto
+states:
+  implementing:
+    on_return: { resume_below: 150k, otherwise: compact }
+transitions:
+  - { from: reviewing, to: implementing, when: changes_requested, max: 3, start: fresh }
+```
+
+- `resume` carries the previous attempt's session on, as it was.
+- `compact` carries it on after the harness has compacted it (`/compact` for Claude Code,
+  `thread/compact/start` for Codex): a new, shorter session, in a process of its own that ends
+  before the attempt's own begins.
+- `fresh` starts a new session. Nothing is carried and the attempt reads its inputs again.
+- `auto` carries the session **only** if the previous attempt ended `converged` or
+  `budget_exhausted`, kept a session the store still serves, and was given the same instructions
+  (its prompt and the platform's preamble hash); then it **resumes below 150,000 tokens of context
+  and compacts at or above it, or where no size was recorded**. After any other ending (`error`,
+  `did_not_converge`, `cancelled`) it starts fresh: an attempt meant to escape what the last one did
+  should not carry it on (`claude-code-events.md` § Resume).
+- `{ resume_below: n, otherwise: x }` resumes when the size is under `n` and takes `x` otherwise,
+  or when no size was recorded. The conditions `auto` states about the ending do not apply: the
+  workflow said what it wants.
+- An **explicit** `resume` or `compact` carries after any ending, if a session was kept.
+
+**What every way is checked against.** The engine decides under the ticket's lock, with
+`Forge.Jobs.Start.decide/2` (pure): the first attempt of a state starts fresh whatever is written;
+a previous attempt that kept no session cannot be carried, so the attempt starts fresh and says
+*nothing to carry*; **changed instructions** (the previous attempt's `prompt` or preamble hash is not
+the new attempt's) make the *engine's* carry — `auto`, `resume`, `compact` and by size — start fresh
+and say so, because a session carried across other instructions would act on the old ones. **A
+person may still carry across changed instructions**; the form says they did.
+
+**The size** is the context the previous attempt's latest run ended with, in tokens: the last
+main-thread model call's input and cache, read from the harness's own events, nil where a run made
+no call (`claude-code-events.md` § The size a run reports). It is recorded on the run
+(`job_runs.context_tokens`), and a compaction's own before and after beside it.
+
+**What a job records.** `jobs.start` (`fresh`, `resume`, `compact`), `start_by` (`first`,
+`transition`, `state`, `defaults`, `auto`, `person`, `engine`), `start_reason` (`below`,
+`at_or_above`, `no_size`, `ended`, `nothing_to_carry`, `instructions_changed`), `start_size`, and,
+for a person's choice, who made it (`start_user_id`, `start_token_id`, `start_via_token_id`). The job
+page's *began* and *chosen by* rows, a ticket's Steps, the JSON API (`jobs[].start`), MCP and the
+ledger (`start`, `start_by`, `start_reason`, `start_size`, `compacted_before`, `compacted_after`)
+say it.
+
+**A carried start never starts cold.** The attempt is assigned with `session_required`, and the
+worker refuses to start it without the session: a session that cannot be fetched, restored or
+reopened, and a compaction that fails, end the job `error` with `start_failed: {step, reason}` in
+its result and on `job.finished` (`step` is `session` or `compaction`). There is no fallback to a
+fresh session — an agent that was told it is carrying on, and is not, would act on what it does not
+have. A resume *inside* a job (after a question, say) is unchanged and may still fall back
+(`claude-code-events.md` § Resume).
+
+**A person's choices.** Run again, Extend, a transition by hand, a jump and a hand-back each offer
+the four words (Extend three: it continues its own job's session, so never `fresh`) and send the
+one picked as `start` (`auto`, `resume`, `compact`, `fresh`). What the form opens on: Run again
+*Fresh* (it was always a new job from scratch), Extend *Carry on* (it always was), a move the way
+the workflow's own value comes to now (so a *Carry on* or *Compact* of the workflow's over changed
+instructions opens on *Fresh*, which is what pressing it as it opened does). Nothing, or *Auto* or *Fresh* equal to what the act opens on, is no choice — the
+workflow's value decides, under the lock (the form sends no `start` for a switch left where it
+opened). **A named *Carry on* or *Compact* is always the person's**, even when the workflow says the
+same word, because it is what lets them carry across changed instructions, which the engine will not.
+Any other word is the person's too, recorded
+*the person via the token* as every act is. A carry is refused when there is nothing to carry
+(`{:start, :nothing_to_carry, allowed}`, 409 `start_nothing_to_carry`, naming the words that would
+be taken), a word that is none is 422 `invalid_start` naming the words allowed, and a `start` on a state that
+runs no agent is refused. The offer a form is drawn from and the refusal are one rule (`Start.check/5`).
+
+**Held and moved by hand.** A held ticket keeps the request in its held entry and decides when it is
+released; a hand-back whose step leaves the hold in place is refused (`{:start, :held, []}`) rather
+than lose the choice.
+
+**Validation.** `on_return`, `start` and `defaults.on_return` take one of the words above, or the by-size
+mapping with a positive `resume_below` and `otherwise` of `fresh` or `compact`. A transition's
+`start` is refused when its target is not an agent job state (a command, human, update or merge
+state, or a chat step); `on_return` is refused on a chat step and on a state that runs no agent.
+Each is rejected by path with the reason.
+
+**Not changed.** Forge's own workflows and prompts do not use these words: they run on `auto`.
 
 ## Pinning
 

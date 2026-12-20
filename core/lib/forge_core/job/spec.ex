@@ -134,6 +134,16 @@ defmodule ForgeCore.Job.Spec do
     # it, which is why a worker has to speak protocol 12 to be given one. Nil for every job no
     # person extended.
     extension: nil,
+    # How a new attempt that carries a previous attempt's session on began, string keys, filled at
+    # run time for the run that opens it and never stored in the spec: `way` (`"resume"` or
+    # `"compact"`), `previous_attempt` (its number), `previous_ended` (the outcome it ended in, or nil
+    # when it ended in none) and `instructions_changed` (true when a person carried the session
+    # across a prompt or preamble that moved) and `size` (the context the platform recorded for
+    # that session, or nil: what a compaction's report says it started from when the harness gives
+    # none). The worker composes the opening from it, and compacts
+    # when `way` says so (`docs/design/workflow-grammar-v1.md` § How a return starts). Nil for every
+    # attempt that starts fresh, and for a run that resumes inside its job.
+    start: nil,
     # The names of the project secrets this run holds in its environment, filled at assignment —
     # never a value, which travels sealed beside the spec (`docs/design/secrets.md` § Delivery).
     # What the manifest names, so the agent knows they are there and what not to do with them.
@@ -225,6 +235,7 @@ defmodule ForgeCore.Job.Spec do
           pages: [%{String.t() => term()}] | nil,
           step: %{String.t() => term()} | nil,
           extension: %{String.t() => term()} | nil,
+          start: %{String.t() => term()} | nil,
           access: %{String.t() => String.t() | nil} | nil,
           access_decision: %{String.t() => String.t() | nil} | nil,
           ticket:
@@ -413,6 +424,7 @@ defmodule ForgeCore.Job.Spec do
       pages: pages_from_map(get.(:pages)),
       step: step_from_map(get.(:step)),
       extension: extension_from_map(get.(:extension)),
+      start: start_from_map(get.(:start)),
       access: words_from_map(get.(:access), ~w(reach may git granted_by)),
       access_decision: words_from_map(get.(:access_decision), ~w(decision granted by comment))
     }
@@ -451,6 +463,15 @@ defmodule ForgeCore.Job.Spec do
   # string.
   defp words_from_map(nil, _keys), do: nil
   defp words_from_map(map, keys), do: Map.new(keys, fn key -> {key, nested(map, key)} end)
+
+  defp start_from_map(nil), do: nil
+
+  defp start_from_map(map) do
+    ~w(way previous_attempt previous_ended size)
+    |> Map.new(fn key -> {key, nested(map, key)} end)
+    # A boolean, so `nested/2`'s `||` would read a stored `false` as absent.
+    |> Map.put("instructions_changed", nested(map, :instructions_changed) == true)
+  end
 
   defp extension_from_map(nil), do: nil
 

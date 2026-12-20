@@ -481,7 +481,9 @@ defmodule ForgeWeb.Api.TicketController do
   end
 
   def transition(conn, %{"to" => to} = params) do
-    opts = [outcome: params["outcome"], comment: params["comment"]] ++ files(conn)
+    opts =
+      [outcome: params["outcome"], comment: params["comment"], start: params["start"]] ++
+        files(conn)
 
     with {:ok, ticket} <- Operator.transition(conn.assigns.ticket, Reach.actor(conn), to, opts) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name))
@@ -492,21 +494,27 @@ defmodule ForgeWeb.Api.TicketController do
   # the raise of the ticket's cap they ask for. The queue serves `retry` on a stuck item, and a
   # client that can read it can act on it.
   def retry(conn, params) do
-    opts = [note: params["note"], raise: params["raise"]] ++ files(conn)
+    opts = [note: params["note"], raise: params["raise"], start: params["start"]] ++ files(conn)
 
     with {:ok, ticket} <- Operator.retry(conn.assigns.ticket, Reach.actor(conn), opts) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name, offers: true))
     end
   end
 
-  # Reopens the job that ran out of budget (`Forge.Engine.extend/5`): `tokens`, `turns`, `timeout`, `note`
-  # and `raise`. The queue and the ticket serve `extend` — the offer — and a client that can read
-  # it can act on it.
+  # Reopens the job that ran out of budget (`Forge.Engine.extend/5`): `tokens`, `turns`, `timeout`,
+  # `note`, `raise` and `start` (`auto`, `resume` or `compact`). The queue and the ticket serve
+  # `extend` — the offer — and a client that can read it can act on it.
   def extend(conn, %{"job_id" => job_id} = params) do
     attrs = Map.take(params, ~w(tokens turns timeout note raise))
 
     with {:ok, ticket} <-
-           Operator.extend(conn.assigns.ticket, Reach.actor(conn), job_id, attrs, files(conn)) do
+           Operator.extend(
+             conn.assigns.ticket,
+             Reach.actor(conn),
+             job_id,
+             attrs,
+             [start: params["start"]] ++ files(conn)
+           ) do
       json(conn, Render.ticket(ticket, conn.assigns.project.name, offers: true))
     end
   end
@@ -597,7 +605,9 @@ defmodule ForgeWeb.Api.TicketController do
   end
 
   def hand_back(conn, params) do
-    opts = [note: params["note"], via: :api] ++ if(params["to"], do: [to: params["to"]], else: [])
+    opts =
+      [note: params["note"], start: params["start"], via: :api] ++
+        if(params["to"], do: [to: params["to"]], else: [])
 
     respond(conn, Operator.hand_back(conn.assigns.ticket, Reach.actor(conn), opts))
   end

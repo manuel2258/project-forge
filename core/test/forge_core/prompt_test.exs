@@ -1888,6 +1888,100 @@ defmodule ForgeCore.PromptTest do
     end
   end
 
+  # `docs/design/job-prompt.md` § The continuation prompt: an attempt that opens on a carried start
+  # is told how the one before it ended, and when its instructions changed.
+  describe "an attempt that carries a session on" do
+    defp carried(start_overrides \\ %{}) do
+      start =
+        Map.merge(
+          %{
+            "way" => "resume",
+            "previous_attempt" => 1,
+            "previous_ended" => "converged",
+            "instructions_changed" => false
+          },
+          start_overrides
+        )
+
+      %{spec() | attempt: 2, start: start}
+    end
+
+    defp opening_of(spec), do: Prompt.continuation(spec, "/j", nil, fork: true)
+
+    test "is told how the previous attempt ended, one sentence for each ending" do
+      for {ended, words} <- [
+            {"converged", "finished with an outcome it declared"},
+            {"budget_exhausted", "ran out of budget before it reached an outcome"},
+            {"error", "ended in an error"},
+            {"did_not_converge", "ended without declaring an outcome"},
+            {"cancelled", "was cancelled by a person"},
+            {nil, "How that attempt ended is not known"}
+          ] do
+        prompt = opening_of(carried(%{"previous_ended" => ended}))
+
+        assert prompt =~ "# A new attempt of `planning`", inspect(ended)
+        assert prompt =~ words, inspect(ended)
+        assert prompt =~ "attempt\n1's"
+      end
+    end
+
+    test "the previous attempt it names is the one the platform recorded" do
+      assert opening_of(carried(%{"previous_attempt" => 5})) =~ "attempt\n5's"
+    end
+
+    test "says a compaction happened, and only then" do
+      assert opening_of(carried(%{"way" => "compact"})) =~ "It was compacted before you began"
+      refute opening_of(carried()) =~ "compacted"
+    end
+
+    test "says the instructions changed, and that the ones given now hold, only when they did" do
+      changed = opening_of(carried(%{"instructions_changed" => true}))
+      assert changed =~ "The instructions changed since that session began"
+      assert changed =~ "the ones you are given now are the ones that hold"
+
+      refute opening_of(carried()) =~ "instructions changed"
+    end
+
+    test "still says nothing written last time counts" do
+      assert opening_of(carried()) =~ "Nothing you wrote last time counts for this attempt"
+    end
+
+    test "an attempt with no recorded start keeps the opening a fork always had" do
+      prompt = Prompt.continuation(%{spec() | attempt: 2}, "/j", nil, fork: true)
+      assert prompt =~ "The ticket went on from here and has come back"
+      refute prompt =~ "finished with an outcome it declared"
+    end
+
+    test "an extension that compacted says its session was compacted" do
+      extended = %{
+        extension_spec()
+        | start: %{"way" => "compact", "previous_attempt" => nil, "previous_ended" => nil}
+      }
+
+      assert Prompt.continuation(extended, "/j", nil) =~
+               "Your session was compacted before this run"
+
+      refute Prompt.continuation(extension_spec(), "/j", nil) =~ "compacted"
+    end
+
+    defp extension_spec do
+      %{
+        spec()
+        | extension: %{
+            "number" => 1,
+            "tokens" => 6_000_000,
+            "turns" => 75,
+            "note" => nil,
+            "exhausted" => "tokens",
+            "used_tokens" => 12_000_000,
+            "used_turns" => 100,
+            "runs" => 1,
+            "later_run" => nil
+          }
+      }
+    end
+  end
+
   describe "cut_off/0" do
     test "says the answer was cut off by a usage limit and goes on on another credential" do
       line = Prompt.cut_off()

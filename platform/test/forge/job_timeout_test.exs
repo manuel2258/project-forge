@@ -92,6 +92,8 @@ defmodule Forge.JobTimeoutTest do
         }
       end)
 
+    # Uploaded first, as the worker does: a carried extension asks the store for it.
+    {:ok, _info} = Forge.Storage.put(result.harness["session_blob"], "session")
     {:ok, job} = Jobs.complete(assignment["job_id"], result)
     {Tickets.get!(ticket.id), Jobs.get!(job.id), assignment}
   end

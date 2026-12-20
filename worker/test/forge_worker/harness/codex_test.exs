@@ -670,4 +670,173 @@ defmodule ForgeWorker.Harness.CodexTest do
     assert %{driver: "codex", name: "Codex", version: nil, aliases: []} = offer
     assert "high" in offer.efforts
   end
+
+  # `docs/design/codex.md` § Compaction: a thread the run is asked to compact is compacted with
+  # `thread/compact/start` before its first turn. **The notification names are the schema's
+  # (`codex app-server generate-json-schema`, 0.178.0), not captured from a run.**
+  describe "compacting the thread it resumes" do
+    defp compacting do
+      {id, "thread/resume", state} = ready(resume_session: "th-old", compact: true)
+      # The run's prompt arrives while the thread is being made, and waits.
+      {[], state} = Codex.send_message("do the thing", state)
+
+      {events, bytes, state} =
+        feed(state, [%{"id" => id, "result" => %{"thread" => %{"id" => "th-old"}}}])
+
+      {events, bytes, state}
+    end
+
+    test "the compaction is asked for in the turn's place, and the prompt waits for it" do
+      {events, bytes, state} = compacting()
+
+      assert [%{type: "started", payload: %{session_id: "th-old"}}] = events
+
+      assert [
+               %{
+                 "id" => id,
+                 "method" => "thread/compact/start",
+                 "params" => %{"threadId" => "th-old"}
+               }
+             ] = bytes
+
+      assert state.busy
+      assert state.compaction == :running
+
+      # A message that arrives meanwhile is queued, not started beside the compaction.
+      assert {[], state} = Codex.send_message("another", state)
+      assert state.queue == ["do the thing", "another"]
+      assert is_integer(id)
+    end
+
+    test "the compaction's turn ends as a `compacted` event and starts the run's first turn" do
+      {_events, bytes, state} = compacting()
+      [%{"id" => id}] = bytes
+
+      {events, bytes, state} =
+        feed(state, [
+          %{"id" => id, "result" => %{}},
+          %{"method" => "turn/started", "params" => %{"turn" => %{"id" => "t-c"}}},
+          %{
+            "method" => "item/completed",
+            "params" => %{"item" => %{"type" => "contextCompaction", "id" => "i1"}}
+          },
+          %{
+            "method" => "thread/compacted",
+            "params" => %{"threadId" => "th-old", "turnId" => "t-c"}
+          },
+          %{
+            "method" => "turn/completed",
+            "params" => %{"turn" => %{"id" => "t-c", "status" => "completed"}}
+          }
+        ])
+
+      # No `finished`: in a job that would end the run.
+      assert [%{type: "compacted", payload: %{pre_tokens: nil, post_tokens: nil}}] = events
+      assert [%{"method" => "turn/start", "params" => params}] = bytes
+      assert params["input"] == [%{"type" => "text", "text" => "do the thing"}]
+      assert state.compaction == :done
+    end
+
+    test "either evidence of a compaction is enough, and a turn with neither is a failure" do
+      for evidence <- [
+            %{
+              "method" => "item/completed",
+              "params" => %{"item" => %{"type" => "contextCompaction", "id" => "i"}}
+            },
+            %{
+              "method" => "thread/compacted",
+              "params" => %{"threadId" => "th-old", "turnId" => "t-c"}
+            }
+          ] do
+        {_e, [%{"id" => id}], state} = compacting()
+
+        {events, _bytes, _state} =
+          feed(state, [
+            %{"id" => id, "result" => %{}},
+            evidence,
+            %{
+              "method" => "turn/completed",
+              "params" => %{"turn" => %{"id" => "t-c", "status" => "completed"}}
+            }
+          ])
+
+        assert [%{type: "compacted"}] = events
+      end
+
+      {_e, [%{"id" => id}], state} = compacting()
+
+      {events, bytes, _state} =
+        feed(state, [
+          %{"id" => id, "result" => %{}},
+          %{
+            "method" => "turn/completed",
+            "params" => %{"turn" => %{"id" => "t-c", "status" => "completed"}}
+          }
+        ])
+
+      assert [
+               %{
+                 type: "finished",
+                 payload: %{is_error: true, result: "the app-server reported no compaction"}
+               }
+             ] = events
+
+      assert bytes == []
+    end
+
+    test "a refused request and a failed turn end the run, with the app-server's words" do
+      {_e, [%{"id" => id}], state} = compacting()
+
+      {events, bytes, _state} =
+        feed(state, [%{"id" => id, "error" => %{"message" => "no such thread"}}])
+
+      assert [%{type: "finished", payload: %{is_error: true, result: result}}] = events
+      assert result == "the thread could not be compacted: no such thread"
+      assert bytes == []
+
+      {_e, [%{"id" => id}], state} = compacting()
+
+      {events, bytes, _state} =
+        feed(state, [
+          %{"id" => id, "result" => %{}},
+          %{
+            "method" => "turn/completed",
+            "params" => %{
+              "turn" => %{"id" => "t-c", "status" => "failed", "error" => %{"message" => "boom"}}
+            }
+          }
+        ])
+
+      assert [
+               %{
+                 type: "finished",
+                 payload: %{is_error: true, result: "the compaction ended failed: boom"}
+               }
+             ] = events
+
+      assert bytes == []
+    end
+
+    test "a thread that is not asked to compact starts its turn at once, and a new one never compacts" do
+      {id, "thread/resume", state} = ready(resume_session: "th-old")
+      {[], state} = Codex.send_message("do the thing", state)
+
+      {_e, bytes, _state} =
+        feed(state, [%{"id" => id, "result" => %{"thread" => %{"id" => "th-old"}}}])
+
+      assert [%{"method" => "turn/start"}] = bytes
+
+      # `compact: true` with nothing to resume has nothing to compact.
+      {id, "thread/start", state} = ready(compact: true)
+
+      {_e, bytes, _state} =
+        feed(state, [%{"id" => id, "result" => %{"thread" => %{"id" => "th-1"}}}])
+
+      assert [] = bytes
+    end
+
+    test "declares that it compacts inside its own conversation" do
+      assert Codex.capabilities().compact == :thread
+    end
+  end
 end

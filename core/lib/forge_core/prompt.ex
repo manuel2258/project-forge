@@ -200,9 +200,9 @@ defmodule ForgeCore.Prompt do
   # without a fork — a fork is a new attempt and no extension reaches one (`Forge.Jobs.Extensions`).
   # Told of it by the run it was given to, and not by the runs after that one (`later_run`): a run
   # that resumes after a question, a park or a limit is told what any resume is.
-  defp opening(%Spec{extension: extension}, false) do
+  defp opening(%Spec{extension: extension, start: start}, false) do
     if told_of?(extension) do
-      extension_text(extension, true)
+      extension_text(extension, true) <> extension_compacted(start)
     else
       """
       # Continue this job
@@ -226,6 +226,25 @@ defmodule ForgeCore.Prompt do
   # ticket's money twice for nothing. The outputs paragraph is the same either way — a run that
   # wrote a document before the harness stopped it had that document kept as a version like any
   # other (`Forge.Jobs.put_documents/4` records them whatever the outcome).
+  #
+  # **One that began on a carried start** (`spec.start`, filled by the platform for the run that
+  # opens it) is told more: how the previous attempt ended, that the session was compacted when it
+  # was, and — when a person carried it across a prompt or preamble that moved — that the
+  # instructions it began with are not the ones that hold (`docs/design/job-prompt.md` § The
+  # continuation prompt).
+  defp opening(%Spec{state: state, attempt: attempt, start: %{} = start}, true) do
+    """
+    # A new attempt of `#{state}`
+
+    This is attempt #{attempt} of `#{state}`, and the session you are in is attempt
+    #{start["previous_attempt"] || attempt - 1}'s: what you remember is what you did then.#{compacted(start)} #{previous_ended(start["previous_ended"])}#{changed(start)}
+
+    **Nothing you wrote last time counts for this attempt.** Its outputs were kept as versions of
+    their own; this attempt's output directory is empty, and every output the manifest declares
+    is written again. Where the manifest differs from what you remember, the manifest is right.
+    """
+  end
+
   defp opening(%Spec{state: state, attempt: attempt, entered: entered}, true) do
     """
     # A new attempt of `#{state}`
@@ -238,6 +257,38 @@ defmodule ForgeCore.Prompt do
     is written again. Where the manifest differs from what you remember, the manifest is right.
     """
   end
+
+  defp compacted(%{"way" => "compact"}),
+    do:
+      " It was compacted before you began, so what you remember is a summary of it: read a file " <>
+        "again before you rely on its exact content."
+
+  defp compacted(_start), do: ""
+
+  # One sentence per way the previous attempt can have ended (`Forge.Jobs.Start`'s facts).
+  defp previous_ended("converged"), do: "That attempt finished with an outcome it declared."
+
+  defp previous_ended("budget_exhausted"),
+    do:
+      "That attempt ran out of budget before it reached an outcome. The budget below is a fresh one."
+
+  defp previous_ended("error"),
+    do: "That attempt ended in an error, so some of what you remember may not have worked."
+
+  defp previous_ended("did_not_converge"),
+    do: "That attempt ended without declaring an outcome, so what you remember did not reach one."
+
+  defp previous_ended("cancelled"),
+    do: "That attempt was cancelled by a person before it finished."
+
+  defp previous_ended(_other), do: "How that attempt ended is not known here."
+
+  defp changed(%{"instructions_changed" => true}),
+    do:
+      " **The instructions changed since that session began, and the ones you are given now are " <>
+        "the ones that hold** — where what you remember being told differs, follow these."
+
+  defp changed(_start), do: ""
 
   defp back_again(state, %{"from" => state, "outcome" => "budget_exhausted"}) do
     "That attempt ran out of budget before it reached an outcome, so you are here again with " <>
@@ -294,6 +345,15 @@ defmodule ForgeCore.Prompt do
   defp ordinal(2), do: "second"
   defp ordinal(3), do: "third"
   defp ordinal(number), do: "#{number}th"
+
+  # A person asked for the session to be compacted before this run, or `auto` chose it
+  # (`docs/design/workflow-grammar-v1.md` § Extending a job).
+  defp extension_compacted(%{"way" => "compact"}),
+    do:
+      "\nYour session was compacted before this run, so what you remember of it is a summary: " <>
+        "read a file again before you rely on its exact content.\n"
+
+  defp extension_compacted(_start), do: ""
 
   defp extension_resumes(true),
     do:

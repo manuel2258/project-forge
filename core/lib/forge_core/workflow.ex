@@ -42,7 +42,16 @@ defmodule ForgeCore.Workflow do
   @spec platform_docs() :: [{String.t(), String.t()}]
   def platform_docs, do: [{"platform.md", @platform}, {"workflow-grammar.md", @grammar}]
 
-  alias ForgeCore.Workflow.{Command, Defaults, Limits, Resources, Schedule, State, Transition}
+  alias ForgeCore.Workflow.{
+    Command,
+    Defaults,
+    Limits,
+    Resources,
+    Schedule,
+    Start,
+    State,
+    Transition
+  }
 
   @engine_outcomes ~w(did_not_converge budget_exhausted error cancelled)
   @default_outcome "done"
@@ -671,6 +680,36 @@ defmodule ForgeCore.Workflow do
     case state(workflow, state_name) do
       %State{os: os} -> os
       nil -> nil
+    end
+  end
+
+  @doc """
+  How a new attempt of `state_name` starts when a ticket returns to it, and what chose that: the
+  `start` of the `transition` it came back on, else the state's `on_return`, else `defaults`'
+  `on_return`, else `:auto` — nearest first (`docs/design/workflow-grammar-v1.md` § How a return
+  starts). `transition` is nil for a jump, which has no edge. A workflow that names none of them
+  resolves to `{:auto, :auto}`, which is what every workflow written before the keys existed does.
+  """
+  @spec start_for(t(), state_name(), Transition.t() | nil) :: {Start.t(), Start.source()}
+  def start_for(%__MODULE__{defaults: defaults} = workflow, state_name, transition) do
+    state =
+      case state(workflow, state_name) do
+        %State{on_return: on_return} -> on_return
+        nil -> nil
+      end
+
+    cond do
+      match?(%Transition{start: start} when start != nil, transition) ->
+        {transition.start, :transition}
+
+      state != nil ->
+        {state, :state}
+
+      defaults != nil and defaults.on_return != nil ->
+        {defaults.on_return, :defaults}
+
+      true ->
+        {:auto, :auto}
     end
   end
 

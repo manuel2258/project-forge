@@ -17,11 +17,12 @@ defmodule Forge.LedgerTest do
     %{project: project, ticket: ticket_fixture(%{project: project, number: 1})}
   end
 
-  test "has the nineteen columns in the order the ledger has always had" do
+  test "has the nineteen columns in the order the ledger has always had, then how it began" do
     assert Ledger.columns() ==
              ~w(ticket state attempt kind outcome status started_at finished_at turns usage model
                 effort memory_max cores runs extensions extension_tokens restarted
-                extension_seconds)
+                extension_seconds start start_by start_reason start_size compacted_before
+                compacted_after)
   end
 
   test "has a row for every job, nil for what was never recorded, and no account",

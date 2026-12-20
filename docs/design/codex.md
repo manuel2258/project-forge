@@ -127,7 +127,7 @@ under the job's own `HOME` (`CODEX_HOME=$HOME/.codex`). The driver declares `ses
   it, are never looked at, so the login cannot leave in a session upload (criterion 41); the file
   is then copied by the same owner-and-size-checked, `lstat`-first copy Claude's session uses.
 - **Checked before a resume**: every line JSON, and a `session_meta` record whose payload names the
-  thread. Anything else starts cold, as a Claude session that fails its check does.
+  thread. Anything else starts cold, as a Claude session that fails its check does — **except for a run that was told to carry a start**, which is refused and ends `error` with `start_failed` (`workflow-grammar-v1.md` § How a return starts).
 - **The version check** is the exact match, and Codex is the harness that keeps it: a rollout
   written by another version of `codex`, or by none recorded, is not resumed, since the machine's
   probe version is compared with the one recorded at upload. Claude Code's session is not held to
@@ -212,7 +212,19 @@ the transcript, the session upload, a report, a chat turn, and the events a *con
 holds a struct with no directory), so a token Codex wrote during the run and printed into a streamed
 event is not masked there; it is masked in the transcript, the upload and the report.
 
+## Compaction (ticket 119)
+
+An attempt that begins by compacting a Codex session does it **inside its conversation**
+(`capabilities/0`'s `compact: :thread`): the driver sends `thread/compact/start` for the resumed
+thread and waits for `thread/compacted` (the `contextCompaction` item), then starts the run's own turn
+on the same thread. The size a run reports is the last call's input — fresh and cached — as the meter counts it from `thread/tokenUsage/updated`'s `last`.
+**All of this is read from the app-server's generated schema (0.178.0) and has not run against OpenAI.**
+
 ## Not verified here
+
+- **Compaction (ticket 119):** that `thread/compact/start`, `thread/compacted` and the
+  `contextCompaction` item are what the pinned Codex sends, that a compacted thread resumes as a
+  thread, and what `last` holds after one (the size a run reports is read from it).
 
 - **Every message and field name the driver reads or writes** (`thread/tokenUsage/updated`'s
   `last` and `total`, `account/rateLimits/updated`'s `primary` and `secondary` with

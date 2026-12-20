@@ -23,7 +23,10 @@ defmodule ForgeCore.WorkerProtocol do
   Windows worker by the range alone, 20 against at most 19, rather than counting it a Linux machine and
   handing it Linux jobs (`worker-channel.md` § Protocol 20, `docs/design/worker-windows.md`). **21 is
   when a machine learned to hand an agent forge's MCP server** in place of the archive folder, which
-  only an agent job and a conversation ask of it (`worker-channel.md` § Protocol 21).
+  only an agent job and a conversation ask of it (`worker-channel.md` § Protocol 21). **22 is when a
+  machine learned to compact a session and to report the size of a context**, asked of a job that
+  begins a carried start; the minimum did not move, so commands and fresh starts still run on 21
+  (`worker-channel.md` § Protocol 22).
   """
 
   @path Path.join(__DIR__, "../../priv/worker_protocol")

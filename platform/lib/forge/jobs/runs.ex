@@ -64,7 +64,10 @@ defmodule Forge.Jobs.Runs do
   @type figure :: %{
           required(:usage) => non_neg_integer(),
           optional(:tokens) => map() | nil,
-          optional(:claude_cost_usd) => Decimal.t() | nil
+          optional(:claude_cost_usd) => Decimal.t() | nil,
+          optional(:context_tokens) => non_neg_integer() | nil,
+          optional(:compacted_before) => non_neg_integer() | nil,
+          optional(:compacted_after) => non_neg_integer() | nil
         }
 
   @doc false
@@ -78,9 +81,21 @@ defmodule Forge.Jobs.Runs do
     %{
       usage: usage_of(harness["usage"]),
       tokens: if(is_map(harness["tokens"]), do: ForgeCore.Usage.normalize(harness["tokens"])),
-      claude_cost_usd: if(is_number(harness["cost_usd"]), do: to_decimal(harness["cost_usd"]))
+      claude_cost_usd: if(is_number(harness["cost_usd"]), do: to_decimal(harness["cost_usd"])),
+      # The sizes a run reports of its context, **kept only as the whole non-negative numbers they
+      # are**: a figure a worker got wrong is not a size, and `Forge.Jobs.Start` reads the latest
+      # one to decide whether a session is worth carrying on whole.
+      context_tokens: size(harness["context_tokens"]),
+      compacted_before: compaction_size(harness, "before"),
+      compacted_after: compaction_size(harness, "after")
     }
   end
+
+  defp compaction_size(%{"compaction" => %{} = compaction}, key), do: size(compaction[key])
+  defp compaction_size(_harness, _key), do: nil
+
+  defp size(n) when is_integer(n) and n >= 0, do: n
+  defp size(_not_a_size), do: nil
 
   defp usage_of(n) when is_integer(n) and n >= 0, do: n
   defp usage_of(_), do: 0
@@ -124,7 +139,10 @@ defmodule Forge.Jobs.Runs do
           [
             finished_at: now,
             tokens: figure[:tokens],
-            claude_cost_usd: figure[:claude_cost_usd]
+            claude_cost_usd: figure[:claude_cost_usd],
+            context_tokens: figure[:context_tokens],
+            compacted_before: figure[:compacted_before],
+            compacted_after: figure[:compacted_after]
           ] ++ resumed_set(opts)
       ] ++
         [inc: [usage: usage]]

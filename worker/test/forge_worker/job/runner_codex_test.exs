@@ -429,6 +429,38 @@ defmodule ForgeWorker.Job.RunnerCodexTest do
       refute File.exists?(Path.join(dir, "fake-run-2.auth.json"))
     end
 
+    # **Never across a compaction that has not happened** (`docs/design/credentials.md` § Swapping a
+    # credential in place): a thread is compacted inside the run's own process, so that process's
+    # limit is the compaction's. A swap would resume the thread without `:compact` and the work would
+    # run uncompacted, to be reported as a failed compaction at its end.
+    test "a limit that stops the compaction of the thread asks for no credential", context do
+      worker_token_hash()
+
+      harness_opts = [
+        codex_executable: stand_in_executable(:codex),
+        codex_version: "9.9.9",
+        credential: {:chatgpt_login, ~s({"tokens":{"refresh_token":"rt-secret"}})},
+        resume_session: "th-old",
+        compact: true
+      ]
+
+      pid =
+        run(
+          context,
+          "compact_limited",
+          asking(slice: ForgeWorker.Slice.Direct, harness_opts: harness_opts)
+        )
+
+      {:ok, result} = Runner.await(pid, 10_000)
+
+      refute_received {:asked, _request}
+      assert result.outcome == :error
+      assert result.harness["rate_limit"]["status"] == "rejected"
+      assert %{"step" => "compaction"} = result.harness["start_failed"]
+      # The run's own turn never began, on this login or another.
+      refute File.read!(Path.join(job_dir(result), "fake-thread.json")) =~ "turn/start"
+    end
+
     test "none to give ends it as a limited run", context do
       worker_token_hash()
       pid = run(context, "limited_until_swapped", asking(slice: ForgeWorker.Slice.Direct))

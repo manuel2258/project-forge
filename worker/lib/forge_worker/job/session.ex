@@ -34,18 +34,29 @@ defmodule ForgeWorker.Job.Session do
     recorded, and Codex does not.
   - Otherwise: restored, and resumed, with the run's baseline read from the restored file
     (`ForgeWorker.Job.Dir.session_cost/3`).
+
+  **An assignment with `"session_required": true` never starts cold**: an attempt told to carry a
+  session on, or to compact it, whose session cannot be put back answers `{:refused, reason}` where
+  each of the three cases above would have dropped the resume — a file that will not download, one
+  that is not the session's own or that another version wrote, a harness that cannot resume, and an
+  assignment that names no session at all (`docs/design/workflow-grammar-v1.md` § How a return starts).
   """
   @spec restore(map(), String.t(), String.t(), keyword(), module()) ::
-          {keyword(), map() | nil}
+          {keyword(), map() | nil} | {:refused, String.t()}
   def restore(assignment, job_dir, worktree, harness_opts, harness) do
     if Map.get(harness.capabilities(), :resume, true) do
       restore_session(assignment, job_dir, worktree, harness_opts, harness)
     else
       # A harness that cannot resume starts cold whatever the assignment says, and the prompt is
       # composed from `resume_session` being absent, so the two stay one value.
-      {Keyword.drop(harness_opts, [:resume_session, :fork_session]), nil}
+      required(assignment, "this harness cannot resume a session") ||
+        {Keyword.drop(harness_opts, [:resume_session, :fork_session]), nil}
     end
   end
+
+  # The refusal an assignment that requires its session turns a cold start into, or nil.
+  defp required(%{"session_required" => true}, why), do: {:refused, why}
+  defp required(_assignment, _why), do: nil
 
   defp restore_session(assignment, job_dir, worktree, harness_opts, harness) do
     case assignment["session"] do
@@ -62,7 +73,7 @@ defmodule ForgeWorker.Job.Session do
         end
 
       _none ->
-        {harness_opts, nil}
+        required(assignment, "the assignment names no session file") || {harness_opts, nil}
     end
   end
 
@@ -171,17 +182,30 @@ defmodule ForgeWorker.Job.Session do
   # `baseline/1` reads it only beside `:resume_session` (and `check_file/6` sets it only on the
   # path that keeps the resume), so it is dropped for the options' sake and no test can tell.
   defp cold(harness_opts, assignment, why) do
-    Log.line("session.unrestored", :warning, "starting cold rather than resuming: #{why}",
-      job_id: assignment["job_id"]
-    )
+    case required(assignment, why) do
+      {:refused, _why} = refused ->
+        Log.line("session.refused", :warning, "not starting: #{why}",
+          job_id: assignment["job_id"]
+        )
 
-    {Keyword.drop(harness_opts, [:resume_session, :fork_session, :session_cost_usd]), nil}
+        refused
+
+      nil ->
+        Log.line("session.unrestored", :warning, "starting cold rather than resuming: #{why}",
+          job_id: assignment["job_id"]
+        )
+
+        {Keyword.drop(harness_opts, [:resume_session, :fork_session, :session_cost_usd]), nil}
+    end
   end
 
   # A job's resume that finds nothing is re-queued cold by the platform, so it is left to find
   # what the machine holds. A conversation's is not re-queued — it has a person in it — so it
   # starts cold here, with the replay its spec carries for exactly this.
   defp unfetched(reason, harness_opts, %{"kind" => "chat"} = assignment),
+    do: cold(harness_opts, assignment, "could not fetch the session: #{inspect(reason)}")
+
+  defp unfetched(reason, harness_opts, %{"session_required" => true} = assignment),
     do: cold(harness_opts, assignment, "could not fetch the session: #{inspect(reason)}")
 
   defp unfetched(reason, harness_opts, assignment) do

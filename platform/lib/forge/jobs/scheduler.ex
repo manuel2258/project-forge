@@ -622,6 +622,11 @@ defmodule Forge.Jobs.Scheduler do
         wait(job, reason)
         0
 
+      # A carried start whose session is gone: `Jobs.assign/2` has ended the job in `error`, so
+      # there is nothing left to place and nothing to log as a fault of the scheduler's.
+      {:error, {:start_failed, _step, _why}} ->
+        0
+
       {:error, reason} ->
         Logger.error("could not assign job #{job.id}: #{inspect(reason)}")
         0

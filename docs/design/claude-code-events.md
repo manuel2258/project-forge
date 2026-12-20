@@ -72,7 +72,9 @@ variables (PATH, locale, proxies, Nix settings), a private HOME inside the job d
 `FORGE_JOB`, `FORGE_MEMORY_MAX` when the slice has a ceiling (`worker-tier.md` § The job slice),
 and exactly one of `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, and the project secrets the
 run holds, by their own names (`secrets.md` § Delivery) — none of them a name this list or the
-harness reads, which `ForgeCore.Secret` refuses on both ends. Secrets
+harness reads, which `ForgeCore.Secret` refuses on both ends. The worker also sets
+`DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` on every process (the second is
+explained under § Compaction and the size a run reports). Secrets
 are written at spawn to a file only root can read, which the unit is handed with `LoadCredential=`
 and the process loads itself (`worker-tier.md` § The job slice): never placed on a command line,
 never in the unit's environment, which systemd shows every user on the machine, and resolved at
@@ -493,10 +495,12 @@ expensive resource.
 **A job a person extended resumes its own session, not a fork** (`workflow-grammar-v1.md`
 § Extending a job). It is the same job, so the assignment carries `resume_session` and the session
 file as it does after a question, and the continuation opens by saying a person gave the job more
-room (`job-prompt.md` § The continuation prompt). A session that cannot be restored runs cold on the
-full prompt with the same opening added, and the worker's result says `resumed: false`, which is
-recorded on the run (`job_runs.resumed`) so the job page can say a run an extension reopened started
-without its session (it is false of a job's first run too, and the page says nothing of that).
+room (`job-prompt.md` § The continuation prompt). A session that cannot be restored **ends the job
+`error`** (ticket 119; it ran cold on the full prompt before): the person chose to carry the session
+on, and an agent told it is carrying on that is not would act on what it does not have. The
+assignment carries `session_required` and the worker refuses to start without the session, reporting
+`start_failed: {step: "session", reason}` in its result. `job_runs.resumed` stays recorded, and is
+false of a job's first run (`workflow-grammar-v1.md` § How a return starts).
 
 **What `--resume` needs is a file, and the file is carried.** Claude Code keeps a session as
 `$HOME/.claude/projects/<the working directory, each character not a letter or digit a dash>/<session_id>.jsonl`,
@@ -520,8 +524,11 @@ no longer sends it cold, and a session recorded with no version is restored too.
 on two releases and a fake API, which a future release can still overturn**: one that refuses an
 older file would fail or forget like any harness error, and nothing detects it
 (`docs/measurements.md` § Session resume, what was not verified). Codex keeps the exact match
-(`codex.md` § The version check). Anything else is a cold start: the worker drops the
-session, runs the full composed prompt, and logs `session.unrestored`. A file that fails to
+(`codex.md` § The version check). Anything else is a cold start **for a run that is not carrying a
+start**: the worker drops the session, runs the full composed prompt, and logs `session.unrestored`.
+A run that was told to carry one (`session_required`, § Compaction and the size a run reports) is
+refused instead and ends `error` with `start_failed`, because starting it cold would be the choice
+nobody made (`workflow-grammar-v1.md` § How a return starts). A file that fails to
 download, or that no run uploaded, leaves the resume to whatever the machine holds, which is the
 case this section used to be about: found on the machine that ran it, and not on any other.
 
@@ -550,13 +557,18 @@ or by running out of budget (`budget_exhausted`), the new job records the previo
 `jobs.resume_from_id`. Its first run restores the previous attempt's session and adds
 `--fork-session`, so it begins with its predecessor's conversation under a session id of its own,
 and the old one's file is untouched. Its continuation says it is a new attempt that came back, and
-why; `out/` is empty and every output is written again. A person's *Run again* never forks — it is
-a request to redo, and it is what a person reaches for after a failure — and neither does an
-attempt after one that ended `error`, `did_not_converge` or `cancelled`, which is started fresh so
-as not to carry on from whatever went wrong. No state forks another's session: a reviewer does
-not share the implementer's memory. Nor does an attempt fork one that was given other
+why; `out/` is empty and every output is written again. **That is `auto`'s rule**, which holds where
+the workflow says nothing or says `auto` (ticket 119, `workflow-grammar-v1.md` § How a return
+starts): an attempt after one that ended `error`, `did_not_converge` or `cancelled` is started fresh,
+so as not to carry on from whatever went wrong, and a person's *Run again* opens on *Fresh*, a
+request to redo that a person reaches for after a failure. `resume`, `compact` and a by-size value
+(`on_return`, a transition's `start`) carry the session after **any** ending, `fresh` never does, and
+a person's act may name its own — *Carry on* or *Compact* on Run again included. No state forks another's session: a reviewer does
+not share the implementer's memory. Nor does the engine fork one that was given other
 instructions — another prompt, after a re-pin moved it, or another preamble, after the platform's
-changed: the fork would remember the old ones and be told they were its own.
+changed: the fork would remember the old ones and be told they were its own. **A person may**: the
+form says the instructions changed and the attempt is told the ones it is given now are the ones that
+hold.
 
 **A budget stop is the one failure worth carrying on from**, and it is here because of what it is
 not: the three that start fresh each say something about the *work* — the agent could not reach an
@@ -592,12 +604,54 @@ open, and answerable from the costs the platform already records per job.
 re-queues it, so a resume the harness refuses is handled where it ends: the platform forgets the
 session (`Forge.Conversations.ended/4`), and the next reopen starts cold, with the replay.
 
+## Compaction and the size a run reports (ticket 119)
+
+**Compaction.** An attempt whose start is `compact` runs in two processes in one job directory and
+slice. The first resumes the previous attempt's session as a fork (`--resume <id> --fork-session`; an
+extension's compaction resumes the job's own session and forks nothing) and is given `/compact` as
+its whole prompt, in a prompt file; it ends before the second begins. The
+second resumes **the session the compaction left** (`--resume <compacted id>`, no fork) with the
+attempt's own prompt, composed after the compaction so the budget it prints has the compaction's
+tokens already taken off. Measured on Claude Code 2.1.348 against a fake API
+(`docs/measurements.md` § Compaction and account switch): `/compact` is accepted in prompt mode;
+the stream carries `system/status` (`compacting`), `system/init` with the new session id,
+`system/compact_boundary` (`compact_metadata.trigger`, `pre_tokens`, `post_tokens`), synthetic `user`
+lines that are the summary and the command's own output (`isSynthetic`, `isReplay` — the driver
+emits neither as `delivered`), and a `result` with `local_command: "compact"` whose `usage` is zero
+and whose real spend is in `model_usage_since_last_result`. The driver settles that spend as it
+does every result's (§ Usage, counted during the run), so a compaction's tokens are the attempt's own,
+and one that spends the whole budget ends the run `budget_exhausted` and starts nothing. The
+boundary is the event `job.harness.compacted` (`trigger`, `pre_tokens`, `post_tokens`), which is part
+of the job's stream and is swept with it when its ticket is archived (`storage.md` § Retention and
+archiving); what stays is the result's `compaction: {before, after}`, recorded on the run.
+
+**A compaction that fails** (a non-zero exit, `error_during_execution`, no boundary, a result with
+`is_error`) ends the run `error` with `start_failed: {step: "compaction", reason}`; nothing starts
+after it.
+
+**The size a run reports.** `context_tokens` in the result's `harness` is the context the run's
+last main-thread model call held: its `input_tokens` plus `cache_read_input_tokens` plus
+`cache_creation_input_tokens`. Subagent calls (`parent_tool_use_id` set) and a compaction's own are
+not it. It is recorded on the run (`job_runs.context_tokens`) when it is a non-negative integer, and
+a run that made no call reports none. A compaction's `before` and `after` are
+`job_runs.compacted_before` and `compacted_after`.
+
+**An account that stops a run.** Every Claude Code process is started with
+`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` so that an account switch, which would put a dialog where
+the harness waits for input no job can give, cannot stall one (the `CLAUDE_` prefix is already
+reserved for a job's environment: `ForgeCore.Secret`). **What an account's own stop looks like is
+not reproduced here** (`docs/measurements.md` § Compaction and account switch).
+
 ## Declared capabilities
 
 The driver module exports `capabilities/0` returning
 `%{resume: true, permission_prompting: false, budget_turns: true, budget_usd: true,
-streaming_input: true}`, so a second harness is a module with a different map. **Only one key is
-read.** The worker's runner refuses a streaming run on a driver without `streaming_input` rather
-than starting one that ignores every message. The map is also forwarded to the platform in the
-harness offer on `ready` and stored with the worker's `harness`, where nothing reads it; the other
-four keys are declarations nothing checks yet.
+streaming_input: true, compact: :process}`, so a second harness is a module with a different map.
+**Five keys are read.** `resume`, `resume_across_versions` and `session_layout` say how a session
+is restored (`ForgeWorker.Job.Session`). The worker's runner refuses a streaming run on a driver
+without `streaming_input` rather than starting one that ignores every message, and reads `compact` for an
+attempt that begins by compacting: `:process` (this driver) runs the compaction as a process of its
+own (§ Compaction and the size a run reports), `:thread` (Codex's) does it inside its conversation,
+and a driver that says nothing cannot, so the run ends `start_failed` rather than running without
+it. The map is also forwarded to the platform in the harness offer on `ready` and stored with the
+worker's `harness`, where nothing reads it; the other four keys are declarations nothing checks yet.

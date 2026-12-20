@@ -47,7 +47,7 @@ defmodule ForgeWeb.WayForward do
   alias Forge.Engine
   alias Forge.Tickets.Past
   alias ForgeCore.Workflow
-  alias ForgeWeb.Components.{MoreRoom, StepAccept}
+  alias ForgeWeb.Components.{MoreRoom, StartSwitch, StepAccept}
   alias ForgeWeb.Format
   alias ForgeWeb.Operator.{Actions, Decision, Drafts}
   alias Phoenix.Component
@@ -117,6 +117,7 @@ defmodule ForgeWeb.WayForward do
       retry: false,
       extend: nil,
       room: nil,
+      starts: nil,
       human_state: false,
       queue: nil,
       questions: {[], []},
@@ -292,7 +293,8 @@ defmodule ForgeWeb.WayForward do
       value: "to:" <> to,
       kind: :move,
       label: "Move to #{to}",
-      detail: ForgeWeb.TicketViews.leads(i.workflow, to) <> ran_suffix(i, to),
+      detail:
+        ForgeWeb.TicketViews.leads(i.workflow, to) <> ran_suffix(i, to) <> start_suffix(i, to),
       to: to,
       note: :optional,
       direct: true,
@@ -352,6 +354,13 @@ defmodule ForgeWeb.WayForward do
   defp ran_phrase(_kind, 0), do: "has not run yet"
   defp ran_phrase(_kind, n), do: "has run #{Format.counted(n, "time")}"
 
+  # How a move to `to` would begin, said at the end of its row where the page has read it.
+  defp start_suffix(%{starts: %{moves: moves}}, to), do: StartSwitch.short(moves[to])
+  defp start_suffix(_inputs, _to), do: ""
+
+  defp again_offer(%{starts: %{again: again}}), do: again
+  defp again_offer(_inputs), do: nil
+
   defp again_detail(%{past: nil, ticket: ticket}),
     do: "a new job in #{ticket.state}, from what it was handed last time"
 
@@ -367,7 +376,7 @@ defmodule ForgeWeb.WayForward do
           value: "again",
           kind: :again,
           label: "Run #{i.ticket.state} again",
-          detail: again_detail(i),
+          detail: again_detail(i) <> StartSwitch.short(again_offer(i)),
           to: i.ticket.state,
           note: if(i.room, do: :fields, else: :optional),
           fields: i.room && "again",
@@ -587,32 +596,64 @@ defmodule ForgeWeb.WayForward do
   def action("to:" <> to, params, ticket),
     do:
       {:action, "transition",
-       %{"ticket" => ticket.id, "to" => to, "jump" => "false", "note" => params["note"]}}
+       %{
+         "ticket" => ticket.id,
+         "to" => to,
+         "jump" => "false",
+         "note" => params["note"],
+         "start" => chosen(params)
+       }}
 
   def action("jump:" <> to, params, ticket),
     do:
       {:action, "transition",
-       %{"ticket" => ticket.id, "to" => to, "jump" => "true", "note" => params["note"]}}
+       %{
+         "ticket" => ticket.id,
+         "to" => to,
+         "jump" => "true",
+         "note" => params["note"],
+         "start" => chosen(params)
+       }}
 
   def action("again", params, ticket),
     do:
-      {:action, "retry", params |> Map.take(~w(note raise draft)) |> Map.put("ticket", ticket.id)}
+      {:action, "retry",
+       params
+       |> Map.take(~w(note raise draft))
+       |> put_chosen(params)
+       |> Map.put("ticket", ticket.id)}
 
   def action("extend", params, ticket),
     do:
       {:action, "extend",
        params
        |> Map.take(~w(tokens turns timeout note raise job draft))
+       |> put_chosen(params)
        |> Map.put("ticket", ticket.id)}
 
   def action("hand:" <> to, params, ticket),
-    do: {:action, "hand-back", %{"ticket" => ticket.id, "to" => to, "note" => params["note"]}}
+    do:
+      {:action, "hand-back",
+       %{"ticket" => ticket.id, "to" => to, "note" => params["note"], "start" => chosen(params)}}
 
   def action("keep-work", params, ticket),
     do: {:action, "keep-work", %{"ticket" => ticket.id, "job" => params["job"]}}
 
   def action("take-over", _params, ticket), do: {:action, "take-over", %{"ticket" => ticket.id}}
   def action(_nothing, _params, _ticket), do: nil
+
+  # How the attempt begins, as the person chose it: the word the switch was left on is no choice at
+  # all (`start_opened` is what it was drawn on), so the workflow's own rule decides, under the
+  # lock, with the ticket as it is then (`Forge.Jobs.Start.person_request/3`).
+  defp chosen(%{"start" => start, "start_opened" => start}), do: nil
+  defp chosen(params), do: params["start"]
+
+  defp put_chosen(taken, params) do
+    case chosen(params) do
+      nil -> taken
+      start -> Map.put(taken, "start", start)
+    end
+  end
 
   # -- the page's state ----------------------------------------------------------------------
 
@@ -1022,6 +1063,21 @@ defmodule ForgeWeb.WayForward do
         draft="ways-forward"
         prefix="way"
         project={@project}
+      >
+        <:start>
+          <StartSwitch.switch
+            offer={start_offer(@inputs, @picked)}
+            way={@picked.value}
+            drafts={@drafts}
+          />
+        </:start>
+      </MoreRoom.fields>
+
+      <StartSwitch.switch
+        :if={@picked[:fields] == nil and @picked.kind in [:move, :jump, :hand_back, :again]}
+        offer={start_offer(@inputs, @picked)}
+        way={@picked.value}
+        drafts={@drafts}
       />
 
       <Decision.commit_block
@@ -1054,6 +1110,25 @@ defmodule ForgeWeb.WayForward do
     </div>
     """
   end
+
+  @doc """
+  The offer the switch under a way is drawn from (`Forge.Jobs.Start.offer/5`), or nil where the way
+  starts no attempt of an agent: Extend's own, Run again's, a move's or a jump's by the state it
+  goes to, and a hand-back's by the step it names — where that is the state it rests in, a hand-back
+  that continues it is a run again.
+  """
+  @spec start_offer(map(), map()) :: map() | nil
+  def start_offer(inputs, %{kind: :extend}), do: inputs.extend && inputs.extend[:start]
+  def start_offer(%{starts: nil}, _way), do: nil
+  def start_offer(%{starts: starts}, %{kind: :again}), do: starts.again
+
+  def start_offer(%{starts: starts}, %{kind: :hand_back, here: true}), do: starts.again
+
+  def start_offer(%{starts: starts}, %{kind: kind, to: to})
+      when kind in [:move, :jump, :hand_back],
+      do: starts.moves[to]
+
+  def start_offer(_inputs, _way), do: nil
 
   attr :picked, :map, required: true
   attr :note, :string, required: true

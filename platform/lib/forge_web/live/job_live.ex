@@ -52,7 +52,7 @@ defmodule ForgeWeb.JobLive do
     WorkScreen
   }
 
-  alias ForgeWeb.Components.{Access, GrantSheet}
+  alias ForgeWeb.Components.{Access, GrantSheet, StartSwitch}
   alias ForgeWeb.Operator.{Decision, Drafts, Ways}
 
   @panes ~w(stream manifest wrote)
@@ -149,11 +149,51 @@ defmodule ForgeWeb.JobLive do
       steps: command_steps(job),
       build_copy: build_copy(ticket, job),
       failures: Stream.failures(job.id),
+      began: began(job),
+      start_failed: StartSwitch.failure(start_failed(job)),
       transcripts: WorkScreen.transcript_links(job, project, ticket),
       now: DateTime.utc_now()
     )
     |> load_log()
   end
+
+  # How the attempt began and who chose it (`ForgeWeb.Components.StartSwitch`), for a job that
+  # records it; nil for one that does not.
+  defp began(%{start: nil}), do: nil
+
+  defp began(job) do
+    start = %{
+      way: job.start,
+      chosen_by: job.start_by,
+      reason: job.start_reason,
+      size: job.start_size,
+      limit: job.start_limit,
+      compacted: Jobs.compaction(job),
+      transition: job.start_by == :transition && Jobs.entering_transition(job)
+    }
+
+    %{
+      how: StartSwitch.how(start),
+      why: StartSwitch.why(start),
+      by: StartSwitch.chosen_by(start, chooser(job))
+    }
+  end
+
+  # What the worker or the check said when the attempt's start failed: kept on the finish, as
+  # `start_failed`'s step and reason.
+  defp start_failed(%{outcome: :error, id: id}) do
+    case Events.latest_for_job(id, "job.finished") do
+      %{payload: %{"start_failed" => %{} = failed}} -> failed
+      _none -> nil
+    end
+  end
+
+  defp start_failed(_job), do: nil
+
+  defp chooser(%{start_by: :person, start_user_id: id}) when is_binary(id),
+    do: Forge.Accounts.addresses([id])[id]
+
+  defp chooser(_job), do: nil
 
   defp command_steps(%{kind: :command, status: :finished, id: id}), do: Jobs.command_steps(id)
   # Reported with the result, so a command that has not ended has none to show yet.
@@ -937,6 +977,16 @@ defmodule ForgeWeb.JobLive do
           <.fact_list id="job-facts" dense>
             <:fact label="state">{@job.state}</:fact>
             <:fact label="attempt">#{@job.attempt}</:fact>
+            <:fact :if={@began} label="began">
+              <span id="job-began">{@began.how}</span>
+              <span :if={@began.why} class="job-dim"> · {@began.why}</span>
+            </:fact>
+            <:fact :if={@began} label="chosen by">
+              <span id="job-chosen-by">{@began.by}</span>
+            </:fact>
+            <:fact :if={@start_failed} label="start failed">
+              <span id="job-start-failed" class="text-warning">{@start_failed}</span>
+            </:fact>
             <:fact label="started">{started(@job, @runs, @now)}</:fact>
             <%!-- The ceiling beside the figure and named as what it bounds: per run. A spec made
                   without a budget — a fixture's, a look's — has none to name. --%>

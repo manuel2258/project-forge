@@ -74,7 +74,14 @@ file the worker uploaded — its store key, the Claude Code version that wrote i
 running total when it did, which the resumed run's cost is reported less — which a resume
 on another machine puts back; `design/claude-code-events.md` § Resume), `resume_from_id` (the
 previous attempt of the state whose session a new attempt forks, set when the ticket came back to
-a state that attempt finished in, and cleared when a resume is refused), `restart_id` (the
+a state that attempt finished in, and cleared when a resume is refused; since ticket 119 it is
+the attempt a carried `start` carries on from), `start` (`fresh`, `resume` or `compact`: how the
+attempt began), `start_by` (`first`, `transition`, `state`, `defaults`, `auto`, `person` or `engine`),
+`start_reason` (`below`, `at_or_above`, `no_size`, `ended`, `nothing_to_carry`,
+`instructions_changed`), `start_size` (the previous attempt's context, tokens) and, for a person's
+choice, `start_user_id`, `start_token_id`, `start_via_token_id` (`workflow-grammar-v1.md` § How a
+return starts; `job_runs` gains `context_tokens`, `compacted_before` and `compacted_after`, and
+`job_extensions` its own `start`, `start_by`, `start_reason` and `start_size`), `restart_id` (the
 `ticket_restarts` row of a person's *Run again* that made this job, or that released it from hold;
 null for every job a transition made), `worker_id` (nullable),
 `credential_id` (the inference credential its current or last run spent, nullable until it first

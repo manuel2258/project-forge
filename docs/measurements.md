@@ -690,3 +690,28 @@ default minute. Each item, with what showed it:
   channel crashed with it, and machine `5ec19979` was destroyed by the sweep in the same second it
   rejoined. That is this host, not the design — but the sweep and a join are not ordered, and
   under a stalled database a machine that has just joined can be swept as unreachable.
+
+### Compaction and account switch (ticket 119, Claude Code 2.1.348)
+
+Measured 2026-12-19 on 2.1.348 against a fake API (a local server answering the messages endpoint),
+with a scratch `HOME`, in prompt mode (`-p`). **What it found:**
+
+- **`/compact` works in prompt mode**: `claude -p /compact --resume <id> --fork-session` compacts the
+  forked session and exits 0. The stream is `system/status` (`compacting`), `system/init` with the
+  new session id, `system/compact_boundary` with `compact_metadata` (`trigger: "manual"`,
+  `pre_tokens`, `post_tokens`), synthetic `user` lines (`isSynthetic`) holding the summary and the
+  command's own output (`isReplay`, `local_command_run`), and a `result` with
+  `local_command: "compact"`, `num_turns: 0` and **an all-zero `usage`** — the summarising call is in
+  `model_usage_since_last_result`, keyed by model, which the driver turns into a `usage` event.
+- **A compaction that fails** exits 1 with a `result` of `subtype: "error_during_execution"`,
+  `is_error: true` and the reason in `result`, and no boundary.
+- **The session it leaves is a new id**, which the run's own process resumes (`--resume <id>`).
+- **`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`** is set on every Claude Code process. **What an account's
+  own stop looks like was not reproduced**: no real account was switched here, so the variable is a
+  precaution read from the documentation, not a measured cure.
+- **Codex 0.178.0**: `thread/compact/start`, `thread/compacted` and a `contextCompaction` item were
+  read from the app-server's generated schema; nothing was run against OpenAI.
+
+Not measured: a compaction of a real session against the real API (its size, its time, what the
+summary keeps), and the figure `auto`'s 150k threshold should have — it is a first guess.
+

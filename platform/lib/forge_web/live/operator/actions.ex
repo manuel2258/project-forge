@@ -114,7 +114,7 @@ defmodule ForgeWeb.Operator.Actions do
   # refused rather than taken as the other kind (`Forge.Engine.choose/4`). The caller's own
   # options win: the queue's `jump: false` is not something a crafted event can undo.
   defp act("transition", %{"ticket" => id, "to" => to} = params, socket, opts) do
-    opts = Keyword.merge(kind_option(params), opts)
+    opts = Keyword.merge(kind_option(params) ++ [start: params["start"]], opts)
 
     with {:ok, ticket} <- Operator.transition(ticket(id), user(socket), to, opts) do
       if opts[:jump] == true,
@@ -155,7 +155,9 @@ defmodule ForgeWeb.Operator.Actions do
   # Run again takes the note the new attempt arrives with and, where the ticket's cap is short, the
   # raise (`docs/design/workflow-grammar-v1.md` § Running a state again).
   defp act("retry", %{"ticket" => id} = params, socket) do
-    opts = [note: params["note"], raise: params["raise"]] ++ ForgeWeb.Attaching.opts(params)
+    opts =
+      [note: params["note"], raise: params["raise"], start: params["start"]] ++
+        ForgeWeb.Attaching.opts(params)
 
     with {:ok, ticket} <- Operator.retry(ticket(id), user(socket), opts) do
       {:ok, "Running #{ticket.state} again"}
@@ -173,7 +175,7 @@ defmodule ForgeWeb.Operator.Actions do
              user(socket),
              job_id,
              attrs,
-             ForgeWeb.Attaching.opts(params)
+             [start: params["start"]] ++ ForgeWeb.Attaching.opts(params)
            ) do
       {:ok, "Extended #{ticket.state}"}
     end
@@ -267,6 +269,7 @@ defmodule ForgeWeb.Operator.Actions do
            Operator.hand_back(ticket(id), user(socket),
              to: to,
              note: params["note"],
+             start: params["start"],
              via: :page
            ),
          do: {:ok, "Handed back to #{to}"}

@@ -32,13 +32,15 @@ defmodule ForgeWorker.Job.Meter do
   defstruct counted: %{},
             streamed: %{input: 0, cache_write: 0, cache_read: 0, output: 0},
             settled: %{input: 0, cache_write: 0, cache_read: 0, output: 0},
-            streamed_at_settle: %{input: 0, cache_write: 0, cache_read: 0, output: 0}
+            streamed_at_settle: %{input: 0, cache_write: 0, cache_read: 0, output: 0},
+            context: nil
 
   @type t :: %__MODULE__{
           counted: %{String.t() => Usage.tokens()},
           streamed: Usage.tokens(),
           settled: Usage.tokens(),
-          streamed_at_settle: Usage.tokens()
+          streamed_at_settle: Usage.tokens(),
+          context: pos_integer() | nil
         }
 
   @doc "A meter that has counted nothing."
@@ -47,7 +49,8 @@ defmodule ForgeWorker.Job.Meter do
 
   @doc "Takes one `usage` event's payload into the count."
   @spec observe(t(), map()) :: t()
-  def observe(%__MODULE__{} = meter, %{message_id: id, tokens: tokens}) when is_binary(id) do
+  def observe(%__MODULE__{} = meter, %{message_id: id, tokens: tokens} = payload)
+      when is_binary(id) do
     seen = Usage.normalize(Map.get(meter.counted, id))
     now = Usage.normalize(tokens)
 
@@ -59,7 +62,8 @@ defmodule ForgeWorker.Job.Meter do
     %{
       meter
       | counted: Map.put(meter.counted, id, kept),
-        streamed: Usage.add(meter.streamed, added)
+        streamed: Usage.add(meter.streamed, added),
+        context: context(meter.context, payload, kept)
     }
   end
 
@@ -68,6 +72,30 @@ defmodule ForgeWorker.Job.Meter do
   end
 
   def observe(%__MODULE__{} = meter, _payload), do: meter
+
+  # **The context of the last call the main thread made**: fresh input plus cache read plus cache
+  # write — what the model was handed, and so how much of its window the session fills
+  # (`docs/design/workflow-grammar-v1.md` § How a return starts). A subagent's call (a
+  # `parent_tool_use_id`) is counted in the usage and is not the session's context, and nor is a
+  # settlement (a result's spend, a compaction's included), which is no call and never reaches here.
+  # A call that carries no input at all — the first line of a stream, before the call's usage is
+  # known — does not replace a size already seen.
+  defp context(previous, payload, kept) do
+    size = kept.input + kept.cache_read + kept.cache_write
+
+    cond do
+      Map.get(payload, :parent_tool_use_id) != nil -> previous
+      size > 0 -> size
+      true -> previous
+    end
+  end
+
+  @doc """
+  The context of the last model call the main thread made, or nil when none was made
+  (`docs/design/claude-code-events.md` § The size a run reports).
+  """
+  @spec context(t()) :: pos_integer() | nil
+  def context(%__MODULE__{context: context}), do: context
 
   @doc "Weighted tokens counted so far."
   @spec usage(t()) :: non_neg_integer()

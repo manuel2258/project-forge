@@ -618,8 +618,8 @@ defmodule ForgeWeb.ExtendLiveTest do
     test "a requeued run lets go of its extension, and the cold run that follows takes it", ctx do
       %{conn: conn, project: project, ticket: ticket, job: job, user: user, worker: worker} = ctx
       {:ok, _} = Forge.Operator.extend(ticket, user, job.id, %{"tokens" => "1M"})
-      assignment = Tickets.get!(ticket.id) |> pending_of() |> FakeWorker.assign(worker)
-      {:ok, _} = FakeWorker.finish(assignment, "no_start")
+      _assignment = Tickets.get!(ticket.id) |> pending_of() |> FakeWorker.assign(worker)
+      {:ok, _} = Jobs.requeue(job.id, :worker_lost)
       again(ticket, worker, %{"resumed" => false})
 
       {:ok, view, _html} =

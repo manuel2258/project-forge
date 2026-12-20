@@ -273,6 +273,7 @@ defmodule ForgeCore.Workflow.Validator do
         budget: command.budget,
         # Each command has its own `timeout`; the state has no run of its own to time.
         timeout: command.timeout_ms,
+        on_return: command.on_return,
         may_invoke: command.may_invoke,
         # Each command brings its own, as it brings its own `env` (`docs/design/secrets.md`).
         secrets: command.secrets,
@@ -323,6 +324,7 @@ defmodule ForgeCore.Workflow.Validator do
         # Nothing runs, so there is nothing to size — and a declaration nothing reads is one the
         # author believes is doing something.
         resources: human.resources,
+        on_return: human.on_return,
         # Nor does it run on any machine: the same reason, the same message.
         os: human.os,
         exit: human.exit,
@@ -384,7 +386,17 @@ defmodule ForgeCore.Workflow.Validator do
           )
         ]
 
-    budget ++ timeout ++ may_invoke ++ exit ++ chat_produces(path, step)
+    on_return =
+      if step.on_return == nil,
+        do: [],
+        else: [
+          Error.new(
+            Error.join(path, "on_return"),
+            "not allowed on a chat step: a conversation is opened by a person, not returned to"
+          )
+        ]
+
+    budget ++ timeout ++ may_invoke ++ exit ++ on_return ++ chat_produces(path, step)
   end
 
   defp state_shape(path, %State{} = job) do
@@ -1537,8 +1549,27 @@ defmodule ForgeCore.Workflow.Validator do
         else: []
       ),
       if(from, do: when_errors(workflow, path, from, transition), else: []),
-      if(from, do: approve_errors(workflow, path, from, transition), else: [])
+      if(from, do: approve_errors(workflow, path, from, transition), else: []),
+      start_errors(path, to, transition)
     ])
+  end
+
+  # A `start` says how a new attempt of the target begins, so the target has to run an agent: a
+  # command, a human, an update or a merge step has no session to carry, and a chat step's
+  # conversation is opened by a person, not forked (`docs/design/workflow-grammar-v1.md` § How a
+  # return starts).
+  defp start_errors(_path, _to, %Transition{start: nil}), do: []
+  defp start_errors(_path, nil, _transition), do: []
+
+  defp start_errors(path, %State{} = to, %Transition{}) do
+    if State.job?(to) and not State.chat?(to),
+      do: [],
+      else: [
+        Error.new(
+          Error.join(path, "start"),
+          "not allowed on a transition into #{inspect(to.name)}: it does not run an agent"
+        )
+      ]
   end
 
   # An update step's edge is checked by `update_steps/1`, in words of its own: it is neither a

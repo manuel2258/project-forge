@@ -222,6 +222,18 @@ defmodule Forge.TakeoverTest do
       assert id == other.id
     end
 
+    test "a start is refused while an ordinary hold stays on, which a release would not carry",
+         context do
+      %{ticket: ticket, user: user} = context
+      {:ok, held} = Operator.hold(ticket, user)
+      {:ok, taken} = Operator.take_over(held, user)
+
+      assert {:error, {:start, :held, []}} = Operator.hand_back(taken, user, start: "fresh")
+      assert fresh(ticket).held_at
+      assert fresh(ticket).takeover_id
+      assert events(ticket, "ticket.handed_back") == []
+    end
+
     test "records no version when the branch has not moved", context do
       %{ticket: ticket, user: user} = context
       {:ok, taken} = Operator.take_over(ticket, user)

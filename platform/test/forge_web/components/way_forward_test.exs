@@ -294,6 +294,23 @@ defmodule ForgeWeb.WayForwardTest do
                WayForward.action("again", %{"ticket" => "other"}, @ticket_ref)
     end
 
+    # The word the switch was left on is no choice (`start_opened` is what it was drawn on), so the
+    # workflow's own rule decides; any other word is the person's.
+    test "carries how it starts only when it was chosen" do
+      press = fn way, start, opened ->
+        WayForward.action(way, %{"start" => start, "start_opened" => opened}, @ticket_ref)
+      end
+
+      assert {:action, "retry", %{"start" => "resume"}} = press.("again", "resume", "fresh")
+      assert {:action, "retry", params} = press.("again", "fresh", "fresh")
+      refute Map.has_key?(params, "start")
+
+      assert {:action, "transition", %{"start" => "compact"}} = press.("to:x", "compact", "auto")
+      assert {:action, "transition", %{"start" => nil}} = press.("jump:x", "auto", "auto")
+      assert {:action, "hand-back", %{"start" => "fresh"}} = press.("hand:x", "fresh", "auto")
+      assert {:action, "extend", %{"start" => "compact"}} = press.("extend", "compact", "resume")
+    end
+
     test "is nothing for a way that is nothing" do
       assert WayForward.action("nonsense", %{}, @ticket_ref) == nil
       assert WayForward.action(nil, %{}, @ticket_ref) == nil

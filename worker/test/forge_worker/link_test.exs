@@ -1212,6 +1212,111 @@ defmodule ForgeWorker.LinkTest do
       end
     end
 
+    # `docs/design/workflow-grammar-v1.md` § How a return starts: an attempt told to carry a session on
+    # (`session_required`) never starts cold, and ends as an error that says so with nothing started.
+    test "a carried start whose session is not the file's own ends as an error, with no harness",
+         context do
+      %{client: client, origin: origin, root: root} = context
+
+      store_serving(%{
+        "/store/job/j0/session-x/1.jsonl" =>
+          ~s({"type":"system","subtype":"init","session_id":"sess-42"}\n)
+      })
+
+      job =
+        session_job(origin, %{
+          "resume_session" => "sess-42",
+          "fork_session" => true,
+          "session_required" => true,
+          "session" => carried()
+        })
+
+      result = run_job(client, job)
+
+      assert result["outcome"] == "error"
+
+      assert result["reason"] =~
+               "the session could not be reopened: the file is not session sess-42's own"
+
+      assert result["harness"]["start_failed"] == %{
+               "step" => "session",
+               "reason" => "the file is not session sess-42's own"
+             }
+
+      refute File.exists?(Path.join([root, "jobs", job["job_id"], "fake-args.txt"]))
+    end
+
+    test "a carried start whose session will not download ends as an error too", context do
+      %{client: client, origin: origin} = context
+      store_serving(%{})
+
+      job =
+        session_job(origin, %{
+          "resume_session" => "sess-42",
+          "session_required" => true,
+          "session" => carried()
+        })
+
+      result = run_job(client, job)
+
+      assert result["outcome"] == "error"
+      assert result["harness"]["start_failed"]["step"] == "session"
+      assert result["harness"]["start_failed"]["reason"] =~ "could not fetch the session"
+    end
+
+    test "a carried start whose session is there resumes it as a start does not require",
+         context do
+      %{client: client, origin: origin, root: root} = context
+      store_serving(%{"/store/job/j0/session-x/1.jsonl" => @session})
+
+      job =
+        session_job(origin, %{
+          "resume_session" => "sess-42",
+          "session_required" => true,
+          "session" => carried()
+        })
+
+      result = run_job(client, job)
+
+      assert result["documents"]["plan.md"]["raw"] =~ "Remembered PELICAN."
+      assert job_file(root, job, "fake-args.txt") =~ "--resume sess-42"
+    end
+
+    # The spec's start says the run compacts: the first process is given `/compact`, on the forked
+    # session, and what it reports comes back in the result.
+    test "a start that says compact has the session compacted before the run", context do
+      %{client: client, origin: origin, root: root} = context
+      store_serving(%{"/store/job/j0/session-x/1.jsonl" => @session})
+
+      job =
+        origin
+        |> assignment(scenario: "compacts")
+        |> then(&put_in(&1, ["spec", "job_id"], &1["job_id"]))
+        |> put_in(["store", "session_prefix"], "x/")
+        |> put_in(["store", "session_token"], "session-token")
+        |> put_in(["spec", "budget"], %{"turns" => 40, "tokens" => 2_000_000})
+        |> put_in(["spec", "start"], %{
+          "way" => "compact",
+          "previous_attempt" => 1,
+          "previous_ended" => "converged",
+          "size" => 412_000
+        })
+        |> Map.merge(%{
+          "resume_session" => "sess-42",
+          "fork_session" => true,
+          "session_required" => true,
+          "session" => carried()
+        })
+
+      result = run_job(client, job)
+
+      assert job_file(root, job, "fake-run-1.prompt") == "/compact"
+      assert job_file(root, job, "fake-run-1.args") =~ "--resume sess-42 --fork-session"
+      assert job_file(root, job, "fake-run-2.args") =~ "--resume sess-compacted"
+      assert result["harness"]["compaction"] == %{"before" => 412_000, "after" => 31_000}
+      assert result["harness"]["context_tokens"] == 6400
+    end
+
     # Codex's rollout is carried the same way, and its version rule is the old one: the exact
     # release that wrote it (`docs/design/codex.md` § The version check).
     for {version, resumes?} <- [{"9.9.9", true}, {"1.0.0", false}, {nil, false}] do

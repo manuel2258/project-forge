@@ -1806,4 +1806,170 @@ defmodule ForgeWorker.Job.RunnerTest do
       refute inspect(result) =~ "key-two-SECRET"
     end
   end
+
+  # `docs/design/workflow-grammar-v1.md` § How a return starts: a start told to compact runs the
+  # compaction as a process of its own, then the run on what it left.
+  describe "compacting the session before the run's own work" do
+    defp compacting(extra \\ []) do
+      start = %{
+        "way" => "compact",
+        "previous_attempt" => 1,
+        "previous_ended" => "converged",
+        "instructions_changed" => false,
+        "size" => 412_000
+      }
+
+      job = %{spec() | attempt: 2, start: start, budget: %{turns: 40, tokens: 2_000_000}}
+
+      Keyword.merge(
+        [
+          spec: job,
+          harness_opts: [
+            executable: stand_in_executable(:claude),
+            credential: {:api_key, "secret-key"},
+            resume_session: "sess-prior",
+            fork_session: true,
+            compact: true
+          ]
+        ],
+        extra
+      )
+    end
+
+    defp ran(result, name), do: result |> job_dir() |> Path.join(name) |> File.read!()
+
+    test "the compaction forks the session and the run goes on in the compacted one", context do
+      pid = run(context, "compacts", compacting())
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :converged
+      assert ran(result, "fake-run-1.args") =~ "--resume sess-prior --fork-session"
+      assert ran(result, "fake-run-1.prompt") == "/compact"
+
+      # The run's own process resumes what the compaction left, not the session it forked from, and
+      # does not fork it again.
+      assert ran(result, "fake-run-2.args") =~ "--resume sess-compacted"
+      refute ran(result, "fake-run-2.args") =~ "--fork-session"
+      assert ran(result, "fake-run-2.args") =~ "--max-turns 40"
+
+      told = ran(result, "fake-run-2.prompt")
+      assert told =~ "# A new attempt of `planning`"
+      assert told =~ "It was compacted before you began"
+      assert told =~ "That attempt finished with an outcome it declared."
+    end
+
+    test "reports the sizes, the compaction's tokens as the run's own and the last call's context",
+         context do
+      pid = run(context, "compacts", compacting())
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.harness["compaction"] == %{"before" => 412_000, "after" => 31_000}
+      # 400000 fresh input + 3000 output * 5 by the compaction, and the run's own 5100.
+      assert result.harness["usage"] == 400_000 + 15_000 + 5100
+
+      # The main thread's call (1000 + 400 + 5000); the subagent's and the compaction's are not it.
+      assert result.harness["context_tokens"] == 6400
+      # Taken off the budget the run's own process is given.
+      assert ran(result, "fake-run-2.prompt") =~ "- Weighted tokens: 1585k"
+    end
+
+    test "what a compaction writes into the session is not an event, and its boundary is one",
+         context do
+      pid = run(context, "compacts", compacting())
+      {:ok, _result} = Runner.await(pid, 30_000)
+
+      sent = events()
+      refute Enum.any?(sent, &(&1.type == "job.harness.delivered"))
+
+      assert [%{payload: %{pre_tokens: 412_000, post_tokens: 31_000, trigger: "manual"}}] =
+               Enum.filter(sent, &(&1.type == "job.harness.compacted"))
+    end
+
+    test "a compaction that fails ends the run as an error naming it, and nothing starts after it",
+         context do
+      pid = run(context, "compact_fails", compacting())
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :error
+      assert result.reason == "the compaction failed: compaction refused"
+
+      assert result.harness["start_failed"] == %{
+               "step" => "compaction",
+               "reason" => "compaction refused"
+             }
+
+      refute Map.has_key?(result.harness, "compaction")
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    # A swap resumes the session without `:compact`: the work would have run on the uncompacted one
+    # and the run then been reported as a failed compaction.
+    test "a limit that stops the compaction ends the run as the failed compaction it is, with no swap",
+         context do
+      test_pid = self()
+      ask = fn request -> send(test_pid, {:asked, request}) end
+      pid = run(context, "compact_limited", compacting(ask_credential: ask))
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      refute_received {:asked, _request}
+      assert result.outcome == :error
+      assert result.harness["start_failed"]["step"] == "compaction"
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    # Each of what makes a compaction well done is asked on its own: a boundary, a success result and
+    # one that is not an error. Without any of them the run is a failed compaction, not a run that
+    # went on as if it had been.
+    for {scenario, what} <- [
+          {"compact_no_boundary", "that ends with no boundary"},
+          {"compact_error_subtype", "whose result is not a success"},
+          {"compact_is_error", "whose result is an error"}
+        ] do
+      test "a compaction #{what} ends the run as a failed one, and nothing starts after it",
+           context do
+        pid = run(context, unquote(scenario), compacting())
+        {:ok, result} = Runner.await(pid, 30_000)
+
+        assert result.outcome == :error
+        assert result.harness["start_failed"]["step"] == "compaction"
+        refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+      end
+    end
+
+    test "a compaction that spends the budget ends the run out of it, without starting the run",
+         context do
+      job = %{compacting()[:spec] | budget: %{turns: 40, tokens: 400_000}}
+      pid = run(context, "compacts", compacting(spec: job))
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :budget_exhausted
+      assert result.exhausted == :tokens
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    # The compaction spent 400000 input + 3000 output * 5 = 415000, which is the whole budget and not
+    # past it: it is not killed for it, and what is left to run on is nothing.
+    test "a compaction that leaves nothing of the budget ends the run out of it, not as an error",
+         context do
+      job = %{compacting()[:spec] | budget: %{turns: 40, tokens: 415_000}}
+      pid = run(context, "compacts", compacting(spec: job))
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      assert result.outcome == :budget_exhausted
+      assert result.exhausted == :tokens
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+
+    test "a run that was not told to compact starts one process, whatever it resumes", context do
+      opts = compacting()
+      harness_opts = Keyword.delete(opts[:harness_opts], :compact)
+      pid = run(context, "compacts", Keyword.put(opts, :harness_opts, harness_opts))
+      {:ok, result} = Runner.await(pid, 30_000)
+
+      refute Map.has_key?(result.harness, "compaction")
+      refute Map.has_key?(result.harness, "start_failed")
+      assert ran(result, "fake-run-1.args") =~ "--resume sess-prior --fork-session"
+      refute File.exists?(Path.join(job_dir(result), "fake-run-2.args"))
+    end
+  end
 end

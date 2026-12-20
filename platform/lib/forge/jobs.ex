@@ -37,7 +37,7 @@ defmodule Forge.Jobs do
 
   alias Forge.Events.Event
   alias Forge.Git.{Tokens, Url}
-  alias Forge.Jobs.{Blobs, Commands, Extension, Extensions, Job, Run, Runs, Swap}
+  alias Forge.Jobs.{Blobs, Commands, Extension, Extensions, Job, Run, Runs, Start, Swap}
   alias Forge.Projects.Project
   alias Forge.Tickets.Ticket
   alias Forge.Workers.Worker
@@ -95,6 +95,11 @@ defmodule Forge.Jobs do
   # (`docs/design/worker-channel.md` § Protocol 20). The same number for both: they arrived together.
   @windows_protocol 20
 
+  # A run that carries a session on — resumes or compacts it — needs a worker that can compact and
+  # that refuses to start cold when told the session is required, and one that reports the size of
+  # a run's context (`docs/design/worker-channel.md` § Protocol 22, ticket 119).
+  @start_protocol 22
+
   # How many of the merges that landed on the default branch since a ticket's base an integrating
   # job is told about by name; the rest are counted (`docs/design/job-prompt.md` § Integrating the
   # default branch).
@@ -114,12 +119,12 @@ defmodule Forge.Jobs do
   the transition that is creating the job — and nil for the ticket's first state. It goes into the
   spec so the job is told why it is here (`docs/design/job-prompt.md` § How the job arrived).
 
-  `came_back: true` says a transition is creating the job, as opposed to a person asking for the
-  state again. The engine passes it on every transition, a state's first entry included, and
-  whether there is anything to come back to is `forkable/4`'s: a new attempt forks its
-  predecessor's harness session when that one finished with an outcome it declared or by running
-  out of budget, left a session to fork, and was given the same instructions
-  (`docs/design/claude-code-events.md` § Resume).
+  `start:` (an option) is the request for how the attempt begins (`Forge.Jobs.Start.request/3`):
+  what the workflow declares for the entry, or what a person chose in the act that made it. The
+  workflow's own when absent. `Forge.Jobs.Start.decide/2` turns it, with the previous attempt's
+  facts, into the way (fresh, resume or compact) and who chose it, and the job is written with
+  both (`docs/design/workflow-grammar-v1.md` § How a return starts). A carried start names the
+  attempt it carries on from in `resume_from_id`.
   """
   @spec put_create(
           Multi.t(),
@@ -148,27 +153,30 @@ defmodule Forge.Jobs do
            # job that fails on the machine, after a credential has been minted and a slice made.
            :ok <- Spec.validate(spec) do
         resources = resources(workflow, state_name)
+        request = opts[:start] || Start.resolve(workflow, state_name, nil)
+        facts = Start.facts(repo, ticket.id, state_name, spec.attempt, spec)
+        decision = Start.decide(request, facts)
 
         repo.insert(
-          Job.create_changeset(%Job{id: spec.job_id}, %{
-            kind: :workflow,
-            ticket_id: ticket.id,
-            project_id: ticket.project_id,
-            state: state_name,
-            attempt: spec.attempt,
-            harness:
-              resolve_harness(Workflow.state(workflow, state_name).harness, ticket.project_id),
-            resume_from_id:
-              if(Keyword.get(opts, :came_back, false),
-                do: forkable(repo, ticket.id, state_name, spec)
-              ),
-            restart_id: Keyword.get(opts, :restart_id),
-            spec: spec |> Spec.to_json() |> Jason.decode!(),
-            memory_max: resources.memory,
-            cores: resources.cores,
-            os: Workflow.os(workflow, state_name),
-            secret_names: Workflow.state(workflow, state_name).secrets
-          })
+          Job.create_changeset(
+            %Job{id: spec.job_id},
+            Map.merge(Start.columns(decision), %{
+              kind: :workflow,
+              ticket_id: ticket.id,
+              project_id: ticket.project_id,
+              state: state_name,
+              attempt: spec.attempt,
+              harness:
+                resolve_harness(Workflow.state(workflow, state_name).harness, ticket.project_id),
+              resume_from_id: decision.from,
+              restart_id: Keyword.get(opts, :restart_id),
+              spec: spec |> Spec.to_json() |> Jason.decode!(),
+              memory_max: resources.memory,
+              cores: resources.cores,
+              os: Workflow.os(workflow, state_name),
+              secret_names: Workflow.state(workflow, state_name).secrets
+            })
+          )
         )
       end
     end)
@@ -464,56 +472,86 @@ defmodule Forge.Jobs do
     end
   end
 
-  # The previous attempt of the state, if it is one a new attempt may fork: it finished having
-  # converged — its agent declared an outcome — or having run out of budget, and left a session
-  # and the file to restore it from. An attempt that ended any other way is not carried on from.
-  #
-  # **A budget stop is carried on from; `error`, `did_not_converge` and `cancelled` are not.**
-  # Each of those three says something about the work — the run broke, the agent could not reach
-  # an outcome, a person stopped it — and forking one carries that into the attempt meant to
-  # escape it. A budget stop says nothing about the work: the instructions were the same and the
-  # agent concluded nothing, it only ran out of room, so the fork's rule below still holds and
-  # the context the first attempt paid for is the thing worth keeping
-  # (`docs/design/claude-code-events.md` § Resume). What bounds a second attempt spending a
-  # second budget the same way is `max: 1` on the `budget_exhausted` self-loop, not this.
-  #
-  # **And it was given the same instructions.** A fork remembers the prompt its session began
-  # with and is told its instructions are the ones it was given, so a re-pin that moved the
-  # state's prompt, or a platform whose preamble changed, starts the new attempt fresh instead.
-  #
-  # `status == :finished` is an equivalent mutant: a row carries an outcome only once finished
-  # (`Job.progress_changeset/2`). Kept for what it says.
-  defp forkable(repo, ticket_id, state_name, %Spec{attempt: attempt} = spec) do
-    from(j in previous_attempt(ticket_id, state_name, attempt),
-      where:
-        j.status == :finished and j.outcome in [:converged, :budget_exhausted] and
-          not is_nil(j.harness_session_id) and not is_nil(j.session_blob),
-      select: j.id
+  @doc """
+  What a job's compaction took its context from and to, `%{before: n, after: n}`, or nil when none
+  of its runs compacted: the largest of each, where more than one did.
+  """
+  @spec compaction(Job.t()) :: %{before: non_neg_integer(), after: non_neg_integer()} | nil
+  def compaction(%Job{start: :compact, id: id}), do: compaction(id)
+  def compaction(%Job{}), do: nil
+
+  def compaction(job_id) when is_binary(job_id) do
+    Repo.one(
+      from r in Run,
+        where: r.job_id == ^job_id and not is_nil(r.compacted_before),
+        select: %{before: max(r.compacted_before), after: max(r.compacted_after)}
     )
-    |> given_the_same(spec)
-    |> repo.one()
+    |> case do
+      %{before: nil} -> nil
+      found -> found
+    end
+  end
+
+  @doc """
+  The transition that put the ticket in the state of `job` when the workflow's own `start` began it:
+  the latest `transition.taken` into the state (a jump is no transition) before the job was made,
+  as `%{from, to, outcome}`; nil where none is found. For the job page's *chosen by*.
+  """
+  @spec entering_transition(Job.t()) ::
+          %{from: String.t(), to: String.t(), outcome: String.t() | nil} | nil
+  def entering_transition(%Job{ticket_id: ticket_id, state: state, inserted_at: made}) do
+    # An event's time is to the second, a job's to the microsecond.
+    at = DateTime.truncate(made, :second)
+
+    Repo.all(
+      from e in Event,
+        where:
+          e.ticket_id == ^ticket_id and e.type == "transition.taken" and
+            fragment("?->>'to'", e.payload) == ^state and e.inserted_at <= ^at,
+        order_by: [desc: e.seq],
+        select: e.payload
+    )
+    |> Enum.find(&(&1["jump"] != true))
+    |> case do
+      nil -> nil
+      payload -> %{from: payload["from"], to: payload["to"], outcome: payload["outcome"]}
+    end
+  end
+
+  @doc """
+  What an attempt of `state_name` would be given as instructions now: the prompt read at the
+  ticket's pin and the preamble's hash — the two things a session began with that decide whether
+  it is carried on (`Forge.Jobs.Start`). Nil where the prompt cannot be read.
+  """
+  @spec instructions(Ticket.t(), Workflow.t(), String.t()) :: map() | nil
+  def instructions(%Ticket{} = ticket, %Workflow{} = workflow, state_name) do
+    repo_path = ticket.project_id |> Projects.get!() |> Projects.repo_path()
+
+    case read_prompt(
+           repo_path,
+           ticket.workflow_commit,
+           Workflow.state(workflow, state_name).prompt
+         ) do
+      {:ok, prompt} -> %{prompt: prompt, preamble_hash: Prompt.preamble_hash()}
+      {:error, _reason} -> nil
+    end
   end
 
   # The agent's attempt of `state_name` before attempt `attempt`, the one a fork carries on from
   # and a second review reads what changed since. An agent's own, not a command's: the commands
   # it invokes share its state's name and number their own attempts (`next_attempt/3`).
-  defp previous_attempt(ticket_id, state_name, attempt) do
+  @doc false
+  def previous_attempt(ticket_id, state_name, attempt) do
     from j in Job,
       where:
         j.ticket_id == ^ticket_id and j.state == ^state_name and j.kind == :workflow and
           j.attempt == ^(attempt - 1)
   end
 
-  defp given_the_same(query, %Spec{prompt: prompt, preamble_hash: preamble}) do
-    from j in query,
-      where:
-        fragment("(? ->> 'prompt') IS NOT DISTINCT FROM ?", j.spec, ^prompt) and
-          fragment("(? ->> 'preamble_hash') IS NOT DISTINCT FROM ?", j.spec, ^preamble)
-  end
-
   # An agent's attempts, not its commands': they share its state, and count their own
   # (`Forge.Jobs.Commands`).
-  defp next_attempt(repo, ticket_id, state_name) do
+  @doc false
+  def next_attempt(repo, ticket_id, state_name) do
     (repo.one(
        from j in Job,
          where: j.ticket_id == ^ticket_id and j.state == ^state_name and j.kind == :workflow,
@@ -741,7 +779,8 @@ defmodule Forge.Jobs do
     # Both caps are asked here, as they were when the runner was in-process: this is still the
     # one place every billed invocation passes. A ticket over its allowance is stuck before a
     # machine is spoken to, not after.
-    with :ok <- spend_gate(job, ticket),
+    with :ok <- session_gate(job),
+         :ok <- spend_gate(job, ticket),
          {:ok, credential} <- Credentials.for_job(job),
          {:ok, wire} <- sealed(credential, worker, job),
          {:ok, secrets} <- secrets_for(job, worker),
@@ -762,8 +801,71 @@ defmodule Forge.Jobs do
         Tokens.revoke_for_job(job.id)
         changed
 
+      # A carried start whose session is gone cannot begin, and does not begin fresh in its place:
+      # the job ends in `error` with what failed, as a worker's own refusal does
+      # (`docs/design/workflow-grammar-v1.md` § How a return starts).
+      {:error, {:start_failed, step, why}} = failed ->
+        fail(job.id, {:start_failed, step, why}, start_failed: %{"step" => step, "reason" => why})
+        failed
+
       {:error, reason} ->
         unassign(job, reason)
+    end
+  end
+
+  # **A carried start's session is looked for before anything is spent on it**: the attempt it
+  # carries on from (or, for an extension, the job's own) must still have the file the store holds.
+  # It can have gone since the act was taken — pruned, or packed or removed with its ticket
+  # (`docs/design/storage.md` § Retention and archiving) — and a start that cannot reopen it fails
+  # instead of going cold. Where the store answers anything but *here it is* for the key, the
+  # session is gone, whichever way: the same lookup its door answers 409 or 410 from.
+  defp session_gate(%Job{kind: :workflow} = job) do
+    case carried_source(job) do
+      nil ->
+        :ok
+
+      %Job{} = source ->
+        if Start.session_served?(source),
+          do: :ok,
+          else: {:error, {:start_failed, "session", "its file is no longer kept"}}
+
+      :gone ->
+        {:error, {:start_failed, "session", "the attempt it carries on from is gone"}}
+    end
+  end
+
+  defp session_gate(%Job{}), do: :ok
+
+  # The job whose session this run is to open, when this run opens a carried start: the previous
+  # attempt, or the job itself for the first run of an extension that carries it. `:gone` for an
+  # attempt that no longer exists; nil for a run that opens none.
+  defp carried_source(%Job{} = job) do
+    cond do
+      Start.required?(job) -> Repo.get(Job, job.resume_from_id) || :gone
+      extension_to_carry?(job) -> job
+      true -> nil
+    end
+  end
+
+  # Asked before the run is opened (the gate comes first): the extension that has had no run yet.
+  defp extension_to_carry?(%Job{} = job) do
+    case Extensions.current(job) do
+      %Extension{start: way} = extension when way in [:resume, :compact] ->
+        Extensions.first_run?(extension)
+
+      _none_or_unrecorded ->
+        false
+    end
+  end
+
+  # Asked once the run is open (`mark_started/3`): the run being built is the extension's first.
+  defp extension_first_run?(%Job{} = job) do
+    case Extensions.current(job) do
+      %Extension{start: way} = extension when way in [:resume, :compact] ->
+        not Extensions.later_run?(job, extension)
+
+      _none_or_unrecorded ->
+        false
     end
   end
 
@@ -1044,10 +1146,29 @@ defmodule Forge.Jobs do
       lease: lease_protocol(job),
       jump: jump_protocol(job),
       extension: extension_protocol(job),
+      start: start_protocol(job),
       os: os_protocol(job),
       script: script_protocol(job),
       usage: @usage_protocol
     ]
+
+  # Fresh starts and every job that carries nothing run on the protocol they always did: the gate
+  # is the way an attempt begins, so a ticket whose workflow never says `resume` or `compact` and
+  # whose agent states always start fresh stays on the minimum. An attempt that carries a session
+  # on, and a job with an extension that recorded a start, need 22 for every run it makes — a later
+  # run resumes the session the first one left, which a machine below 22 would also not know how
+  # to refuse to start cold.
+  defp start_protocol(%Job{kind: :workflow, start: way}) when way in [:resume, :compact],
+    do: @start_protocol
+
+  defp start_protocol(%Job{kind: :workflow, id: id}),
+    do:
+      if(Repo.exists?(from e in Extension, where: e.job_id == ^id and not is_nil(e.start)),
+        do: @start_protocol,
+        else: 0
+      )
+
+  defp start_protocol(%Job{}), do: 0
 
   defp os_protocol(%Job{os: :windows}), do: @windows_protocol
   defp os_protocol(%Job{}), do: 0
@@ -1303,11 +1424,23 @@ defmodule Forge.Jobs do
       {id, blob, fork} ->
         %{"resume_session" => id, "fork_session" => fork}
         |> Map.merge(session_ref(id, blob, job.id))
+        |> put_required(job)
 
       nil ->
         %{"resume_session" => nil}
     end
   end
+
+  # **A run that opens a carried start must reopen the session or fail**, and never start cold
+  # (`docs/design/workflow-grammar-v1.md` § How a return starts): the key tells the worker to refuse.
+  # Any other run of the job keeps what it has always done.
+  defp put_required(keys, %Job{kind: :workflow} = job) do
+    if Start.required?(job) or extension_first_run?(job),
+      do: Map.put(keys, "session_required", true),
+      else: keys
+  end
+
+  defp put_required(keys, %Job{}), do: keys
 
   defp session_ref(id, %{"key" => key} = blob, job_id) do
     %{
@@ -1334,8 +1467,8 @@ defmodule Forge.Jobs do
   (`docs/design/claude-code-events.md` § Resume):
 
   - a job's own session, when it has one — a resume after a question, a park, a rate limit;
-  - otherwise the previous attempt's, forked, when the job came back to a state that attempt
-    finished in (`jobs.resume_from_id`);
+  - otherwise the previous attempt's, forked, when the job begins by carrying it on — resuming or
+    compacting it (`jobs.resume_from_id`, `jobs.start`);
   - a conversation's own, forked, and only when a file was carried: a reopen is a new process
     whose turns are numbered from one again, and nothing re-queues a conversation whose resume
     finds nothing, so it never resumes on the chance the machine holds the session.
@@ -1350,8 +1483,9 @@ defmodule Forge.Jobs do
   def resume_source(%Job{harness_session_id: id, session_blob: blob}) when is_binary(id),
     do: {id, blob, false}
 
-  # `%{} = blob` is an equivalent mutant here: `resume_from_id` is set only to an attempt that had
-  # a session file (`forkable/4`), and nothing clears a workflow job's afterwards.
+  # A carried start names the attempt it carries on from, which had a session when it was decided
+  # (`Forge.Jobs.Start.decide/2`). Gone since, nothing is resumed here and `session_gate/1` has
+  # already failed the job; the nil is for a caller that asks without assigning.
   def resume_source(%Job{resume_from_id: from}) when is_binary(from) do
     case Repo.get(Job, from) do
       %Job{harness_session_id: id, session_blob: %{} = blob} when is_binary(id) ->
@@ -1688,7 +1822,13 @@ defmodule Forge.Jobs do
         budget: Map.put(stored.budget, :timeout_ms, timeout)
     }
 
-    spec = spec |> put_extension(job) |> lower_budget(job, ticket) |> put_access(job)
+    spec =
+      spec
+      |> put_extension(job)
+      |> put_start(job)
+      |> lower_budget(job, ticket)
+      |> put_access(job)
+
     {results, _logs} = Commands.results(job)
     {entered, _logs} = Commands.entered(job)
 
@@ -2069,6 +2209,25 @@ defmodule Forge.Jobs do
             }
         }
     end
+  end
+
+  # **How the run begins, for the run that opens a carried start only**: the extension's first run
+  # (the way its extension chose) or an attempt's first run on the session it carries on from. A
+  # later run of either holds a session of its own and resumes as any run does, so is told nothing
+  # of it. The worker compacts when it says `compact` (`docs/design/worker-channel.md`
+  # § Protocol 22), and the prompt says how the attempt began (`ForgeCore.Prompt`).
+  defp put_start(%Spec{extension: %{"later_run" => false}} = spec, %Job{} = job) do
+    case Extensions.current(job) do
+      %Extension{start: way, start_size: size} when way in [:resume, :compact] ->
+        %{spec | start: %{"way" => Atom.to_string(way), "size" => size}}
+
+      _none_or_unrecorded ->
+        spec
+    end
+  end
+
+  defp put_start(%Spec{} = spec, %Job{} = job) do
+    if Start.required?(job), do: %{spec | start: Start.spec_start(job)}, else: spec
   end
 
   # The job row's `spec` is written once and never rewritten — the invariant holds for what was
@@ -2504,7 +2663,7 @@ defmodule Forge.Jobs do
     do: job_id |> do_complete(result) |> pruned(job_id)
 
   defp do_complete(job_id, %Result{} = result) do
-    result = moved_without_outcome(result)
+    result = result |> moved_without_outcome() |> start_failed()
     job = get!(job_id)
     ticket = job.ticket_id && Tickets.get!(job.ticket_id)
     # What a swap of this run's credential already counted is not counted again
@@ -2555,12 +2714,34 @@ defmodule Forge.Jobs do
       stopped_by_limit(result) ->
         requeue_limited(job, ticket, result, swapped?)
 
+      # **A carried start the harness would not reopen is a failure and not a cold run**: an attempt
+      # that began by carrying a session on, and an extension's run on the job's own, end in
+      # `error` and say so (`docs/design/workflow-grammar-v1.md` § How a return starts). A resume
+      # inside a job, which has a session of its own, is still run fresh.
+      resume_failed?(job, result) and carried_run?(job) ->
+        record_and_follow_up(job, ticket, refused_start(result))
+
       resume_failed?(job, result) ->
         requeue_fresh(job, ticket, result)
 
       true ->
         record_and_follow_up(job, ticket, result)
     end
+  end
+
+  defp carried_run?(%Job{} = job), do: Start.required?(job) or extension_first_run?(job)
+
+  # **What the worker said of why it failed stays** (`Map.put_new`): a worker that refused the start
+  # itself (a session whose file failed its check, a compaction that did not happen) sends only
+  # `start_failed`, with no model, which reads like a harness that exited before it started. The
+  # words below are for a harness that did, which the worker could not have told.
+  defp refused_start(%Result{} = result) do
+    failed = %{
+      "step" => "session",
+      "reason" => "the harness would not reopen the session (it exited before it started)"
+    }
+
+    %{result | harness: Map.put_new(result.harness, "start_failed", failed)}
   end
 
   defp access_open?(%Job{kind: :workflow, status: status} = job)
@@ -2591,6 +2772,15 @@ defmodule Forge.Jobs do
 
   defp moved_without_outcome(%Result{} = result), do: result
 
+  # **A start that failed is an `error`, whatever else the worker said**: the session could not be
+  # reopened, or the compaction did not happen, and nothing of the attempt's own work was done
+  # (`docs/design/workflow-grammar-v1.md` § How a return starts).
+  defp start_failed(%Result{status: :finished, harness: harness} = result) do
+    if Start.failed(harness), do: %{result | outcome: :error}, else: result
+  end
+
+  defp start_failed(%Result{} = result), do: result
+
   # A job whose result is already in: it finished, **or it was extended since its latest start** —
   # the result of the run before a person's extension, sent again until acked and arriving after
   # the job was reopened. It was recorded when the job finished, and recording it now would finish
@@ -2620,6 +2810,11 @@ defmodule Forge.Jobs do
   # `refs/forge/kept/<job>`, and a requeue would resume the session and push over what arrived — the
   # stop is how a person learns where the work is (`docs/design/outside-work.md` § A job's push).
   defp stopped_by_limit(%Result{branch_moved: %{}}), do: nil
+
+  # **Never one whose start failed** (a compaction the limit stopped): the session it would be
+  # requeued on is the uncompacted one, and a requeue would resume it as a plain resume — the carried
+  # start done without what it asked for. It ends in `error`, naming the step, as a failed start does.
+  defp stopped_by_limit(%Result{harness: %{"start_failed" => %{}}}), do: nil
 
   defp stopped_by_limit(%Result{status: :finished, killed: nil, outcome: :error} = result),
     do: Credentials.blocks_until(result.harness["rate_limit"], DateTime.utc_now())
@@ -3158,11 +3353,18 @@ defmodule Forge.Jobs do
       # A failure reported twice, or after the result: finished is finished, and a second
       # follow-up would run the engine — or wake a command's parent — over a job already done.
       %Job{status: :finished} -> {:error, :already_recorded}
-      job -> fail_job(job, reason, opts[:steps])
+      job -> fail_job(job, reason, opts)
     end
   end
 
-  defp fail_job(job, reason, steps) do
+  # What a start that failed says on the event that ended the job: the step (`session` or
+  # `compaction`) and the reason, which the job page words (`docs/design/workflow-grammar-v1.md`
+  # § How a return starts).
+  defp put_start_failed(payload, nil), do: payload
+  defp put_start_failed(payload, %{} = failed), do: Map.put(payload, "start_failed", failed)
+
+  defp fail_job(job, reason, opts) do
+    steps = opts[:steps]
     ticket = job.ticket_id && Tickets.get!(job.ticket_id)
     attrs = fail_attrs(job)
 
@@ -3172,7 +3374,9 @@ defmodule Forge.Jobs do
     |> Events.log(:event, "job.finished", :system, %{
       ticket_id: job.ticket_id,
       job_id: job.id,
-      payload: %{"outcome" => attrs[:outcome], "reason" => inspect(reason)}
+      payload:
+        %{"outcome" => attrs[:outcome], "reason" => inspect(reason)}
+        |> put_start_failed(opts[:start_failed])
     })
     # A command that died at its fetch still shows where the time went (`Forge.Jobs.Steps`).
     |> Forge.Jobs.Steps.put(job, steps)
@@ -3590,7 +3794,7 @@ defmodule Forge.Jobs do
   end
 
   defp result_payload(%Result{} = result) do
-    %{
+    payload = %{
       "outcome" => result.outcome,
       "declared_outcome" => result.declared_outcome,
       "reason" => result.reason,
@@ -3609,6 +3813,10 @@ defmodule Forge.Jobs do
       "invalid" =>
         Map.new(result.invalid, fn {name, why} -> {name, ForgeCore.Error.to_text(why)} end)
     }
+
+    # Beside the harness's report, where a person looks for why a job ended: the step that failed
+    # to start the session, and why.
+    put_start_failed(payload, Start.failed(result.harness))
   end
 
   @doc """

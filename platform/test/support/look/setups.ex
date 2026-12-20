@@ -35,6 +35,7 @@ defmodule Forge.Look.Setups do
     "codex" => Forge.Look.Setups.Codex,
     "weighted_usage" => Forge.Look.Setups.WeightedUsage,
     "extend" => Forge.Look.Setups.Extend,
+    "return_start" => Forge.Look.Setups.ReturnStart,
     "templates" => Forge.Look.Setups.Templates,
     "usage" => Forge.Look.Setups.Usage,
     "usage_credentials" => Forge.Look.Setups.UsageCredentials,

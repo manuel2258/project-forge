@@ -16,7 +16,7 @@ defmodule ForgeWorker.FakeCodex do
 
   import ForgeWorker.StandIn
 
-  @parity ~w(success rotates rotates_then_fixes limit nohost huge linked linkdir limited_until_swapped)
+  @parity ~w(success rotates rotates_then_fixes limit nohost huge linked linkdir limited_until_swapped compact_limited)
 
   # Every scenario this module has a clause for, read from its own source (see `FakeClaude`): the
   # named clauses and the arms of the one that handles the rest, and `success`, which is what a
@@ -93,6 +93,15 @@ defmodule ForgeWorker.FakeCodex do
       line =~ ~s("method":"thread/start") or line =~ ~s("method":"thread/resume") ->
         File.write!(Path.join(job, "fake-thread.json"), line <> "\n", [:append])
         emit(~s({"id":#{id_of(line)},"result":{"thread":{"id":"th-fake"}}}))
+        turn
+
+      line =~ ~s("method":"thread/compact/start") ->
+        emit(~s({"id":#{id_of(line)},"result":{}}))
+        emit(~s({"method":"turn/started","params":{"turn":{"id":"t-c"}}}))
+
+        if env("FAKE_CODEX_SCENARIO") == "compact_limited",
+          do: scenario("compact_limited", job, 0)
+
         turn
 
       line =~ ~s("method":"turn/start") ->
@@ -214,6 +223,20 @@ defmodule ForgeWorker.FakeCodex do
 
       completed(turn)
     end
+  end
+
+  # The account's limit stops the compaction of a thread (the script's `thread/compact/start` arm,
+  # in `compact_limited`): its turn fails with the five-hour window full, and nothing follows.
+  defp scenario("compact_limited", _job, _turn) do
+    # Only the five-hour window is reported, full: with a second window after it the run's last
+    # report would be that one's, `allowed`, and the limit would not block.
+    emit(
+      ~s({"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":4102444800}}}})
+    )
+
+    emit(
+      ~s({"method":"turn/completed","params":{"turn":{"id":"t-c","status":"failed","error":{"message":"You have hit your usage limit"}}}})
+    )
   end
 
   defp scenario("limit", _job, _turn) do

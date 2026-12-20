@@ -96,9 +96,10 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
       assert args ==
                ~w(-p --output-format stream-json --verbose --max-turns 40 --permission-mode bypassPermissions)
 
-      assert Enum.take(env, 4) == [
+      assert Enum.take(env, 5) == [
                {"FORGE_JOB", "/jobs/j"},
                {"DISABLE_AUTOUPDATER", "1"},
+               {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1"},
                {"ANTHROPIC_API_KEY", {:secret, "k"}},
                {"CLAUDE_CODE_OAUTH_TOKEN", false}
              ]
@@ -466,7 +467,92 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
              # Measured on 2.1.330 and 2.1.332 against a local Messages API, in both directions
              # (`docs/measurements.md` § Session resume): the version that wrote a session file is
              # not what decides whether the next one reads it.
-             resume_across_versions: true
+             resume_across_versions: true,
+             # Measured on 2.1.348 (`docs/measurements.md` § Compaction and account switch): prompt
+             # mode honours `/compact`, which the runner starts as a process of its own.
+             compact: :process
            }
+  end
+
+  # `docs/design/claude-code-events.md` § Compaction: what `claude -p --resume <id> --fork-session
+  # "/compact"` says, as 2.1.348 said it against a local Messages API.
+  describe "a compaction's lines" do
+    test "the boundary is an event with both sizes, and a missing or odd size is nil" do
+      line =
+        ~s({"type":"system","subtype":"compact_boundary","session_id":"s","compact_metadata":{"trigger":"manual","pre_tokens":900005,"post_tokens":2947,"cumulative_dropped_tokens":1}})
+
+      assert [%{type: "compacted", payload: payload}] = ClaudeCode.parse_line(line)
+      assert %{trigger: "manual", pre_tokens: 900_005, post_tokens: 2947} = payload
+      assert payload.raw["session_id"] == "s"
+
+      assert [%{type: "compacted", payload: %{pre_tokens: nil, post_tokens: nil}}] =
+               ClaudeCode.parse_line(
+                 ~s({"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":-1,"post_tokens":"x"}})
+               )
+
+      assert [%{type: "compacted", payload: %{pre_tokens: nil}}] =
+               ClaudeCode.parse_line(~s({"type":"system","subtype":"compact_boundary"}))
+    end
+
+    test "the status lines stay notices, and what the compaction wrote into the session is no event" do
+      assert [%{type: "notice", payload: %{subtype: "status"}}] =
+               ClaudeCode.parse_line(
+                 ~s({"type":"system","subtype":"status","status":"compacting"})
+               )
+
+      summary =
+        ~s({"type":"user","message":{"role":"user","content":"This session is being continued"},"isSynthetic":true})
+
+      echo =
+        ~s({"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"isReplay":true,"local_command_run":{"command":"compact","args":""}})
+
+      assert ClaudeCode.parse_line(summary) == []
+      assert ClaudeCode.parse_line(echo) == []
+
+      # Any other user line is what it was: a message a conversation sent.
+      assert [%{type: "delivered"}] =
+               ClaudeCode.parse_line(
+                 ~s({"type":"user","message":{"role":"user","content":"hello"},"isSynthetic":false})
+               )
+    end
+
+    test "the result of a compaction settles what the summarising call used, then the result" do
+      line =
+        ~s({"type":"result","subtype":"success","is_error":false,"num_turns":0,"total_cost_usd":1.8,"usage":{"input_tokens":0,"output_tokens":0},"result":"","local_command":"compact","session_id":"s2","model_usage_since_last_result":{"claude-haiku-4-5":{"inputTokens":900000,"outputTokens":5,"cacheReadInputTokens":7,"cacheCreationInputTokens":3},"other":{"inputTokens":1,"outputTokens":0}}})
+
+      assert [
+               %{
+                 type: "usage",
+                 payload: %{settled: %{input: 900_001, cache_write: 3, cache_read: 7, output: 5}}
+               },
+               %{type: "finished", payload: %{subtype: "success", session_id: "s2"}}
+             ] = ClaudeCode.parse_line(line)
+    end
+
+    test "an ordinary result, and a compaction's with no usage report, add no usage event" do
+      assert [%{type: "finished"}] =
+               ClaudeCode.parse_line(~s({"type":"result","subtype":"success","session_id":"s"}))
+
+      assert [%{type: "finished"}] =
+               ClaudeCode.parse_line(
+                 ~s({"type":"result","subtype":"success","local_command":"compact","session_id":"s"})
+               )
+    end
+  end
+
+  # **Claude Code 2.1.341 stops a session another account wrote** with a dialog headless mode cannot
+  # answer, and a return, a compaction, Extend and a swap all land on whichever credential the pool
+  # picks. The setting is on every process; a CLI that does not know it ignores it.
+  test "lifts the account-switch stop on every process, whatever else the options say" do
+    for opts <- [
+          [],
+          [credential: {:oauth, "t"}],
+          [resume_session: "s", fork_session: true],
+          [model: "opus", resume_session: "s", mode: :streaming]
+        ] do
+      {_exe, args, env} = ClaudeCode.command(spec(), "/jobs/j", opts)
+      assert {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1"} in env, inspect(opts)
+      refute Enum.any?(args, &(&1 =~ "account-switch")), "a flag an older CLI refuses"
+    end
   end
 end

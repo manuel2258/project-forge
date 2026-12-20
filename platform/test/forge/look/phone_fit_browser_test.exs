@@ -983,4 +983,54 @@ defmodule Forge.Look.PhoneFitBrowserTest do
         session,
         "return getComputedStyle(document.querySelector('.frame-strip')).display"
       )
+
+  # How the next attempt begins (`docs/design/ui.md` § How a return starts, ticket 119): the four
+  # words of Run again's switch are one row inside a phone's width, each a finger's target, and the
+  # line under them wraps within it.
+  test "the switch for how an attempt begins fits 375px, its four words each a finger's target",
+       %{token: token} do
+    look(Setups.ReturnStart.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :large",
+      ~s|wait "#way-other"|,
+      "click #way-other",
+      ~s|wait "#way-start-switch"|,
+      "click label[for=way-pick-again]",
+      ~s|wait "#way-again-fields"|,
+      fn session ->
+        words =
+          placed(session, ["#way-start-switch .ui-seg-opt"])["#way-start-switch .ui-seg-opt"]
+
+        assert length(words) == 4, inspect(words)
+
+        # One row, in order, inside the window, each at least a finger tall.
+        assert words |> Enum.map(&Enum.at(&1, 0)) |> Enum.uniq() |> length() == 1, inspect(words)
+        lefts = Enum.map(words, &Enum.at(&1, 2))
+        assert lefts == Enum.sort(lefts), inspect(words)
+
+        for [top, bottom, left, right] <- words do
+          assert left >= 0 and right <= 375, inspect(words)
+          assert bottom - top >= 32, inspect(words)
+        end
+
+        [width, scroll] =
+          Look.script(session, "return [innerWidth, document.documentElement.scrollWidth]")
+
+        assert scroll <= width, "the page is #{scroll}px wide in a #{width}px window"
+
+        [says] = placed(session, ["#way-start-says"])["#way-start-says"]
+        assert Enum.at(says, 2) >= 0 and Enum.at(says, 3) <= 375, inspect(says)
+
+        # The switch sits below the first screen (the label and the form's other fields are above
+        # it), where the foot bar is drawn over it until a finger scrolls it up: a person does, so
+        # the press is asked of the switch once it is in the middle of the window.
+        Look.script(
+          session,
+          "document.querySelector('#way-start-switch').scrollIntoView({block: 'center'}); return 1"
+        )
+
+        assert tappable(session, "#way-start-switch .ui-seg-opt") == "tappable"
+      end
+    ])
+  end
 end

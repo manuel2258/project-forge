@@ -434,6 +434,30 @@
     color: var(--ink-2);
     overflow-wrap: anywhere;
   }
+  /* How the next attempt begins (`ForgeWeb.Components.StartSwitch`): the switch and the sentence
+     under it, which wraps like any text a person reads and never pushes the sheet wider. */
+  .ui-start {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    margin: 0 0 6px;
+  }
+  .ui-start .ui-seg { max-width: 100%; }
+  .ui-start-label {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--ink-3);
+  }
+  .ui-start-says {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink-2);
+    overflow-wrap: anywhere;
+  }
   .ui-room .ui-field { margin-bottom: 4px; }
   .ui-room textarea.ui-field-input { min-height: 72px; white-space: pre-wrap; }
   .ui-room-raise { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }

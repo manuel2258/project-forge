@@ -128,6 +128,27 @@ defmodule ForgeWeb.Api.FallbackController do
   def call(conn, {:error, {:not_extendable, _why} = reason}),
     do: error(conn, :conflict, "not_extendable", Forge.Jobs.Extensions.explain(reason))
 
+  # How an attempt begins, chosen by a person (`Forge.Jobs.Start`): a word that is none of the allowed
+  # ones is the request's (422); one the ticket cannot do — nothing to carry, no agent there, a hold
+  # that stays — is the state of things (409). The detail names the words that are allowed.
+  def call(conn, {:error, {:start, {:invalid, _raw} = why, allowed}}),
+    do:
+      error(
+        conn,
+        :unprocessable_entity,
+        "invalid_start",
+        Forge.Jobs.Start.explain(why, allowed)
+      )
+
+  def call(conn, {:error, {:start, why, allowed}}),
+    do:
+      error(
+        conn,
+        :conflict,
+        "start_" <> Atom.to_string(why),
+        Forge.Jobs.Start.explain(why, allowed)
+      )
+
   def call(conn, {:error, reason})
       when elem(reason, 0) in [
              :invalid_tokens,

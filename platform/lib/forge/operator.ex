@@ -309,7 +309,7 @@ defmodule Forge.Operator do
     end
   end
 
-  @doc "Moves a ticket to a state by hand: a declared transition, or a jump when none leads there. Options: `:outcome`, `:comment`, `:approving`, `:jump` (`Forge.Engine.choose/4`)."
+  @doc "Moves a ticket to a state by hand: a declared transition, or a jump when none leads there. Options: `:outcome`, `:comment`, `:approving`, `:jump`, and `:start`, how the attempt it makes begins (`Forge.Engine.choose/4`, `Forge.Jobs.Start`)."
   @spec transition(Ticket.t(), actor(), String.t(), keyword()) ::
           {:ok, Ticket.t()} | {:error, term()}
   def transition(%Ticket{} = ticket, actor, to, opts \\ []) do
@@ -335,7 +335,7 @@ defmodule Forge.Operator do
   @doc """
   Runs the ticket's current state again (`Forge.Engine.retry/3`): after a failure, or after a
   success whose documents a person wants done afresh. `opts` are the person's `:note` and `:raise`
-  of the ticket's cap.
+  of the ticket's cap, and `:start`, how the attempt begins (it opens on fresh).
 
   **The guard is asked twice**: here, so a refusal costs nothing, and again inside the engine's
   transaction straight after it locks the ticket — what is checked is what is acted on
@@ -366,17 +366,21 @@ defmodule Forge.Operator do
 
   @doc """
   Reopens the job of `ticket` that ran out of budget with what the person gives it
-  (`Forge.Engine.extend/5`): `attrs` are `tokens`, `turns`, `note` and `raise`. Any project member
-  may, or a token holding Tickets *write* — the guard every write passes — checked again inside
-  the transaction that acts.
+  (`Forge.Engine.extend/5`): `attrs` are `tokens`, `turns`, `note` and `raise`; `opts` may carry
+  `:start` — `auto`, `resume` or `compact`, how the reopened run begins, which opens on carrying on —
+  and the attachments. Any project member may, or a token holding Tickets *write* — the guard every
+  write passes — checked again inside the transaction that acts.
   """
   @spec extend(Ticket.t(), actor(), String.t(), map(), keyword()) ::
           {:ok, Ticket.t()} | {:error, term()}
   def extend(%Ticket{} = ticket, actor, job_id, attrs, opts \\ []) do
+    {start, files} = Keyword.pop(opts, :start)
+
     with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, ticket} <-
-           attach(opts, actor, :note, {:ticket, ticket.id}, {:events, ["job.extended"]}, fn ->
+           attach(files, actor, :note, {:ticket, ticket.id}, {:events, ["job.extended"]}, fn ->
              Engine.extend(ticket, job_id, Actor.of(actor), attrs,
+               start: start,
                allow: fn -> allow(ticket, actor, :use, {:tickets, :write}) end
              )
            end) do
@@ -980,7 +984,7 @@ defmodule Forge.Operator do
              ticket,
              Actor.of(actor),
              opts
-             |> Keyword.take([:via, :to])
+             |> Keyword.take([:via, :to, :start])
              |> Keyword.put(:note, note)
              |> Keyword.put(:allow, fn -> allow(ticket, actor, :use, {:tickets, :write}) end)
              |> Keyword.put(:allow_move, fn ->

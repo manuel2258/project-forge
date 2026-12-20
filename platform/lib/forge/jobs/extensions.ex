@@ -16,7 +16,7 @@ defmodule Forge.Jobs.Extensions do
   import Ecto.Query, only: [from: 2]
 
   alias Forge.Jobs
-  alias Forge.Jobs.{Extension, Job, Run}
+  alias Forge.Jobs.{Extension, Job, Run, Start}
   alias Forge.MergeQueue
   alias Forge.Repo
   alias Forge.Spend
@@ -132,7 +132,9 @@ defmodule Forge.Jobs.Extensions do
         left: Spend.ticket_remaining(ticket, workflow),
         cap: Spend.ticket_cap(ticket, workflow),
         cap_raise: ticket.cap_raise,
-        workflow_cap: workflow.limits.ticket_tokens
+        workflow_cap: workflow.limits.ticket_tokens,
+        # What the choice of how the run begins is drawn from (`Forge.Jobs.Start.extend_offer/1`).
+        start: Start.extend_offer(job)
       }
     else
       _not_offered -> nil
@@ -284,6 +286,8 @@ defmodule Forge.Jobs.Extensions do
   @spec explain(term()) :: String.t() | nil
   def explain({:not_extendable, why}), do: "it cannot be extended: " <> why_not(why)
 
+  def explain({:start, why, allowed}), do: Start.explain(why, allowed)
+
   def explain({:invalid_tokens, _raw}),
     do: "the tokens must be a positive amount such as 800k, 1.5M or 2000000"
 
@@ -361,6 +365,32 @@ defmodule Forge.Jobs.Extensions do
          {:ok, raise} <- raise_amount(field(attrs, :raise)) do
       {:ok, %{tokens: tokens, turns: turns, timeout: timeout, note: note, raise: raise}}
     end
+  end
+
+  @doc """
+  What a person chose for how the reopened run begins: nil for nothing, else `auto`, `resume` or
+  `compact` (`Forge.Jobs.Start.parse/2`; *Fresh* is not offered, the job's own session is what
+  Extend continues).
+  """
+  @spec start_choice(term()) :: {:ok, nil | :auto | :resume | :compact} | {:error, term()}
+  def start_choice(raw), do: Start.parse(raw, :extend)
+
+  @doc """
+  How the reopened run begins: the choice — *carry on* when none was made — put to the rule with
+  the job as its own previous attempt (`Forge.Jobs.Start.decide/2`). **A job whose session cannot
+  be carried is refused** (`{:start, :nothing_to_carry, allowed}`), where it used to run cold: a
+  run that cannot reopen its session fails the job, and an extension that cannot say so beforehand
+  is refused instead (`docs/design/workflow-grammar-v1.md` § Extending a job).
+  """
+  @spec decide_start(module(), Job.t(), term(), term()) ::
+          {:ok, Start.decision()} | {:error, {:start, :nothing_to_carry, [String.t()]}}
+  def decide_start(repo, %Job{} = job, choice, who) do
+    request = Start.person_request(choice, Start.request(:resume, :person), who)
+    decision = Start.decide(request, Start.facts_of(repo, job))
+
+    if decision.way == :fresh,
+      do: {:error, {:start, :nothing_to_carry, ["auto"]}},
+      else: {:ok, decision}
   end
 
   @doc "Parses a note and a raise alone, as *Run again* takes them."

@@ -19,7 +19,7 @@ defmodule Forge.Look.CodeColourBrowserTest do
   @moduletag timeout: 180_000
 
   alias Forge.Look
-  alias Forge.Look.{Guard, Setups, Steps}
+  alias Forge.Look.{CrlfFiles, Guard, Setups, Steps}
 
   # The assets are the built ones, an ignored directory: `bin/check` builds them first, and a run of
   # this file alone has to as well — also when a script has changed since the build, which a command's
@@ -109,6 +109,84 @@ defmodule Forge.Look.CodeColourBrowserTest do
 
   defp file_page(path), do: "visit /projects/look-repo/repo?tab=files&file=#{path}"
 
+  # Every row of a block, whole: the number its gutter draws, its kind, the text it holds and how many
+  # coloured runs it has. `rows` is a selector of the rows, `text` of the element in a row that holds
+  # its text, `number` of the one that holds its number. A row's text is compared with its line by
+  # number, which is what a block that colours the wrong lines gets wrong and `coloured/2`'s one word
+  # somewhere in the text does not see.
+  defp rows(session, rows, number, text) do
+    Look.script(session, """
+    return (function (rows, number, text) {
+      return [...document.querySelectorAll(rows)].map((row) => ({
+        number: Number(row.querySelector(number).textContent),
+        kind: row.className,
+        text: row.querySelector(text).textContent,
+        coloured: row.querySelector(text).hasAttribute('data-coloured'),
+        runs: row.querySelectorAll(text + ' [class*="syn-"]').length,
+      }))
+    })(#{Jason.encode!(rows)}, #{Jason.encode!(number)}, #{Jason.encode!(text)})
+    """)
+  end
+
+  # Waits until every element `css` matches carries `data-coloured`: a wait for one word of colour is
+  # met by a block whose other rows are still plain. A wait that runs out says which rows are not.
+  defp all_coloured(session, css, left \\ 20_000) do
+    script = """
+    return (function (css) {
+      const t = [...document.querySelectorAll(css)]
+      return {all: t.length, top: t.length ? t[0].getBoundingClientRect().top : null,
+        height: window.innerHeight, plain: t.filter((e) => !e.hasAttribute('data-coloured'))
+        .slice(0, 5).map((e) => e.textContent)}
+    })(#{Jason.encode!(css)})
+    """
+
+    state = Look.script(session, script)
+
+    cond do
+      state["all"] > 0 and state["plain"] == [] -> :ok
+      left <= 0 -> flunk("not every row of #{css} was coloured: #{inspect(state)}")
+      # outside: Chromium
+      true -> Process.sleep(50) && all_coloured(session, css, left - 50)
+    end
+  end
+
+  # The rows of the patch open in Files, once every one is coloured.
+  defp patch_rows(session) do
+    rows = ".diff-patch .diff-line:not(.diff-line--meta)"
+
+    # Colour is made for the rows near the screen: the patch is brought there, as a reader's scroll does.
+    Look.script(session, "document.querySelector('.diff-patch').scrollIntoView(); return true")
+    all_coloured(session, rows <> " .diff-text")
+    rows(session, rows, ".diff-num", ".diff-text")
+  end
+
+  # What the browser makes of a line: a lone CR is a line break to its parser.
+  defp drawn(line), do: String.replace(line, "\r", "\n")
+
+  # A row of the new file or of the old one holds its line: an added or a context row its own line of
+  # the new file, a removed row its line of the old.
+  defp assert_patch_rows(rows, old, new) do
+    assert rows != []
+
+    for %{"number" => n, "kind" => kind, "text" => text} <- rows do
+      line = if kind =~ "diff-line--del", do: Enum.at(old, n - 1), else: Enum.at(new, n - 1)
+
+      assert text == drawn(line),
+             "row #{n} (#{kind}) is #{inspect(text)}, its line #{inspect(line)}"
+    end
+  end
+
+  # A line with a keyword in it that the colourer drew plain is a line it did not reach: the even rows
+  # of a patch that is given a line break for each one.
+  defp assert_keywords_coloured(rows, old, new) do
+    for %{"number" => n, "kind" => kind, "runs" => runs} <- rows do
+      line = if kind =~ "diff-line--del", do: Enum.at(old, n - 1), else: Enum.at(new, n - 1)
+
+      if line =~ ~r/\b(public|using)\b/,
+        do: assert(runs > 0, "row #{n} (#{kind}) holds a keyword and is not coloured")
+    end
+  end
+
   describe "a file on the repository page" do
     for {path, wanted} <- [
           {"src/Scores.cs", ["syn-comment", "syn-keyword"]},
@@ -133,6 +211,24 @@ defmodule Forge.Look.CodeColourBrowserTest do
           end
         ])
       end
+    end
+
+    test "a line with a lone CR in it does not shift the lines after it", %{token: token} do
+      lines = CrlfFiles.lines(:cr)
+
+      look(Setups.RepoFile.build(), token, [
+        "width desktop",
+        file_page("src/Cr.cs"),
+        ~s|wait ".code .syn-keyword"|,
+        fn session ->
+          all_coloured(session, ".code .code-text")
+
+          read = rows(session, ".code .code-line", ".code-number", ".code-text")
+          assert length(read) == length(lines)
+          assert_patch_rows(read, [], lines)
+          assert_keywords_coloured(read, [], lines)
+        end
+      ])
     end
 
     test "everything it needs is forge's own", %{token: token} do
@@ -332,6 +428,89 @@ defmodule Forge.Look.CodeColourBrowserTest do
         ~s|wait ".diff-patch .syn-string"|,
         fn session ->
           assert "syn-keyword" in coloured(session, ".diff-patch")["classes"]
+        end
+      ])
+    end
+
+    # A CRLF file's patch holds a carriage return at the end of each row, which the page's parser reads
+    # as a line break: the colourer was given two lines for each row and drew the first of each pair's
+    # runs on the row, so row 5 showed line 3 and the even rows stayed plain (ticket 125).
+    test "a CRLF file added by the change shows each row its own line, coloured", %{token: token} do
+      lines = CrlfFiles.lines(:added)
+
+      look(Setups.Changes.build(), token, [
+        "width desktop",
+        "visit :files",
+        ~s|click text "Crlf.cs"|,
+        fn session ->
+          rows = patch_rows(session)
+          assert length(rows) == length(lines)
+          assert_patch_rows(rows, [], lines)
+          assert_keywords_coloured(rows, [], lines)
+        end
+      ])
+    end
+
+    test "a CRLF file changed by the change shows each row its own line, coloured", %{
+      token: token
+    } do
+      {old, new} = {CrlfFiles.lines(:before), CrlfFiles.lines(:after)}
+
+      look(Setups.Changes.build(), token, [
+        "width desktop",
+        "visit :files",
+        ~s|click text "Edit.cs"|,
+        fn session ->
+          rows = patch_rows(session)
+          assert Enum.any?(rows, &(&1["kind"] =~ "diff-line--del"))
+          assert Enum.any?(rows, &(&1["kind"] =~ "diff-line--add"))
+          assert Enum.any?(rows, &(&1["kind"] =~ "diff-line--ctx"))
+          assert_patch_rows(rows, old, new)
+          assert_keywords_coloured(rows, old, new)
+        end
+      ])
+    end
+
+    # A lone CR inside a line is one line to git and two to a browser. The same line given to the
+    # colourer in each way a block is drawn, and none of them shifts a later row.
+    test "a line with a lone CR in it does not shift the rows after it, in a patch", %{
+      token: token
+    } do
+      lines = CrlfFiles.lines(:cr)
+
+      look(Setups.Changes.build(), token, [
+        "width desktop",
+        "visit :files",
+        ~s|click text "Cr.cs"|,
+        fn session ->
+          rows = patch_rows(session)
+          assert length(rows) == length(lines)
+          assert_patch_rows(rows, [], lines)
+          assert_keywords_coloured(rows, [], lines)
+        end
+      ])
+    end
+
+    test "a line with a lone CR in it does not shift the rows after it, in the whole file", %{
+      token: token
+    } do
+      lines = CrlfFiles.lines(:cr)
+
+      look(Setups.Changes.build(), token, [
+        "width desktop",
+        "visit :whole_cr",
+        ~s|wait ".wf-rows .syn-keyword"|,
+        fn session ->
+          rows = ".wf-rows .code-line"
+
+          all_coloured(session, "#{rows} .code-text")
+
+          read = rows(session, rows, ".code-number", ".code-text")
+          assert length(read) == length(lines)
+
+          # `kind` is a class of the row here, not the patch's: every row is a line of the new file.
+          assert_patch_rows(read, [], lines)
+          assert_keywords_coloured(read, [], lines)
         end
       ])
     end

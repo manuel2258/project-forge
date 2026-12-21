@@ -3453,7 +3453,9 @@ Content-Security-Policy gains `'wasm-unsafe-eval'` and nothing else), by `assets
 - **Colour can only be added.** An unknown language, a grammar that does not load, a line of 2,000
   characters or more, a script that fails: the code stays as the server drew it, numbered and tinted, and the
   failure is a `console.warn`. A coloured run is applied only when the element's text is still what was
-  tokenised, and `LiveSocket`'s `dom.onBeforeElUpdated` keeps the colour of an element whose text a patch
+  tokenised and the runs spell that text, and a row's own line break (a patch row of a CRLF file once held
+  one) is tokenised as a break and kept as plain text, so the colourer's lines are always the rows' lines
+  (ticket 125). `LiveSocket`'s `dom.onBeforeElUpdated` keeps the colour of an element whose text a patch
   did not change, so a redraw never leaves coloured code plain.
 - **Everything is served by forge itself**, never a CDN: the runtime is bundled into
   `priv/static/assets/js/shiki.js`, and the grammars are the 361 files of `priv/static/shiki/langs/`

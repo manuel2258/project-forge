@@ -7,10 +7,11 @@ defmodule Forge.Look.Setups.Changes do
   with commits on its branch and no presentation yet (`19f`).
 
   The review's changeset also holds what reading a change file by file has to show: a C# and a Visual
-  Basic file (coloured by the browser), a Latin-1 source file (drawn with U+FFFD and a note), and a
+  Basic file (coloured by the browser), three C# files with carriage returns (`Forge.Look.CrlfFiles`: one
+  added, one changed, one with a lone CR in a line), a Latin-1 source file (drawn with U+FFFD and a note), and a
   6,000-line table past the bound on a patch drawn in place (a row that links to its whole file).
 
-  Users: `member`. Paths: `review`, `files`, `commits`, `whole`, `whole_diff`, `big_diff`, `docs`, `wip`. The project is made by
+  Users: `member`. Paths: `review`, `files`, `commits`, `whole`, `whole_diff`, `whole_cr`, `big_diff`, `docs`, `wip`. The project is made by
   `Forge.Look.Setups.Decision`'s helper, and commits through plumbing by
   `Forge.ProjectFixtures.commit_files!/3`.
   """
@@ -22,6 +23,7 @@ defmodule Forge.Look.Setups.Changes do
   import Forge.ProjectFixtures, only: [commit_files!: 3]
 
   alias Forge.{Artifacts, Operator, Projects, Storage, Tickets}
+  alias Forge.Look.CrlfFiles
   alias Forge.Look.Setups.Decision
 
   @workflow Path.expand("../../../../../core/test/fixtures/workflow_example.yml", __DIR__)
@@ -221,7 +223,8 @@ defmodule Forge.Look.Setups.Changes do
       "lib/game/settings.ex" => @settings_before,
       "lib/game/audio.ex" => @audio_before,
       ".gitattributes" => Forge.LfsFixtures.attributes("*.ogg"),
-      "assets/audio/boom.ogg" => pointer(2_411_724)
+      "assets/audio/boom.ogg" => pointer(2_411_724),
+      "src/Edit.cs" => CrlfFiles.bytes(:before)
     })
 
     review = review!(project, member)
@@ -246,6 +249,7 @@ defmodule Forge.Look.Setups.Changes do
         "whole" => base <> "?" <> whole,
         "whole_diff" => base <> "?tab=changes&sub=files&file=lib/game/audio.ex&side=diff",
         "big_diff" => base <> "?tab=changes&sub=files&file=data/table.csv&side=diff",
+        "whole_cr" => base <> "?tab=changes&sub=files&file=src/Cr.cs&side=file",
         "docs" => base <> "?tab=docs",
         "wip" => "/tickets/#{project.name}/#{wip.number}?tab=changes"
       }
@@ -268,6 +272,9 @@ defmodule Forge.Look.Setups.Changes do
         "test/game/settings_test.exs" => @test,
         "src/Scores.cs" => @csharp,
         "src/Form1.vb" => @vb,
+        "src/Crlf.cs" => CrlfFiles.bytes(:added),
+        "src/Edit.cs" => CrlfFiles.bytes(:after),
+        "src/Cr.cs" => CrlfFiles.bytes(:cr),
         "legacy/latin1.ex" => "defmodule Caf" <> <<0xE9>> <> " do\n  def ok, do: :ok\nend\n",
         "data/table.csv" =>
           Enum.map_join(1..6_000, "\n", &"#{&1},player #{&1},#{&1 * 7}") <> "\n",

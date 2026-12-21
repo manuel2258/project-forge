@@ -7,7 +7,8 @@
 // **Colouring can only add colour.** A language with no grammar, a grammar that does not load, a line
 // too long to colour, a script that fails: the code stays as the server drew it — plain, numbered,
 // tinted — and the failure is a `console.warn`, never an error (a look fails on a page's errors). A
-// run of tokens is applied only when the element's text is still what was tokenised.
+// run of tokens is applied only when the element's text is still what was tokenised and the runs
+// spell it; a row's own line break is tokenised as a break and kept as plain text.
 //
 // **Four kinds of block**, by `data-code-kind`, each with its own rows:
 //   lines   a file or an excerpt: `.code-line`s of `.code-text`, one stream from the first line;
@@ -67,9 +68,14 @@ const language = (block) => {
 
 // -- applying tokens ----------------------------------------------------------------------------
 
-// Replaces an element's children with the tokens' runs, when its text is what was tokenised.
+// Replaces an element's children with the tokens' runs, when its text is what was tokenised and the
+// runs spell it: what is drawn is the runs' text, so that is what is compared (the colourer once gave a
+// row another line's runs, `docs/design/ui.md` § Colour in the browser). Equivalent mutant
+// while `tokenize` is right: it keeps one entry for each string whatever breaks it holds, so no run
+// fails the second test, and the test is here so that a wrong entry is never drawn if it ever is not.
 const apply = (el, text, tokens) => {
   if (el.textContent !== text) return false
+  if (tokens.map(([content]) => content).join("") !== text) return false
   const plain = tokens.every(([, cls, bold, italic]) => !cls && !bold && !italic)
   if (!plain) {
     const nodes = []

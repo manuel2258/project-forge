@@ -99,27 +99,42 @@ window.ForgeShiki = {
   },
 
   // `lines` (strings) as tokens, from `state` (the grammar's, nil for a file's start): `{lines, state}`,
-  // each line a list of `[text, class, bold, italic]` and `state` what the next piece continues from.
-  // A line of `maxLine` characters or more is left plain and the state carries over it.
+  // one entry of runs for each string given, each run `[text, class, bold, italic]`, and `state` what
+  // the next piece continues from. A string that holds a line break of its own (`\n`, `\r\n` or a lone
+  // `\r`) is that many lines to the grammar and one entry to the caller: its pieces are tokenised as
+  // lines and put back together with each break as a plain run, so the runs of an entry always spell
+  // the string. A line of `maxLine` characters or more is left plain and the state carries over it.
   async tokenize(name, lines, state, maxLine) {
     const shiki = await start()
-    const tokens = codeToTokensBase(shiki, lines.join("\n"), {
+    // Each string as its pieces and the breaks between them (`split` with a group keeps the breaks).
+    const parts = lines.map((line) => line.split(/(\r\n|\r|\n)/))
+    const pieces = parts.flatMap((part) => part.filter((_, i) => i % 2 === 0))
+    const tokens = codeToTokensBase(shiki, pieces.join("\n"), {
       lang: name,
       theme: "forge",
       grammarState: state || undefined,
       tokenizeMaxLineLength: maxLine,
     })
+    // `fontStyle` is a mask, and -1 when the theme did not say: that is no style, not every one.
+    const runs = tokens.map((line) => line.map((token) => {
+      const style = token.fontStyle > 0 ? token.fontStyle : 0
+      return [
+        token.content,
+        CLASSES[(token.color || "").toLowerCase()] || null,
+        (style & BOLD) !== 0,
+        (style & ITALIC) !== 0,
+      ]
+    }))
+    let next = 0
     return {
-      // `fontStyle` is a mask, and -1 when the theme did not say: that is no style, not every one.
-      lines: tokens.map((line) => line.map((token) => {
-        const style = token.fontStyle > 0 ? token.fontStyle : 0
-        return [
-          token.content,
-          CLASSES[(token.color || "").toLowerCase()] || null,
-          (style & BOLD) !== 0,
-          (style & ITALIC) !== 0,
-        ]
-      })),
+      lines: parts.map((part) => {
+        const entry = []
+        for (let i = 0; i < part.length; i++) {
+          if (i % 2 === 0) entry.push(...(runs[next++] || []))
+          else entry.push([part[i], null, false, false])
+        }
+        return entry
+      }),
       state: getLastGrammarState(shiki, tokens),
     }
   },

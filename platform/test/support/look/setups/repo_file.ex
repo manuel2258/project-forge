@@ -50,6 +50,7 @@ defmodule Forge.Look.Setups.RepoFile do
         }
     }
     """,
+    "src/Cr.cs" => Forge.Look.CrlfFiles.bytes(:cr),
     "src/Other.cs" => """
     namespace Game
     {

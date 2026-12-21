@@ -156,6 +156,11 @@ defmodule ForgeWeb.Diff do
 
   defp patch_lines(patch) do
     for line <- String.split(patch, "\n") do
+      # A CRLF file's rows end in `\r`, which is no part of the line: the whole-file view
+      # (`Forge.Git.blob_lines/5`) and `ForgeWeb.Code` take it off too. (Git's hunk header never
+      # carries one; trimming it as well is harmless.)
+      line = String.trim_trailing(line, "\r")
+
       case Regex.run(~r/^@@ -\d+(?:,\d+)? \+(\d+)/, line) do
         [_all, start] -> {:hunk, line, String.to_integer(start)}
         nil -> {:line, line}
@@ -166,7 +171,7 @@ defmodule ForgeWeb.Diff do
   @doc """
   A file's patch as rows to draw: `{:hunk, header, line}` as `files/1` has it, and every line
   inside a hunk as `{:add | :del | :ctx | :meta, number, text}` — its number on the new side, or
-  the old side's for a line taken out, and its text without the sign. The header lines before the
+  the old side's for a line taken out, and its text without the sign and without a trailing `\r`. The header lines before the
   first hunk (`diff --git`, `index`, `---`, `+++`) are the file's name again and are dropped;
   `\ No newline at end of file` is `:meta`, numbered nil.
   """

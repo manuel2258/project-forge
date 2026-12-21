@@ -48,6 +48,59 @@ defmodule ForgeWeb.DiffTest do
     assert [{:hunk, "@@ -0,0 +1 @@", 1}, {:add, 1, "def persist, do: :ok"}] = rows
   end
 
+  # A CRLF file's lines end in a carriage return that is no part of the line. A row that kept it holds
+  # two line breaks once the page's parser has read it (it turns a CR into an LF), and the browser's
+  # colouring, which is given a row's text, took each row for two lines (ticket 125). The whole-file
+  # view and `ForgeWeb.Code` take it off, and so does the patch.
+  describe "a file with Windows line endings" do
+    test "added: its rows hold the lines, without the carriage return" do
+      {repo, base, head} = change(%{"win.cs" => "\uFEFFusing System;\r\n\r\nclass A {}\r\n"})
+
+      assert {:ok, %{rows: rows}} = Diff.patch(repo, base, head, "win.cs")
+
+      assert [
+               {:hunk, "@@ -0,0 +1,3 @@", 1},
+               {:add, 1, "\uFEFFusing System;"},
+               {:add, 2, ""},
+               {:add, 3, "class A {}"}
+             ] = rows
+    end
+
+    # Git names the nearest line that starts a function in the header, without its carriage return,
+    # so the header is right with or without the trim: this asserts the rows.
+    test "changed: added, removed and context rows hold the lines" do
+      body = Enum.map(1..8, &"  x#{&1}\r\n")
+      repo = seeded_repo()
+      base = commit!(repo, %{"win.cs" => Enum.join(["class A\r\n" | body])})
+
+      head =
+        commit!(repo, %{
+          "win.cs" => Enum.join(["class A\r\n" | List.replace_at(body, 5, "  six\r\n")])
+        })
+
+      assert {:ok, %{rows: [{:hunk, header, 4} | rows]}} = Diff.patch(repo, base, head, "win.cs")
+      assert String.ends_with?(header, "@@ class A")
+
+      assert [
+               {:ctx, 4, "  x3"},
+               {:ctx, 5, "  x4"},
+               {:ctx, 6, "  x5"},
+               {:del, 7, "  x6"},
+               {:add, 7, "  six"},
+               {:ctx, 8, "  x7"},
+               {:ctx, 9, "  x8"}
+             ] = rows
+    end
+
+    # Git counts only `\n`: a CR in the middle of a line is part of that one line.
+    test "a carriage return inside a line stays in its row" do
+      {repo, base, head} = change(%{"cr.cs" => "a\rb\nc\n"})
+
+      assert {:ok, %{rows: rows}} = Diff.patch(repo, base, head, "cr.cs")
+      assert [{:hunk, _, 1}, {:add, 1, "a\rb"}, {:add, 2, "c"}] = rows
+    end
+  end
+
   # The list names every file however many there are: no limit on the change as a whole keeps a
   # row from opening, which a limit on the sum of the files used to do.
   test "a change of 157 files lists them all, and every one of them opens" do

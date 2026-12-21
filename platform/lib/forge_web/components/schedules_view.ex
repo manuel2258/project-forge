@@ -80,8 +80,7 @@ defmodule ForgeWeb.SchedulesView do
 
       <p :if={@entry.schedules == [] and @entry.error == nil} class="project-hint schedules-hint">
         No schedules. A <span class="font-mono">schedules:</span>
-        key in <span class="font-mono">{@path}</span>
-        would admit a ticket of this type on a clock.
+        key in <span class="font-mono">{@path}</span> would admit a ticket of this type on a clock.
       </p>
 
       <p :if={@entry.error != nil and @entry.schedules != []} class="project-hint">

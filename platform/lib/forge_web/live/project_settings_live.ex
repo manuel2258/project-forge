@@ -1288,8 +1288,7 @@ defmodule ForgeWeb.ProjectSettingsLive do
         <p class="settings-note">
           Every push to <span class="settings-mono">{@project.default_branch}</span>
           is pushed on to each of these. <code>https://</code>
-          carries a token safely; <code>http://</code>
-          sends it in clear.
+          carries a token safely; <code>http://</code> sends it in clear.
         </p>
 
         <.error_note :if={@mirrors_error} class="settings-error">{@mirrors_error}</.error_note>

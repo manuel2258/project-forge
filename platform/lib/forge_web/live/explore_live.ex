@@ -484,8 +484,7 @@ defmodule ForgeWeb.ExploreLive do
       id="explore-replaced-by"
       navigate={~p"/tickets/#{@project.name}/#{@ticket.number}/jobs/#{@by.id}"}
       class="text-link"
-    >$ {@name}</.link>
-    kept there.
+    >$ {@name}</.link> kept there.
     """
   end
 

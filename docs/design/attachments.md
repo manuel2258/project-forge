@@ -122,8 +122,9 @@ with batched preloads; it is not stored.
 allowed to write there; every file is staged, and a refusal of any — a limit, a name — is `422
 attachments_refused` naming the file and the limit, with the act not done and the staged files
 removed. The body is read part by part and bounded in every part of it: a text field at a megabyte in
-all, the headers of all the parts at a megabyte, the parts at a hundred, a file by the file limit and
-the whole by ten files and the fields (each `413`), and each temporary copy is removed when its bytes
+all, the headers of all the parts at a megabyte, a part's headers at ten (Plug's own limit), the parts
+at a hundred, a file by the file limit and the whole by ten files and the fields (each `413`; a part
+header with a line break in it is `400`), and each temporary copy is removed when its bytes
 are in the store. What a request staged and the operation did not claim goes with a response of 400 or
 more, and with a request an exception cut short (Phoenix answers 400 to one the action has no clause
 for): the router's error handler discards it, since `before_send` does not run for that answer. A page's act is lenient: the text and the files that finished are sent, and a

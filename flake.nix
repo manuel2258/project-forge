@@ -3,7 +3,7 @@
 
   inputs = {
     # Pinned to a revision so evaluation never needs the GitHub API.
-    nixpkgs.url = "github:NixOS/nixpkgs/e713fda5ec9fad59317d86214b1ee646a11896ea";
+    nixpkgs.url = "github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
   };
 
   outputs = { self, nixpkgs }:
@@ -85,7 +85,7 @@
           platformDeps = mixDeps {
             name = "forge";
             subdir = "platform";
-            hash = "sha256-8mu7toxCotb9Y9gP8y3JTaFGOfphv9teC7/FtZZtbTI=";
+            hash = "sha256-aWPbZ9cLGCZz5Ol0H5pAfhQ80PQyl898VJA42O05npY=";
           };
 
           forge-worker = beam.mixRelease {
@@ -104,14 +104,14 @@
           # the launchers. The Windows OTP is fetched by its hash, and the two version strings below
           # must be those of `beam.erlang`: a nixpkgs bump that moves OTP stops here, saying so,
           # rather than shipping BEAM files built by one OTP on another's runtime.
-          windowsOtpVersion = "28.5.0.9";
-          windowsErtsVersion = "16.4.0.8";
+          windowsOtpVersion = "28.5.0.10";
+          windowsErtsVersion = "16.4.0.9";
           otpWindows =
             assert lib.assertMsg (beam.erlang.version == windowsOtpVersion)
               "flake.nix: beam.erlang is ${beam.erlang.version}; set windowsOtpVersion, windowsErtsVersion and the hash of otp_win64_<version>.zip to match (nix store prefetch-file --unpack <url>)";
             pkgs.fetchzip {
               url = "https://github.com/erlang/otp/releases/download/OTP-${windowsOtpVersion}/otp_win64_${windowsOtpVersion}.zip";
-              hash = "sha256-wt9FpAoTdi6G+Iv3ztk75IYHZPq148fbrkz9KXaQHlA=";
+              hash = "sha256-eRTsDf+UDwHokSLEmQvNgNnDDxe1Fd/48AoOKlmQ9Mc=";
               # The zip has no top directory: `bin`, `erts-X`, `lib` and `releases` are its top level.
               stripRoot = false;
             };

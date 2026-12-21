@@ -179,6 +179,16 @@ limit is 413 in the API's JSON shape. A token with *read* is 403 before a byte i
 token is refused. There are no chat endpoints, and a chat cannot be attached to through the API. JSON
 requests are unchanged.
 
+**What the endpoint decodes.** `Plug.Parsers` sits above the router, so a JSON body is decoded before
+any route, token or session, for anyone: with Jason 1.4.5 an 8 MB body of `[1,1,…]` left 185 MiB on
+the decoding process's heap (CVE-2026-130409). The endpoint therefore bounds it, with Plug 1.20.5's
+limits: a body over 8,000,000 bytes, or one that needs more than 4,000,000 words (32 MB) of heap to
+decode, is 413 and nothing behind it runs; a form or query of over 10,000 parameters is 400. Measured
+at ticket 124 with Plug 1.20.6: a `content` of 5 MiB of Markdown or 768 KiB of JSON text is read, one
+of 1 MiB of JSON text is refused (quotes are what make a document dense), and every page value at its
+256 KiB limit is read (`body_decode_limit_test.exs`). This holds for MCP too, whose tools take
+`content`.
+
 A question is served with its options as objects — `{label, detail, recommended}`, `detail` nil
 only on a question recorded before options had one — and no `default`: the recommendation is the
 option's flag. `POST …/answers` answers one key per call, as before; its `choice` must be one of

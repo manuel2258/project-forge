@@ -361,6 +361,54 @@ defmodule ForgeWeb.Api.AttachmentsApiTest do
       assert conn |> raw(url, one_over) |> Map.get(:status) == 413
     end
 
+    test "a part whose headers alone pass a megabyte is 413, not a crash", ctx do
+      %{owner_conn: conn, project: project, ticket: ticket} = ctx
+
+      # Plug stops reading a part's header block at `:length` and returns `{:error, :too_large, conn}`,
+      # a 3-tuple, which `ApiFiles` once matched as a 2-tuple and answered 500.
+      parts = [part(String.duplicate("n", 1024 * 1024), "")]
+
+      assert %{"error" => %{"reason" => "too_large"}} =
+               conn |> raw(tpath(project, ticket, "/retry"), parts) |> json_response(413)
+    end
+
+    test "a part with more headers than Plug reads is 413, not a crash", ctx do
+      %{owner_conn: conn, project: project, ticket: ticket} = ctx
+
+      # Plug reads ten headers of a part (`:max_headers`, Plug 1.20.5): this has eleven and no body.
+      headers =
+        ~s(content-disposition: form-data; name="x"\r\n) <>
+          Enum.map_join(1..10, &"x-h#{&1}: v\r\n") <> "\r\n"
+
+      assert %{"error" => %{"reason" => "too_large"}} =
+               conn |> raw(tpath(project, ticket, "/retry"), [headers]) |> json_response(413)
+    end
+
+    test "a part header with a line break in it is 400, not a crash", ctx do
+      %{owner_conn: conn, project: project, ticket: ticket} = ctx
+
+      # Plug 1.20.6 raises `:invalid_header_value` for a bare line feed in a value; its own multipart
+      # parser wraps that as a `ParseError` (400), and so must this one.
+      headers = ~s(content-disposition: form-data; name="x"\r\nx-a: v\nw\r\n\r\n)
+
+      assert %{"error" => %{"reason" => "bad_request"}} =
+               conn |> raw(tpath(project, ticket, "/retry"), [headers]) |> json_response(400)
+    end
+
+    test "another Erlang error from reading a part is re-raised as itself", ctx do
+      %{owner_conn: conn, project: project, ticket: ticket} = ctx
+
+      # A header name with a space is a `case_clause` exit in `plug_multipart` (Plug's own parser
+      # would wrap it as a 400; here it is a 500 that predates the bump). Elixir turns it into a
+      # `CaseClauseError`, which has no `:original`: the rescue for the two line-break atoms must
+      # leave it alone, so the log and the error tracker see what really went wrong.
+      headers = ~s(content-disposition: form-data; name="x"\r\nx y: v\r\n\r\n)
+
+      assert_raise CaseClauseError, fn ->
+        conn |> raw(tpath(project, ticket, "/retry"), [headers])
+      end
+    end
+
     test "the number of parts is bounded: a hundred and one empty ones are 413", ctx do
       %{owner_conn: conn, project: project, ticket: ticket} = ctx
       parts = for n <- 1..101, do: part("x[#{n}]", "")

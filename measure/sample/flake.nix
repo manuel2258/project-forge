@@ -4,7 +4,7 @@
   inputs = {
     # The same revision as the repository's own flake, so the store is shared and the
     # measurement does not spend its first minutes downloading a second nixpkgs.
-    nixpkgs.url = "github:NixOS/nixpkgs/e713fda5ec9fad59317d86214b1ee646a11896ea";
+    nixpkgs.url = "github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
   };
 
   outputs = { self, nixpkgs }:

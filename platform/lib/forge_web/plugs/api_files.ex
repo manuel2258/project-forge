@@ -141,6 +141,21 @@ defmodule ForgeWeb.Plugs.ApiFiles do
     rescue
       _error in [Plug.Parsers.BadEncodingError, Plug.Parsers.ParseError, Plug.UploadError] ->
         refuse(conn, :bad_request, "bad_request", "the multipart body could not be read")
+
+      # Plug 1.20.6 raises these two as bare Erlang errors for a line break in a part's header name
+      # or value; its own multipart parser wraps them as a `ParseError` (400), and so does this one.
+      # Anything else rescued here is re-raised untouched: `ErlangError` also catches the errors
+      # Elixir normalises (`CaseClauseError`, `ArgumentError`, …), which have no `:original`, and
+      # other malformed bodies (a header name with a space) were a 500 before and still are.
+      error in [ErlangError] ->
+        case error do
+          %ErlangError{original: original}
+          when original in [:invalid_header_name, :invalid_header_value] ->
+            refuse(conn, :bad_request, "bad_request", "the multipart body could not be read")
+
+          _other ->
+            reraise error, __STACKTRACE__
+        end
     after
       # Whatever was read to a file is removed, staged or not.
       for %{path: path} <- Process.get(:api_files_temp, []), do: File.rm(path)
@@ -170,8 +185,10 @@ defmodule ForgeWeb.Plugs.ApiFiles do
       {:done, conn} ->
         {:ok, conn, state}
 
-      {:error, _reason} ->
-        raise Plug.UploadError, "the multipart body could not be read"
+      # Plug returns this 3-tuple when a part's header block passes `:length` or holds more than ten
+      # headers (`:max_headers`, Plug 1.20.5); its spec has no 2-tuple for `read_part_headers/2`.
+      {:error, :too_large, conn} ->
+        {:error, conn, :too_large}
     end
   end
 

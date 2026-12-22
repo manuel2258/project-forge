@@ -251,6 +251,50 @@ tier failed.
 An agent runs the cheap tiers first: `static`, then `test <project> unit <files touched>`, then
 `unit+integration`, then e2e only for the e2e files its change reaches, and `check` once, last.
 
+## The gate's exit status
+
+`bin/check`'s exit status is a verdict, and `.forge/common.yml` routes it: **0** passed; **1** the change
+failed and the ticket goes back to `implementing`; **2** the machine could not run, nothing else failed,
+and `checking` runs again (`gate_unavailable`, bounded); a signal's status (137, 143) is the command being
+killed and is kept as it is. Ticket 121 found 15 of 47 failed gates exited 2 for a real failure, because
+Mix (a failing test), Credo (a *design* issue) and shellcheck (an unreadable file) each use 2 for one, and
+Mix's coverage floor uses 3; a retry of those only repeated the failure until the loop's bound stuck the
+ticket. And a browser that would not start exited 1, which blames the change.
+
+**What a 2 says is what `Forge.Look.run/2` says**: it returns `{:could_not_run, reason}` for a browser that
+would not start *and* for a login that did not complete, with a stalled page or a raise that is not a page
+error (a login form a change removed raises in the same place). The refinement chose that on purpose, as
+`bin/look` already does (`docs/design/look.md`), and `answers.md` confirmed it; the reason in the report says
+which one it was. So a broken login form, with no other failure, ends the gate 2 and is retried (the
+bound sticks the ticket if it keeps happening) rather than sent back to `implementing`.
+
+- **One mapping point.** `bin/check` has an `EXIT` trap, `finish`, that turns a 2 or a 3 into 1 unless the
+  script set `machine` itself, which only the platform's e2e step does. Every step's own failure
+  status (2, 3 or 1) is therefore the change's, with no per-step wrapper to forget; a signal's status
+  passes through.
+- **`mix test --exit-status 1`** in every tier, so that Mix's own status for a failing test is never 2;
+  a 2 from a test run can only come from the kit.
+- **The kit's 2.** `ForgeTest.Formatter` ends a run with status 2 when every failure ExUnit counted is a
+  test that failed *because* it was handed `{:could_not_run, reason}` (`ForgeTest.Machine`: an assertion
+  whose actual value, the right operand, is that tuple, or a `MatchError` whose term is). One failed
+  `setup_all`, one timeout, one other assertion, a tier violation, and the run is the change's. It prints
+  which tests and says "This is the machine, not the change". The decision is the failure's own value,
+  not log text, and a test that expects a could-not-run and then fails a later assertion is not excused.
+  **The convention a test follows is `assert :ok == result`**: the actual value is the right operand, and
+  no message (ExUnit drops both operands when `assert` is given one, which is how the gate found
+  `code_colour_browser_test.exs`, `phone_fit_browser_test.exs` and `sim_browser_test.exs` asserting
+  otherwise). A test that does not follow it is the change's: it fails the safe way.
+- **Partitions.** The three e2e partitions each end 0, 1 or 2; the gate exits 2 only when none ended 1 or
+  by a signal (255, a killed wrapper) and at least one ended 2. A 2 from any other step is a failure.
+
+`core/test/check_exit_test.exs` runs `bin/check` itself against stub tools (`mix` models Mix's use of
+`--exit-status` and the partitions' 2; it cannot say what the real Mix does) and
+`core/test/forge_test/machine_suite_test.exs` runs the real `mix test` over a small suite for that.
+**Not covered:** `.forge/commands/test.sh` passes `mix test`'s status through, and a run of it that fails
+for real still exits 2 (Mix's default without the flag) — the proposal
+`test-command-failure-reads-as-the-machine`. Machine faults that exit 1 today (no `zig`, a postgres that
+will not start, Hex) still misroute the safe way, as a return to `implementing`.
+
 ## Patterns that are refused
 
 | Pattern | Refused by |

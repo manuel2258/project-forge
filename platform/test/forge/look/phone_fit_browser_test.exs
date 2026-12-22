@@ -93,7 +93,9 @@ defmodule Forge.Look.PhoneFitBrowserTest do
         )
       end)
 
-    assert result == :ok
+    # The actual value on the right, and no message (which drops the operands): a could-not-run
+    # is then the machine's (`ForgeTest.Machine`).
+    assert :ok == result
   end
 
   # A band's geometry (`docs/design/ui.md` § The ticket, `ForgeWeb.UI.Feedback.band/1`): the text is

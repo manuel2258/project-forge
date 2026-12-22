@@ -79,7 +79,11 @@ defmodule Forge.Look.CodeColourBrowserTest do
         )
       end)
 
-    assert result == :ok, inspect(result) <> "\n" <> printed
+    # The look's own lines are printed for a person reading a failure, and the actual value is the
+    # right operand of a message-free assert: a message drops the operands, and a could-not-run is
+    # then the machine's only when they are there (`ForgeTest.Machine`).
+    if result != :ok, do: IO.puts(printed)
+    assert :ok == result
   end
 
   # The classes `.syn-*` on the spans of the elements `css` matches, and their text.

@@ -352,7 +352,7 @@ The gate drives Chromium from the devshell: `platform/test/forge/look/browser_te
 `installed_app_test.exs`, `sandbox_pages_browser_test.exs`, `phone_fit_browser_test.exs`,
 `sim_browser_test.exs` and `code_colour_browser_test.exs` go through `Forge.Look`, so a broken browser setup fails here and not on the next
 UI ticket. Their tests start a Chromium each, in the e2e tier, except the one testing the chromedriver pool's size,
-which starts only the pool of two chromedrivers Wallaby keeps for the BEAM (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
+which starts only forge's own pool of two chromedrivers for the BEAM, each given forty seconds to answer (`docs/design/look.md` § What it is built on). The fourth photographs nothing: it asks
 what is under a finger, and whether a label fits its tab, at a phone's size (`docs/design/ui.md` § The
 phone). The fifth draws a simulation page as a refinement writes one (`bin/look-sim`,
 `docs/design/look.md` § Simulating a change). The sixth waits for Shiki's grammars, fetched from forge's own

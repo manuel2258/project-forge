@@ -125,8 +125,11 @@ defmodule Forge.Look.BrowserTest do
 
   test "a page that was not logged in to is not the one asked for", %{opts: opts} do
     # Without the guard's cookie the app answers 403 for every page: nothing of it is drawn.
-    assert {:could_not_run, reason} = run("visit :queue", Keyword.put(opts, :token, "wrong"))
-    assert reason =~ "could not log in"
+    # The reason is matched in the pattern, so that a browser that never started leaves the whole
+    # tuple as the failure's actual value, which `ForgeTest.Machine` reads as the machine's.
+    assert {:could_not_run, "could not log in" <> _ = reason} =
+             run("visit :queue", Keyword.put(opts, :token, "wrong"))
+
     refute reason =~ "wrong\""
   end
 
@@ -256,8 +259,9 @@ defmodule Forge.Look.BrowserTest do
         Forge.AccountsFixtures.unconfirmed_user_fixture()
       )
 
-    assert {:could_not_run, reason} = run("visit :queue", Keyword.put(opts, :login_token, link))
-    assert reason =~ "could not log in"
+    assert {:could_not_run, "could not log in" <> _ = reason} =
+             run("visit :queue", Keyword.put(opts, :login_token, link))
+
     assert reason =~ "/users/log-in/[redacted]"
     refute reason =~ link
   end
@@ -1143,16 +1147,23 @@ defmodule Forge.Look.BrowserTest do
     end)
   end
 
-  test "Wallaby's chromedrivers are a pool of two at most, not one to a scheduler" do
+  test "Wallaby's chromedrivers are forge's own pool of two, not one to a scheduler" do
     assert {:ok, _started} = Look.start_wallaby()
 
     # Reads the pool and nothing else: the scheduler count is the VM's, and another module's first
     # browser test may be inside the moment `start_wallaby/0` has it lowered (every module is async),
-    # so a test that read it would be reading what another test writes. `<=`: on a machine of one
-    # scheduler the pool is one with the rule and without it, which this cannot tell apart.
-    #
-    # That the count is put back is not asserted for the same reason: it could only be seen by the
-    # first browser test of the BEAM, and by none after it. It is the `after` of `start_wallaby/0`.
-    assert PartitionSupervisor.partitions(Wallaby.Chromedrivers) <= 2
+    # so a test that read it would be reading what another test writes. That the count is put back is
+    # not asserted for the same reason; it is the `after` of `start_wallaby/0`.
+    assert PartitionSupervisor.partitions(Wallaby.Chromedrivers) == 2
+
+    # Wallaby's own pool, whose servers give a chromedriver ten seconds, is gone from its supervisor
+    # and forge's, whose servers give it longer, is there.
+    ids =
+      for {id, pid, _type, _modules} <- Supervisor.which_children(Wallaby.Driver.Supervisor),
+          into: %{},
+          do: {id, pid}
+
+    assert is_pid(ids[:forge_chromedrivers])
+    refute Map.has_key?(ids, Wallaby.Chromedrivers)
   end
 end

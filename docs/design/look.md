@@ -149,19 +149,36 @@ ignored `priv/static/assets`), enters a network namespace, starts a postgres of 
 refuses the socket), and calls `Forge.Look.run/2` — the same function the gate's browser test
 calls, so the test runs the code an agent runs.
 
-**The suite's browsers share two chromedrivers.** Wallaby starts a pool of chromedrivers with its
-application, one per online scheduler, and each gives itself a fixed ten seconds to answer (raised in
-the library, not configurable from here). The gate's three e2e partitions each start one at the same
-moment as the compile, twenty-one on a machine of seven schedulers; when that overran ten seconds the
-servers gave up together, the pool's supervisor went with them and the browser tests after the first in
-a partition failed (`timeout waiting for chromedriver to be ready`, `the chromedriver pool was not
-there`: four of this ticket's gate runs, a different test each). `Forge.Look.start_wallaby/0` lowers
-the scheduler count to two for the moment Wallaby reads it and puts it back; a chromedriver takes any
-number of sessions, and `browser_test.exs` holds the size. **Not verified here:** that two chromedrivers
-carry the suite's concurrent browsers as well as seven did (the suite has 41 browser tests, some async),
-and that this is the whole of the gate's browser failures: a login whose LiveView crashed on a sandbox
-ownership error, a badge test and a `git` call timing out in a test without a browser failed in the same
-runs, and nothing here addresses those.
+**The suite's browsers share two chromedrivers, each given forty seconds to answer** (ticket 121).
+Wallaby starts a pool of chromedrivers with its application, one per online scheduler, and each
+`Chromedriver.Server` gives itself a fixed ten seconds (`startup_timeout`, which the pool's child spec
+does not pass on). On a loaded gate machine a driver was late, the server raised, and the browser tests
+after it failed: `timeout waiting for chromedriver to be ready`, `chromedriver not ready after startup
+timeout` (an *exit*, not an error) or `the chromedriver pool was not there`. The first answer, two
+drivers instead of seven, did not stop it. A driver that is late for good is never given more than ten
+seconds by the pool Wallaby builds, so no caller-side timeout helps either (`readiness_timeout` of
+`Wallaby.start_session/1` is only the caller's wait).
+`Forge.Look.start_wallaby/0` therefore **replaces the pool**: it lets Wallaby start (with the scheduler
+count lowered for the moment it reads it, so the first pool is two drivers, stopped at once), stops
+Wallaby's pool under `Wallaby.Driver.Supervisor` and starts one of forge's own under the same name,
+`Wallaby.Chromedrivers`, two partitions of `Forge.Look.driver_spec/2` with `Forge.Look.driver_wait_ms/0`
+(40 s) to answer; the next call starts it again if it is not running. A session is asked for with the
+same wait. **A browser that would not start is a could-not-run, in every form**:
+`Forge.Look.open_session/2` returns `{:could_not_run, _}` for an error, a raise and **an exit** (a server
+that gave up or was stopped, a pool not registered), which an exit left a `rescue` alone to see; `mix
+forge.look` and `bin/look` exit 2 for it, as above, and the gate's test run exits 2 too
+(`docs/design/testing.md` § The gate's exit status). `late_driver_test.exs` starts one of the pool's
+servers (`driver_spec/2`) against a chromedriver 11 s late, and under a supervisor of its own against a
+first driver that dies at once, which the supervisor replaces; `open_session_test.exs` makes each
+form of failure (error, raise, exit) a could-not-run; `browser_test.exs` holds the pool's
+size and that it is forge's. **Not verified here:** that load makes a chromedriver late (the record says
+so; the tests use a stand-in that is late by 11 s, and load alone did not slow a driver in the
+reproduction), that
+two drivers carry the suite's concurrent browsers as well as seven did, and the path that starts the
+pool again after it was stopped (`ensure_pool/0`'s `restart_child`): only the first start is tested.
+**Nor is the forty seconds a never-answering driver is given before the start ends as a could-not-run**
+(no test starts one); on a machine whose browser is broken for good a partition's browser tests would
+wait that long one after another.
 
 ## Security: two ways in, locked from both sides
 

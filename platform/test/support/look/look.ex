@@ -200,30 +200,133 @@ defmodule Forge.Look do
   defp sandbox_args,
     do: if(System.get_env("FORGE_LOOK_NO_SANDBOX") == "1", do: ["--no-sandbox"], else: [])
 
-  # **Two chromedrivers to a BEAM, not one to a scheduler.** Wallaby starts a pool of chromedrivers
-  # when it starts, one per online scheduler (`Wallaby.Chrome.init/1`), and each gives itself a fixed
-  # ten seconds to answer (`Chromedriver.Server`: raised in the library, not configurable from here).
-  # The gate runs three platform partitions side by side, so a machine of seven schedulers starts
-  # twenty-one chromedrivers at the same moment as it compiles; when that overran ten seconds the
-  # servers gave up together, the pool's supervisor went with them and every browser test after the
-  # first in that partition failed with "timeout waiting for chromedriver to be ready" or "the pool
-  # was not there" (four gate runs of one ticket, a different browser test each). A chromedriver takes
-  # any number of sessions, so the pool is two: the scheduler count is lowered for the moment Wallaby
-  # reads it (`min(schedulers, 10)` partitions) and put back, which nothing but a test that read the
-  # scheduler count would notice in the milliseconds it takes (so none does: `browser_test.exs` reads
-  # the pool). The lock is so that two tests starting at once read it once.
+  # **Two chromedrivers to a BEAM, each given forty seconds to answer.** Wallaby starts a pool of
+  # chromedrivers when it starts, one per online scheduler (`Wallaby.Chrome.init/1`), and each gives
+  # itself a fixed ten seconds to answer (`Chromedriver.Server`'s `startup_timeout`, which that pool
+  # does not pass on). The gate runs three platform partitions side by side, so a machine of seven
+  # schedulers started twenty-one chromedrivers at the same moment as it compiled; when that overran
+  # ten seconds the servers gave up together, and every browser test after the first in that partition
+  # failed with "timeout waiting for chromedriver to be ready" or "the pool was not there".
+  #
+  # Two things are done about it, neither of which Wallaby lets a caller ask for:
+  #
+  #  * The pool Wallaby starts is **replaced by one of forge's own** (`ensure_pool/0`), the same
+  #    `PartitionSupervisor` under the same name with two partitions, whose servers are given
+  #    `@driver_wait_ms` to answer. A chromedriver takes any number of sessions, so two is enough.
+  #    A driver that is late by more than Wallaby's ten seconds is ready within the forty (the test
+  #    uses eleven, and shows only that the server is ready, not that a browser starts from it); one
+  #    that never answers ends the start, as a could-not-run, after the same forty seconds (the
+  #    exits that come of it are `open_session/2`'s; the forty seconds are not tested).
+  #  * The scheduler count is lowered for the moment Wallaby reads it, and put back, so that the pool
+  #    Wallaby starts first, which is stopped again at once, is two chromedrivers and not seven. Nothing
+  #    but a test that read the scheduler count would notice, in the milliseconds it takes (so none
+  #    does: `browser_test.exs` reads the pool). The lock is so that two tests starting at once read it
+  #    once.
   @chromedrivers 2
+  @pool_id :forge_chromedrivers
+  # A `PartitionSupervisor`'s child id is its *name* (`PartitionSupervisor.child_spec/1`), so Wallaby's
+  # pool is the child `Wallaby.Chromedrivers` of its driver supervisor.
+  @wallaby_pool_id Wallaby.Chromedrivers
+  @driver_wait_ms 40_000
 
   @doc false
   @spec start_wallaby() :: {:ok, [atom]} | {:error, term}
   def start_wallaby do
     start_wallaby(%{
       online: &System.schedulers_online/0,
-      started?: fn -> Process.whereis(Wallaby.Chromedrivers) != nil end,
+      started?: &pool_up?/0,
       set_online: &:erlang.system_flag(:schedulers_online, &1),
-      start: fn -> Application.ensure_all_started(:wallaby) end
+      start: fn ->
+        with {:ok, started} <- Application.ensure_all_started(:wallaby),
+             :ok <- ensure_pool() do
+          {:ok, started}
+        end
+      end
     })
   end
+
+  @doc """
+  The child spec of one of forge's chromedrivers: Wallaby's own server, given `wait_ms` to answer
+  instead of ten seconds. Public for the test that starts one against a driver that is late.
+  """
+  @spec driver_spec(String.t(), timeout) :: Supervisor.child_spec()
+  def driver_spec(path, wait_ms \\ @driver_wait_ms) do
+    Wallaby.Chrome.Chromedriver.Server.child_spec([path, [startup_timeout: wait_ms]])
+  end
+
+  # Forge's pool is up when something is registered under Wallaby's name **and** it is the one forge
+  # put there: Wallaby's own, until `ensure_pool/0` has replaced it, is not.
+  defp pool_up? do
+    Process.whereis(Wallaby.Chromedrivers) != nil and
+      match?(%{@pool_id => pid} when is_pid(pid), pool_children())
+  end
+
+  defp pool_children do
+    for {id, child, _type, _modules} <- Supervisor.which_children(Wallaby.Driver.Supervisor),
+        into: %{},
+        do: {id, child}
+  catch
+    :exit, _ -> %{}
+  end
+
+  # Stops the pool Wallaby started, and starts forge's under the same supervisor and the same name,
+  # or starts it again when it is not running. What `Wallaby.Chrome.start_session/1` asks for is
+  # the name `Wallaby.Chromedrivers`, nothing about who started it.
+  defp ensure_pool do
+    children = pool_children()
+
+    if Map.has_key?(children, @wallaby_pool_id) do
+      :ok = Supervisor.terminate_child(Wallaby.Driver.Supervisor, @wallaby_pool_id)
+      :ok = Supervisor.delete_child(Wallaby.Driver.Supervisor, @wallaby_pool_id)
+    end
+
+    case children[@pool_id] do
+      pid when is_pid(pid) -> :ok
+      _ -> start_pool(Map.has_key?(children, @pool_id))
+    end
+  catch
+    :exit, reason -> {:error, {:pool, reason}}
+  end
+
+  defp start_pool(known?) do
+    with {:ok, path} <- Wallaby.Chrome.find_chromedriver_executable() do
+      result =
+        if known?,
+          do: Supervisor.restart_child(Wallaby.Driver.Supervisor, @pool_id),
+          else: Supervisor.start_child(Wallaby.Driver.Supervisor, pool_spec(path))
+
+      case result do
+        {:ok, _} -> :ok
+        {:ok, _, _} -> :ok
+        {:error, reason} -> {:error, {:pool, reason}}
+      end
+    end
+  end
+
+  @doc """
+  The child spec of the pool: `@chromedrivers` of `driver_spec/2` under a `PartitionSupervisor`
+  registered as `Wallaby.Chromedrivers`, the name Wallaby looks its chromedriver up by.
+  """
+  @spec pool_spec(String.t()) :: Supervisor.child_spec()
+  def pool_spec(path) do
+    %{
+      id: @pool_id,
+      type: :supervisor,
+      start:
+        {PartitionSupervisor, :start_link,
+         [
+           [
+             child_spec: driver_spec(path),
+             name: Wallaby.Chromedrivers,
+             partitions: @chromedrivers
+           ]
+         ]}
+    }
+  end
+
+  @doc "How long a chromedriver is given to answer, and a session to wait for one, in milliseconds."
+  @spec driver_wait_ms() :: pos_integer
+  def driver_wait_ms, do: @driver_wait_ms
 
   # What `start_wallaby/0` does, with the four things it touches passed in, so that a test can watch
   # the order on a machine of any size without writing the VM's scheduler count, which another test
@@ -254,27 +357,46 @@ defmodule Forge.Look do
     end)
   end
 
-  defp start_session(capabilities) do
-    case start_wallaby() do
+  defp start_session(capabilities),
+    do:
+      open_session(capabilities, %{
+        start_wallaby: &start_wallaby/0,
+        session: &Wallaby.start_session/1
+      })
+
+  # Everything between "no browser yet" and a browser, **and every way it can fail, is a
+  # could-not-run**: an error tuple, a raise (Wallaby raises "timeout waiting for chromedriver to be
+  # ready") and an exit. The exits are what this was written for: `Wallaby.Chrome.start_session/1`
+  # calls a chromedriver server that has given up, or is not there, with a `GenServer.call`, which
+  # exits, and an exit leaves a `rescue` and kills the test with a trace instead of the could-not-run
+  # that `bin/look` and the gate both draw their line at (`docs/design/look.md` § What a failure is).
+  # The two functions it touches are passed in so that a test can make each of them fail without
+  # touching the suite's pool.
+  @doc false
+  @spec open_session(map, %{
+          start_wallaby: (-> {:ok, term} | {:error, term}),
+          session: (keyword -> {:ok, Wallaby.Session.t()} | {:error, term})
+        }) :: {:ok, Wallaby.Session.t()} | {:could_not_run, String.t()}
+  def open_session(capabilities, deps) do
+    case deps.start_wallaby.() do
       {:ok, _} ->
-        try do
-          case Wallaby.start_session(capabilities: capabilities) do
-            {:ok, session} ->
-              {:ok, session}
+        case deps.session.(capabilities: capabilities, readiness_timeout: @driver_wait_ms) do
+          {:ok, session} ->
+            {:ok, session}
 
-            {:error, reason} ->
-              {:could_not_run, "the browser would not start: " <> inspect(reason)}
-          end
-        rescue
-          e -> {:could_not_run, "the browser would not start: " <> Exception.message(e)}
+          {:error, reason} ->
+            {:could_not_run, "the browser would not start: " <> inspect(reason, limit: 8)}
         end
-
-      {:error, {:wallaby, reason}} ->
-        {:could_not_run, "the browser or its driver is unusable: " <> inspect(reason, limit: 8)}
 
       {:error, reason} ->
         {:could_not_run, "the browser or its driver is unusable: " <> inspect(reason, limit: 8)}
     end
+  rescue
+    e -> {:could_not_run, "the browser would not start: " <> Exception.message(e)}
+  catch
+    :exit, reason ->
+      {:could_not_run,
+       "the browser would not start: " <> String.slice(Exception.format_exit(reason), 0, 300)}
   end
 
   # -- logging in -------------------------------------------------------------------------------

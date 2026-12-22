@@ -11,8 +11,38 @@
 # CLAUDE.md § Coverage has the rule; lowering it is a human's call, not an agent's.
 # and lints the measurement harness, which the gate cannot run (it needs btrfs, systemd
 # and Nix on the operator's machine), so static analysis is all it will ever get.
+#
+# **The exit status is a verdict, and means one of four things** (`docs/design/testing.md` § The
+# gate's exit status; `.forge/common.yml` routes them):
+#   0   passed;
+#   1   the change failed: a lint, a compile, a format, a Credo issue of any category, a test in any
+#       tier of any project, the coverage floor;
+#   2   the machine could not run, and nothing else failed: the platform's browser tests, and only
+#       they, are what this returns it for, when every failure of every partition is a test that was
+#       handed `{:could_not_run, _}` (`ForgeTest.Machine`): a browser that would not start, and also
+#       a login that did not complete, which `Forge.Look.run/2` reports the same way and `bin/look`
+#       already counts as the machine's. The workflow retries `checking` on a 2, so a 2 that was
+#       a real failure would send the same failure round again until the retry limit stuck the ticket;
+#   137, 143 and the like: the command was killed, which says nothing of the change.
+# Mix, Credo and shellcheck each use 2 (and the coverage floor 3) for a *failure*, so `finish` below
+# turns a 3 into 1, and a 2 into 1 unless `machine` says the 2 was ours.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+machine=0
+pg_started=0
+# shellcheck disable=SC2329 # invoked by the trap below
+finish() {
+  local status=$?
+  trap - EXIT
+  if [ "$pg_started" = 1 ]; then forge_test_postgres_stop || true; fi
+  case "$status" in
+    2) [ "$machine" = 1 ] || status=1 ;;
+    3) status=1 ;;
+  esac
+  exit "$status"
+}
+trap finish EXIT
 
 echo "==> shell"
 # `.forge/commands/` is in the list because it is shell in this repository that the gate runs:
@@ -89,7 +119,9 @@ if ! PGPASSWORD=postgres psql -h localhost -p 5432 -U postgres -d postgres -tAc 
   echo "==> postgres"
   # shellcheck source=bin/lib/test-postgres.sh
   . bin/lib/test-postgres.sh
-  trap forge_test_postgres_stop EXIT
+  # Set before the start, not after it: `initdb` can pass and `pg_ctl -w` fail or time out, and the
+  # cluster (and a server still coming up) is then ours to remove. `finish` stops it either way.
+  pg_started=1
   forge_test_postgres_start
 fi
 
@@ -155,7 +187,7 @@ run_tier() {
   (
     cd "$project"
     ERL_FLAGS="+sbwt none +sbwtdcpu none +sbwtdio none" TMPDIR="$tmp" \
-      mix test --exclude test "${includes[@]}" --cover --export-coverage "$tiers" "${files[@]}"
+      mix test --exit-status 1 --exclude test "${includes[@]}" --cover --export-coverage "$tiers" "${files[@]}"
   ) || status=$?
   rm -rf "$tmp"
   echo "==> $tiers $project took $((SECONDS - started)) s"
@@ -180,7 +212,7 @@ run_tier platform unit+integration
 # A partitioned `--cover` run exports its coverage under its partition's number and reports none
 # (Mix, `test.ex`), so the exports of this tier are `1`, `2` and `3`.
 platform_e2e() {
-  local partitions=3 logs i started="$SECONDS" failed=0 seconds=0 printed=" "
+  local partitions=3 logs i started="$SECONDS" failed=0 unrun=0 seconds=0 printed=" "
   local pids=() files
   mapfile -t files < <(forge_tier_files platform e2e)
   logs="$(mktemp -d)"
@@ -214,7 +246,7 @@ platform_e2e() {
       cd platform
       ERL_FLAGS="+sbwt none +sbwtdcpu none +sbwtdio none" \
         TMPDIR="$logs/tmp$i" MIX_TEST_PARTITION="$i" \
-        mix test --partitions "$partitions" --exclude test --include tier:e2e --cover "${files[@]}" > "$logs/$i.log" 2>&1 || status=$?
+        mix test --exit-status 1 --partitions "$partitions" --exclude test --include tier:e2e --cover "${files[@]}" > "$logs/$i.log" 2>&1 || status=$?
       # Written aside and moved into place: the file exists from the moment a redirection opens it,
       # before its content does, and a wait loop that read it there saw "" and failed a good gate.
       echo "$status" > "$logs/$i.rc.tmp"
@@ -240,7 +272,14 @@ platform_e2e() {
       if [ -f "$logs/$i.rc" ]; then
         case "$printed" in *" $i "*) ;; *)
           show "$i"
-          [ "$(cat "$logs/$i.rc")" = 0 ] || failed=1
+          # A partition ends 0, 1 (a test failed: `--exit-status 1`), or 2, which only the kit's
+          # formatter returns, when every failure was a browser that would not start. Anything else
+          # (255, a killed wrapper; a signal) is a failure and not the machine's.
+          case "$(cat "$logs/$i.rc")" in
+            0) ;;
+            2) unrun=1 ;;
+            *) failed=1 ;;
+          esac
           ;;
         esac
       fi
@@ -255,11 +294,18 @@ platform_e2e() {
   trap - TERM INT
   echo "==> e2e platform took $((SECONDS - started)) s"
   [ "$failed" = 0 ] || return 1
+  # Only when no partition failed for any other reason: one real failure is the change's.
+  if [ "$unrun" = 1 ]; then
+    echo "==> the browser could not be run for the tests named above (it would not start, or the login" \
+      "did not complete), and nothing else failed: this is the machine, not the change (exit 2)"
+    machine=1
+    return 2
+  fi
 }
 
 run_tier core e2e
 run_tier worker e2e
-platform_e2e || exit 1
+platform_e2e || exit $?
 
 # `mix test.coverage` with nothing to merge prints an error and exits 0, which would pass a gate
 # that never looked at the floor, so the exports every project must have are counted first.

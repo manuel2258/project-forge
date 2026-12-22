@@ -10,6 +10,12 @@ defmodule ForgeTest.Formatter do
   - a test whose `tier` tag is not its module's (an `@tag tier:` override);
   - a module whose configuration is not `async?: true` with no group.
 
+  It also decides **which exit status a run that failed earns** (`ForgeTest.Machine`): a run whose
+  every failure is a test that was handed `{:could_not_run, reason}` — a browser that would not start —
+  ends with status 2, "the machine could not run these", and any other failure leaves Mix's own
+  status, which `bin/check` asks to be 1 (`--exit-status 1`), so that the gate can tell the two apart
+  (`docs/design/testing.md` § The gate's exit status).
+
   It prints a line a tier: how many tests ran and how long they took. With `FORGE_TEST_LIST=<file>`
   it also writes `module<TAB>test<TAB>tier<TAB>state` for every test, which is how the ticket's
   inventory of tests was made (`docs/design/testing/`). With the guard in probe mode
@@ -19,7 +25,17 @@ defmodule ForgeTest.Formatter do
   use GenServer
 
   def init(_opts) do
-    {:ok, %{tiers: %{}, bad: MapSet.new(), seen: MapSet.new(), list: list_file()}}
+    {:ok,
+     %{
+       tiers: %{},
+       bad: MapSet.new(),
+       seen: MapSet.new(),
+       list: list_file(),
+       # What ExUnit counts as failures: failed tests, invalid ones (their `setup_all` failed) and
+       # failed modules. `machine` holds the failed tests that were only the machine's.
+       failed: 0,
+       machine: []
+     }}
   end
 
   def handle_cast({:test_finished, %ExUnit.Test{} = test}, state) do
@@ -43,6 +59,7 @@ defmodule ForgeTest.Formatter do
       match?({:excluded, _}, test.state) == false and match?({:skipped, _}, test.state) == false
 
     write_list(state, test, tier)
+    state = count_failure(state, test)
 
     tiers =
       if ran?,
@@ -52,6 +69,13 @@ defmodule ForgeTest.Formatter do
 
     {:noreply, %{state | tiers: tiers}}
   end
+
+  # A module that failed as a whole is a failure no test names. A `setup_all` that raised also makes
+  # its tests `{:invalid, _}` (the clause below counts those), but one whose `on_exit` raised leaves
+  # every test of the module passed and fails only the module, so this is the one clause that counts
+  # that case (`MachineSuiteTest` has it).
+  def handle_cast({:module_finished, %ExUnit.TestModule{state: {:failed, _}}}, state),
+    do: {:noreply, %{state | failed: state.failed + 1}}
 
   def handle_cast({:suite_finished, _times}, state) do
     for {tier, {n, us}} <- Enum.sort(state.tiers) do
@@ -70,6 +94,8 @@ defmodule ForgeTest.Formatter do
 
     if ForgeTest.Guard.probe?(), do: print_probe()
 
+    report_machine(state)
+
     if MapSet.size(state.bad) > 0 do
       IO.puts(:stderr, "\nThe suite is not what docs/design/testing.md says it is:\n")
       for line <- Enum.sort(state.bad), do: IO.puts(:stderr, "  * " <> line)
@@ -81,6 +107,38 @@ defmodule ForgeTest.Formatter do
   end
 
   def handle_cast(_event, state), do: {:noreply, state}
+
+  # A run whose every failure is the machine's ends with the machine's status (`ForgeTest.Machine`);
+  # a tier violation, which is the suite's own fault, is not a reason to excuse anything.
+  defp report_machine(state) do
+    machine_only? =
+      state.failed > 0 and length(state.machine) == state.failed and MapSet.size(state.bad) == 0
+
+    if machine_only? do
+      IO.puts(:stderr, ForgeTest.Machine.report(Enum.reverse(state.machine)))
+      # Mix has already decided to exit with its own failure status; this runs after its hook and
+      # replaces it (`System.at_exit/1` runs the last registered first, each seeing the status
+      # before it).
+      System.at_exit(fn _ -> exit({:shutdown, ForgeTest.Machine.status()}) end)
+    end
+  end
+
+  defp count_failure(state, %ExUnit.Test{state: {:failed, failures}} = test) do
+    machine =
+      if ForgeTest.Machine.machine_failures?(failures),
+        do: [{test.module, test.name, ForgeTest.Machine.reason(failures)} | state.machine],
+        else: state.machine
+
+    %{state | failed: state.failed + 1, machine: machine}
+  end
+
+  # An invalid test is one whose module's `setup_all` failed, and that module was counted by the
+  # clause above, so with this clause dropped a run still ends as the change's: an equivalent mutant
+  # (`CLAUDE.md` § Testing), kept so that each test ExUnit reports as failed is counted once here too.
+  defp count_failure(state, %ExUnit.Test{state: {:invalid, _}}),
+    do: %{state | failed: state.failed + 1}
+
+  defp count_failure(state, _test), do: state
 
   defp check_module(module, tier, state) do
     state = %{state | seen: MapSet.put(state.seen, module)}

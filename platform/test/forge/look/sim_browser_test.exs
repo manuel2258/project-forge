@@ -92,6 +92,8 @@ defmodule Forge.Look.SimBrowserTest do
         )
       end)
 
-    assert result == :ok
+    # The actual value on the right, and no message (which drops the operands): a could-not-run
+    # is then the machine's (`ForgeTest.Machine`).
+    assert :ok == result
   end
 end

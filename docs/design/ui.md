@@ -4555,6 +4555,13 @@ past it, `overflow-wrap` on prose, and `overflow-x: auto` on the block elements 
 cannot wrap (`pre`, `table`). Content that overflows scrolls inside its own box. It never reaches a
 neighbouring column, which is the failure this rule was written for.
 
+**A document body never leaves its box.** Every list item the renderer writes is inside a list,
+checked on the tree the sanitiser writes out (`ForgeWeb.Markdown.Contain`). A browser reads a list
+item with no list as the end of the item around it, and a chat message and a job's stream entry are
+both items: one such `li` in an agent's text used to close the message, then the list, the scroll
+pane and the column, and every later message landed in the frame (ticket 126). Where the parser
+leaves a bare item after a list it joins that list; any other bare run gets a list of its own.
+
 The body sits on `--surface-1` inside an 8px block, because a document is the one thing on the page
 that is not the product's own writing, and the ground is what says so.
 

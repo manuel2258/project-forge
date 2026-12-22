@@ -65,6 +65,31 @@ defmodule ForgeWeb.ChatLiveTest do
     assert has_element?(view, "dd", "the platform's")
   end
 
+  # Ticket 126: `md` writes an `li` outside any list for an item after a fenced block and a nested
+  # list, and a browser reads it as the end of the message's own `li`, so that every later message
+  # lands outside the list. Parsed as LiveView's own DOM parses (LazyHTML), never with Floki: Floki
+  # is the sanitiser's parser and sees nothing wrong.
+  test "a message whose list items follow code stays in its box, and so does the next one",
+       %{conn: conn, chat: chat} do
+    text(chat, "Options:\n\n- a\n  ```\n  x\n  ```\n  - n1\n  - n2\n- b\n- c\n")
+    text(chat, "A second message.")
+
+    {:ok, view, _html} = live(conn, ~p"/chats/#{chat.id}")
+    doc = view |> render() |> LazyHTML.from_document()
+    count = fn selector -> doc |> LazyHTML.query(selector) |> LazyHTML.to_tree() |> length() end
+
+    # Every entry is a direct child of the list and nothing else is: the count of entries wherever
+    # they are is the count of the list's children, and the second message is inside the list.
+    assert count.("li[id^=said-]") >= 2
+    assert count.("li[id^=said-]") == count.("#messages > li")
+    assert count.("#messages > li[id^=said-]") == count.("#messages > li")
+    assert LazyHTML.text(LazyHTML.query(doc, "#messages")) =~ "A second message."
+
+    items = doc |> LazyHTML.query("#messages ul > li") |> LazyHTML.to_tree()
+    assert Enum.any?(items, &match?({"li", _, ["b"]}, &1))
+    assert Enum.any?(items, &match?({"li", _, ["c"]}, &1))
+  end
+
   defp text(chat, text),
     do:
       :ok =

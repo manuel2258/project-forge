@@ -5,6 +5,12 @@ defmodule ForgeWeb.Markdown do
   after an unclosed `{{`) is escaped at the AST level, and the whole result is sanitised. Front
   matter is stripped textually since the page shows its fields itself.
 
+  **The result never leaves its container**: every `li` it writes is inside a `ul` or an `ol`,
+  because a browser reads an `li` with no list as the end of the `li` around the document (a chat
+  message is one) and the rest of the page falls out of its place. `md` writes such items, and the
+  sanitiser's parser does not see them, so the rule is applied to the tree the sanitiser writes out
+  (`ForgeWeb.Markdown.Contain`, `docs/design/ui.md` § Documents).
+
   **References** (`docs/design/ui.md` § Documents → References): `![alt](name)` and `[text](name)`
   point at artifacts. `references/1` lists the targets, `Forge.References.resolve/2` answers them,
   and `to_html/2` / `render/2` draw the answers: the only `img` the page ever gets is one this
@@ -120,11 +126,32 @@ defmodule ForgeWeb.Markdown do
 
     %{state | ast: ast}
     |> Md.generate(format: :none)
-    |> then(&HtmlSanitizeEx.Scrubber.scrub(&1, ForgeWeb.Markdown.Scrubber))
+    |> sanitise()
     |> Phoenix.HTML.raw()
   rescue
     # `Md.generate/2` is the same dependency, and the fallback is the same.
     _error -> plain(text)
+  end
+
+  # `HtmlSanitizeEx.Scrubber.scrub/2` with one step more, between scrubbing and writing out: every
+  # `li` is put in a list (`ForgeWeb.Markdown.Contain`). Its own steps, in its own order.
+  #
+  # **Two equivalent mutants, so no test can fail on them (ticket 126's review).** The `""` clause
+  # is `scrub/2`'s own and is kept for it: without it `""` goes through the steps and comes out
+  # `""`. And `contain()` before `traverse` instead of after it changes no output for anything `md`
+  # writes (11,638 Markdown sequences were run both ways); it differs only on HTML `md` never writes,
+  # where the scrubber unwraps a tag around an `li` (`<ul><foo><li>b</li></foo></ul>`), because `md`
+  # escapes raw HTML. The order is kept because it is the one that holds for every tree. Do not write
+  # a rendering test for either: through `md`, none can fail.
+  defp sanitise(""), do: ""
+
+  defp sanitise(html) do
+    html
+    |> ForgeWeb.Markdown.Scrubber.before_scrub()
+    |> HtmlSanitizeEx.Parser.parse()
+    |> HtmlSanitizeEx.Traverser.traverse(ForgeWeb.Markdown.Scrubber)
+    |> ForgeWeb.Markdown.Contain.contain()
+    |> HtmlSanitizeEx.Parser.to_html()
   end
 
   # -- references --------------------------------------------------------------------------

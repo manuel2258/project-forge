@@ -1079,6 +1079,18 @@ defmodule Forge.Look.BrowserTest do
                      # An hour on, to within the minute the page took to send it.
                      assert abs(ms - 3_600_000) < 60_000
                    end,
+                   # The next item's *Later* has the id of this one's, so waiting for the button is
+                   # met by the old one before the server has answered, and a press on it then
+                   # lands on a page that is about to be patched (ticket 126's gate run). The
+                   # answer has come when the menu, which the choice folds in the same render as
+                   # it moves on, is gone.
+                   fn session ->
+                     until(
+                       session,
+                       "return !document.getElementById('queue-later-menu')",
+                       "the menu to fold once the server has answered the choice"
+                     )
+                   end,
                    # The next item: a time in the past is said in the menu and nothing moves.
                    ~s|wait "#queue-later"|,
                    &settle/1,

@@ -16,9 +16,10 @@ defmodule ForgeWeb.Markdown.Repair do
     kept as the list's `start`, when it is not 1.
   - **A list item's next line after code.** In `` - `mix test`\n  runs it\n- next `` the second
     line arrived as a paragraph after the list and the next item as an `li` outside any list,
-    drawn with its marker at the page's edge. An `li` is never outside a list, so the paragraph
-    between is the item's continuation, joined as `md` joins one after text, and the items after
-    it rejoin the list.
+    drawn with its marker at the page's edge. An `li` is never outside a list (what guarantees it
+    for every shape is `ForgeWeb.Markdown.Contain`, which does not move a paragraph; this puts back
+    the one shape it can), so the paragraph between is the item's continuation, joined as `md`
+    joins one after text, and the items after it rejoin the list.
   - **Emphasis.** `md`'s own dialect draws `*x*` bold and `__x__` as emphasis; CommonMark, which
     is what an agent writes, has both `*x*` and `_x_` emphasis and both `**x**` and `__x__` strong.
     `*x*` arrives as `b` and `__x__` as `em`, and nothing else arrives as either, so each is

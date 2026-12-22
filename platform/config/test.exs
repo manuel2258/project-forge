@@ -19,7 +19,14 @@ config :forge, Forge.Repo,
   username: "postgres",
   database: "forge_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  pool_size: System.schedulers_online() * 2,
+  # A test and the servers it starts share one sandbox connection, so a query waits while another
+  # holds it, as a schedule's admission does for its whole transaction, the new branch in git
+  # included. Once every `queue_interval` the sandbox drops each query that has waited more than
+  # twice `queue_target` (by default 100 ms, looked at every second), and on a loaded machine the
+  # test asking whether a pass had finished was dropped at 204 ms (`Forge.SchedulesTest`, ticket 126).
+  queue_target: 5_000,
+  queue_interval: 10_000
 
 case System.get_env("FORGE_TEST_DB_SOCKET_DIR") do
   nil -> config :forge, Forge.Repo, hostname: "localhost", password: "postgres"

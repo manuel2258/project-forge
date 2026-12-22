@@ -392,6 +392,39 @@ defmodule ForgeWeb.JobLiveTest do
       assert has_element?(view, row <> ~s(-body a[href$="/artifacts/refinement.md/1"]))
     end
 
+    # Ticket 126: an agent's text is an `li` of `ol#job-events`, so an `li` its Markdown writes
+    # outside a list ends that entry in a browser and drops every later one out of the stream.
+    # Parsed as LiveView's own DOM is (LazyHTML), never with Floki, which is the sanitiser's.
+    test "an agent's list items after code stay in their entry, and so does the next one", %{
+      conn: conn,
+      project: project,
+      ticket: ticket
+    } do
+      job = run_pending(ticket)
+
+      harness!(job, "job.harness.text", %{
+        text: "Options:\n\n- a\n  ```\n  x\n  ```\n  - n1\n- b\n- c\n"
+      })
+
+      harness!(job, "job.harness.text", %{text: "A second entry."})
+
+      {:ok, view, _html} = live(conn, page(project, ticket, job))
+      doc = view |> render() |> LazyHTML.from_document()
+      count = fn css -> doc |> LazyHTML.query(css) |> LazyHTML.to_tree() |> length() end
+
+      assert count.("li[id^=job-events-]") >= 2
+      assert count.("li[id^=job-events-]") == count.("#job-events > li")
+      assert LazyHTML.text(LazyHTML.query(doc, "#job-events")) =~ "A second entry."
+
+      # Each said-box is still in its own entry, and none has fallen out of the list.
+      assert count.(".job-said") >= 2
+      assert count.("#job-events > li > .job-entry-main > .job-said") == count.(".job-said")
+
+      items = doc |> LazyHTML.query("#job-events ul > li") |> LazyHTML.to_tree()
+      assert Enum.any?(items, &match?({"li", _, ["b"]}, &1))
+      assert Enum.any?(items, &match?({"li", _, ["c"]}, &1))
+    end
+
     # A run that was resumed or extended is still one job, and writes a document again: two rows
     # of Wrote name `refinement.md`, and LiveView raises on two components with one id.
     test "a run that wrote a document twice has a row for each version", %{

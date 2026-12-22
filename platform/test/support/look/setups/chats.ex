@@ -25,9 +25,13 @@ defmodule Forge.Look.Setups.Chats do
   went on on another member's credential: the line says *another credential*, and the member is
   shown no credential fact.
 
+  Ticket 126 adds `options`: an agent message whose list holds code and then a nested list, with
+  items after it (the shape that used to close the message around itself), then a second message,
+  both of which have to stay in the scrolling list.
+
   Users: `member`. Paths: `list`, `new`, `responding`, `changes`, `released`, `updated`, `ended`, `lost`, `conflict`,
   `conflict_changes`, `step`, `step_ticket`, `queued`, `files_only`, `step_empty`, `files_lost`, `files_lost_activity`,
-  `swapped`, `swapped_activity`, `swapped_other`, `switching`.
+  `swapped`, `swapped_activity`, `swapped_other`, `switching`, `options`.
   """
 
   @behaviour Forge.Look.Setups
@@ -94,6 +98,7 @@ defmodule Forge.Look.Setups.Chats do
     queued = queued!(game, machine)
     files_only = files_only!(game, member)
     files_lost = files_lost!(game)
+    options = options!(game)
     {_step_empty_ticket, step_empty} = step_empty!(game, member)
 
     personal = pool!(game, credential_fixture(member, %{name: "Personal account"}))
@@ -130,7 +135,8 @@ defmodule Forge.Look.Setups.Chats do
         "swapped" => "/chats/#{swapped.id}",
         "swapped_activity" => "/chats/#{swapped.id}?tab=activity",
         "swapped_other" => "/chats/#{swapped_other.id}",
-        "switching" => "/chats/#{switching.id}"
+        "switching" => "/chats/#{switching.id}",
+        "options" => "/chats/#{options.id}"
       }
     }
   end
@@ -318,6 +324,32 @@ defmodule Forge.Look.Setups.Chats do
     chat_started!(chat)
     said(chat, "The logo sits 12 px too low on a narrow phone. I can nudge it up; want that?")
     turn(chat, 1, "0.02")
+    chat
+  end
+
+  # An agent's options, written as a list whose first item holds code and a nested list. `md` leaves
+  # the items after it outside any list, which a browser read as the end of the message (ticket 126).
+  defp options!(project) do
+    {:ok, chat} = Conversations.open(project, "How should the save file be stored?")
+    run!(chat)
+    chat_started!(chat)
+
+    said(chat, """
+    Three ways to do it:
+
+    - **a. One file per slot**
+      ```
+      saves/slot-1.json
+      ```
+      - Later cost: more files to migrate
+      - Price: simple to inspect
+    - **b. One database**
+    - **c. The platform's cloud saves**
+    """)
+
+    turn(chat, 1, "0.02")
+    said(chat, "I would start with (a): it is the smallest change and easy to undo.")
+    turn(chat, 2, "0.02")
     chat
   end
 

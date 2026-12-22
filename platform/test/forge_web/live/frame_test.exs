@@ -32,7 +32,7 @@ defmodule ForgeWeb.FrameTest do
     |> String.to_integer()
   end
 
-  # Up to 1.5 s for the frame's own timer to bring the count to `expected`.
+  # Up to `tries` × 50 ms (1.5 s by default) for the frame's own timer to bring the count to `expected`.
   defp await_count(view, expected, tries \\ 30) do
     cond do
       count(view) == expected ->
@@ -507,21 +507,26 @@ defmodule ForgeWeb.FrameTest do
 
     # A busy second's end recounts and keeps the throttle on for one more second, at whose end
     # what changed meanwhile is counted too. Real time: the second's end is the page's own timer.
-    # Why end to end: the page's own one-second timer, waited for; to be converted to a clock the test drives.
+    # The second is three, because a `stuck!` (a ticket and its branch) between the change that
+    # starts a second and the one that must land inside it can itself take a second on a loaded
+    # machine, which ended the throttle early and counted the change at once (ticket 126's gate).
+    # Why end to end: the page's own timer, waited for; to be converted to a clock the test drives,
+    # which cannot see that the end of a second schedules the next.
     @tag tier: :e2e
     test "a busy second's end schedules the next one", %{conn: conn, project: project} do
       {:ok, view, _html} = live(conn, ~p"/projects")
+      send(view.pid, {:frame_interval, :timer.seconds(3)})
 
       send(view.pid, {:queue_changed, project.id})
       stuck!(ticket_fixture(%{project: project}))
       send(view.pid, {:queue_changed, project.id})
       assert count(view) == 0
-      await_count(view, 1)
+      await_count(view, 1, 120)
 
       stuck!(ticket_fixture(%{project: project}))
       send(view.pid, {:queue_changed, project.id})
       assert count(view) == 1
-      await_count(view, 2)
+      await_count(view, 2, 120)
     end
 
     # Joining a project while a page is open: the tick reads the viewer's projects again, so a

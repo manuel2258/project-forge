@@ -130,14 +130,21 @@ defmodule Forge.Look.CodeColourBrowserTest do
 
   # Waits until every element `css` matches carries `data-coloured`: a wait for one word of colour is
   # met by a block whose other rows are still plain. A wait that runs out says which rows are not.
-  defp all_coloured(session, css, left \\ 20_000) do
+  #
+  # Colour is made for the rows near the screen. With `scroll?` each poll brings the first plain one
+  # there, as a reader's scroll does. **Each poll, not once before the wait**: a single scroll has
+  # been followed by a wait that ran out with the patch still at the foot of the window (top 650 of
+  # 657 px, ticket 126), and why the scroll did not hold is not known. Only the patch needs it:
+  # the other callers' rows are on the screen.
+  defp all_coloured(session, css, scroll? \\ false, left \\ 20_000) do
     script = """
-    return (function (css) {
+    return (function (css, scroll) {
       const t = [...document.querySelectorAll(css)]
+      if (scroll) t.find((e) => !e.hasAttribute('data-coloured'))?.scrollIntoView({block: 'center'})
       return {all: t.length, top: t.length ? t[0].getBoundingClientRect().top : null,
         height: window.innerHeight, plain: t.filter((e) => !e.hasAttribute('data-coloured'))
         .slice(0, 5).map((e) => e.textContent)}
-    })(#{Jason.encode!(css)})
+    })(#{Jason.encode!(css)}, #{scroll?})
     """
 
     state = Look.script(session, script)
@@ -146,7 +153,7 @@ defmodule Forge.Look.CodeColourBrowserTest do
       state["all"] > 0 and state["plain"] == [] -> :ok
       left <= 0 -> flunk("not every row of #{css} was coloured: #{inspect(state)}")
       # outside: Chromium
-      true -> Process.sleep(50) && all_coloured(session, css, left - 50)
+      true -> Process.sleep(50) && all_coloured(session, css, scroll?, left - 50)
     end
   end
 
@@ -154,9 +161,7 @@ defmodule Forge.Look.CodeColourBrowserTest do
   defp patch_rows(session) do
     rows = ".diff-patch .diff-line:not(.diff-line--meta)"
 
-    # Colour is made for the rows near the screen: the patch is brought there, as a reader's scroll does.
-    Look.script(session, "document.querySelector('.diff-patch').scrollIntoView(); return true")
-    all_coloured(session, rows <> " .diff-text")
+    all_coloured(session, rows <> " .diff-text", true)
     rows(session, rows, ".diff-num", ".diff-text")
   end
 

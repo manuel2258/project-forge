@@ -463,4 +463,122 @@ defmodule ForgeWeb.MarkdownTest do
                "<p><em>em</em> <i>em</i> <strong>strong</strong> <strong>strong</strong></p>"
     end
   end
+
+  # Ticket 126: `md` writes an `li` outside any list after a fenced block or a quote inside an item,
+  # and a browser reads such an `li` as the end of the item around it. Everything here is parsed as
+  # a browser does (`LazyHTML`, which is what LiveView's test DOM uses): `Floki` is mochiweb, the
+  # sanitiser's own parser, and sees nothing wrong with this output.
+  describe "a list item is always in a list, so a document stays in its box" do
+    defp items(out) do
+      doc = LazyHTML.from_fragment(out)
+
+      {doc |> LazyHTML.query("li") |> count(),
+       doc |> LazyHTML.query("ul > li, ol > li") |> count()}
+    end
+
+    defp count(nodes), do: nodes |> LazyHTML.to_tree() |> length()
+
+    # The place a chat message is drawn: a `div` in an `li` of an `ol`, with a second message and a
+    # paragraph after it. Whatever leaves the `div` shows as a changed count or a moved node.
+    defp inside_a_message(out) do
+      LazyHTML.from_document(
+        ~s|<ol id="m"><li id="s0"><div id="d">#{out}</div></li><li id="s1">x</li></ol><p id="after">y</p>|
+      )
+    end
+
+    defp contained?(out) do
+      doc = inside_a_message(out)
+
+      count(LazyHTML.query(doc, "#m > li")) == 2 and
+        count(LazyHTML.query(doc, "#m > #s0 > #d")) == 1 and
+        count(LazyHTML.query(doc, "#m + #after")) == 1
+    end
+
+    test "the attached message's shape: items after code and a nested list are items of a list" do
+      out = html("- a\n  ```\n  x\n  ```\n  - n1\n  - n2\n- b\n- c\n")
+
+      assert {total, in_lists} = items(out)
+      assert total == in_lists
+      assert total == 5
+      assert contained?(out)
+
+      # `b` and `c` are bullets of a list, after the nested list's.
+      assert out =~ "<li>b</li><li>c</li>"
+    end
+
+    test "an item after a quote in an item" do
+      out = html("- a\n  > q\n- b\n")
+      assert {2, 2} = items(out)
+      assert contained?(out)
+    end
+
+    test "an item after a first item indented further than it" do
+      out = html("  - n\n- a\n")
+      assert {2, 2} = items(out)
+      assert contained?(out)
+    end
+
+    test "Markdown that already draws correctly is not changed, in what it is nor where its items go" do
+      assert html("  cont\n1. one\n    - nn\n   1. sub\n- a\n") ==
+               "<p>cont</p><ol><li>one<ul><li>nn\n</li><li>sub</li><li>a</li></ul></li></ol>"
+    end
+
+    # Every sequence of up to three fragments of an alphabet of the shapes lists are written in.
+    # Which of them the parser gets wrong is not known and not the point: the guarantee is on what
+    # comes out. It fails with `ForgeWeb.Markdown.Contain` taken out: `  - n` then `- a` alone
+    # puts an `li` outside a list.
+    test "no combination of lists, code, quotes and tables leaves its box" do
+      alphabet = [
+        "- a\n",
+        "  - n\n",
+        "   - m\n",
+        "1. o\n",
+        "  ```\n  x\n  ```\n",
+        "```\nx\n```\n",
+        "  > q\n",
+        "> q\n",
+        "| a | b |\n|---|---|\n| 1 | 2 |\n",
+        "### 1. T\n",
+        "para\n",
+        "\n"
+      ]
+
+      sequences =
+        for a <- alphabet, b <- ["" | alphabet], c <- ["" | alphabet], do: a <> b <> c
+
+      assert length(sequences) == 12 * 13 * 13
+
+      escaped = Enum.reject(sequences, &contained?(html(&1)))
+      assert escaped == []
+    end
+
+    test "the rule moves an `li` into a list and nothing else" do
+      alias ForgeWeb.Markdown.Contain
+
+      tree = [
+        {"ul", [], [{"li", [], ["a"]}]},
+        " ",
+        {"li", [], ["b"]},
+        {"p", [], ["x", {"li", [], ["c"]}]},
+        {"li", [], ["d"]},
+        "text",
+        {"li", [], ["e"]},
+        {"ol", [{"start", "3"}], [{"li", [], [{"div", [], [{"li", [], ["f"]}]}]}]}
+      ]
+
+      assert Contain.contain(tree) == [
+               {"ul", [], [{"li", [], ["a"]}, " ", {"li", [], ["b"]}]},
+               {"p", [], ["x", {"ul", [], [{"li", [], ["c"]}]}]},
+               {"ul", [], [{"li", [], ["d"]}]},
+               "text",
+               {"ul", [], [{"li", [], ["e"]}]},
+               {"ol", [{"start", "3"}],
+                [{"li", [], [{"div", [], [{"ul", [], [{"li", [], ["f"]}]}]}]}]}
+             ]
+
+      # A single node and a text are lists, as the writer takes them.
+      assert Contain.contain({"li", [], ["z"]}) == [{"ul", [], [{"li", [], ["z"]}]}]
+      assert Contain.contain("text") == ["text"]
+    end
+  end
 end

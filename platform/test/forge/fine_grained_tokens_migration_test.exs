@@ -15,7 +15,7 @@ defmodule Forge.FineGrainedTokensMigrationTest do
 
   # Each test migrates a database of its own, one migration run at a time in the VM
   # (`Forge.Migrations`), so a gate on a busy machine queues them well past the default minute.
-  @moduletag timeout: 300_000
+  @moduletag timeout: Forge.Migrations.timeout()
 
   import Ecto.Query, only: [from: 2]
 

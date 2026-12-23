@@ -430,7 +430,8 @@ defmodule ForgeWorker.Harness.ClaudeCode do
 
   # A result settles the process's usage: what it used since its previous result, from the
   # result's own `model_usage_since_last_result` (every model, subagents and internal calls
-  # included, counted from zero in a resumed process, unlike `modelUsage`, which carries the session's).
+  # included, counted from zero in a resumed process, unlike `modelUsage`, which carries the session's),
+  # **settled per model**: a map of the model's name to its tokens (`ForgeCore.Usage.by_model/1`).
   # Emitted ahead of `finished`, which a conversation reads the meter at. **A compaction's result is
   # one of them**: its `usage` is all zeros, because no assistant message was written, and what the
   # summarising call used is in that field, so it is settled like any other and counted as the
@@ -438,9 +439,9 @@ defmodule ForgeWorker.Harness.ClaudeCode do
   # session's context (`ForgeWorker.Job.Meter`).
   defp normalise(%{"type" => "result"} = m) do
     settled =
-      case ForgeCore.Usage.from_model_usage(m["model_usage_since_last_result"]) do
+      case ForgeCore.Usage.by_model(m["model_usage_since_last_result"]) do
         nil -> []
-        tokens -> [event("usage", %{settled: tokens})]
+        by_model -> [event("usage", %{settled: by_model})]
       end
 
     settled ++
@@ -472,6 +473,8 @@ defmodule ForgeWorker.Harness.ClaudeCode do
         [
           event("usage", %{
             message_id: id,
+            # The model of the call, as the line names it: the meter weighs each model by its class.
+            model: if(is_binary(m["message"]["model"]), do: m["message"]["model"]),
             parent_tool_use_id: parent,
             tokens: %{
               input: whole(usage["input_tokens"]),

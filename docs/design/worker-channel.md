@@ -1105,6 +1105,17 @@ or `no_answer`, each emitted by the runner through its sink — for a chat the c
 the mailbox order it arrived, so `asking` follows the turn's report and precedes the request. The platform adds `job.credential_changed` (`from`, `to`, `request`) and gives
 `job.rate_limited` a `run_id`.
 
+## Usage by model (ticket 120): an addition, no bump
+
+A result's `harness`, a conversation turn's `harness` and a `credential_wanted`'s `harness` gain
+`models`: a map of model name to the tokens by kind (`input`, `cache_write`, `cache_read`, `output`)
+that model used, the named parts of `tokens` (what no name accounts for is `tokens` less these).
+**It is an addition and not a bump** (§ What needs a bump, and raising the minimum): a platform that
+does not read it ignores it, and a run from a worker that does not send it is recorded as reported,
+with no models, as an older worker's runs were left in ticket 122. `usage` keeps its unit. The
+platform never recomputes a live report's `usage` (the migration `usage_by_model` restates past runs once, `data-model.md`); the worker weighs each model by its class (`ForgeCore.Usage`). The
+protocol's `current` stays at 22 and its minimum does not move. A worker below this release counts at the common weights.
+
 ## Protocol 18 (ticket 84)
 
 Protocol 17 → 18, **not a breaking change in the sense of § What needs a bump**: everything below is

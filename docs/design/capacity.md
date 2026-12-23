@@ -16,43 +16,106 @@ and no pick.
 
 ## Usage in weighted tokens
 
-Codex reports no dollars, and forge must run a model released after its last release without
-learning its price. So a run's usage is its tokens weighted by kind, the same weights for every
-model and harness, **written here and nowhere else** (`ForgeCore.Usage` holds them):
+Codex reports no dollars, and a subscription's meters do not count tokens alike: they follow the
+price, and a model's price depends on the model. So a run's usage is its tokens weighted by kind
+**and by the class of the model that used them**, in one table, **written here and in one place in
+code** (`ForgeCore.Usage` holds it; `ForgeCore.UsageTest` reads the table below and compares it with
+the code). Ticket 43 counted every model alike, "the same weights for every model and harness", for
+the one reason that forge had then to learn nothing about a model before a job could run on it;
+ticket 120 reversed that for **classes**, not for versions, and what survives of it is that a model
+released tomorrow runs tomorrow, in the class its name says or in none.
 
-| kind | weight |
-|---|---|
-| fresh input | 1 |
-| cache write | 1.25 |
-| cache read | 0.1 |
-| output, reasoning included | 5 |
+As read from Anthropic's price page on 2026-12-21, at each class's newest version, with Opus's fresh
+input as 1:
 
-Held in hundredths (100, 125, 10, 500) so the arithmetic is integer; a run's usage is
-`div(sum + 50, 100)`, an integer number of **weighted tokens**. These are Anthropic's price ratios,
-so a large model's token counts as a small one's: the figure measures work done, not exactly
-window consumed, which is the price of needing nothing per model. Output alone was declined: it
-was a fifth of the weighted total on the figures of the conversation that settled this, and blind to the reading that dominates an agent's
+| class | fresh input | cache write | cache read | output, reasoning included |
+|---|---|---|---|---|
+| fable | 2 | 2.5 | 0.05 | 10 |
+| mythos | 2 | 2.5 | 0.05 | 10 |
+| opus | 1 | 1.25 | 0.05 | 5 |
+| sonnet | 0.5 | 0.625 | 0.025 | 2.5 |
+| haiku | 0.025 | 0.03125 | 0.0025 | 0.125 |
+| *no class* | 1 | 1.25 | 0.1 | 5 |
+
+**A class is priced at its newest version, and every older version is counted at it**: Opus 4.1 cost
+$15 per million input tokens and Opus 5.5 costs $4, and both are counted as Opus. Haiku 5.5, priced by
+prompt size, is counted at its lower price, the one for prompts up to 100k, since Claude Code's own
+Haiku calls are short. The numbers change when Anthropic changes them and the table is **edited by
+hand when someone notices**, as `credentials.md` § A credential's plan says of plans; a later edit
+applies to new runs only, and the history is restated once by the ticket that brought the table
+(§ below). Not read: the one-hour cache write (twice the input price), fast mode, and the 1.1× of
+US-only inference; a run is counted at the five-minute, standard-speed price.
+
+**A model's class is the class name in its name**: a name that contains exactly one of `fable`,
+`mythos`, `opus`, `sonnet` and `haiku`, in any case, is of that class (`opus`, `claude-opus-5-5`,
+`claude-3-5-sonnet-20241022` and a dated or suffixed id alike; `ForgeCore.Usage.class/1`). **Every
+other name uses the *no class* row, which is today's weights**: a name that contains none, a name
+that contains two (a name cannot pick the cheaper of two classes it plainly names), a model with no
+name, and **every Codex model**, which is counted exactly as before. The no-class row is Opus's
+price or above on every kind, so a cap errs toward stopping early on a model it does not know.
+
+Held in hundred-thousandths of a weighted token per token (so that Haiku's 0.03125 and 0.0025 are
+integers); a run's usage is `div(sum + 50_000, 100_000)`, an integer number of **weighted tokens**.
+**Each model's tokens are weighed by its own class and the sum is rounded once** over the run, as it
+was over the calls; a run of an Opus thread with Haiku subagents is the sum of the two. The weighted
+token is still Opus's fresh input, so `per_dollar/0` and the converted history keep their meaning.
+Opus's own figures fall (cache read 0.1 to 0.05): "Opus is 1" keeps its input the unit, not every
+Opus figure unchanged. The figure measures work done at the price of the model that did it, not
+exactly window consumed. Output alone was declined: it was a fifth of the weighted total on the
+figures of the conversation that settled this, and blind to the reading that dominates an agent's
 work.
+
+**Budgets already written are left alone** (ticket 120): no workflow, `.forge` file or
+`FORGE_DAILY_TOKENS` value was rewritten, forge's own included. The same budget now allows more work
+on Opus, Sonnet and Haiku (most on the last two) and may allow less on Fable and Mythos, whose input
+and output count twice Opus's; a project may adjust its budgets. Weights for Codex models, the
+usage page's breakdown by model (which still puts a job's whole usage on `jobs.model`) and a setting
+that edits the table are not here.
 
 **Each model call is counted once, and output is counted from the result.** Claude Code's stream
 repeats one call across several `assistant` lines, so the worker's meter (`ForgeWorker.Job.Meter`)
-keeps a map of `message.id` to what has been counted and a repeated line adds only its increase. A
-subagent's calls (lines with `parent_tool_use_id`) count the same. **But the lines are written
-before the call's last figures arrive**: input and the two cache kinds on them are right, and
-`output_tokens` is the start-of-message placeholder of a few tokens, repeated on every line of the
-call. The real output reaches the stream only in each `result`, whose
-`model_usage_since_last_result` says what the process used since its previous result, every model,
+keeps a map of `message.id` to the call's model and what has been counted, and a repeated line adds
+only its increase. A subagent's calls (lines with `parent_tool_use_id`) count the same. **But the
+lines are written before the call's last figures arrive**: input and the two cache kinds on them are
+right, and `output_tokens` is the start-of-message placeholder of a few tokens, repeated on every
+line of the call. The real output reaches the stream only in each `result`, whose
+`model_usage_since_last_result` says what the process used since its previous result, **per model**,
 subagent and internal call included, and nothing of the session's past (`modelUsage` beside it
-carries that across a resume, and `usage` leaves subagents out; neither is read). The meter settles
-to it at each result: per kind, the calls streamed plus what the results hold above what had been
-streamed at the last one (`docs/design/claude-code-events.md` § Usage, counted during the run). A
-run that ends with no result is what it streamed, output at its placeholder, and so a lower bound.
+carries that across a resume, and `usage` leaves subagents out; neither is read).
+
+**The meter keeps tokens per model** (ticket 120): the driver puts `message.model` on each call's
+`usage` event and a result settles by the model names it keys. **A model's tokens are what the
+results say it used plus what was streamed under that name since the last result**:
+`settled[m] + (streamed[m] − streamed_at_settle[m])`, per kind, and the run's usage is each model
+weighed at its class and rounded once. This is no longer "never below what was streamed", which was
+the rule while every model weighed alike: that rule counts a call twice, once under each name,
+whenever the stream's name for a model and the result's key for it differ (an alias, a `[1m]`
+suffix), and a class needs the name. On the runs measured the results equal the stream on input and
+cache and exceed it on output, so the figure is the same. What the new rule trusts is that a result
+holds every call streamed before it: one still in flight at the last result is in no figure. A run
+that ends with no result is what it streamed, output at its placeholder, and so a lower bound.
 A resumed run's usage is its own: only this process's calls and results are summed, never its
-session's running total (ticket 36). Until 0.36.0 output came from the placeholders and every Claude
-run recorded a median of 7% of the output it wrote (ticket 122); past runs that had closed were restated once from the
-results the platform kept (`Forge.Jobs.Restate`). **A machine still on an older worker keeps recording the
-placeholder**: no protocol minimum was raised for it (a machine below it would take no job), and the
-platform does not settle an older worker's report; the machine's worker updates with the release.
+session's running total (ticket 36). A result's report carries `models` beside `tokens`: what each
+named model used, by kind. **What no name accounts for is not stored, it is derived**: per kind,
+`tokens − Σ models`, never below zero (`ForgeCore.Usage.remainder/2`), weighed at the common weights
+and drawn as *model not recorded*.
+
+**Past runs are restated twice, each once.** Until 0.36.0 output came from the placeholders and every
+Claude run recorded a median of 7% of the output it wrote (ticket 122); past runs that had closed
+were restated once from the results the platform kept (`Forge.Jobs.Restate`). **Ticket 120 restates
+them by model**: a closed run that is not converted, has no models yet and has results naming a
+model with tokens takes the results summed per model as its `models`, the larger of what it recorded and that
+as its tokens, and its tokens weighed per model as its usage; **the figure may go down**, and its
+job's and its ticket's usage move by the same difference, neither below zero. Left as recorded: open
+runs, converted runs, runs with no such result and Codex runs, `extensions.usage_before`, and a
+ticket stuck on its allowance, which stays stuck until a person acts. One `usage.restated` event
+(`rule: "model"`) says how many runs were restated (a run whose figure did not change but which gained its `models` is counted) and by how much the usage moved; none is written when no run was restated. Ticket 122's migration no longer runs
+its own restate, which would come before the column exists: the by-model rule reaches the figures
+the two would have. **A machine still on an older worker keeps taking jobs and counting them at
+the common weights, and records no `models`**: no protocol minimum was raised for it (a machine
+below it would take no job), and the platform does not settle an older worker's report by model;
+its runs are drawn as one line. It undercounts a Fable or Mythos run's input and output by half
+until the worker updates with the release, so such a job may overrun its budget in the meantime.
 
 **Notation.** An integer, or a number with `k` or `M`: `800k`, `4M`, `84.2M`
 (`ForgeCore.Usage.parse/1`, shown the same way). Workflows write `budget: { turns: 80, tokens:
@@ -291,8 +354,8 @@ the day to it would pause work that can run (`workflow-grammar-v1.md` § Holding
 already running on a held ticket still counts, because it is spending.
 
 **Stopping a job already running** is forge's own, during the run, for both harnesses. The driver
-emits a `usage` event per model call and one per result that says what the process used; the runner (and a chat's process) keeps
-the weighted sum and, once it passes the effective budget, stops the process through the time-limit path and the run ends
+emits a `usage` event per model call and one per result that says what each model used since the last; the runner (and a chat's process) keeps
+the weighted sum, each model at its class, and, once it passes the effective budget, stops the process through the time-limit path and the run ends
 `budget_exhausted`, stopped `:tokens`. The effective token budget of a job is the least of what its
 state declared, what the ticket has left and what the day has left; a conversation's is what is
 left of the day. For a run an extension reopened, what the state declared is replaced by the tokens

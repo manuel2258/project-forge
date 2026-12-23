@@ -735,6 +735,23 @@ defmodule ForgeWorker.LinkTest do
       assert {%{"reason" => "cancelled"}, _events} = take_push("hibernated")
     end
 
+    # What each model used crosses the channel with the turn's tokens, for the platform to keep on
+    # the run (`job_runs.models`).
+    test "a conversation's turn reports what each model used", context do
+      %{client: client, origin: origin} = context
+      connect_and_assert_join(client, @topic, %{}, :ok)
+      assert_push(@topic, "ready", %{})
+
+      push(client, @topic, "assign", chat(origin))
+      {%{"turn" => 1, "harness" => harness}, _before} = take_push("turn")
+
+      # The fake chat's result: 100 fresh input and 40 output, by the one model it names.
+      harness = harness |> Jason.encode!() |> Jason.decode!()
+
+      assert %{"fake-model" => %{"input" => 100, "output" => 40}} = harness["models"]
+      assert harness["tokens"]["output"] == 40
+    end
+
     test "ends a conversation after its turn, for the update, so the person can reopen it",
          context do
       %{client: client, origin: origin} = context

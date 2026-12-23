@@ -584,7 +584,7 @@ job_runs
   credential_id  what this run spent; nullable only for runs from before credentials
   worker_id      where it ran
   started_at     when this run started
-  usage          what it used, in weighted tokens, recorded as it reports (`tokens` by kind, and Claude Code's own `claude_cost_usd`)
+  usage          what it used, in weighted tokens, recorded as it reports (`tokens` by kind, `models` — each named model's tokens by kind, null where nothing was kept per model (ticket 120) — and Claude Code's own `claude_cost_usd`)
   finished_at    set when it reports
 ```
 
@@ -919,7 +919,7 @@ and naming the same account as the stored one; otherwise the stored login is kep
 
 **Spend becomes usage.** `daily_limit_usd` is `daily_limit` in weighted tokens, tracked and never
 enforced; `spent_today` is `used_today`; the run ledger's `cost_usd` is `usage`, `tokens` by kind
-and, for Claude, `claude_cost_usd`, shown only for an API key.
+(and since ticket 120 `models`, which a credential's row groups by model class) and, for Claude, `claude_cost_usd`, shown only for an API key.
 
 **What a worker offers** gains `harnesses`, each with its version, and protocol 11 is needed for
 usage counting during the run, for every kind of job.

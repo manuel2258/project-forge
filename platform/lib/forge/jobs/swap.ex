@@ -156,7 +156,7 @@ defmodule Forge.Jobs.Swap do
     end
   end
 
-  @counted ~w(usage tokens cost_usd turns claude_usage credential_return)
+  @counted ~w(usage tokens models cost_usd turns claude_usage credential_return)
 
   @doc """
   A run's harness summary with what a swap already counted taken out, and whether one did: a result
@@ -281,6 +281,7 @@ defmodule Forge.Jobs.Swap do
           [
             finished_at: now,
             tokens: figure[:tokens],
+            models: figure[:models],
             claude_cost_usd: figure[:claude_cost_usd]
           ] ++ resumed,
         inc: [usage: figure.usage]

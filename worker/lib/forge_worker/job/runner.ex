@@ -1134,8 +1134,8 @@ defmodule ForgeWorker.Job.Runner do
   # is *reported* starts again, because the platform counted each part at its swap.
 
   # What a part reports to the platform when it asks, of what a result's harness summary holds.
-  @reported ~w(usage tokens cost_usd turns session_id session_cost_usd resumed credential_return
-               context_tokens)
+  @reported ~w(usage tokens models cost_usd turns session_id session_cost_usd resumed
+               credential_return context_tokens)
 
   defp swap_or_finish(state, result) do
     case swap_wanted(state, result) do
@@ -1478,8 +1478,8 @@ defmodule ForgeWorker.Job.Runner do
 
   # Turns and weighted tokens so far: every earlier round's, and this one's, **and every earlier
   # part's before a swap** (`spent_before`), which the budget counts though the result does not
-  # report it. Each round's usage is rounded on its own (`Usage.weigh/1` over that process's
-  # tokens), so the sum can differ from weighing the summed tokens by up to one per round.
+  # report it. Each round's usage is rounded on its own (`Usage.weigh/2` over that process's
+  # tokens and models), so the sum can differ from weighing the summed tokens by up to one per round.
   defp spent(state, harness) do
     total = total(state, harness)
     %{turns: total["turns"], tokens: total["usage"]}
@@ -1512,6 +1512,9 @@ defmodule ForgeWorker.Job.Runner do
     @summed
     |> Map.new(fn key -> {key, (prior[key] || 0) + (harness[key] || 0)} end)
     |> Map.put("tokens", Usage.add(prior["tokens"] || %{}, harness["tokens"] || %{}))
+    # Each model's tokens are summed with the rounds' before it, as the total is, wherever it is
+    # (a correction round, a compaction's earlier part, the part before a swap).
+    |> Map.put("models", Usage.add_models(prior["models"], harness["models"]))
     |> Map.put("cost_usd", harness["cost_usd"] || prior["cost_usd"] || 0)
     |> Map.put("session_cost_usd", harness["session_cost_usd"] || prior["session_cost_usd"])
     # A later round that made no call leaves the size the one before it reported.
@@ -1867,6 +1870,7 @@ defmodule ForgeWorker.Job.Runner do
           payload
           |> Map.put(:usage_total, Meter.usage(state.meter))
           |> Map.put(:tokens_total, Meter.tokens(state.meter))
+          |> Map.put(:models_total, Meter.models(state.meter))
           |> Map.put(:credential_return, returned)
         end)
 
@@ -2096,6 +2100,9 @@ defmodule ForgeWorker.Job.Runner do
       # (`ForgeWorker.Job.Meter`); the harness's own summary of its usage is kept beside them.
       "usage" => Meter.usage(meter),
       "tokens" => Meter.tokens(meter),
+      # What each named model used of them, each weighed by its class in `usage`; what no name
+      # accounts for is `tokens` less these (`ForgeCore.Usage.remainder/2`).
+      "models" => Meter.models(meter),
       # The context of the last call this process's main thread made, nil when it made none: the
       # size the platform keeps to decide how the next attempt starts
       # (`docs/design/claude-code-events.md` § The size a run reports).

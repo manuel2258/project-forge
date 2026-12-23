@@ -12,7 +12,7 @@ defmodule Forge.StripChangesetDiffsMigrationTest do
 
   use ForgeTest.Case, tier: :e2e
 
-  @moduletag timeout: 300_000
+  @moduletag timeout: Forge.Migrations.timeout()
 
   alias Forge.{Migrations, Repo}
 

@@ -474,6 +474,19 @@ Also built: `jobs.harness` (null for a command), `projects.harness` / `codex_mod
 `codex_effort`, `workers.harnesses`, and for Codex credentials `account_id`, `plan`, `expires_on`,
 `renewed_at` and `job_runs.exclusive` with a partial unique index on live exclusive runs.
 
+## Usage by model (ticket 120)
+
+`job_runs.models` (jsonb, null) is a map from model name to the tokens by kind that model used in the
+run, kept only for runs a worker reported per model: null for a run recorded before ticket 120 and not restated, or by an older worker; `{}` where a worker reported and no call named a model (a Codex thread with no model name; a Claude run that streamed under a model names it even when it stopped before its first result), which draws as one *model not recorded* part and is not restated. **`tokens` stays the run's total by kind; the
+part whose model is not recorded is derived, not stored**: per kind `max(0, tokens − Σ models)`
+(`ForgeCore.Usage.remainder/2`), which covers calls streamed with no model name, the calls a restated
+run streamed after its last result, and a run with no `models` at all. The migration `usage_by_model`
+adds the column and runs `Forge.Jobs.Restate` once: past closed Claude runs with results are
+restated by model, their `usage` may go down, and their job's and ticket's follow (`capacity.md` §
+Usage in weighted tokens). A `usage.restated` event carries `runs`, the signed net `usage` and
+`rule: "model"`; ticket 122's event, with no `rule`, is the earlier restate, whose migration now does
+nothing.
+
 ## A ticket's warm build (ticket 76)
 
 `docs/design/worker-tier.md` § The command copy. The rows say only facts; the copy itself is on a

@@ -748,6 +748,18 @@ defmodule Forge.Events do
        ),
        do: "#{n} harness events of #{jobs} jobs removed (older than #{days} days)"
 
+  # Ticket 120's restate weighs each model by its class and may take usage down; ticket 122's, which
+  # has no `rule`, only ever added (and its sentence is kept as it was written).
+  defp describe(
+         %Event{
+           type: "usage.restated",
+           payload: %{"runs" => runs, "usage" => usage, "rule" => "model"}
+         },
+         _bound
+       ),
+       do:
+         "usage of #{count(runs, "past run")} restated by model, #{ForgeCore.Usage.format(abs(usage))} weighted tokens #{if usage < 0, do: "fewer", else: "more"}"
+
   defp describe(
          %Event{type: "usage.restated", payload: %{"runs" => runs, "usage" => usage}},
          _bound

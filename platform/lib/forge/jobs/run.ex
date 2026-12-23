@@ -29,6 +29,11 @@ defmodule Forge.Jobs.Run do
     # and Claude Code's own dollar figure, kept for information and read by no cap and no pick.
     field :usage, :integer, default: 0
     field :tokens, :map
+    # What each named model used of `tokens`, by kind: a map of model name to tokens, nil where
+    # nothing was kept per model (a run recorded before ticket 120 and not restated, or by an older
+    # worker). What no name accounts for is not stored but derived (`ForgeCore.Usage.remainder/2`)
+    # and is weighed at the common weights (`docs/design/capacity.md` § Usage in weighted tokens).
+    field :models, :map
     field :claude_cost_usd, :decimal
     field :converted, :boolean, default: false
     # Copied from the credential's kind when the run opens: a live exclusive run is a hold on its

@@ -62,6 +62,7 @@ defmodule Forge.Look.Setups do
     "credential_rules" => Forge.Look.Setups.CredentialRules,
     "access" => Forge.Look.Setups.Access,
     "windows" => Forge.Look.Setups.Windows,
+    "model_usage" => Forge.Look.Setups.ModelUsage,
     "archive" => Forge.Look.Setups.Archive
   }
 

@@ -1,9 +1,11 @@
 defmodule ForgeWorker.Job.MeterTest do
   use ForgeTest.Case, tier: :unit
 
+  alias ForgeCore.Usage
   alias ForgeWorker.Job.Meter
 
-  defp call(meter, id, tokens), do: Meter.observe(meter, %{message_id: id, tokens: tokens})
+  defp call(meter, id, tokens, model \\ nil),
+    do: Meter.observe(meter, %{message_id: id, tokens: tokens, model: model})
 
   describe "the context of the last main-thread call" do
     test "is fresh input plus cache read plus cache write, and nil before any call" do
@@ -42,7 +44,7 @@ defmodule ForgeWorker.Job.MeterTest do
           parent_tool_use_id: "t0",
           tokens: %{input: 90_000, output: 10}
         })
-        |> Meter.observe(%{settled: %{input: 490_100, cache_read: 500, output: 10}})
+        |> Meter.observe(%{settled: %{"m" => %{input: 490_100, cache_read: 500, output: 10}}})
 
       assert Meter.context(meter) == 600
       assert Meter.tokens(meter).input == 490_100
@@ -107,39 +109,61 @@ defmodule ForgeWorker.Job.MeterTest do
   # Claude Code writes each line of a call before the call's real output is known: the output on a
   # line is a few tokens, the same on every line, and only the result has the figure.
   describe "a result's settlement" do
-    defp settle(meter, tokens), do: Meter.observe(meter, %{settled: tokens})
+    @opus "claude-opus-5-5"
+
+    defp settle(meter, by_model), do: Meter.observe(meter, %{settled: by_model})
 
     defp streamed do
       Meter.new()
-      |> call("m1", %{input: 1000, output: 8})
-      |> call("m1", %{input: 1000, output: 8})
-      |> call("s1", %{input: 100, output: 3})
+      |> call("m1", %{input: 1000, output: 8}, @opus)
+      |> call("m1", %{input: 1000, output: 8}, @opus)
+      |> call("s1", %{input: 100, output: 3}, @opus)
     end
 
     test "takes the real output where the stream had a placeholder" do
       assert Meter.tokens(streamed()).output == 11
 
-      meter = settle(streamed(), %{input: 1100, cache_write: 0, cache_read: 50, output: 900})
+      meter =
+        settle(streamed(), %{@opus => %{input: 1100, cache_write: 0, cache_read: 50, output: 900}})
 
       assert Meter.tokens(meter) == %{input: 1100, cache_write: 0, cache_read: 50, output: 900}
-      assert Meter.usage(meter) == 1100 + 5 + 4500
+      assert Meter.models(meter) == %{@opus => Meter.tokens(meter)}
+      # Opus: 1,100 + 50 x 0.05 + 900 x 5, rounded once.
+      assert Meter.usage(meter) == 1100 + 3 + 4500
     end
 
-    test "never takes streamed input back: a call still in flight is not in the result yet" do
-      meter = settle(streamed(), %{input: 1000, output: 900})
-      assert Meter.tokens(meter).input == 1100
+    # What a result says a model used is the whole of it. A call streamed before the result that the
+    # result does not hold (one still in flight) is not counted beside it: counting the larger of the
+    # two per kind double-counts a model the stream and the result name differently (next test), and
+    # the call is in the next result.
+    test "is the whole of what its model used until then" do
+      meter = settle(streamed(), %{@opus => %{input: 1000, output: 900}})
+      assert Meter.tokens(meter).input == 1000
       assert Meter.tokens(meter).output == 900
+    end
+
+    test "a model the stream and the result name differently is not counted twice" do
+      meter =
+        Meter.new()
+        |> call("a", %{input: 1000, output: 5}, "claude-opus-5-5")
+        |> settle(%{"claude-opus-5-5[1m]" => %{input: 1000, output: 700}})
+
+      assert Meter.tokens(meter) == %{input: 1000, cache_write: 0, cache_read: 0, output: 700}
+      assert Meter.models(meter) == %{"claude-opus-5-5[1m]" => Meter.tokens(meter)}
     end
 
     test "a call streamed after the settlement adds its own figures" do
       meter =
-        streamed() |> settle(%{input: 1100, output: 900}) |> call("m2", %{input: 50, output: 2})
+        streamed()
+        |> settle(%{@opus => %{input: 1100, output: 900}})
+        |> call("m2", %{input: 50, output: 2}, @opus)
 
       assert Meter.tokens(meter) == %{input: 1150, cache_write: 0, cache_read: 0, output: 902}
+      assert Meter.models(meter) == %{@opus => Meter.tokens(meter)}
     end
 
     test "results that follow with nothing in between add nothing" do
-      once = settle(streamed(), %{input: 1100, output: 900})
+      once = settle(streamed(), %{@opus => %{input: 1100, output: 900}})
       many = once |> settle(%{}) |> settle(%{})
       assert Meter.tokens(many) == Meter.tokens(once)
     end
@@ -147,9 +171,9 @@ defmodule ForgeWorker.Job.MeterTest do
     test "each result counts the calls since the last once" do
       meter =
         streamed()
-        |> settle(%{input: 1100, output: 900})
-        |> call("m2", %{input: 50, output: 2})
-        |> settle(%{input: 50, output: 300})
+        |> settle(%{@opus => %{input: 1100, output: 900}})
+        |> call("m2", %{input: 50, output: 2}, @opus)
+        |> settle(%{@opus => %{input: 50, output: 300}})
 
       assert Meter.tokens(meter) == %{input: 1150, cache_write: 0, cache_read: 0, output: 1200}
     end
@@ -159,10 +183,83 @@ defmodule ForgeWorker.Job.MeterTest do
     end
 
     test "over? reads the settled figure" do
-      meter = settle(streamed(), %{input: 1100, output: 900})
+      meter = settle(streamed(), %{@opus => %{input: 1100, output: 900}})
       assert Meter.usage(meter) == 5600
       assert Meter.over?(meter, 5599)
       refute Meter.over?(streamed(), 5599)
+    end
+  end
+
+  # Each model is weighed at its own class and the run's figure is the sum, rounded once
+  # (`ForgeCore.Usage`).
+  describe "per model" do
+    test "each model's tokens are weighed by its class" do
+      meter =
+        Meter.new()
+        |> call("a", %{input: 1000}, "claude-opus-5-5")
+        |> call("b", %{input: 40_000}, "claude-haiku-5-5")
+        |> call("c", %{input: 1000}, "claude-nova-6")
+
+      assert Meter.usage(meter) == 1000 + 1000 + 1000
+      assert Meter.tokens(meter).input == 42_000
+
+      assert Meter.models(meter) == %{
+               "claude-opus-5-5" => %{input: 1000, cache_write: 0, cache_read: 0, output: 0},
+               "claude-haiku-5-5" => %{input: 40_000, cache_write: 0, cache_read: 0, output: 0},
+               "claude-nova-6" => %{input: 1000, cache_write: 0, cache_read: 0, output: 0}
+             }
+    end
+
+    test "a call repeated across lines is counted once, under the model it was first seen with" do
+      meter =
+        Meter.new()
+        |> call("a", %{input: 1000}, "claude-haiku-5-5")
+        |> call("a", %{input: 1000, output: 40}, nil)
+        |> call("a", %{input: 1000, output: 40}, "claude-haiku-5-5")
+
+      assert Meter.models(meter) == %{
+               "claude-haiku-5-5" => %{input: 1000, cache_write: 0, cache_read: 0, output: 40}
+             }
+    end
+
+    test "a call that names no model is in the tokens and in no named part" do
+      meter =
+        Meter.new() |> call("a", %{input: 1000}) |> call("b", %{input: 10}, "claude-opus-5-5")
+
+      assert Meter.tokens(meter).input == 1010
+      assert Map.keys(Meter.models(meter)) == ["claude-opus-5-5"]
+      # The part no name accounts for is weighed at the common weights, as a model in no class is.
+      assert Meter.usage(meter) == 1010
+    end
+
+    test "an empty name is no name: the call is in the tokens and in no part" do
+      meter =
+        Meter.new() |> call("a", %{input: 10}, "") |> call("b", %{input: 5}, "claude-opus-5-5")
+
+      assert Meter.tokens(meter).input == 15
+      assert Map.keys(Meter.models(meter)) == ["claude-opus-5-5"]
+    end
+
+    test "a named model that used nothing is not a part" do
+      meter =
+        Meter.new()
+        |> call("a", %{input: 10}, "claude-opus-5-5")
+        |> call("b", Usage.empty(), "<synthetic>")
+        |> settle(%{"claude-opus-5-5" => %{input: 10}, "idle" => Usage.empty()})
+
+      assert Map.keys(Meter.models(meter)) == ["claude-opus-5-5"]
+    end
+
+    # Haiku's 1,000,000 fresh input tokens weigh 25,000: under the common weights they would be
+    # over this budget.
+    test "over? is judged on the weighted figure of the models" do
+      haiku = call(Meter.new(), "a", %{input: 1_000_000}, "claude-haiku-5-5")
+      blind = call(Meter.new(), "a", %{input: 1_000_000})
+
+      assert Meter.usage(haiku) == 25_000
+      refute Meter.over?(haiku, 100_000)
+      assert Meter.over?(blind, 100_000)
+      assert Meter.over?(haiku, 24_999)
     end
   end
 

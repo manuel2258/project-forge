@@ -674,12 +674,24 @@ defmodule ForgeWeb.UserLive.Settings do
     end
   end
 
-  # The tokens counted behind today's figure, by kind, when any run had them.
-  defp kinds_line(%{tokens: tokens}) do
-    if line = Format.kinds(tokens), do: "by kind: " <> line
+  # The tokens counted behind today's figure, by kind, **one group per model class its runs used**
+  # (`Credentials.detail_today/2`): a model in no class under its own name, and flagged where the
+  # credential's harness is Claude Code (a Codex model is in no class by design), and what no model
+  # name accounts for under *model not recorded*, which is not flagged.
+  defp token_groups(%{parts: parts}, credential) do
+    for %{group: group, tokens: tokens} <- parts, kinds = Format.kinds(tokens) do
+      {label, flagged?} =
+        case group do
+          {:class, class} -> {class, false}
+          {:model, name} -> {name, credential.harness == "claude_code"}
+          :unrecorded -> {"model not recorded", false}
+        end
+
+      %{label: label, kinds: kinds, flagged?: flagged?}
+    end
   end
 
-  defp kinds_line(_none), do: nil
+  defp token_groups(_none, _credential), do: []
 
   # Only a Claude API key is billed in dollars, so only its row carries the figure.
   defp dollars_line(%{kind: "api_key", harness: "claude_code"}, %{
@@ -801,13 +813,28 @@ defmodule ForgeWeb.UserLive.Settings do
           <p class="you-credential-fact" title={Format.exact(Map.get(@spent, credential.id))}>
             {spend(Map.get(@spent, credential.id), credential.daily_limit)}
           </p>
-          <p
-            :if={kinds_line(Map.get(@detail, credential.id))}
+          <%!-- One line per model class the credential's runs used today, a model in no class under
+                its own name, cut to the row and whole in its title like every name (`ui.md`). --%>
+          <div
+            :if={token_groups(Map.get(@detail, credential.id), credential) != []}
             id={"credential-#{credential.id}-tokens"}
-            class="you-credential-fact"
+            class="you-credential-groups"
           >
-            {kinds_line(Map.get(@detail, credential.id))}
-          </p>
+            <div
+              :for={group <- token_groups(Map.get(@detail, credential.id), credential)}
+              class="you-credential-group"
+            >
+              <p class="you-credential-fact you-credential-group-line">
+                <span class="you-credential-group-name">
+                  <span class="you-credential-group-label" title={group.label}>{group.label}</span>:
+                </span>
+                <span class="you-credential-group-kinds">{group.kinds}</span>
+              </p>
+              <p :if={group.flagged?} class="you-credential-fact text-warning">
+                in no model class: counted at the common weights
+              </p>
+            </div>
+          </div>
           <%!-- Claude Code's own dollar figure, for the one kind billed in dollars; read by no
                 cap. --%>
           <p

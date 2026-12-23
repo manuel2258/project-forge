@@ -375,6 +375,40 @@ defmodule ForgeWeb.JobLive do
         do: run_id
   end
 
+  # A run's parts, one per model it used and one for what no name accounts for, each with its share
+  # of the run's figure (`ForgeCore.Usage.split/2`, so the shares add up to it exactly) and whether
+  # it is a Claude model in no class. Nil for a run that has no tokens per model, drawn as a single
+  # line of tokens by kind.
+  defp run_parts(%{models: nil}, _job), do: nil
+
+  defp run_parts(%{models: models, tokens: tokens, usage: usage}, job) do
+    case ForgeCore.Usage.parts(ForgeCore.Usage.normalize(tokens), models) do
+      [] ->
+        nil
+
+      parts ->
+        claude? = Jobs.harness(job) == "claude_code"
+
+        for {{name, used, _units}, share} <- Enum.zip(parts, ForgeCore.Usage.split(usage, parts)) do
+          class = ForgeCore.Usage.class(name)
+
+          %{
+            name: name,
+            label: name || "model not recorded",
+            class: class,
+            share: share,
+            tokens: used,
+            flagged?: claude? and is_binary(name) and is_nil(class)
+          }
+        end
+    end
+  end
+
+  # A part has tokens, so a share that rounds to no weighted token is under a hundredth of a window,
+  # not none: `Format.windows(0)` would say `0 windows`.
+  defp part_windows(0), do: "<0.01 windows"
+  defp part_windows(share), do: Format.windows(share) || "—"
+
   # What a run says it ran on: the credential's name for its owner, that it was another member's for
   # anyone else, nothing for a run recorded with none.
   defp run_credential(%{credential_id: nil}, _names), do: nil
@@ -936,7 +970,36 @@ defmodule ForgeWeb.JobLive do
                 >
                   stopped by its usage limit
                 </span>
-                <span :if={Format.kinds(run.tokens)} class="job-run-kinds">
+                <%!-- **A run lists its tokens per model** when the worker said which model used them
+                      (`job_runs.models`): a head line each with the model's class and its share of
+                      the run's figure, and its tokens by kind beneath. A run with none — recorded
+                      before ticket 120 and not restated, or by an older worker — keeps today's single
+                      line. A Claude model in no class is flagged; a Codex model never is. --%>
+                <div
+                  :for={{part, i} <- Enum.with_index(run_parts(run, @job) || [])}
+                  id={"run-#{run.id}-model-#{i}"}
+                  class="job-run-part"
+                >
+                  <span class="job-run-head">
+                    <span class="job-run-model">
+                      <span class="job-dim min-w-0 truncate" title={part.name || part.label}>
+                        {part.label}
+                      </span>
+                      <span :if={part.class} class="job-dim flex-none">· {part.class}</span>
+                    </span>
+                    <span class="job-dim flex-none" title={Format.exact(part.share)}>
+                      {part_windows(part.share)}
+                    </span>
+                  </span>
+                  <span class="job-run-kinds">{Format.kinds(part.tokens)}</span>
+                  <span :if={part.flagged?} class="job-run-kinds text-warning">
+                    in no model class: counted at the common weights
+                  </span>
+                </div>
+                <span
+                  :if={run_parts(run, @job) == nil && Format.kinds(run.tokens)}
+                  class="job-run-kinds"
+                >
                   {Format.kinds(run.tokens)}
                 </span>
                 <span :if={run.converted} class="job-run-kinds">converted from dollars</span>

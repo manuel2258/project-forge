@@ -303,13 +303,118 @@ defmodule ForgeWeb.UserLive.SettingsCredentialsTest do
     {view, _html} = open(conn)
 
     key_tokens = view |> element("#credential-#{key.id}-tokens") |> render()
-    assert key_tokens =~ "by kind: 3k fresh input · 0 cache write · 1M cache read · 80 output"
+    # Runs with no tokens per model are summed into one line of their own.
+    assert key_tokens =~ "model not recorded"
+    assert key_tokens =~ "3k fresh input · 0 cache write · 1M cache read · 80 output"
+    refute key_tokens =~ "by kind"
 
     assert view |> element("#credential-#{key.id}-dollars") |> render() =~
              "Claude Code&#39;s figure: $1.01 today"
 
     assert has_element?(view, "#credential-#{token.id}-tokens")
     refute has_element?(view, "#credential-#{token.id}-dollars")
+  end
+
+  # **One line per model class the credential's runs used today** (ticket 120), a model in no class
+  # under its own name and flagged where the credential is Claude's, what no name accounts for under
+  # *model not recorded*, which is not flagged.
+  describe "today's tokens by model class" do
+    defp ran_on(credential, models, tokens) do
+      job = Forge.ForgeFixtures.chat_fixture(%{project: Forge.ForgeFixtures.project_fixture()})
+
+      Forge.ForgeFixtures.run!(job,
+        credential: credential,
+        usage: 1,
+        tokens: tokens,
+        models: models
+      )
+    end
+
+    defp input(n), do: %{"input" => n, "cache_write" => 0, "cache_read" => 0, "output" => 0}
+
+    test "a line for each class, the heaviest first, the flag on a Claude model in no class", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+
+      ran_on(
+        credential,
+        %{"claude-opus-5-5" => input(1_000), "claude-nova-6" => input(100)},
+        input(1_700)
+      )
+
+      ran_on(credential, %{"claude-3-opus" => input(2_000)}, input(2_000))
+      ran_on(credential, %{"claude-haiku-5-5" => input(8_000)}, input(8_000))
+
+      {view, _html} = open(conn)
+      row = "#credential-#{credential.id}-tokens"
+
+      groups =
+        view
+        |> element(row)
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(".you-credential-group")
+
+      texts = groups |> Enum.map(&LazyHTML.text/1) |> Enum.map(&String.replace(&1, ~r/\s+/, " "))
+
+      assert [opus, haiku, nova, unrecorded] = texts
+      assert opus =~ "opus: 3k fresh input"
+      assert haiku =~ "haiku: 8k fresh input"
+      assert nova =~ "claude-nova-6: 100 fresh input"
+      assert nova =~ "in no model class: counted at the common weights"
+      assert unrecorded =~ "model not recorded: 600 fresh input"
+
+      # The flag is on the one line of a model in no class and nowhere else.
+      assert view |> element(row) |> render() |> String.split("in no model class") |> length() ==
+               2
+    end
+
+    test "a Codex model is in no class and is not flagged", %{conn: conn, user: user} do
+      credential =
+        Forge.ForgeFixtures.credential_fixture(user, %{harness: "codex", kind: "access_token"})
+
+      ran_on(credential, %{"gpt-5-codex" => input(100)}, input(100))
+
+      {view, _html} = open(conn)
+      row = view |> element("#credential-#{credential.id}-tokens") |> render()
+      assert row =~ "gpt-5-codex"
+      refute row =~ "in no model class"
+    end
+
+    test "a hostile or long name is text, cut to the row with the whole in its title", %{
+      conn: conn,
+      user: user
+    } do
+      credential = Forge.ForgeFixtures.credential_fixture(user)
+      long = String.duplicate("y", 300)
+
+      ran_on(
+        credential,
+        %{"<script>alert(1)</script>" => input(10), long => input(20)},
+        input(30)
+      )
+
+      {view, _html} = open(conn)
+      row = view |> element("#credential-#{credential.id}-tokens") |> render()
+      refute row =~ "<script>"
+      assert row =~ "&lt;script&gt;alert(1)&lt;/script&gt;"
+      assert has_element?(view, ~s(#credential-#{credential.id}-tokens [title="#{long}"]))
+    end
+
+    test "another member's runs on their credential are not drawn on this row", %{
+      conn: conn,
+      user: user
+    } do
+      mine = Forge.ForgeFixtures.credential_fixture(user)
+      theirs = Forge.ForgeFixtures.credential_fixture(user_fixture())
+      ran_on(theirs, %{"claude-opus-5-5" => input(10)}, input(10))
+
+      {view, html} = open(conn)
+      refute has_element?(view, "#credential-#{mine.id}-tokens")
+      refute html =~ "claude-opus-5-5"
+    end
   end
 
   # Each window the provider reported, five-hour then the week: its figure when it gave one, its

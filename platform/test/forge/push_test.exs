@@ -401,6 +401,8 @@ defmodule Forge.PushTest do
       assert %{count: 2, tags: [_one]} = Push.state(admin)
     end
 
+    # 300 tickets, each read by its own queries: a loaded machine took more than ExUnit's 60 s.
+    @tag timeout: 300_000
     test "several hundred waiting items are all listed", %{user: user, ticket: ticket} do
       project = Forge.Projects.get!(ticket.project_id)
       for _ <- 1..300, do: stuck!(ticket_fixture(%{project: project}))

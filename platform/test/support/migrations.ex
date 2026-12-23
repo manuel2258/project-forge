@@ -13,6 +13,20 @@ defmodule Forge.Migrations do
 
   alias Forge.Repo
 
+  @timeout 900_000
+
+  @doc """
+  The ExUnit timeout, in milliseconds, of a test that makes a database of its own (`@moduletag
+  timeout: Forge.Migrations.timeout()`). A test's wait for the one migration at a time in the VM
+  (`locked/1`) is inside its timeout, so it must hold every test queued ahead of it, each migrating a
+  fresh database from the first migration: 22 of them took 324 s of test time in one partition on a
+  gate machine, and a machine half as fast overran the former 300 s for whichever test was last in
+  line (`ReleaseMigrateTest`, `QuestionOptionsBackfillTest`, `HoldsMilestonesBackfillTest`, in four
+  gate runs of ticket 120, each passing alone).
+  """
+  @spec timeout() :: pos_integer()
+  def timeout, do: @timeout
+
   @doc """
   Creates a database for this test, starts a repository on it for the test's own process, and
   migrates it to the current schema. Returns the repository's pid, which is also the process's

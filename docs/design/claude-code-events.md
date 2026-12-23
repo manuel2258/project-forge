@@ -272,9 +272,10 @@ later in the stream restates a call.
 the process made since its previous result. Every model, subagent and internal call is in it, it
 starts at zero in a resumed process, and a result queued behind another carries `{}`. The driver
 emits it as a `usage` event with `settled` and no id, ahead of `finished` (a conversation reads its
-total when `finished` is handled), and the meter sums them: a run's tokens, per kind, are the calls
-streamed plus what the settlements hold above what had been streamed at the last one
-(`ForgeCore.Usage.from_model_usage/1` reads the field; `Forge.Jobs.Restate` reads kept results by the
+total when `finished` is handled), and the meter sums them: a model's tokens are what the
+settlements hold for it plus what was streamed under it since the last one, `settled[m] +
+(streamed[m] − streamed_at_settle[m])`, and a run's tokens per kind are the sum over its models and
+the calls that name none (`ForgeCore.Usage.by_model/1` reads the field; `Forge.Jobs.Restate` reads kept results by the
 same rule). **Not read:** `modelUsage`, the session's total, which a resume carries over exactly as
 it does `total_cost_usd` (`docs/measurements.md` § Session resume); and `usage`, which covers the main
 thread only (in one run of ticket 101, five forked subagents: 15,627 output against 343,117). A run
@@ -282,6 +283,14 @@ with no result is what it streamed. The runner keeps the weighted sum and the re
 `usage` and `tokens` (by kind). A resumed run's usage is its own by construction: only this
 process's calls and results are summed. `total_cost_usd`, baseline-corrected as above, is kept as
 `claude_cost_usd` and is information only, read by no cap and no pick.
+
+**Per model** (ticket 120): the driver puts the line's `message.model` on each call's `usage` event
+(nil where the line names none), and a result settles as a map of model name to tokens, the names it
+keys. The meter keeps a call's model with the call and a model's tokens are what the results say it
+used plus what was streamed under that name since the last one (`capacity.md` § Usage in weighted
+tokens says why this is no longer the larger of the two). Neither the stream's name nor the result's
+key is verified here to be the same string for a model (an alias, a `[1m]` suffix); the rule does
+not depend on it. The result carries `models`, what each named model used, beside `tokens`.
 
 So `jobs.turns` and `jobs.usage` are the job's running totals over every invocation it has had,
 and a job the engine resumed after a rate limit has more than one.

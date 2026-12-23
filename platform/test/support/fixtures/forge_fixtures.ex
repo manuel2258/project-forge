@@ -226,6 +226,7 @@ defmodule Forge.ForgeFixtures do
       started_at: Map.get_lazy(attrs, :started_at, fn -> DateTime.utc_now(:second) end),
       usage: Map.get(attrs, :usage, 0),
       tokens: Map.get(attrs, :tokens),
+      models: Map.get(attrs, :models),
       claude_cost_usd: Map.get(attrs, :claude_cost_usd),
       finished_at: Map.get(attrs, :finished_at)
     })

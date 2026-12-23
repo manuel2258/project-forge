@@ -291,6 +291,14 @@
     font-size: 12px;
     color: var(--ink-3);
   }
+  /* A credential's tokens today, one group per model class its runs used (ticket 120): the name is
+     cut to the row with the whole in its title, the kinds wrap as the rest of a row does. */
+  .you-credential-groups { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+  .you-credential-group { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+  .you-credential-group-line { display: flex; min-width: 0; flex-wrap: wrap; column-gap: 6px; }
+  .you-credential-group-name { display: flex; min-width: 0; max-width: 100%; }
+  .you-credential-group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .you-credential-group-kinds { min-width: 0; overflow-wrap: anywhere; }
   .you-window {
     display: flex;
     flex-direction: column;

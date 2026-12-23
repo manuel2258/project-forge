@@ -2401,8 +2401,18 @@ the person reads one that failed.
   this state in this visit**, each linked. The facts name **the harness with its model**, `Codex ·
   gpt-5` (a command has none), and its usage, *converted from dollars* where the migration made
   it; **its runs** are listed under the plan, each in windows with the exact weighted tokens in its
-  title and its tokens by kind beneath (`120k fresh input · 0 cache write · 3M cache read · 90k
-  output`) — a converted run has none and says so.
+  title. **A run lists its tokens per model** (ticket 120, option A of the page `workbench`): beneath
+  its head line (`run 2`, its figure) each model has a head line of its own — its name, cut to the
+  line with the whole in its title, and `· opus` where it has a class — with that model's share of the
+  run in windows on the right (`0.45 windows`, `<0.01 windows` for a share of no whole weighted token,
+  never `0 windows`; the exact tokens in its title) and, beneath it, its tokens by kind (`120k fresh
+  input · 0 cache write · 3M cache read · 90k output`). The shares are the run's figure split by the
+  parts' weight and add up to it exactly (`ForgeCore.Usage.split/2`). What no model name accounts for
+  is a part of its own, last, *model not recorded*. A Claude model in no class has no class on its
+  head line and, beneath its tokens, *in no model class: counted at the common weights* in warning;
+  a Codex model never has it, nor has the unrecorded part. A run with no tokens per model (recorded
+  before ticket 120 and not restated, or by an older worker) is today's single line of tokens by
+  kind; a converted run has none and says so.
 - **Access** (ticket 109, § Access), above *This job*: what the job reaches, may do and may push, who
   granted it and how, **Grant access** or **Change it** for every member and **Withdraw** for the
   granter and the project's admins; with an open request, what it asks and **Review and grant**.
@@ -4146,7 +4156,10 @@ when Codex last renewed it and *in use* / *free* (its owner only); for an access
 left before the expiry its creator chose, in warning from seven days, warned about and never
 enforced. Then what it has used today, in windows with the weighted tokens counted behind it, the
 daily limit beside it if one was set (typed in the same notation, `4M`), and the tokens by kind
-behind the figure. Then **its windows**, five-hour and weekly,
+behind the figure, **one line per model class its runs used today** (ticket 120: `opus: 41200 fresh
+input · …`, heaviest first; a model in no class under its own name, cut to the row with the whole in
+its title and, on a Claude credential, flagged as on the job page; runs with no tokens per model, and
+what no name accounts for, summed into *model not recorded*). Then **its windows**, five-hour and weekly,
 each its usage line, its utilization when one was given, its reset, and *rate-limited* in warning
 while it blocks. Then two controls, **Check again** and **Revoke**. The limit says *not enforced* in
 the row itself, because it is not, and a figure next to a limit reads as a cap.

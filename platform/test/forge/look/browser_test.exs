@@ -1023,7 +1023,9 @@ defmodule Forge.Look.BrowserTest do
   # The times of Later's menu are the device's (`docs/design/ui.md` § Snoozing, ticket 106): the
   # clock on each row, the moment the pressed row sends, and *This evening* hidden from 18:00 are
   # worked out by the `.SnoozeMenu` hook from the browser's own clock, which no ExUnit test can
-  # run. Compared with the same clock read in the page within a minute, so no time zone is assumed.
+  # run. Compared with the same clock read in the page within a minute either side (the menu's times
+  # are made when it opens and this reads later, which a gate on a busy machine let cross a minute),
+  # so no time zone is assumed.
   # (Driving the browser's time zone or clock was not tried: what is checked holds in whichever
   # zone the browser is in, which the 18:00 rule is compared with in the page itself.)
   @menu_times """
@@ -1032,11 +1034,12 @@ defmodule Forge.Look.BrowserTest do
   const text = (c) => document.querySelector('#queue-later-menu [data-at=' + c + ']').textContent
   const now = new Date()
   const soon = new Date(now.getTime() + 60e3)
+  const before = new Date(now.getTime() - 60e3)
   const evening = document.querySelector('#queue-later-menu [data-choice=evening]')
   return {
     hour: text('hour'), four: text('four_hours'),
-    hours: [clock(new Date(now.getTime() + 3600e3)), clock(new Date(soon.getTime() + 3600e3))],
-    fours: [clock(new Date(now.getTime() + 4 * 3600e3)), clock(new Date(soon.getTime() + 4 * 3600e3))],
+    hours: [before, now, soon].map((d) => clock(new Date(d.getTime() + 3600e3))),
+    fours: [before, now, soon].map((d) => clock(new Date(d.getTime() + 4 * 3600e3))),
     evening_hidden: evening.hidden, late: now.getHours() >= 18 || soon.getHours() >= 18,
     early: now.getHours() < 18 && soon.getHours() < 18
   }
@@ -1082,6 +1085,16 @@ defmodule Forge.Look.BrowserTest do
                      ms = DateTime.to_unix(at, :millisecond) - sent
                      # An hour on, to within the minute the page took to send it.
                      assert abs(ms - 3_600_000) < 60_000
+
+                     # The server's answer closes the menu and moves on to the next item. Until it
+                     # has come, `#queue-later` is the old item's, and a press on it lands before
+                     # the patch and is closed by it (a gate on a busy machine took over 700 ms).
+                     until(
+                       session,
+                       "return !document.getElementById('queue-later-menu')",
+                       "the menu to be closed by the answer",
+                       20_000
+                     )
                    end,
                    # The next item's *Later* has the id of this one's, so waiting for the button is
                    # met by the old one before the server has answered, and a press on it then
@@ -1135,6 +1148,8 @@ defmodule Forge.Look.BrowserTest do
                run_in_order(
                  [
                    "width portrait\nvisit :ticket\nwait \".frame-h1 button\"",
+                   # The moved-button guard ignores a press on a page that has only just come in.
+                   &settle/1,
                    ~s|click ".frame-h1 button"|,
                    ~s|wait "#ticket-snooze"|,
                    &settle/1,

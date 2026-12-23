@@ -25,9 +25,10 @@ defmodule ForgeWorker.Harness do
   runner reads the spec's. Neither is passed to the harness: forge counts and stops the process
   itself (`ForgeWorker.Job.Meter`).
 
-  A driver reports each model call as a `usage` event (`message_id`, `tokens` by kind), and where
-  the harness says what a process used in its results, one with `settled` tokens for each result
-  (`ForgeWorker.Job.Meter`).
+  A driver reports each model call as a `usage` event (`message_id`, the call's `model` when the
+  harness names it, `tokens` by kind), and where the harness says what a process used in its
+  results, one with `settled` for each result: a map of model name to tokens by kind
+  (`ForgeWorker.Job.Meter`, which weighs each model by its class).
   """
   @type opts :: keyword()
 

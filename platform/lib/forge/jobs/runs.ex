@@ -59,11 +59,13 @@ defmodule Forge.Jobs.Runs do
   @typedoc """
   What a run used, as a worker reports it: weighted tokens, the tokens by kind behind them, and
   Claude Code's own dollar figure when the harness has one. `tokens` and `claude_cost_usd` may be
-  nil (a worker that sent none).
+  nil (a worker that sent none). `models` is what each named model used, by kind, nil from a worker
+  that says nothing of it (`ForgeCore.Usage.parts/2` reads the rest).
   """
   @type figure :: %{
           required(:usage) => non_neg_integer(),
           optional(:tokens) => map() | nil,
+          optional(:models) => %{String.t() => map()} | nil,
           optional(:claude_cost_usd) => Decimal.t() | nil,
           optional(:context_tokens) => non_neg_integer() | nil,
           optional(:compacted_before) => non_neg_integer() | nil,
@@ -81,6 +83,7 @@ defmodule Forge.Jobs.Runs do
     %{
       usage: usage_of(harness["usage"]),
       tokens: if(is_map(harness["tokens"]), do: ForgeCore.Usage.normalize(harness["tokens"])),
+      models: models(harness["models"]),
       claude_cost_usd: if(is_number(harness["cost_usd"]), do: to_decimal(harness["cost_usd"])),
       # The sizes a run reports of its context, **kept only as the whole non-negative numbers they
       # are**: a figure a worker got wrong is not a size, and `Forge.Jobs.Start` reads the latest
@@ -90,6 +93,26 @@ defmodule Forge.Jobs.Runs do
       compacted_after: compaction_size(harness, "after")
     }
   end
+
+  # What each model used, **kept only as a map of non-empty names to token maps** with the parts
+  # that have no tokens left out. What a worker sends is data: a name that is not a string, an entry
+  # that is not a map, counts that are not whole numbers are dropped or zero, as `Usage.normalize/1`
+  # reads them. Nil where there is nothing to keep it as (a worker that sent none, or sent
+  # something that is not a map).
+  defp models(%{} = models) do
+    for {name, %{} = used} <- models,
+        # `is_binary(name)` is an equivalent mutant: a report arrives as JSON, whose object keys are
+        # always strings, so no test can send a name that is not one. It stays for a caller that
+        # builds the map in Elixir. `name != ""` is the part the tests hold.
+        is_binary(name) and name != "",
+        used = ForgeCore.Usage.normalize(used),
+        Enum.any?(ForgeCore.Usage.kinds(), &(used[&1] > 0)),
+        into: %{} do
+      {name, used}
+    end
+  end
+
+  defp models(_), do: nil
 
   defp compaction_size(%{"compaction" => %{} = compaction}, key), do: size(compaction[key])
   defp compaction_size(_harness, _key), do: nil
@@ -139,6 +162,7 @@ defmodule Forge.Jobs.Runs do
           [
             finished_at: now,
             tokens: figure[:tokens],
+            models: figure[:models],
             claude_cost_usd: figure[:claude_cost_usd],
             context_tokens: figure[:context_tokens],
             compacted_before: figure[:compacted_before],
@@ -202,6 +226,7 @@ defmodule Forge.Jobs.Runs do
       set: [
         usage: usage,
         tokens: figure[:tokens],
+        models: figure[:models],
         claude_cost_usd: figure[:claude_cost_usd],
         updated_at: DateTime.utc_now(:second)
       ]

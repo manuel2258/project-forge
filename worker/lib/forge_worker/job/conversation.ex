@@ -876,6 +876,7 @@ defmodule ForgeWorker.Job.Conversation do
       # on the run and does not add them (`Forge.Jobs.Runs.record/3`).
       "usage" => payload[:usage_total] || 0,
       "tokens" => payload[:tokens_total],
+      "models" => payload[:models_total],
       "claude_usage" => payload[:claude_usage],
       # A login Codex rewrote this turn, sealed for this job (`Runner`); nothing otherwise.
       "credential_return" => payload[:credential_return],

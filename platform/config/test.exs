@@ -24,7 +24,9 @@ config :forge, Forge.Repo,
   # holds it, as a schedule's admission does for its whole transaction, the new branch in git
   # included. Once every `queue_interval` the sandbox drops each query that has waited more than
   # twice `queue_target` (by default 100 ms, looked at every second), and on a loaded machine the
-  # test asking whether a pass had finished was dropped at 204 ms (`Forge.SchedulesTest`, ticket 126).
+  # test asking whether a pass had finished was dropped at 204 ms (`Forge.SchedulesTest`, ticket 126),
+  # as a different LiveView test was at 107 ms in each of five gate runs of ticket 120. A test that
+  # waits longer is slow, not wrong, so the target is a number a loaded machine does not reach.
   queue_target: 5_000,
   queue_interval: 10_000
 

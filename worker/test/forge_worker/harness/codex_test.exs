@@ -163,6 +163,33 @@ defmodule ForgeWorker.Harness.CodexTest do
       assert tokens == %{input: 200, cache_write: 0, cache_read: 800, output: 500}
     end
 
+    # The meter weighs a call by its model's class, and no Codex model is in one: what it needs is
+    # the name, which is the thread's own where the app-server says it and the one asked for if not.
+    test "a usage event names the thread's model, the app-server's before the one asked for" do
+      note = %{
+        "method" => "thread/tokenUsage/updated",
+        "params" => %{
+          "tokenUsage" => %{
+            "total" => %{"totalTokens" => 900},
+            "last" => %{"inputTokens" => 700, "cachedInputTokens" => 100, "outputTokens" => 200}
+          }
+        }
+      }
+
+      thread = fn answer ->
+        {id, "thread/start", state} = ready(model: "gpt-asked")
+        {_, _, state} = feed(state, [%{"id" => id, "result" => answer}])
+        {events, [], _} = feed(state, [note])
+        assert [%{type: "usage", payload: payload}] = events
+        payload
+      end
+
+      assert %{model: "gpt-answered"} =
+               thread.(%{"thread" => %{"id" => "th"}, "model" => "gpt-answered"})
+
+      assert %{model: "gpt-asked"} = thread.(%{"thread" => %{"id" => "th"}})
+    end
+
     test "a notification repeated with nothing new is the same call, counted once", %{
       state: state
     } do

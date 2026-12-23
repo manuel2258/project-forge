@@ -140,6 +140,10 @@ defmodule ForgeWorker.Job.RunnerStreamingTest do
     assert event.payload.usage_total == 300
     assert event.payload.tokens_total == %{input: 100, cache_write: 0, cache_read: 0, output: 40}
 
+    assert event.payload.models_total == %{
+             "fake-model" => %{input: 100, cache_write: 0, cache_read: 0, output: 40}
+           }
+
     Runner.close(pid)
     assert_receive {:ended, _job_id, result}, 5_000
     assert result.killed == nil

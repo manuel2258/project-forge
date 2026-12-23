@@ -524,15 +524,32 @@ defmodule Forge.Credentials do
     |> Map.new()
   end
 
+  @typedoc """
+  A group of the tokens a credential used today: by the class of the model that used them, by name
+  for a model in no class, or `:unrecorded` for what no model name accounts for.
+  """
+  @type group :: {:class, String.t()} | {:model, String.t()} | :unrecorded
+
   @doc """
-  What each of these credentials used today beyond the one figure: the tokens by kind behind it, and
-  Claude Code's own dollar figure, summed over the same runs as `used_today/2`
-  (`docs/design/credentials.md` § Spend). A run converted from dollars has no kinds and adds none; a
-  harness with no dollar figure adds none. A credential with no run today is absent.
+  What each of these credentials used today beyond the one figure: the tokens by kind behind it,
+  **the same tokens by group** (`parts`, below), and Claude Code's own dollar figure, summed over the
+  same runs as `used_today/2` (`docs/design/credentials.md` § Spend).
+
+  A group is a model class (`{:class, "opus"}`), a model in no class under its own name
+  (`{:model, name}`), or `:unrecorded`: what no model name accounts for, whether the remainder of a
+  run that has models or the whole of one that has none (recorded before ticket 120 and not
+  restated, or by an older worker). `parts` are `%{group:, tokens:, units:}` ordered by units, the
+  largest first, `:unrecorded` last (`ForgeCore.Usage.parts/2`).
+
+  A run converted from dollars has no kinds and adds none; a harness with no dollar figure adds none.
+  A credential with no run today is absent.
   """
   @spec detail_today([String.t()], Date.t()) :: %{
           String.t() => %{
             tokens: %{atom() => non_neg_integer()},
+            parts: [
+              %{group: group(), tokens: %{atom() => non_neg_integer()}, units: non_neg_integer()}
+            ],
             claude_cost_usd: Decimal.t() | nil
           }
         }
@@ -542,13 +559,14 @@ defmodule Forge.Credentials do
     Repo.all(
       from r in Run,
         where: r.credential_id in ^ids and r.started_at >= ^from_time and r.started_at < ^until,
-        select: {r.credential_id, r.tokens, r.claude_cost_usd}
+        select: {r.credential_id, r.tokens, r.claude_cost_usd, r.models}
     )
     |> Enum.group_by(&elem(&1, 0))
     |> Map.new(fn {id, rows} ->
       {id,
        %{
          tokens: Enum.reduce(rows, ForgeCore.Usage.empty(), &add_tokens(&1, &2)),
+         parts: rows |> Enum.flat_map(&run_parts/1) |> group_parts(),
          claude_cost_usd:
            rows
            |> Enum.map(&elem(&1, 2))
@@ -558,9 +576,37 @@ defmodule Forge.Credentials do
     end)
   end
 
-  defp add_tokens({_id, tokens, _cost}, acc) do
+  defp add_tokens({_id, tokens, _cost, _models}, acc) do
     counted = ForgeCore.Usage.normalize(tokens)
     Map.new(acc, fn {kind, n} -> {kind, n + Map.fetch!(counted, kind)} end)
+  end
+
+  defp run_parts({_id, tokens, _cost, models}) do
+    for {name, used, units} <- ForgeCore.Usage.parts(ForgeCore.Usage.normalize(tokens), models) do
+      group =
+        cond do
+          is_nil(name) -> :unrecorded
+          class = ForgeCore.Usage.class(name) -> {:class, class}
+          true -> {:model, name}
+        end
+
+      %{group: group, tokens: used, units: units}
+    end
+  end
+
+  defp group_parts(parts) do
+    parts
+    |> Enum.group_by(& &1.group)
+    |> Enum.map(fn {group, same} ->
+      %{
+        group: group,
+        tokens: Enum.reduce(same, ForgeCore.Usage.empty(), &ForgeCore.Usage.add(&1.tokens, &2)),
+        units: same |> Enum.map(& &1.units) |> Enum.sum()
+      }
+    end)
+    |> Enum.sort_by(fn %{group: group, units: units} ->
+      {group == :unrecorded, -units, inspect(group)}
+    end)
   end
 
   @doc """

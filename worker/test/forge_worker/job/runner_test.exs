@@ -231,6 +231,10 @@ defmodule ForgeWorker.Job.RunnerTest do
              # `test/support/fake_claude.sh`).
              "usage" => 5100,
              "tokens" => %{input: 1100, cache_write: 400, cache_read: 5000, output: 600},
+             # The result names the one model, which is in no class: counted at the common weights.
+             "models" => %{
+               "fake-model" => %{input: 1100, cache_write: 400, cache_read: 5000, output: 600}
+             },
              "subtype" => "success"
            } = result.harness
 
@@ -400,6 +404,10 @@ defmodule ForgeWorker.Job.RunnerTest do
     # which is the first to pass 120,000.
     assert result.harness["usage"] == 152_155
     assert result.harness["subtype"] == nil
+
+    # The stream names no model here and no result settles it: the tokens are counted, in no part.
+    assert result.harness["tokens"].output > 0
+    assert result.harness["models"] == %{}
   end
 
   test "a run exactly at its budget is not over it", context do
@@ -1369,6 +1377,11 @@ defmodule ForgeWorker.Job.RunnerTest do
       assert result.harness["corrections"] == 2
       assert result.harness["usage"] == 3 * 5100
       assert result.killed == nil
+
+      # Each round's models are summed with the rounds before it, as its tokens are.
+      assert result.harness["models"] == %{
+               "fake-model" => %{input: 3300, cache_write: 1200, cache_read: 15_000, output: 1800}
+             }
     end
 
     # Each correction round is a new process with a new meter, and is given what the rounds before
@@ -1580,6 +1593,10 @@ defmodule ForgeWorker.Job.RunnerTest do
 
       assert request["harness"]["usage"] == 5100
       assert request["harness"]["session_id"] == "sess-42"
+
+      # What each model used goes with the tokens: the platform records the part it swapped out
+      # (`Forge.Jobs.Swap`) and would otherwise draw it as one line of no model.
+      assert %{"fake-model" => %{input: 1100, output: 600}} = request["harness"]["models"]
       assert is_binary(request["ref"])
 
       send(pid, {:credential, request["ref"], answer("key-two", job.job_id)})

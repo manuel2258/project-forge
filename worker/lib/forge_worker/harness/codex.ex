@@ -233,6 +233,10 @@ defmodule ForgeWorker.Harness.Codex do
           is_binary(Keyword.get(opts, :resume_session)),
       compaction: nil,
       model: blank_to_nil(Keyword.get(opts, :model)),
+      # The model the thread runs, which every `usage` event carries: the app-server's answer to
+      # `thread/start`, else the one asked for. Kept apart from `model`, which is what later requests
+      # name, so that learning the thread's own never changes what a turn asks for.
+      thread_model: blank_to_nil(Keyword.get(opts, :model)),
       effort: blank_to_nil(Keyword.get(opts, :effort)),
       turn: nil,
       busy: false,
@@ -311,7 +315,13 @@ defmodule ForgeWorker.Harness.Codex do
 
   defp response(:thread, %{"result" => result}, state) do
     thread = get_in(result, ["thread", "id"]) || state.thread
-    state = %{state | thread: thread, phase: :ready}
+
+    state = %{
+      state
+      | thread: thread,
+        phase: :ready,
+        thread_model: blank_to_nil(get_in(result, ["model"])) || state.thread_model
+    }
 
     started =
       event("started", %{
@@ -390,6 +400,9 @@ defmodule ForgeWorker.Harness.Codex do
         [
           event("usage", %{
             message_id: "codex-#{total}",
+            # The thread's model (`thread/start`'s answer, else the one asked for). No Codex model
+            # is in a class, so the meter counts it at the common weights.
+            model: state.thread_model,
             parent_tool_use_id: nil,
             tokens: %{
               input: input - cached,

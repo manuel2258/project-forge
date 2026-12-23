@@ -14,13 +14,14 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
     # repeats across lines and `ForgeWorker.Job.Meter` counts it once.
     test "an assistant line reports its call's usage by kind, ahead of its content" do
       line =
-        ~s({"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":3,"cache_creation_input_tokens":4,"cache_read_input_tokens":5,"output_tokens":6},"content":[{"type":"text","text":"hi"}]}})
+        ~s({"type":"assistant","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":3,"cache_creation_input_tokens":4,"cache_read_input_tokens":5,"output_tokens":6},"content":[{"type":"text","text":"hi"}]}})
 
       assert [
                %{
                  type: "usage",
                  payload: %{
                    message_id: "msg_1",
+                   model: "claude-opus-5-5",
                    parent_tool_use_id: nil,
                    tokens: %{input: 3, cache_write: 4, cache_read: 5, output: 6}
                  }
@@ -33,8 +34,13 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
       sub =
         ~s({"type":"assistant","parent_tool_use_id":"agent-1","message":{"id":"msg_2","usage":{"output_tokens":9},"content":[]}})
 
-      assert [%{type: "usage", payload: %{parent_tool_use_id: "agent-1", tokens: tokens}}] =
-               ClaudeCode.parse_line(sub)
+      # A line that names no model reports none, and the meter counts it with no model's weights.
+      assert [
+               %{
+                 type: "usage",
+                 payload: %{parent_tool_use_id: "agent-1", model: nil, tokens: tokens}
+               }
+             ] = ClaudeCode.parse_line(sub)
 
       assert tokens == %{input: 0, cache_write: 0, cache_read: 0, output: 9}
 
@@ -53,14 +59,19 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
       ~s({"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":5,"total_cost_usd":0.1#{extra},"result":"ok","session_id":"s"})
     end
 
-    test "a result settles what it used since the last one, summed over models, ahead of finished" do
+    test "a result settles what it used since the last one, by model, ahead of finished" do
       since =
         ~s(,"model_usage_since_last_result":{"opus":{"inputTokens":3,"cacheCreationInputTokens":4,"cacheReadInputTokens":5,"outputTokens":600},"haiku":{"inputTokens":1,"outputTokens":40}})
 
       assert [%{type: "usage", payload: payload}, %{type: "finished"}] =
                ClaudeCode.parse_line(result(since))
 
-      assert payload == %{settled: %{input: 4, cache_write: 4, cache_read: 5, output: 640}}
+      assert payload == %{
+               settled: %{
+                 "opus" => %{input: 3, cache_write: 4, cache_read: 5, output: 600},
+                 "haiku" => %{input: 1, cache_write: 0, cache_read: 0, output: 40}
+               }
+             }
     end
 
     test "the session's carried modelUsage beside it is not read" do
@@ -70,14 +81,14 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
         )
 
       assert [%{payload: %{settled: settled}}, _] = ClaudeCode.parse_line(line)
-      assert settled == %{input: 0, cache_write: 0, cache_read: 0, output: 7}
+      assert settled == %{"opus" => %{input: 0, cache_write: 0, cache_read: 0, output: 7}}
     end
 
     test "a result queued behind another settles nothing, and one that does not say settles no figure" do
       assert [%{payload: %{settled: settled}}, _] =
                ClaudeCode.parse_line(result(~s(,"model_usage_since_last_result":{})))
 
-      assert settled == %{input: 0, cache_write: 0, cache_read: 0, output: 0}
+      assert settled == %{}
 
       assert [%{type: "finished"}] = ClaudeCode.parse_line(result(""))
     end
@@ -523,7 +534,17 @@ defmodule ForgeWorker.Harness.ClaudeCodeTest do
       assert [
                %{
                  type: "usage",
-                 payload: %{settled: %{input: 900_001, cache_write: 3, cache_read: 7, output: 5}}
+                 payload: %{
+                   settled: %{
+                     "claude-haiku-4-5" => %{
+                       input: 900_000,
+                       cache_write: 3,
+                       cache_read: 7,
+                       output: 5
+                     },
+                     "other" => %{input: 1, cache_write: 0, cache_read: 0, output: 0}
+                   }
+                 }
                },
                %{type: "finished", payload: %{subtype: "success", session_id: "s2"}}
              ] = ClaudeCode.parse_line(line)

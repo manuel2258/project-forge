@@ -438,6 +438,23 @@ defmodule Forge.EventsTest do
                "unpacked 4 files until 27 Jan"
     end
 
+    # Ticket 120's restate weighs by model and may take usage down; ticket 122's, with no `rule`, only
+    # added and keeps its own words.
+    test "a restate says which rule and which way it moved usage" do
+      restated = fn payload ->
+        Events.summary(%Event{type: "usage.restated", payload: payload})
+      end
+
+      assert restated.(%{"runs" => 3, "usage" => -2_500_000, "rule" => "model"}) ==
+               "usage of 3 past runs restated by model, 2.5M weighted tokens fewer"
+
+      assert restated.(%{"runs" => 1, "usage" => 4_000, "rule" => "model"}) ==
+               "usage of 1 past run restated by model, 4k weighted tokens more"
+
+      assert restated.(%{"runs" => 2, "usage" => 1_000, "output_tokens" => 7}) ==
+               "usage of 2 past runs restated from their results, 1k weighted tokens more"
+    end
+
     test "a stream swept when the ticket was archived says so, not '30 days'" do
       event = %Event{type: "job.swept", payload: %{"removed" => 12, "archived" => true}}
 

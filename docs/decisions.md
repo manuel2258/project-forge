@@ -207,7 +207,7 @@ See `design/identity.md`.
 - Claude Code is the first execution harness, not an assumption. Agent events are normalised into the platform's own schema at the driver boundary.
 - Capabilities that differ between harnesses — conversation resumption, permission prompting — are declared, and both are already optional in the design.
 - Codex CLI is the second (`design/codex.md`), on a ChatGPT login or a Codex access token; no OpenAI API key. A credential kind declares how many jobs may hold it at once and whether a run hands it back changed. A job's harness is its state's, else its project's, else Claude Code.
-- A run's usage is its tokens weighted by kind (input 1, cache write 1.25, cache read 0.1, output 5), the same for every model and harness, counted during the run; forge stops a run itself. Dollars are kept for information only (`design/capacity.md` § Usage in weighted tokens).
+- A run's usage is its tokens weighted by kind and by the class of the model that used them (Fable, Mythos, Opus, Sonnet, Haiku, each with four weights, Opus's fresh input as 1; a model in no class, every Codex model included, input 1, cache write 1.25, cache read 0.1, output 5), held in one table, counted during the run; forge stops a run itself. Ticket 43's "no model table in forge" was reversed for classes only (ticket 120), not for versions. Dollars are kept for information only (`design/capacity.md` § Usage in weighted tokens).
 
 ## Analysis
 

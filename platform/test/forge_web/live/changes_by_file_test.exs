@@ -365,6 +365,8 @@ defmodule ForgeWeb.ChangesByFileTest do
 
     # The end of a very long file: the last window is short, has no bottom edge, and nothing past
     # the file's end is made up.
+    # A 250,000-line commit and read: a loaded machine took more than ExUnit's 60 s.
+    @tag timeout: 300_000
     test "opens at the line the reader was at, near the end of a file of 250,000 lines", %{
       conn: conn,
       project: project,

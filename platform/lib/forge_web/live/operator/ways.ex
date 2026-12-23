@@ -65,7 +65,8 @@ defmodule ForgeWeb.Operator.Ways do
 
   @doc """
   What the fold of other states lists: every state a jump reaches, with whether it merges and what
-  its job would find missing (`Forge.Engine.jumps/2`, `Forge.Jobs.missing_inputs/3`). Read on a
+  the run it starts would find missing — the state's own job and each later one up to where a person
+  decides (`Forge.Engine.jumps/2`, `Forge.Jobs.missing_inputs/3`). Read on a
   load, and not in a render.
 
   **The clause for a cancelled ticket is an equivalent mutant**: `ForgeWeb.WayForward` draws

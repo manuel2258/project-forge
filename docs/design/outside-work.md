@@ -49,9 +49,18 @@ The row records who (a person or a token, as an approval's author is), through w
    (who, door, step, note, head, `commits`, the version), the hold cleared, `ticket.handed_back`
    logged, and then —
    - another step: `Engine.choose/4`, the declared transition when one leads there and a jump
-     otherwise, with the refusals each has (a step whose job needs a document with no version is
-     refused; the documents can be written first). A refusal rolls the whole of it back.
-   - the same step of a stuck ticket that `retryable?/1` accepts: `retry/3`.
+     otherwise, with the refusals each has. **A hand-back is refused, and the ticket stays taken over,
+     when a job on the run it starts needs a document with no version** (ticket 91): the step's own
+     job and every later one the engine would enter before a person next decides — through command
+     states, update steps and every outcome's edge, but not past a human state, a chat step or an
+     edge that needs an approval — less what a step on the way writes first and every input the
+     workflow marks optional (`Workflow.road_needs/2`). The refusal is
+     `{:missing_input, [{document, [steps that need it]}]}` and names *every* document, so one round
+     of `write_document` is enough. It was the target's job alone, and a hand-back into `checking`
+     (a command state, which reads nothing) ran the whole gate and stuck on `refinement.md` at
+     `reviewing` (project_sundive#22). A refusal rolls the whole of it back.
+   - the same step of a stuck ticket that `retryable?/1` accepts: `retry/3`, which asks the same of
+     its road.
    - the same step otherwise: the hold is released as `release/2` releases it, replaying what waited.
 
 `commits` is `git log F..head`, at most 20 `{sha, subject}` (the subject made printable: bytes that are
@@ -130,7 +139,12 @@ now and carries on as the job's own outcome would have:
   A push the platform could not make — the branch moved again, or a hook refused — is `{:error,
   :keep_push_failed}`, nothing written. A cap that has nothing left for the run again of a stop with no
   outcome is refused as `retry/3` refuses it, **after** the merge commit was pushed: the work is on the
-  branch and the ticket stays stuck (git first, then the record).
+  branch and the ticket stays stuck (git first, then the record). **Keeping is a person's move and is
+  guarded like the rest** (ticket 91): the move it makes — the job's declared outcome's edge, or the
+  state again — is refused `{:missing_input, [{document, [steps]}]}` when a job on that road needs a
+  document with no version, and that too comes **after** the push, in the record's transaction. The
+  merge commit is then on the branch, no `changeset` is recorded and the ticket stays stuck; write
+  the documents and press again, which merges nothing (the kept commit is an ancestor by then).
 - **Then one transaction**: a `changeset` version at the new head authored by whoever kept it, the
   base following (`Jobs.put_base/5`), the ticket unstuck, `ticket.work_kept` logged (`job_id`,
   `kept`, `from`, `to`, `merged`, `via`); then `put_after_job/4` with the job's declared outcome when
@@ -187,7 +201,9 @@ The JSON API's `POST /projects/:project/tickets` takes `outside_work` and `start
 `GET /projects/:project` returns the project with its `git_url` and `ticket_types`, because an
 agent cannot open a ticket without the types. A taken-over ticket's `Render.ticket` carries, with
 `offers`, `steps`: every state of the pin with `edge` (the outcome of the transition that leads there
-from the current state, or null where it is a jump) and `missing` (the documents a job there needs that have no version).
+from the current state, or null where it is a jump) and `missing` (the documents that run would read and that have no version: the step's own job and
+every later one up to where a person decides, which is what a hand-back there is refused for; the
+`here` row of a stuck, retryable ticket lists them too).
 
 ## The MCP endpoint (built)
 

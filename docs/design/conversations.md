@@ -548,10 +548,11 @@ A file is a request, not a guarantee. It is read after the turn's own transactio
 applied by calling `Forge.Operator.transition/4` or `Forge.Operator.decide/4` — **the functions
 the ticket page and the API already call**, membership guard included. Every rule a person meets
 is therefore met here with no second copy of it: a live job for the current state refuses the
-request (`Engine.choose/4`'s `no_live_job/1`), so does a target job state one of whose required
-inputs has no version (`{:missing_input, name}`, which the chat may first write as a document, in
-the same turn or an earlier one — documents are recorded before the request is applied — though
-never the changeset or the commit message), a rejection leaves the ticket where it is and clears the decision, and an approval
+request (`Engine.choose/4`'s `no_live_job/1`), so does a move whose road needs a document with no version: the target job state's
+inputs and those of every job after it up to where a person next decides
+(`{:missing_input, [{document, [steps that need it]}]}`, naming every one, ticket 91), which the
+chat may first write as a document, in the same turn or an earlier one — documents are recorded
+before the request is applied — though never the changeset or the commit message, a rejection leaves the ticket where it is and clears the decision, and an approval
 records against the latest version of each named artifact. The chat does not stop a live job —
 a person cancels the ticket and restores it, which is what they already have.
 
@@ -654,7 +655,8 @@ every caller meets it — the chat, the API and the page alike.
 **What the chat is told it can do** is in its manifest, in a § Moving the ticket of its own,
 from the spec's one `moving` field: `transitions`, the targets that route to a declared edge, each
 with its `approve` list; `jumps`, **every other state** of the pinned workflow, in the workflow's
-order, each with `missing` — the required inputs it still lacks, and for a state that merges the
+order, each with `missing` — the documents the run the jump starts would read and still lacks (its own job's and each
+later one's up to where a person decides), and for a state that merges the
 `changeset` or `commit-message` — and whether it `merges`; the pending decision if there is one,
 and whether a job is live for the state. The edges come from
 `Engine.offered_edges/2`, which is the one walk of the workflow that both halves read —
@@ -663,8 +665,9 @@ which *edge* survived the unversioned-artifact filter, not merely about which ta
 edges to one target are named once, with only the surviving edges' `approve` lists, when one of
 them is the bare edge; with none the target is a jump, which is what used to be refused every time
 as `{:ambiguous, outcomes}` (this repository's own `dev.yml` reaches `implementing` twice out of
-`implementing`). The `missing` of a jump is read by the rule job creation uses
-(`Jobs.missing_inputs/3`), so what the manifest says is what the request would meet. One field and not
+`implementing`). The `missing` of a jump is read by the rule the move itself is refused by
+(`Jobs.missing_inputs/3`, `Workflow.road_needs/2`: `workflow-grammar-v1.md` § Jumping), so what the
+manifest says is what the request would meet. One field and not
 three, because they are one question — what can this chat do to its ticket now — read in one
 place, and nil for a project chat and for every workflow job. Composed once when the process
 starts, like the rest of its context, and carrying the same caveat — a turn later the ticket may

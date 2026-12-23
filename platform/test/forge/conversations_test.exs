@@ -3723,8 +3723,9 @@ defmodule Forge.ConversationsTest do
       assert Tickets.get!(ticket.id).status == :done
     end
 
-    # Criterion 3: what the target's job needs is written in the turn that asks for it, and is
-    # recorded before the request is read.
+    # Criterion 3: what the run the jump starts needs is written in the turn that asks for it, and
+    # is recorded before the request is read. `implementing` reads `plan.md`, and a `plan_invalid`
+    # sends it back to `planning`, which reads `refinement.md`: both are on its road.
     test "a document written in the same turn makes the jump possible", %{
       ticket: ticket,
       chat: chat
@@ -3739,7 +3740,10 @@ defmodule Forge.ConversationsTest do
       turn =
         2
         |> turn_asking(%{"to" => "implementing"})
-        |> Map.put("documents", %{"plan.md" => "---\noutcome: done\n---\n# Plan\n"})
+        |> Map.put("documents", %{
+          "plan.md" => "---\noutcome: done\n---\n# Plan\n",
+          "refinement.md" => "---\noutcome: done\n---\n# Refinement\n"
+        })
 
       {:ok, _chat} = Conversations.record_turn(chat, turn)
 

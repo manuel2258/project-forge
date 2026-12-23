@@ -624,6 +624,115 @@ defmodule ForgeCore.Workflow do
   defp unwritten?(transition), do: Transition.outcome(transition) in @engine_outcomes
 
   @doc """
+  The documents the run that **entering `start`** begins would read and cannot find if nothing has
+  been written yet: `[{document, [state, …]}]`, each document once, the states that read it in the
+  order the walk meets them, the documents in the order the walk meets them too. A caller keeps those
+  that have no version (`Forge.Jobs.missing_needs/3`).
+
+  `required_input?/3` guarantees an input for a ticket the engine walks from `initial`; a person's
+  move (a jump, a hand-back, an edge taken out of a job that wrote nothing) enters part-way, so the
+  walk it counted never happened (`docs/design/workflow-grammar-v1.md` § Jumping). This walks
+  forward from `start` instead, over the same `edges/1`, and a job state `T` reading an input `I`
+  is a need when `required_input?(T, I)` holds and some way from `start` to `T` passes no producer
+  of `I` — a producer blocks only the edges it leaves having written, as in `required_input?/3`,
+  and `start` is no producer for itself on the way to itself: the state is entered, not finished.
+
+  **The walk stops where a person decides**, because what comes after is theirs to answer when it
+  comes: it follows no edge that needs an approval (`Transition.requires_approval?/1`) and none out
+  of a state that waits for a person (`State.human?/1`, which a merging state is) or is a chat step.
+  Neither a chat step nor a human state creates a job whose inputs are checked, so neither
+  reads anything here.
+  """
+  @spec road_needs(t(), state_name()) :: [{artifact_name(), [state_name()]}]
+  def road_needs(%__MODULE__{} = workflow, start) do
+    graph = road_graph(workflow)
+    states = road_states(graph, [start], [])
+
+    needs =
+      for state_name <- states,
+          %State{} = state <- [state(workflow, state_name)],
+          State.job?(state),
+          not State.chat?(state),
+          input <- state.inputs,
+          required_input?(workflow, state_name, input),
+          needed_on_road?(workflow, graph, start, state_name, input),
+          reduce: [] do
+        acc -> add_need(acc, input, state_name)
+      end
+
+    needs |> Enum.map(fn {input, names} -> {input, Enum.reverse(names)} end) |> Enum.reverse()
+  end
+
+  defp add_need(needs, input, state_name) do
+    case List.keyfind(needs, input, 0) do
+      nil -> [{input, [state_name]} | needs]
+      {^input, names} -> List.keyreplace(needs, input, 0, {input, [state_name | names]})
+    end
+  end
+
+  # The edges a run follows before a person decides, by the state they leave.
+  defp road_graph(workflow) do
+    for %Transition{} = edge <- edges(workflow),
+        not Transition.requires_approval?(edge),
+        match?(%State{}, state(workflow, edge.from)),
+        not road_stops?(state(workflow, edge.from)),
+        reduce: %{} do
+      graph -> Map.update(graph, edge.from, [edge], &(&1 ++ [edge]))
+    end
+  end
+
+  defp road_stops?(%State{} = state), do: State.human?(state) or State.chat?(state)
+
+  # The states a run reaches from `start`, breadth first, each once.
+  defp road_states(_graph, [], seen), do: Enum.reverse(seen)
+
+  defp road_states(graph, [node | rest], seen) do
+    if node in seen do
+      road_states(graph, rest, seen)
+    else
+      next = graph |> Map.get(node, []) |> Enum.map(& &1.to)
+      road_states(graph, rest ++ next, [node | seen])
+    end
+  end
+
+  defp needed_on_road?(workflow, graph, start, target, input) do
+    blocked =
+      workflow
+      |> producers(input)
+      |> Enum.map(&state(workflow, &1))
+      |> Enum.filter(&State.job?/1)
+      # Equivalent mutant: dropping this `reject` changes nothing. `road_needs/2` asks only about an
+      # input `required_input?/3` holds for, and that already left out an optional producer; every
+      # document but `changeset` has one producer (the validator refuses a second), and `changeset`
+      # cannot be declared optional, so no input has both a required way in and an optional producer.
+      |> Enum.reject(&State.optional?(&1, input))
+      |> MapSet.new(& &1.name)
+
+    road_reaches?(graph, [start], target, blocked, MapSet.new())
+  end
+
+  defp road_reaches?(_graph, [], _target, _blocked, _seen), do: false
+
+  defp road_reaches?(graph, [node | rest], target, blocked, seen) do
+    cond do
+      node == target ->
+        true
+
+      MapSet.member?(seen, node) ->
+        road_reaches?(graph, rest, target, blocked, seen)
+
+      true ->
+        next =
+          graph
+          |> Map.get(node, [])
+          |> Enum.filter(&(not MapSet.member?(blocked, node) or unwritten?(&1)))
+          |> Enum.map(& &1.to)
+
+        road_reaches?(graph, next ++ rest, target, blocked, MapSet.put(seen, node))
+    end
+  end
+
+  @doc """
   What a job in `state_name` asks the scheduler for: the state's declaration, then the
   workflow's defaults.
 

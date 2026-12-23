@@ -517,6 +517,12 @@ defmodule Forge.ChatStepTest do
     assert Steps.refusal({:not_in_step, "refining"}) =~ "already left"
     assert Steps.refusal(:suspended) =~ "suspended"
     assert Steps.refusal(:forbidden) =~ "not a member"
+
+    # A move whose road needs documents (ticket 91) is the engine's sentence, not an Elixir term.
+    needs = {:missing_input, [{"plan.md", ["implementing"]}]}
+    assert Steps.refusal(needs) =~ ~s["plan.md" (for "implementing")]
+    refute Steps.refusal(needs) =~ "Could not accept"
+
     assert Steps.refusal(:something_new) =~ "Could not accept"
   end
 

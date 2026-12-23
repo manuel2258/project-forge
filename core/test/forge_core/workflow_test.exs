@@ -418,6 +418,186 @@ defmodule ForgeCore.WorkflowTest do
     end
   end
 
+  # What a person's move into a state would find missing a later job reads (ticket 91): the walk
+  # `required_input?/3` cannot make, because it counts ways in from `initial`.
+  describe "road_needs/2" do
+    setup do
+      yaml = """
+      version: 1
+      initial: triage
+      commands:
+        gate:
+          run: .forge/commands/gate.sh
+          timeout: 5m
+      states:
+        triage:
+          prompt: t.md
+          inputs: [ticket]
+          produces: [triage.md]
+          budget: { turns: 1, tokens: 200k }
+        refining:
+          prompt: r.md
+          inputs: [ticket, triage.md]
+          produces: [refinement.md]
+          budget: { turns: 1, tokens: 200k }
+        implementing:
+          prompt: i.md
+          inputs: [refinement.md, report.md]
+          produces: [implementation.md, changeset]
+          budget: { turns: 1, tokens: 200k }
+        checking:
+          invoke: [gate]
+          exit: { 0: done, "*": checks_failed }
+        reviewing:
+          prompt: v.md
+          inputs: [refinement.md, implementation.md, changeset, triage.md]
+          produces: [report.md, commit-message]
+          outcomes: [done, issues_found]
+          budget: { turns: 1, tokens: 200k }
+        review_ready: {}
+        merged:
+          on_enter: merge
+      transitions:
+        - { from: triage, to: refining }
+        - { from: refining, to: implementing, approve: [refinement.md] }
+        - { from: implementing, to: checking }
+        - { from: checking, to: reviewing, when: done }
+        - { from: checking, to: implementing, when: checks_failed, max: 3 }
+        - { from: reviewing, to: review_ready, when: done }
+        - { from: reviewing, to: implementing, when: issues_found, max: 3 }
+        - { from: review_ready, to: merged, approve: [changeset] }
+        - { from: review_ready, to: implementing }
+      limits:
+        ticket_tokens: 2M
+      """
+
+      %{workflow: ForgeCore.Workflow.Parser.parse!(yaml)}
+    end
+
+    test "a command state's road names every document a later job reads, and which", %{
+      workflow: workflow
+    } do
+      assert Workflow.road_needs(workflow, "checking") == [
+               {"refinement.md", ["reviewing", "implementing"]},
+               {"implementation.md", ["reviewing"]},
+               {"changeset", ["reviewing"]},
+               {"triage.md", ["reviewing"]}
+             ]
+    end
+
+    test "an input that is only optional is never a need", %{workflow: workflow} do
+      refute Enum.any?(Workflow.road_needs(workflow, "checking"), &(elem(&1, 0) == "report.md"))
+    end
+
+    test "a document a state on the way writes first is not a need", %{workflow: workflow} do
+      needs = Workflow.road_needs(workflow, "implementing")
+
+      refute Enum.any?(needs, &(elem(&1, 0) == "implementation.md"))
+      assert {"refinement.md", ["implementing", "reviewing"]} in needs
+      assert {"triage.md", ["reviewing"]} in needs
+    end
+
+    test "the walk stops at an edge that needs an approval", %{workflow: workflow} do
+      # `refining` → `implementing` is approved by a person, so what `implementing` reads is theirs
+      # to answer when they approve; entering `refining` needs only what `refining` reads.
+      assert Workflow.road_needs(workflow, "refining") ==
+               [{"ticket", ["refining"]}, {"triage.md", ["refining"]}]
+    end
+
+    # `review_ready` has an unapproved way on (back to `implementing`, which reads `refinement.md`),
+    # so only the stop at a state that waits for a person keeps its road empty. A merging state and a
+    # chat step stop the same way (`road_stops?/1`); `merged` here has no way out, so it cannot show
+    # the stop, and the fixture has no chat step.
+    test "the walk stops at a human state", %{workflow: workflow} do
+      assert Workflow.road_needs(workflow, "review_ready") == []
+      assert Workflow.road_needs(workflow, "merged") == []
+    end
+
+    test "a producer on the way excuses what is read after it, and the state entered counts", %{
+      workflow: workflow
+    } do
+      # `triage` writes `triage.md` before `refining` reads it, but it needs the ticket itself, and
+      # so does `refining` after it.
+      assert Workflow.road_needs(workflow, "triage") == [{"ticket", ["triage", "refining"]}]
+    end
+
+    test "a state the workflow does not have needs nothing", %{workflow: workflow} do
+      assert Workflow.road_needs(workflow, "nowhere") == []
+    end
+
+    # Two rules of the walk the fixture above cannot show, each with a workflow where
+    # `required_input?/3` already holds for the reader, so only the walk's own rule decides. (A third,
+    # that a producer which declares the document optional excuses nothing, cannot be told apart: see
+    # the equivalent-mutant comment in `needed_on_road?/5`.)
+    test "the walk stops at a chat step, which a person ends" do
+      yaml = """
+      version: 1
+      initial: first
+      states:
+        first:
+          prompt: f.md
+          produces: [late.md]
+          budget: { turns: 1, tokens: 200k }
+        start:
+          prompt: s.md
+          budget: { turns: 1, tokens: 200k }
+        talk:
+          chat: true
+          prompt: c.md
+          produces: [talk.md]
+        reader:
+          prompt: r.md
+          inputs: [late.md]
+          budget: { turns: 1, tokens: 200k }
+        done: {}
+      transitions:
+        - { from: first, to: start }
+        - { from: start, to: talk }
+        - { from: talk, to: reader }
+        - { from: reader, to: done }
+      limits:
+        ticket_tokens: 200k
+      """
+
+      workflow = ForgeCore.Workflow.Parser.parse!(yaml)
+
+      assert Workflow.required_input?(workflow, "reader", "late.md")
+      assert Workflow.road_needs(workflow, "start") == []
+      assert Workflow.road_needs(workflow, "talk") == []
+    end
+
+    # Only `changeset` may have several producers, and it cannot be optional, so every other
+    # document has one producer and an engine-outcome edge out of it makes the reader optional
+    # (`required_input?/3`) before the walk is asked. `changeset` is always required, so the walk's
+    # own rule is what decides here.
+    test "a step that ended on an engine outcome may not have committed its changeset" do
+      yaml = """
+      version: 1
+      initial: start
+      states:
+        start:
+          prompt: s.md
+          produces: [start.md, changeset]
+          budget: { turns: 1, tokens: 200k }
+        after_error:
+          prompt: r.md
+          inputs: [changeset]
+          budget: { turns: 1, tokens: 200k }
+        done: {}
+      transitions:
+        - { from: start, to: after_error, when: error }
+        - { from: start, to: done }
+        - { from: after_error, to: done }
+      limits:
+        ticket_tokens: 200k
+      """
+
+      workflow = ForgeCore.Workflow.Parser.parse!(yaml)
+
+      assert Workflow.road_needs(workflow, "start") == [{"changeset", ["after_error"]}]
+    end
+  end
+
   describe "required_input?/3" do
     setup do
       yaml = """

@@ -33,9 +33,10 @@ defmodule ForgeWeb.Mcp do
      What you push is not the ticket's change until you hand the ticket back.
   4. `hand_back` the ticket, with a short `note` saying what you did. `to` is the workflow step to
      continue from; leave it out to continue from the step the ticket rests in. What you pushed is
-     recorded as the ticket's change, and every later job is told you worked on it. If a step needs a
-     document that does not exist yet, `write_document` it first; a refused hand-back leaves the ticket
-     taken over.
+     recorded as the ticket's change, and every later job is told you worked on it. If that step's job, or any
+     later one the engine would start before a person next decides (a `checking` that runs commands
+     is followed by `reviewing`), needs a document that does not exist yet, `write_document` it
+     first; a refused hand-back names each one and leaves the ticket taken over.
   5. Watch: `get_ticket` says the state, the status, why it waits and what it needs, `ticket_events`
      is its timeline, `read_document` and `get_change` show what the agents wrote and the diff.
      `answer_question` answers a question a step asked; `run_again` runs a step again.

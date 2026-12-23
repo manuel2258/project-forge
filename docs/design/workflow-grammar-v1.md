@@ -221,7 +221,8 @@ it, and leaves that state on an outcome the job could not have reached without w
 `done` or one it declared — and optional otherwise.** An edge taken on an engine outcome (`error`,
 `did_not_converge`, `budget_exhausted`, `cancelled`) guarantees nothing, because a job ends on one
 exactly when it may not have written what it declared. A required input always exists by the time
-the job starts. An
+the job starts **for a ticket the engine moves**; a person's move enters part-way and is held to the
+same guarantee by § Jumping, *Required inputs*. An
 optional one exists only once its producer has run: `review.md` read by `implementing` when
 `reviewing` can send work back is the case — `implementing` runs first, before any review exists,
 and again after one. An optional input that exists is pinned like any other; one that does not is
@@ -674,16 +675,26 @@ rather than taken, so a press drawn before the ticket moved never becomes the ot
 that would approve a document the person never saw. The merge queue says `jump: false`: it offers
 no jumps.
 
-**Required inputs.** A jump into a state that starts a job is refused when the job would be created
-missing an input the engine requires (`required_input?/3`), by the creation itself, in the one
-transaction that moves the ticket: a missing input rolls the whole jump back with the input's
-name, and the version checked is the version the job is created with. **A ticket on hold makes no
-job when it is moved** (§ Holding a ticket), so the same rule is asked there, after the row is
-locked, and a jump that would make a job for `release/2` to find an input missing is refused with
-the input's name. An optional input that does
-not exist is no reason to refuse. A command state or a chat step requires nothing at creation, and
-a human or a terminal state starts nothing. A ticket chat may write a missing document first, in
-the same turn or an earlier one.
+**Required inputs.** `required_input?/3` counts the ways in from `initial`, which a person's move
+does not take, so it is checked again at the door (ticket 91). **A move a person makes into a state
+is refused when the run it starts would reach a job that needs a document with no version**: the
+target's own job, and each job the engine would enter after it before a person next decides, read
+by `Workflow.road_needs/2` and the versions as the job's creation reads them. The walk follows
+every edge out of the target through agent, command and update states on any outcome, and
+**stops where a person decides**: at an edge that needs an approval, and out of a human or merging
+state or a chat step. A document is needed only when some way from the target to the reader passes
+no state that writes it (a producer blocks the edges it leaves having written, as
+`required_input?/3` counts it, and the target itself is no producer on the way to itself), and an
+input the workflow marks optional is never needed. A command state or a chat step reads nothing
+itself, so it is the road after it that counts: a hand-back into `checking` is refused for the
+`refinement.md` `reviewing` will read, and not accepted to stick when the gate has run. One guard
+asks it in the move's transaction, under the lock: `choose/4` (an edge or a jump, on a held ticket
+or not), a person's `decide/5` and `accept/5`, and `retry/3`, *Run again* and the hand-back to the
+state a stuck ticket rests in. The engine's own moves are not asked (they are inside the guarantee
+once the door holds), nor a release, which continues the state the ticket rests in. The refusal
+names every document and the steps that read it, so one round of writing is enough, and a ticket
+chat may write them first, in the same turn or an earlier one. The pickers, the API's
+`steps[].missing`, the fold and the chat's `jumps[].missing` list the same documents.
 
 **Approvals.** A jump records none, whatever the transitions into its target declare
 (`docs/decisions.md`). The one exception is a jump into a state that merges: it is refused when

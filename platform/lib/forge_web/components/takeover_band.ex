@@ -74,8 +74,12 @@ defmodule ForgeWeb.Components.TakeoverBand do
   Every state of the ticket's pinned workflow a hand-back may continue from, in the workflow's own
   order: `name`, `kind` — `:here` for the state it rests in (a release, or a run again of a stuck
   one), `:edge` for a state a declared transition from it reaches, `:jump` for any other — and
-  `missing`, the documents that state's job needs and has no version of, which refuse the hand-back
-  (`Forge.Jobs.missing_inputs/3`, the same read a jump's refusal uses).
+  `missing`, the documents the run a hand-back there starts would read and has no version of — the
+  state's own job and every later one up to where a person decides — which refuse the hand-back
+  (`Forge.Jobs.missing_inputs/3`: the names of what `Forge.Jobs.missing_needs/3` finds, which is what
+  the refusal lists). The `:here` row of a ticket that
+  is stuck and can be run again lists them too, as that hand-back runs the state again; a held
+  ticket that is only released continues what it was doing and misses nothing.
   """
   @spec steps(Ticket.t(), Workflow.t()) :: [map()]
   def steps(%Ticket{} = ticket, %Workflow{} = workflow) do
@@ -84,7 +88,7 @@ defmodule ForgeWeb.Components.TakeoverBand do
     for name <- Workflow.state_names(workflow) do
       cond do
         name == ticket.state ->
-          %{name: name, kind: :here, missing: []}
+          %{name: name, kind: :here, missing: missing_here(ticket, workflow)}
 
         MapSet.member?(jumps, name) ->
           %{name: name, kind: :jump, missing: Jobs.missing_inputs(ticket, workflow, name)}
@@ -94,6 +98,14 @@ defmodule ForgeWeb.Components.TakeoverBand do
       end
     end
   end
+
+  defp missing_here(%Ticket{status: :stuck} = ticket, workflow) do
+    if Engine.retryable?(ticket),
+      do: Jobs.missing_inputs(ticket, workflow, ticket.state),
+      else: []
+  end
+
+  defp missing_here(_ticket, _workflow), do: []
 
   @doc """
   Who took it over, as the page says it: the viewer as *you*, a token as `API · <name>`, a person through a token with *· via token <name>*, another

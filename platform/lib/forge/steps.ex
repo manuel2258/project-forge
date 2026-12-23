@@ -204,6 +204,10 @@ defmodule Forge.Steps do
     do: "#{inspect(outcome)} is not an outcome of this step."
 
   def refusal({:merge_conflict, _conflict}), do: "The change no longer merges cleanly."
+
+  # What the engine says of a move whose road needs documents (`Forge.Engine.refusal/1`), so an
+  # Accept shows the sentence and not the term.
+  def refusal({:missing_input, _needs} = reason), do: Forge.Engine.refusal(reason)
   def refusal(other), do: "Could not accept: #{inspect(other)}"
 
   defp list(names), do: Enum.map_join(names, ", ", &inspect/1)

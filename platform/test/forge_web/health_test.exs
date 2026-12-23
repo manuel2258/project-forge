@@ -97,7 +97,12 @@ defmodule ForgeWeb.HealthLogTest do
   test "a probe is not logged at all", %{conn: conn} do
     log = capture_log([level: :debug], fn -> get(conn, "/health") end)
 
-    assert log == ""
+    # Not `log == ""`: a line from a process no test owns (a retired worker's machine that a fake
+    # driver would not destroy, say) lands in a capture whichever test is running, and failed this
+    # one in three gate runs of ticket 91's branch. What a logged probe adds is its request line and
+    # the line saying what was sent, which the test beside it shows this capture does see.
+    refute log =~ "/health"
+    refute log =~ "Sent "
   end
 
   # The other half: without it, the test above passes against a capture that saw nothing.

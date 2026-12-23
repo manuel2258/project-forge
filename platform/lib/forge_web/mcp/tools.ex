@@ -463,7 +463,7 @@ defmodule ForgeWeb.Mcp.Tools do
           },
           []
         ),
-        "Hands a taken-over ticket back: what was pushed to its branch becomes its change, and it continues from `to`. A `to` other than the step it rests in moves the ticket, which also needs Decisions write.",
+        "Hands a taken-over ticket back: what was pushed to its branch becomes its change, and it continues from `to`. A `to` other than the step it rests in moves the ticket, which also needs Decisions write. Refused, and the ticket stays taken over, naming each document and the step that needs it, when that step's job or a later one the engine would start before a person next decides needs a document that does not exist yet: `write_document` them first.",
         &hand_back/2
       ),
       tool(

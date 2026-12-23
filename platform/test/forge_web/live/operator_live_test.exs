@@ -851,8 +851,8 @@ defmodule ForgeWeb.OperatorLiveTest do
   end
 
   # A stale page can still send a transition the surfaces no longer offer; the edge is not offered
-  # (its document has no version), so it is a jump, and the refusal says which document the target's
-  # job is missing rather than "something went wrong".
+  # (its document has no version), so it is a jump, and the refusal says which document the run it
+  # starts is missing rather than "something went wrong".
   test "taking a transition with nothing to approve says what is missing", %{
     conn: conn,
     user: user,
@@ -865,7 +865,7 @@ defmodule ForgeWeb.OperatorLiveTest do
     {:ok, view, _html} = live(conn, ~p"/tickets/#{project.name}/#{ticket.number}")
 
     assert render_hook(view, "transition", %{"ticket" => ticket.id, "to" => "planning"}) =~
-             "has no version yet and the state&#39;s job needs it"
+             "which has no version yet"
   end
 
   test "a ticket is cancelled from its page, leaves the open tickets, and is restored there", %{

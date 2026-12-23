@@ -258,13 +258,16 @@ clears the decision. The `comment` is optional and is stored with the approval.
   **unread**. If you were cut off, nothing was asked for; write it again when you mean it.
 - It is attributed to the person who opened this conversation, regardless of who is typing now.
 - It can be refused. Among the ways: a job of the state is still running; the state is not one of
-  the workflow's; a jump's target state needs a document that has no version yet; a decision on
+  the workflow's; a jump's target state, or a job after it that the
+  engine would enter before a person next decides, needs a document that has no version yet; a decision on
   another transition is already pending; there is nothing pending to decide; the merge the state
   would do hits a conflict, or cannot be attempted at all; the ticket is cancelled; this
   conversation is about the project and has no ticket; nobody, or nobody who may still act, opened
   it; or the ticket's pinned workflow no longer parses.
-- **A jump lists what it is still missing**: each input the state's job requires that has no
-  version yet. You may write those documents first, in the same turn as the request or an earlier
+- **A jump lists what it is still missing**: each input that has no version yet and that the
+  state's job, or a later job of the run the jump starts, requires and does not first write itself
+  (through command states and every outcome's edge, up to where a person approves or a step waits
+  for one). A jump to a command state such as `checking` lists what the jobs after it read. You may write those documents first, in the same turn as the request or an earlier
   one, and may write optional ones too; they are recorded before the request is read. You cannot
   write the changeset or the commit message, which a state that merges needs: the manifest lists
   them as missing, and the way to get them is a jump to the state of the workflow that writes them.

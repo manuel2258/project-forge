@@ -203,6 +203,69 @@ defmodule Forge.MergeFixtures do
     }
   end
 
+  @road_workflow """
+  version: 1
+  initial: triage
+  commands:
+    gate:
+      run: .forge/commands/gate.sh
+      timeout: 5m
+  states:
+    triage:
+      prompt: agents/triage.md
+      inputs: [ticket]
+      produces: [triage.md]
+      budget: { turns: 5, tokens: 100k }
+    refining:
+      prompt: agents/refine.md
+      inputs: [ticket]
+      produces: [refinement.md]
+      budget: { turns: 5, tokens: 100k }
+    implementing:
+      prompt: agents/implement.md
+      inputs: [refinement.md, report.md]
+      produces: [implementation.md, changeset]
+      budget: { turns: 5, tokens: 100k }
+    checking:
+      invoke: [gate]
+      exit: { 0: done, "*": checks_failed }
+    reviewing:
+      prompt: agents/review.md
+      inputs: [refinement.md, implementation.md, changeset, triage.md]
+      produces: [report.md]
+      outcomes: [done, issues_found]
+      budget: { turns: 5, tokens: 100k }
+    review_ready: {}
+  transitions:
+    - { from: triage, to: refining }
+    - { from: refining, to: implementing, approve: [refinement.md] }
+    - { from: implementing, to: checking }
+    - { from: checking, to: reviewing, when: done }
+    - { from: checking, to: implementing, when: checks_failed, max: 3 }
+    - { from: reviewing, to: review_ready, when: done }
+    - { from: reviewing, to: implementing, when: issues_found, max: 3 }
+    - { from: review_ready, to: implementing }
+  limits:
+    ticket_tokens: 5M
+  """
+
+  @doc """
+  A workflow whose road is longer than its first step (ticket 91): `checking` is a command state that
+  reads nothing and is followed by `reviewing`, which reads what `refining`, `implementing` and
+  `triage` write; `refining`'s edge needs an approval and `review_ready` waits for a person.
+  """
+  def road_workflow, do: @road_workflow
+
+  @doc "The files of a repository holding `road_workflow/0`, its gate script and the prompts it names."
+  def road_files do
+    %{
+      ".forge/workflow.yml" => @road_workflow,
+      ".forge/commands/gate.sh" => "#!/bin/sh\nexit 0\n",
+      ".forge/agents/triage.md" => "triage\n",
+      ".forge/agents/review.md" => "review\n"
+    }
+  end
+
   @doc "The ticket's events of `type`, oldest first."
   def events_of(ticket, type),
     do: ticket.id |> Events.for_ticket() |> Enum.filter(&(&1.type == type))

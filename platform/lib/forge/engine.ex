@@ -277,6 +277,28 @@ defmodule Forge.Engine do
     end
   end
 
+  # **A person's move is checked against the whole road it starts, not only its first state**
+  # (`docs/design/workflow-grammar-v1.md` § Jumping, *Required inputs*). A required input is certain
+  # to exist for a ticket the engine walks from `initial` (`Workflow.required_input?/3`); a move a
+  # person makes enters part-way, and a command state such as `checking` reads nothing itself, so
+  # the ticket was accepted, ran its command, and stuck on the next state's missing input.
+  # `Workflow.road_needs/2` is the walk, up to where a person next decides; the versions are read
+  # in the move's transaction, as the creation reads them. Most moves hold the ticket's row lock by
+  # then; `decide/5`'s, a conflict's and `send_down`'s do not, which is harmless: versions are only
+  # ever added, so the worst a read can be is one write behind. The engine's own moves
+  # are within the guarantee once this door holds, and guarding them would only stick a ticket
+  # earlier. The refusal names every document and who needs it, so one round of writing is enough.
+  defp put_road(multi, _ticket, _workflow, _to, :system), do: multi
+
+  defp put_road(multi, ticket, workflow, to, _person) do
+    Multi.run(multi, :road, fn _repo, _changes ->
+      case Jobs.missing_needs(ticket, workflow, to) do
+        [] -> {:ok, nil}
+        needs -> {:error, {:missing_input, needs}}
+      end
+    end)
+  end
+
   # What every move of a ticket writes, whatever took it: a declared transition (`put_transition/7`)
   # or a jump (`put_jump/5`). The progress, the `transition.taken` event, the changeset and
   # commit-message a merging target names, and what entering the target makes — so everything that
@@ -287,6 +309,7 @@ defmodule Forge.Engine do
     terminal = Workflow.terminal?(workflow, to)
 
     multi
+    |> put_road(ticket, workflow, to, actor)
     |> Tickets.put_progress(:ticket, ticket, %{
       state: to,
       status: if(terminal, do: :done, else: :active),
@@ -1026,7 +1049,14 @@ defmodule Forge.Engine do
   @spec refusal(term()) :: String.t() | nil
   def refusal({:unknown_state, to}), do: "the workflow has no state called #{quoted(to)}"
 
-  def refusal({:missing_input, name}),
+  def refusal({:missing_input, [_ | _] = needs}) do
+    "a later step of the run this starts needs " <>
+      Enum.map_join(needs, "; ", fn {name, states} ->
+        "#{quoted(name)} (for #{Enum.map_join(states, ", ", &quoted/1)})"
+      end) <> ", which has no version yet; a ticket chat can write it first"
+  end
+
+  def refusal({:missing_input, name}) when is_binary(name),
     do:
       "#{quoted(name)} has no version yet and the state's job needs it; " <>
         "a ticket chat can write it first"
@@ -1085,9 +1115,9 @@ defmodule Forge.Engine do
 
   # A jump (`docs/design/workflow-grammar-v1.md` § Jumping): the move to a state no edge reaches.
   # It takes no transition, so it records no approval its edges would, and counts against no `max`;
-  # entering the target does what entering it does, and the target's required inputs are the ones
-  # its job is created with, checked in the same transaction (`Forge.Jobs.put_create/7`), so a
-  # missing one rolls the whole move back. A done ticket reopens (`carry/1`).
+  # entering the target does what entering it does, and the inputs its run will read are checked in
+  # the same transaction (`put_road/5`: the target's and every later job's up to where a person
+  # decides), so a missing one rolls the whole move back. A done ticket reopens (`carry/1`).
   defp jump(ticket, workflow, user_id, to, comment, start) do
     plan = %{
       from: ticket.state,
@@ -1158,7 +1188,7 @@ defmodule Forge.Engine do
   # the branch is then at the carry commit with the base where it was, and `Merge.carry_merged/1`
   # answers the next jump with that same carry, which `Git.move_branch/4` finds made and the base
   # follows. "A refused reopening leaves the branch and the base where they were" (`JumpTest`) fails
-  # if it moves earlier: the target's missing input refuses the jump after where it would have been.
+  # if it moves earlier: a missing input on the road refuses the jump after where it would have been.
   defp put_carry_branch(multi, _ticket, nil), do: multi
 
   defp put_carry_branch(multi, %Ticket{} = ticket, %{head: head, carry: carry}) do
@@ -1206,7 +1236,6 @@ defmodule Forge.Engine do
     request = start_request(workflow, to, nil, plan[:start], actor)
 
     multi
-    |> put_held_inputs(ticket, workflow, to)
     |> put_start_check(ticket, workflow, to, plan[:start], :move)
     |> put_move(
       ticket,
@@ -1217,21 +1246,6 @@ defmodule Forge.Engine do
       entered,
       opts |> Keyword.put(:comment, comment) |> Keyword.put(:request, request)
     )
-  end
-
-  # **A held ticket makes nothing when it is moved**, so the creation that refuses a missing input
-  # (`Forge.Jobs.put_create/7`) is not reached: `put_entry/6` keeps the entry for `release/2`, which
-  # would then fail with the input missing. The same rule is asked here, read after the ticket's
-  # row is locked as the hold is.
-  defp put_held_inputs(multi, ticket, workflow, to) do
-    Multi.run(multi, :held_inputs, fn repo, _changes ->
-      with true <- locked_held?(repo, ticket.id),
-           [name | _] <- Jobs.missing_inputs(ticket, workflow, to) do
-        {:error, {:missing_input, name}}
-      else
-        _not_held_or_nothing_missing -> {:ok, nil}
-      end
-    end)
   end
 
   defp jump_now(ticket, workflow, %{to: to, user_id: user_id, carry: carry} = plan) do
@@ -2247,6 +2261,12 @@ defmodule Forge.Engine do
   `:to` is a state other than the one the ticket rests in. `:start` is how the attempt the move
   makes begins (`Forge.Jobs.Start`): it goes to `choose/4` or `retry/3` as the move does, and is
   refused with `{:start, :held, []}` where the hold stays, because nothing starts then.
+
+  **A move is refused, and the ticket stays taken over, when a job on the road it starts needs a
+  document with no version** (`{:missing_input, [{document, [step that needs it]}]}`, `put_road/5`):
+  the hander writes them first. That includes a hand-back to the step the ticket rests in when it
+  is stuck, which runs it again. A release of a hold, which only continues what was held, asks
+  nothing.
   """
   @spec hand_back(Ticket.t(), term(), keyword()) :: {:ok, Ticket.t()} | {:error, term()}
   def hand_back(%Ticket{id: id} = ticket, who, opts \\ []) do
@@ -2474,7 +2494,10 @@ defmodule Forge.Engine do
   write nothing. **Then one transaction**: a `changeset` version at the new head authored by
   whoever kept it, the base following, `ticket.work_kept`, and then `put_after_job/4` with the
   job's declared outcome when the run had one (a held or taken-over ticket defers the transition
-  as any hold does) — otherwise the state runs again, as `retry/3` runs it.
+  as any hold does) — otherwise the state runs again, as `retry/3` runs it. **That move is a
+  person's, so it is checked against its road** (`put_road/5`, ticket 91) and may be refused
+  `{:missing_input, needs}`; that comes after the merge commit was pushed, which stays on the
+  branch with no changeset recorded, and a second press merges nothing.
 
   `job_id` must be the job the ticket's latest stop names and the ticket must still be stuck for
   it, so a press on a stop since left (by *Run again*, by keeping, by a hand-back) is
@@ -2519,7 +2542,7 @@ defmodule Forge.Engine do
         {:error, :stale_stop}
 
       {:error, step, reason, _changes}
-      when step in [:locked, :allowed, :still, :retryable, :figures, :cap] ->
+      when step in [:locked, :allowed, :still, :retryable, :road, :figures, :cap] ->
         {:error, reason}
 
       {:error, step, reason, _changes} ->
@@ -2692,7 +2715,7 @@ defmodule Forge.Engine do
     |> Multi.run(:allowed, fn _repo, _changes -> allowed(allow) end)
     |> Multi.merge(fn %{locked: locked} -> put_retry(locked, actor, opts) end)
     |> Repo.transaction()
-    |> finish_act([:locked, :allowed, :retryable, :figures, :cap, :start_choice])
+    |> finish_act([:locked, :allowed, :retryable, :road, :figures, :cap, :start_choice])
   end
 
   # The guard of an act, asked inside its transaction (`Forge.Operator`): `:ok` or the refusal.
@@ -2734,6 +2757,7 @@ defmodule Forge.Engine do
     |> Multi.run(:retryable, fn _repo, _changes ->
       with :ok <- retryable(locked, workflow), do: {:ok, :retryable}
     end)
+    |> put_road(locked, workflow, locked.state, actor)
     |> Multi.run(:start_choice, fn repo, _changes ->
       run_again_choice(repo, locked, workflow, opts[:start])
     end)
@@ -3712,7 +3736,7 @@ defmodule Forge.Engine do
           {:ok,
            run_entry_actions(moved, workflow, accepted_transition(changes), :approved, user_id)}
 
-        {:error, step, reason, _changes} when step in [:locked, :step] ->
+        {:error, step, reason, _changes} when step in [:locked, :step, :road] ->
           {:error, reason}
 
         # A document the edge approves that no state has written: the refusal the page words,

@@ -128,7 +128,7 @@ defmodule Forge.JumpTest do
       # `refining → planning` approves `refinement.md`, which has no version: not offered.
       assert Engine.offered_transitions(ticket, Tickets.workflow(ticket)) == []
 
-      assert {:error, {:missing_input, "refinement.md"}} =
+      assert {:error, {:missing_input, [{"refinement.md", ["planning" | _]} | _]}} =
                Operator.transition(ticket, user, "planning")
 
       assert events_of(ticket, "approval.approved") == []
@@ -157,7 +157,7 @@ defmodule Forge.JumpTest do
       ticket = rest_in(ticket, "refining")
       events = length(Events.for_ticket(ticket.id))
 
-      assert {:error, {:missing_input, "plan.md"}} =
+      assert {:error, {:missing_input, [{"plan.md", ["implementing" | _]} | _]}} =
                Operator.transition(ticket, user, "implementing")
 
       assert fresh(ticket).state == "refining"
@@ -483,9 +483,9 @@ defmodule Forge.JumpTest do
       done = fresh(ticket)
       {:ok, head} = Git.resolve(bare, "refs/heads/" <> ticket.branch)
 
-      # `plan.md` was never written: the jump is refused when the job is created, which is before
-      # the branch is moved (it moves last), so neither has moved.
-      assert {:error, {:missing_input, "plan.md"}} =
+      # `plan.md` was never written: the jump is refused in the move's own transaction (`put_road`),
+      # before the branch is moved (it moves last), so neither has moved.
+      assert {:error, {:missing_input, [{"plan.md", ["implementing" | _]} | _]}} =
                Operator.transition(done, user, "implementing")
 
       assert Git.resolve(bare, "refs/heads/" <> ticket.branch) == {:ok, head}
@@ -834,7 +834,7 @@ defmodule Forge.JumpTest do
       ticket = rest_in(ticket, "refining")
       {:ok, held} = Operator.hold(ticket, user)
 
-      assert {:error, {:missing_input, "plan.md"}} =
+      assert {:error, {:missing_input, [{"plan.md", ["implementing" | _]} | _]}} =
                Operator.transition(held, user, "implementing")
 
       assert fresh(ticket).state == "refining"

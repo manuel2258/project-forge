@@ -101,8 +101,9 @@ defmodule ForgeWeb.Api.Render do
 
   # Where a taken-over ticket may be handed back to: every state of the pin, each with `edge` — the
   # outcome of the transition that leads there from the state it rests in, null where it is a jump
-  # (`docs/design/workflow-grammar-v1.md` § Jumping) — and `missing`, the documents a job there
-  # would need that have no version yet, which a hand-back there is refused for. Null for a ticket
+  # (`docs/design/workflow-grammar-v1.md` § Jumping) — and `missing`, the documents the run a
+  # hand-back there starts would read that have no version yet — the state's own job and every later
+  # one up to where a person decides — which a hand-back there is refused for. Null for a ticket
   # that is not taken over, which has nobody to choose.
   defp steps(%Ticket{takeover_id: nil}, _workflow), do: nil
 

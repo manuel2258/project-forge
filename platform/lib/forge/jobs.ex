@@ -1977,7 +1977,7 @@ defmodule Forge.Jobs do
   defp chat_transitions(%Ticket{}, {:error, _errors}), do: []
 
   # Every other state of the pinned workflow, each with what a jump there is still missing
-  # (`missing_inputs/3`): the documents a chat may write first.
+  # (`missing_inputs/3`, the whole road the jump starts): the documents a chat may write first.
   defp chat_jumps(%Ticket{} = ticket, {:ok, workflow}) do
     for to <- Engine.jumps(ticket, workflow) do
       %{
@@ -1991,35 +1991,44 @@ defmodule Forge.Jobs do
   defp chat_jumps(%Ticket{}, {:error, _errors}), do: []
 
   @doc """
-  The inputs a move to `state_name` would find missing: what its job's creation refuses on
-  (`put_create/7` — every input of an agent state that `Workflow.required_input?/3` requires and
-  that has no version), and, into a state that merges, the `changeset` or `commit-message` a merge
-  needs and cannot be attempted without. A command state and a chat step create nothing that
-  checks one, and a human or final state starts nothing, so none of them is missing anything
-  (`docs/design/workflow-grammar-v1.md` § Jumping).
+  The documents a person's move to `state_name` would leave a job on its road unable to start: the
+  inputs `ForgeCore.Workflow.road_needs/2` says the run it begins reads before a person next
+  decides, that have no version — `[{document, [state that reads it, …]}]`. A command state, a
+  chat step, a human state and a final state read nothing themselves, and the walk goes through
+  the first of them and stops at the others (`docs/design/workflow-grammar-v1.md` § Jumping).
 
   **The same `input/4` and `required_input?/3` the creation reads**, so what a page or a manifest
-  says is missing is what a jump would be refused for.
+  says is missing is what the move would be refused for.
+  """
+  @spec missing_needs(Ticket.t(), Workflow.t(), String.t()) :: [{String.t(), [String.t()]}]
+  def missing_needs(%Ticket{} = ticket, %Workflow{} = workflow, state_name) do
+    case Workflow.road_needs(workflow, state_name) do
+      [] ->
+        []
+
+      needs ->
+        repo_path = ticket |> Tickets.project_of() |> Projects.repo_path()
+
+        for {name, _states} = need <- needs,
+            match?({:error, _}, input(Repo, ticket, repo_path, name)),
+            do: need
+    end
+  end
+
+  @doc """
+  The names `missing_needs/3` lists, and, into a state that merges, the `changeset` or
+  `commit-message` a merge needs and cannot be attempted without: what a picker, a manifest or a chat
+  says a move is still missing, which is what it would be refused for
+  (`docs/design/workflow-grammar-v1.md` § Jumping).
   """
   @spec missing_inputs(Ticket.t(), Workflow.t(), String.t()) :: [String.t()]
   def missing_inputs(%Ticket{} = ticket, %Workflow{} = workflow, state_name) do
-    state = Workflow.state(workflow, state_name)
     merging = Workflow.merges_on_enter?(workflow, state_name)
 
-    job_inputs(ticket, workflow, state) ++ merge_inputs(ticket, merging)
+    names = for {name, _states} <- missing_needs(ticket, workflow, state_name), do: name
+
+    names ++ merge_inputs(ticket, merging)
   end
-
-  defp job_inputs(ticket, workflow, %State{chat: chat, prompt: prompt, inputs: names} = state)
-       when is_binary(prompt) and chat != true do
-    repo_path = ticket |> Tickets.project_of() |> Projects.repo_path()
-
-    for name <- names,
-        Workflow.required_input?(workflow, state.name, name),
-        match?({:error, _}, input(Repo, ticket, repo_path, name)),
-        do: name
-  end
-
-  defp job_inputs(_ticket, _workflow, _state), do: []
 
   defp merge_inputs(_ticket, false), do: []
 

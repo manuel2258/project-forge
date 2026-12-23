@@ -179,7 +179,10 @@ defmodule ForgeTest.GuardTest do
         send(me, :ran)
       end)
 
-      assert_receive :ran
+      # A wait for a spawned process, which a machine running another suite beside this one
+      # overran at ExUnit's 100 ms (twice in three gate runs of ticket 91's branch, which does not
+      # touch it); the program is waited for, not timed.
+      assert_receive :ran, 3_000
     end
 
     test "returns only once the tracer has looked at everything that happened before it" do

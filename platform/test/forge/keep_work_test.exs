@@ -233,6 +233,13 @@ defmodule Forge.KeepWorkTest do
       %{ticket: ticket, user: user, repo: repo, project: project} = context
       # A state that reads the `changeset`: the input is computed from `base_commit` of the ticket
       # the run again is built from, when the job is made.
+      # `verifying` can send work back to `implementing` and that to `planning`, which reads
+      # `refinement.md`: the hand-back is refused for it unless it exists (ticket 91).
+      {:ok, _} =
+        Forge.Artifacts.record_version(ticket.id, "refinement.md", :document, :system, %{
+          content: "# Refinement\n"
+        })
+
       {:ok, _} =
         Forge.Artifacts.record_version(ticket.id, "plan.md", :document, :system, %{
           content: "# Plan\n"

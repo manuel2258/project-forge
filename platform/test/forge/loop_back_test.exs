@@ -247,7 +247,7 @@ defmodule Forge.LoopBackTest do
     ticket = Tickets.get!(ticket.id)
     assert ticket.status == :stuck
 
-    assert {:error, {:missing_input, "plan.md"}} =
+    assert {:error, {:missing_input, [{"plan.md", ["implementing" | _]} | _]}} =
              Engine.choose(ticket, context.user.id, "implementing")
 
     assert Tickets.get!(ticket.id).state == "planning"
@@ -334,7 +334,7 @@ defmodule Forge.LoopBackTest do
       assert {:error, {:is_jump, "planning"}} =
                Engine.choose(stuck, context.user.id, "planning", approving: false, jump: false)
 
-      assert {:error, {:missing_input, "refinement.md"}} =
+      assert {:error, {:missing_input, [{"refinement.md", ["planning" | _]} | _]}} =
                Engine.choose(stuck, context.user.id, "planning")
     end
   end

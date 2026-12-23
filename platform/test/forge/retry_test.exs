@@ -74,7 +74,7 @@ defmodule Forge.RetryTest do
       ticket: ticket,
       user: user
     } do
-      assert {:error, {:missing_input, "refinement.md"}} =
+      assert {:error, {:missing_input, [{"refinement.md", ["planning" | _]} | _]}} =
                Engine.choose(Tickets.get!(ticket.id), user.id, "planning")
     end
 

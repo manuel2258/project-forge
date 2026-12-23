@@ -985,6 +985,193 @@ defmodule ForgeWeb.GitHttpTest do
     end
   end
 
+  # A ticket whose switch is off keeps its workflow out of its jobs' hands (`docs/design/own-workflow.md`
+  # § The push rule, ticket 108): a job's push that changes anything under `.forge/` that main does not
+  # already hold is refused by the real `pre-receive`, and the refusal is recorded against the job.
+  describe "a ticket's own workflow (ticket 108)" do
+    setup %{project: project} do
+      ticket = ticket_fixture(%{project: project, number: 1, branch: "ticket/1"})
+      job = job_fixture(%{ticket: ticket})
+
+      {:ok, token, _row} =
+        Tokens.issue(project,
+          name: "job",
+          ref: "refs/heads/ticket/1",
+          job_id: job.id,
+          ticket_id: ticket.id
+        )
+
+      %{ticket: ticket, job: job, token: token}
+    end
+
+    defp switch!(ticket, on?),
+      do: ticket |> Ecto.Changeset.change(workflow_edits: on?) |> Repo.update!()
+
+    defp refused(ticket),
+      do: ticket.id |> Forge.Events.for_ticket() |> Enum.filter(&(&1.type == "job.push_refused"))
+
+    test "with the switch off, a push that changes .forge/ is refused and recorded", ctx do
+      %{project: project, bare: bare, token: token, ticket: ticket, job: job, main: main} = ctx
+      dir = clone!(project, token, "ticket/1")
+      File.mkdir_p!(Path.join(dir, ".forge"))
+      commit!(dir, ".forge/workflow.yml", "version: 1")
+
+      assert {out, code} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+
+      assert code != 0
+      assert out =~ "workflow"
+      assert out =~ ".forge/workflow.yml"
+      assert {:ok, ^main} = Git.resolve(bare, "refs/heads/ticket/1")
+
+      assert [%{payload: %{"paths" => [".forge/workflow.yml"], "count" => 1}, job_id: job_id}] =
+               refused(ticket)
+
+      assert job_id == job.id
+    end
+
+    test "with the switch off, a push that touches nothing under .forge/ goes through", ctx do
+      %{project: project, bare: bare, token: token, ticket: ticket} = ctx
+      dir = clone!(project, token, "ticket/1")
+      sha = commit!(dir, "work.txt", "done")
+
+      assert {_out, 0} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+      assert {:ok, ^sha} = Git.resolve(bare, "refs/heads/ticket/1")
+      assert refused(ticket) == []
+    end
+
+    test "with the switch on, the same push is accepted", ctx do
+      %{project: project, bare: bare, token: token, ticket: ticket} = ctx
+      switch!(ticket, true)
+      dir = clone!(project, token, "ticket/1")
+      File.mkdir_p!(Path.join(dir, ".forge"))
+      sha = commit!(dir, ".forge/workflow.yml", "version: 1")
+
+      assert {_out, 0} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+      assert {:ok, ^sha} = Git.resolve(bare, "refs/heads/ticket/1")
+    end
+
+    # What a job's merge of main, or a rebase onto it, leaves: the branch's `.forge/` is main's own,
+    # so nothing the ticket changed is in it.
+    test "with the switch off, a branch that catches up with main's .forge/ is accepted", ctx do
+      %{project: project, bare: bare, token: token} = ctx
+      head = commit_to(bare, "main", %{".forge/agents/implement.md" => "Changed on main.\n"})
+      dir = clone!(project, token, "ticket/1")
+      {:ok, _out} = Git.run(dir, ["fetch", "--quiet", Url.with_token(project, token), "main"])
+      {:ok, _out} = Git.run(dir, ["reset", "--quiet", "--hard", head])
+
+      assert {_out, 0} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+      assert {:ok, ^head} = Git.resolve(bare, "refs/heads/ticket/1")
+    end
+
+    test "the rule is a job's: a developer's push of .forge/ is not refused by it", ctx do
+      %{project: project, bare: bare} = ctx
+      {:ok, dev, _row} = Tokens.issue(project, name: "my-pc", git: :developer)
+      dir = clone!(project, dev, "ticket/1")
+      File.mkdir_p!(Path.join(dir, ".forge"))
+      sha = commit!(dir, ".forge/workflow.yml", "version: 1")
+
+      assert {_out, 0} = push(dir, project, dev, "HEAD:refs/heads/ticket/1")
+      assert {:ok, ^sha} = Git.resolve(bare, "refs/heads/ticket/1")
+    end
+
+    # The rule measures what *this push* changes. Measured from main instead, a branch that already
+    # holds a change made while the switch was on would have every later push of its job refused.
+    test "with the switch off, a change already on the branch is not refused again", ctx do
+      %{project: project, bare: bare, token: token, ticket: ticket} = ctx
+      # The row as it is returned: a change built on `ticket` would see it off already and write
+      # nothing, leaving the switch on.
+      on = switch!(ticket, true)
+      dir = clone!(project, token, "ticket/1")
+      File.mkdir_p!(Path.join(dir, ".forge"))
+      commit!(dir, ".forge/workflow.yml", "version: 1")
+      assert {_out, 0} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+
+      assert %{workflow_edits: false} = switch!(on, false)
+      sha = commit!(dir, "work.txt", "done")
+
+      assert {_out, 0} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+      assert {:ok, ^sha} = Git.resolve(bare, "refs/heads/ticket/1")
+      assert refused(ticket) == []
+    end
+
+    # A path is bytes to git. One that is not UTF-8 must not cost the record of the refusal.
+    test "a path that is not UTF-8 is refused and recorded all the same", ctx do
+      %{project: project, token: token, ticket: ticket} = ctx
+      dir = clone!(project, token, "ticket/1")
+      File.mkdir_p!(Path.join(dir, ".forge"))
+      commit!(dir, <<".forge/bad", 0xFF, ".yml">>, "x")
+
+      assert {_out, code} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+
+      assert code != 0
+      assert [%{payload: %{"paths" => [path], "count" => 1}}] = refused(ticket)
+      assert String.valid?(path) and path =~ ".forge/bad"
+    end
+
+    # A branch that does not exist yet is measured from the default branch: git has no old commit to
+    # diff from, and a push that created its branch would otherwise change nothing the rule can see.
+    test "with the switch off, a push that creates its branch with .forge/ in it is refused",
+         ctx do
+      %{project: project, bare: bare} = ctx
+      branch = "ticket/2"
+      ticket2 = ticket_fixture(%{project: project, number: 2, branch: branch})
+      job2 = job_fixture(%{ticket: ticket2})
+
+      {:ok, token, _row} =
+        Tokens.issue(project,
+          name: "job2",
+          ref: "refs/heads/" <> branch,
+          job_id: job2.id,
+          ticket_id: ticket2.id
+        )
+
+      # The fixture made the branch; the push is to be the one that creates it.
+      {:ok, _out} = Git.run(bare, ["update-ref", "-d", "refs/heads/" <> branch])
+      dir = clone!(project, token, "main")
+      {:ok, _out} = Git.run(dir, ["checkout", "--quiet", "-b", branch])
+      File.mkdir_p!(Path.join(dir, ".forge"))
+      commit!(dir, ".forge/workflow.yml", "version: 1")
+
+      assert {_out, code} = push(dir, project, token, "HEAD:refs/heads/" <> branch)
+
+      assert code != 0
+      assert {:error, _} = Git.resolve(bare, "refs/heads/" <> branch)
+      assert [%{payload: %{"paths" => [".forge/workflow.yml"]}}] = refused(ticket2)
+    end
+
+    test "cuts a path at 120 characters in the record", ctx do
+      %{project: project, token: token, ticket: ticket} = ctx
+      dir = clone!(project, token, "ticket/1")
+      File.mkdir_p!(Path.join(dir, ".forge/commands"))
+      long = ".forge/commands/" <> String.duplicate("x", 150)
+      commit!(dir, long, "x")
+
+      assert {_out, code} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+
+      assert code != 0
+      assert [%{payload: %{"paths" => [path]}}] = refused(ticket)
+      assert String.length(path) == 120
+    end
+
+    test "names at most thirty paths, then how many there were", ctx do
+      %{project: project, token: token, ticket: ticket} = ctx
+      dir = clone!(project, token, "ticket/1")
+      File.mkdir_p!(Path.join(dir, ".forge/commands"))
+
+      for i <- 1..35, do: File.write!(Path.join(dir, ".forge/commands/c#{i}.sh"), "#{i}\n")
+
+      {:ok, _out} = Git.run(dir, ["add", "."])
+      {:ok, _out} = Git.run(dir, ["commit", "--quiet", "-m", "many"])
+
+      assert {out, code} = push(dir, project, token, "HEAD:refs/heads/ticket/1")
+
+      assert code != 0
+      assert out =~ "35"
+      assert [%{payload: %{"paths" => paths, "count" => 35}}] = refused(ticket)
+      assert length(paths) == 30
+    end
+  end
+
   # -- helpers ---------------------------------------------------------------------------------
 
   defp clone!(project, token, branch \\ "main") do

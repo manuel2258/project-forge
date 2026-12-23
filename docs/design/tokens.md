@@ -47,7 +47,7 @@ Each is *none*, *read* or *write*; write includes read.
 
 | area | read | write |
 |---|---|---|
-| **Tickets** | a ticket, its timeline, jobs and command logs, the review, proposals, the queue | open a ticket, hold, release, stop, run again, extend, cancel, restore, unpack an archived ticket, retitle, milestone of a ticket, move in the order, take over, hand back, keep work, accept or decline a proposal |
+| **Tickets** | a ticket, its timeline, jobs and command logs, the review, proposals, the queue | open a ticket, hold, release, stop, run again, extend, cancel, restore, unpack an archived ticket, retitle, milestone of a ticket, move in the order, take over, hand back, keep work, accept or decline a proposal, **turn a ticket's own-workflow switch on or off (a person's token only)** |
 | **Decisions** | *(adds nothing)* | answer a question, approve or reject a transition, move a ticket to any step |
 | **Documents** | every document, every version, raw bytes | a new version; files attached with any write the token may make; withdrawing an attachment |
 | **Pages** | a ticket's pages and their data | put and delete keys |
@@ -83,8 +83,14 @@ area.
   the person.
 - `POST /projects` — the separate **Register projects**, offered only to a person's token that
   reaches every project.
+- Turning a ticket's own-workflow switch on or off, `POST /tickets/:project/:number/workflow-edits`, and
+  asking for it on at admission — Tickets *write* on the ticket, with the token's reach checked as for
+  every Tickets write (`own-workflow.md`, ticket 108). **Only a person turns it**: a job's token, a
+  granted one included, is refused whatever it was granted (it is the person's authority lent to one job,
+  not a person's token), a project's token is refused (`Guard.person_id/1` is nil), and MCP has no tool for it.
+  A turn is recorded as *the person via the token*.
 
-A project's token does none of the four. **No token reaches** settings, members, secrets, mirrors,
+A project's token does none of the five. **No token reaches** settings, members, secrets, mirrors,
 credentials, workers, conversations or other tokens: there is no route.
 
 ### The route table

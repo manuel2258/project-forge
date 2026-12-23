@@ -1047,10 +1047,10 @@ defmodule Forge.Git.Memory do
   defp trim_cr(line), do: String.replace_suffix(line, "\r", "")
 
   @impl true
-  def changed_paths(repo, base, head, pathspec) do
+  def changed_paths(repo, base, head, pathspec, opts) do
     Enum.each(pathspec, &refuse_glob!/1)
 
-    with {:ok, _state, changes} <- changes(repo, base, head, true) do
+    with {:ok, _state, changes} <- changes(repo, base, head, renames?(opts)) do
       paths =
         for %{path: path} <- changes,
             pathspec == [] or Enum.any?(pathspec, &under?(path, &1)),

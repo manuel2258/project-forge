@@ -317,6 +317,7 @@ defmodule Forge.Tickets do
           %{
             head: String.t(),
             paths: [String.t()],
+            branch: String.t() | nil,
             skipped: %{code: String.t(), reason: String.t()} | nil
           }
           | nil
@@ -325,14 +326,21 @@ defmodule Forge.Tickets do
         %Project{} = project
       ) do
     repo = Projects.repo_path(project)
-    own = TicketTypes.path(ticket_type)
+
+    # With the ticket's switch on a person's Re-pin and an update step read the ticket's own branch
+    # (`docs/design/own-workflow.md` § When a change is read), so that is what the pin is compared
+    # with, and the notice says so by naming the branch.
+    {ref, branch} =
+      if ticket.workflow_edits,
+        do: {ticket.branch, ticket.branch},
+        else: {project.default_branch, nil}
 
     # `head != pinned` is an equivalent mutant: the diff of a commit against itself is empty, and
     # an empty diff is nil too. It spares the second git call on the common case.
-    with {:ok, head} when head != pinned <- Git.resolve(repo, project.default_branch),
-         {:ok, paths} <- Git.changed_paths(repo, pinned, head, [".forge"]),
-         [_ | _] = paths <- Enum.reject(paths, &another_type?(&1, own)) do
-      %{head: head, paths: paths, skipped: skipped_repin(ticket)}
+    with {:ok, head} when head != pinned <- Git.resolve(repo, ref),
+         {:ok, paths} <- Git.changed_paths(repo, pinned, head, [".forge"], renames: false),
+         [_ | _] = paths <- relevant_paths(paths, ticket_type) do
+      %{head: head, paths: paths, branch: branch, skipped: skipped_repin(ticket)}
     else
       _none -> nil
     end
@@ -374,6 +382,15 @@ defmodule Forge.Tickets do
         nil
     end
   end
+
+  @doc """
+  The paths among `paths` (under `.forge/`) that are this ticket's to see change: everything but
+  **another type's** file. What `drift/2` and `Forge.OwnWorkflow` both ask, so a ticket's own
+  change and the default branch's drift are filtered by one rule.
+  """
+  @spec relevant_paths([String.t()], String.t() | nil) :: [String.t()]
+  def relevant_paths(paths, ticket_type),
+    do: Enum.reject(paths, &another_type?(&1, TicketTypes.path(ticket_type)))
 
   # Another type's file changing is not this ticket's drift: a spike's lifecycle is not a bug's.
   # Libraries, prompts and scripts still count whoever uses them — knowing which this type imports
@@ -424,7 +441,8 @@ defmodule Forge.Tickets do
             workflow: yaml_map,
             workflow_commit: base,
             ticket_type: prepared.ticket_type,
-            state: workflow.initial
+            state: workflow.initial,
+            workflow_edits: attrs[:workflow_edits] == true
           },
           place_attrs(
             project,
@@ -449,6 +467,7 @@ defmodule Forge.Tickets do
           |> put_outside(attrs, base)
       }
     end)
+    |> put_admit_switch(attrs, actor)
     |> put_admit_takeover(attrs, actor)
     |> Multi.merge(fn %{ticket: ticket} ->
       body = "# #{ticket.title}\n\n#{ticket.body}"
@@ -485,6 +504,19 @@ defmodule Forge.Tickets do
         else: Multi.new()
     end)
   end
+
+  # A ticket admitted with its switch on records the turn, as turning it on later does
+  # (`docs/design/own-workflow.md` § The switch).
+  defp put_admit_switch(multi, %{workflow_edits: true} = attrs, actor) do
+    Events.log(multi, :switched, "ticket.workflow_edits", actor, fn %{ticket: ticket} ->
+      %{
+        ticket_id: ticket.id,
+        payload: %{"on" => true, "via" => admission_via(attrs[:via], actor)}
+      }
+    end)
+  end
+
+  defp put_admit_switch(multi, _attrs, _actor), do: multi
 
   # An outside admission says so, and the commit it started from — which is not `base_commit` when
   # the start is not in the default branch's history.
@@ -626,6 +658,15 @@ defmodule Forge.Tickets do
   at a time use this, so that one such row cannot take the others down with it.
   """
   @spec parsed_workflow(Ticket.t()) :: {:ok, Workflow.t()} | {:error, [ForgeCore.Error.t()]}
+  def parsed_workflow(%Ticket{workflow: map, workflow_from: :branch}) do
+    # **The merge guard is a read rule, not a stored one** (`docs/design/own-workflow.md` § The merge
+    # guard): a pin read from the ticket's own branch is read with every edge into a merging state
+    # approving the changeset, so it ends exactly when a pin from the default branch replaces it,
+    # and every path that reads the workflow — the engine, a person's act, the queue — agrees.
+    with {:ok, workflow} <- Parser.from_pinned(map),
+         do: {:ok, Workflow.with_merge_approval(workflow)}
+  end
+
   def parsed_workflow(%Ticket{workflow: map}), do: Parser.from_pinned(map)
 
   @spec get!(String.t()) :: Ticket.t()
@@ -763,7 +804,17 @@ defmodule Forge.Tickets do
           select: k.ticket_id
       )
 
-    Enum.uniq(ran ++ taken)
+    # **A chat's merge into the ticket is a start too**: the branch holds work a release must not move
+    # it from under (`docs/design/own-workflow.md` § A chat merges into the ticket).
+    merged =
+      Repo.all(
+        from e in Forge.Events.Event,
+          where: e.ticket_id in ^ticket_ids and e.type == "chat.merged_into_ticket",
+          distinct: true,
+          select: e.ticket_id
+      )
+
+    Enum.uniq(ran ++ taken ++ merged)
   end
 
   @doc """
@@ -804,6 +855,51 @@ defmodule Forge.Tickets do
 
       {:error, :ticket, changeset, _changes} ->
         {:error, changeset}
+    end
+  end
+
+  @doc """
+  Turns a ticket's switch for changing its own workflow on or off
+  (`docs/design/own-workflow.md` § The switch). The row is locked and re-read; a ticket that is done
+  or cancelled refuses (`{:error, {:not_open, status}}`), and turning it to what it already is writes
+  nothing. Each turn is `ticket.workflow_edits` `{on, via}` with `actor`, `via` being the door it came
+  through (`"page"` or `"api"`). **Whether `actor` may is the caller's** (`Forge.Operator`): this is
+  the write and not the guard, and no job's token reaches it.
+  """
+  @spec set_workflow_edits(Ticket.t(), boolean(), Events.actor(), String.t()) ::
+          {:ok, Ticket.t()} | {:error, term()}
+  def set_workflow_edits(%Ticket{id: id}, on?, actor, via) when is_boolean(on?) do
+    Multi.new()
+    |> Multi.run(:locked, fn repo, _changes ->
+      case repo.one!(from t in Ticket, where: t.id == ^id, lock: "FOR UPDATE") do
+        %Ticket{status: status} = locked when status in [:active, :stuck] -> {:ok, locked}
+        %Ticket{status: status} -> {:error, {:not_open, status}}
+      end
+    end)
+    |> Multi.merge(fn
+      %{locked: %Ticket{workflow_edits: ^on?}} ->
+        Multi.new()
+
+      %{locked: locked} ->
+        Multi.new()
+        |> Multi.update(:ticket, Ticket.workflow_edits_changeset(locked, %{workflow_edits: on?}))
+        |> Events.log(:switched, "ticket.workflow_edits", actor, %{
+          ticket_id: id,
+          payload: %{"on" => on?, "via" => via}
+        })
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, changes} ->
+        ticket = changes[:ticket] || changes.locked
+        Events.notify(id)
+        {:ok, ticket}
+
+      {:error, :locked, reason, _changes} ->
+        {:error, reason}
+
+      {:error, step, reason, _changes} ->
+        {:error, {step, reason}}
     end
   end
 

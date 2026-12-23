@@ -581,6 +581,10 @@ defmodule Forge.Jobs.Commands do
   defp decide_batch(%Job{} = job) do
     batch = Jobs.spec(job).command["batch"]
 
+    # What the ticket's own branch changed in its workflow, read before the lock; nothing for a ticket
+    # whose switch is off (`docs/design/own-workflow.md` § When a change is read).
+    own = Engine.own_change(Tickets.get!(job.ticket_id))
+
     # `:locked` and not `:ticket`: `Engine.put_after_job/4` writes the moved ticket under `:ticket`.
     Multi.new()
     |> Multi.run(:locked, fn repo, _changes ->
@@ -588,7 +592,7 @@ defmodule Forge.Jobs.Commands do
     end)
     |> Multi.run(:batch, fn repo, _changes -> {:ok, batch_state(repo, job.ticket_id, batch)} end)
     |> Multi.merge(fn
-      %{locked: ticket, batch: {:done, jobs}} -> put_decision(ticket, job, batch, jobs)
+      %{locked: ticket, batch: {:done, jobs}} -> put_decision(ticket, job, batch, jobs, own)
       _open_or_decided -> Multi.new()
     end)
     |> Repo.transaction()
@@ -649,7 +653,7 @@ defmodule Forge.Jobs.Commands do
   defp undecidable?(%Job{status: status, outcome: outcome}),
     do: status != :finished or outcome == :cancelled
 
-  defp put_decision(ticket, job, batch, jobs) do
+  defp put_decision(ticket, job, batch, jobs, own) do
     workflow = Tickets.workflow(ticket)
     %State{exit: exit} = Workflow.state(workflow, job.state)
     statuses = Enum.map(jobs, &exit_status/1)
@@ -665,7 +669,9 @@ defmodule Forge.Jobs.Commands do
         "outcome" => outcome
       }
     })
-    |> Engine.put_after_job(ticket, job, outcome)
+    # The outcome is mapped by the state's `exit` on the workflow the batch ran on, and the edge is
+    # chosen on the workflow the ticket has once a change is applied.
+    |> Engine.put_job_end(ticket, job, outcome, own)
   end
 
   # Only a command that ran to a status has one; one stopped or that never started counts as

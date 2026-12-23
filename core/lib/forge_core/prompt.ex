@@ -62,7 +62,7 @@ defmodule ForgeCore.Prompt do
     os = Keyword.get(opts, :os, :linux)
 
     [
-      for_os(@chat_preamble, os),
+      @chat_preamble |> for_workflow(spec) |> for_os(os),
       "---\n\n" <> chat_manifest(spec, job_dir),
       "---\n\n" <> String.trim(spec.prompt || "")
     ]
@@ -74,7 +74,7 @@ defmodule ForgeCore.Prompt do
     os = Keyword.get(opts, :os, :linux)
 
     [
-      for_os(@preamble, os),
+      @preamble |> for_workflow(spec) |> for_os(os),
       "---\n\n# Project instructions for state `#{spec.state}`\n\n" <> String.trim(spec.prompt),
       # A job a person extended that cannot resume its session runs cold, and is still told why it
       # has the room it has and what its note said (`docs/design/job-prompt.md`).
@@ -96,8 +96,29 @@ defmodule ForgeCore.Prompt do
   """
   @spec for_os(String.t(), :linux | :windows) :: String.t()
   def for_os(text, os) when os in [:linux, :windows] do
-    {keep, drop} = if os == :linux, do: {"linux", "windows"}, else: {"windows", "linux"}
+    if os == :linux,
+      do: keep_block(text, "linux", "windows"),
+      else: keep_block(text, "windows", "linux")
+  end
 
+  @doc """
+  A preamble for what the ticket may do about its own workflow
+  (`docs/design/own-workflow.md` § What a job is told): the `<!-- own-workflow -->` blocks are kept
+  and the `<!-- fixed-workflow -->` ones removed when the spec's `workflow_edits` says `"on"`, and
+  the other way round otherwise, so **nil — every spec built before the switch, a project chat's —
+  reads as off**, which is what the preamble said before it. Markers are removed either way.
+
+  Public for the test that holds every marker paired.
+  """
+  @spec for_workflow(String.t(), Spec.t()) :: String.t()
+  def for_workflow(text, %Spec{workflow_edits: %{"on" => true}}),
+    do: keep_block(text, "own-workflow", "fixed-workflow")
+
+  def for_workflow(text, %Spec{}), do: keep_block(text, "fixed-workflow", "own-workflow")
+
+  # The `drop` blocks (each marker on a line of its own) removed whole; the markers of `keep` removed,
+  # leaving what stood between them.
+  defp keep_block(text, keep, drop) do
     text
     |> String.replace(~r/<!-- #{drop} -->\n.*?<!-- \/#{drop} -->\n/s, "")
     |> String.replace("<!-- #{keep} -->\n", "")
@@ -472,7 +493,7 @@ defmodule ForgeCore.Prompt do
     #{about(spec)}
     - Job directory: `#{job_dir}`
     - Branch: `#{spec.branch}`
-    #{base(spec)}
+    #{base(spec)}#{own_workflow_chat(spec)}
     #{outside(spec)}## Context (read-only)
 
     #{inputs(spec, job_dir)}
@@ -486,14 +507,14 @@ defmodule ForgeCore.Prompt do
   # contract": here the documents are one, and the outcome is still not the agent's.
   defp this_step(%Spec{step: nil}, _job_dir), do: ""
 
-  defp this_step(%Spec{step: step, branch: branch}, job_dir) do
+  defp this_step(%Spec{step: step} = spec, job_dir) do
     """
 
     ## This step
 
     This conversation is the ticket's step `#{step["state"]}` (visit #{step["visit"]}). **Where the preamble says no document is required, this step
     differs**: the person will accept the step only once these exist, and every one you write is
-    recorded as a version on the ticket. Nothing you commit on `#{branch}` reaches the ticket.
+    recorded as a version on the ticket. #{step_branch(spec)}
 
     #{step_inputs(step)}#{step_documents(step, job_dir)}#{step_outcomes(step)}
     ### The step's instructions
@@ -507,6 +528,17 @@ defmodule ForgeCore.Prompt do
     #{step_arrival(step)}
     """
   end
+
+  defp step_branch(%Spec{
+         workflow_edits: %{"on" => true, "branch" => ticket_branch},
+         branch: branch
+       }),
+       do:
+         "Nothing you commit on `#{branch}` reaches the ticket unless a person merges it into " <>
+           "`#{ticket_branch}`, which they may while this ticket's switch is on."
+
+  defp step_branch(%Spec{branch: branch}),
+    do: "Nothing you commit on `#{branch}` reaches the ticket."
 
   defp step_inputs(%{"inputs" => []}), do: ""
 
@@ -728,6 +760,40 @@ defmodule ForgeCore.Prompt do
 
   defp base(%Spec{}), do: ""
 
+  # `docs/design/own-workflow.md` § What a job is told: where the changes it may make live, said in
+  # the manifest as well as the preamble because the manifest names this ticket's branch.
+  defp own_workflow(%Spec{workflow_edits: %{"on" => true, "branch" => branch}})
+       when is_binary(branch),
+       do:
+         "- Own workflow: **on** — a change you make under `.forge/` on `#{branch}` is applied when " <>
+           "this job ends\n"
+
+  defp own_workflow(%Spec{}), do: ""
+
+  defp own_workflow_chat(%Spec{workflow_edits: %{"on" => true, "branch" => branch}})
+       when is_binary(branch),
+       do:
+         "- Own workflow: **on** — a person may merge this branch into `#{branch}`, and the ticket " <>
+           "then runs on what it holds under `.forge/`\n"
+
+  defp own_workflow_chat(%Spec{}), do: ""
+
+  # A run again of a state whose workflow change was not applied: the commit it was read at, why it
+  # was refused (a validator's error or a secret's name, which is data and fenced as such), and the
+  # commit the ticket stays on (`docs/design/own-workflow.md` § Running the state again).
+  defp workflow_refused(%Spec{entered: %{"workflow_refused" => %{} = refused}}) do
+    why = to_string(refused["why"] || "")
+    fence = fence(why)
+
+    "\n\n**The workflow change the last run of this state left was not applied.** It was read at " <>
+      "`#{refused["commit"]}` and refused for the reason below; the ticket stays on its last good " <>
+      "workflow, `#{refused["stays_on"]}`, which is what you are running on. Repair the change " <>
+      "under `.forge/` on this branch: when this job ends it is tried again.\n\n" <>
+      "#{fence}text\n#{String.trim(why)}\n#{fence}"
+  end
+
+  defp workflow_refused(%Spec{}), do: ""
+
   # `docs/design/job-prompt.md` § Worked on outside forge: what people did to the ticket where no
   # job's transcript can say, one paragraph per take-over that was handed back, oldest first. The
   # note is theirs and goes in a fence under *They wrote:*, as a comment does, so it is data. Nothing
@@ -781,10 +847,10 @@ defmodule ForgeCore.Prompt do
     #{ticket_type(spec.ticket)}- State: `#{spec.state}` (attempt #{spec.attempt})
     - Job directory: `#{job_dir}`
     - Branch: `#{spec.branch}` (workflow pinned at commit `#{spec.commit}`)
-    #{base(spec)}
+    #{base(spec)}#{own_workflow(spec)}
     ## How you got here
 
-    #{arrival(spec.entered)}#{entered_commands(spec, job_dir)}#{integration(spec)}
+    #{arrival(spec.entered)}#{workflow_refused(spec)}#{entered_commands(spec, job_dir)}#{integration(spec)}
 
     #{outside(spec)}## Inputs (read-only)
 

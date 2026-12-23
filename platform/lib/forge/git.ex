@@ -251,11 +251,18 @@ defmodule Forge.Git do
       else: whole_characters(bytes, dropped + 1)
   end
 
-  @doc "The paths under `pathspec` that differ from `base` to `head`, unquoted."
-  @spec changed_paths(repo(), sha(), sha(), [String.t()]) ::
+  @doc """
+  The paths under `pathspec` that differ from `base` to `head`, unquoted.
+
+  A rename is listed under its destination alone, as git pairs a removal with an addition; **`renames:
+  false` lists the removal and the addition each under its own path**, which is what a caller that
+  needs every path that differs asks for (a guard that intersects two such lists would otherwise lose a
+  removal that one list pairs and the other does not).
+  """
+  @spec changed_paths(repo(), sha(), sha(), [String.t()], keyword()) ::
           {:ok, [String.t()]} | {:error, term()}
-  def changed_paths(repo, base, head, pathspec),
-    do: backend(repo).changed_paths(repo, base, head, pathspec)
+  def changed_paths(repo, base, head, pathspec, opts \\ []),
+    do: backend(repo).changed_paths(repo, base, head, pathspec, opts)
 
   @doc "The Git LFS files that changed from `base` to `head`."
   @spec lfs_changes(repo(), sha(), String.t()) ::

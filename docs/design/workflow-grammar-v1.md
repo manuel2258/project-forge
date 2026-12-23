@@ -852,7 +852,7 @@ states:
 - **A visit is one conversation.** A ticket returning to the step over a backward edge opens a
   new one, which is told it is a return. Carrying a conversation on with a message is not a new visit.
 - **Not a changeset step.** A chat commits to its own branch, so `changeset` and `commit-message`
-  are not produced here; what a step conversation commits never reaches the ticket's branch.
+  are not produced here; what a step conversation commits reaches the ticket's branch only by a person's merge of it into the ticket, while the ticket's switch is on (`own-workflow.md` § A chat merges into the ticket).
 - **Every other rule applies unchanged** (reachability, each outcome having an edge, `approve`
   produced by `from` or earlier, `max` on edges): a chat step is a job state to the engine's
   graph, and `ForgeCore.Engine.step/4` treats it as one.
@@ -930,12 +930,23 @@ to take). A ticket
 whose pin has no update step never passes through one, and the engine never re-pins it; a person's
 re-pin (§ Pinning) is how it gets one.
 
+**What it reads while the ticket's own-workflow switch is on** (`own-workflow.md`): not `D` but the
+ticket's own branch after the step brought it up to date — `OwnWorkflow.prepare(open, at: <the visit's
+new head>)`. When that branch holds the default branch's workflow (nothing under `.forge/` differs from
+`D`'s) it is read at `D` as a `default` pin, as above. A refusal there is a skip, as above: the step goes
+on, and the next job's end meets the change and stops the ticket. The re-pin still applies only where the
+state is an update step.
+
 **An edge out of the step may lead into a merging state** (route (b), § Merging). The transition the
 engine then takes names the changeset version the step left — the one it wrote when it merged, the
 latest one otherwise — and merges that, recorded as the engine's. An approval a person gave earlier
 stays recorded against the version it was given on; it is never moved to a version the step wrote,
 so a workflow that routes a step straight into a merge can merge a version nobody read. That is the
-workflow's decision, as route (b) is, and the validator does not refuse it. With `queue: true` on
+workflow's decision, as route (b) is, and the validator does not refuse it. **Except on a ticket pinned
+from its own branch** (§ Merging, *A pin read from the ticket's own branch*): the step sends such an edge
+to a pending approval of the changeset (`ForgeCore.Engine.after_update/4` returns `{:approval, edge}`,
+`put_update_edge` puts it pending) and takes it when a person approves. A ticket with a pending approval
+is not run again by boot's recovery or by `runnable_update/2`. With `queue: true` on
 the edge the ticket enters the merge queue with that version; a ticket already in the line, or in
 the queue now, is left alone by the step.
 
@@ -1024,6 +1035,17 @@ A pin that *has* a producer and no written version sticks as above.
 transition named it — on route (b) the engine's attempt writes it, after an approval that was
 already on record (§ *What follows the rebase*). The name is history; what it means is *the commit this ticket's merge was last attempted for*, kept
 reachable (`git-hosting.md` § Non-fast-forward on a ticket branch).
+
+**A pin read from the ticket's own branch.** While a ticket's pin was read from its own branch
+(`tickets.workflow_from` is `branch`, § Pinning, `own-workflow.md`), **every transition into a merging
+state needs a person's approval of the changeset version it names, as if the edge said `approve:
+[changeset]`**, whatever the pinned workflow declares there. The engine never takes such a transition by
+itself: no automatic edge, no update step's route, no route (b) edge (which therefore always asks). It is
+a read rule: `Tickets.parsed_workflow/1` adds `changeset` to `approve` of those edges
+(`ForgeCore.Workflow.with_merge_approval/1`), and every approval path reads the result, so a person's
+choose, decide, Accept and jump record the approval as they do on an edge that says it. The rule
+follows the pin, not the switch: it holds after the switch is turned off, and ends only when the ticket
+is re-pinned from the default branch.
 
 **The check.** Before a transition into the merging state is taken, `Forge.Merge.check/2` runs
 `merge-tree` on the commit it names against the default branch's head, and moves no ref. It runs
@@ -1725,7 +1747,17 @@ on failing on that ticket after a fix landed on the default branch, for as long 
 lived; the only way on was to move the ticket past the state by hand. The ticket page says when `.forge/` has changed on the
 default branch since the pin, which paths, and offers the re-pin beside it (`docs/design/ui.md` §
 The details). A ticket that changes a command script still sees the change only after it
-merges: re-pinning takes the default branch, never the ticket's own.
+merges: re-pinning takes the default branch, never the ticket's own — **until a person turns on the
+ticket's own-workflow switch** (`own-workflow.md`), which reverses this sentence for that ticket.
+
+**While the switch is on, a re-pin reads the ticket's own branch.** A person's Re-pin and an update
+step's re-pin read `ticket/<n>` (for an update step, the branch after the step brought it up to date),
+never the default branch, so neither throws away the ticket's own changes; with the switch off they
+read the default branch again. A job's end, a hand-back and a chat's merge into the ticket apply a
+change on the branch as well (`own-workflow.md` § When a change is read). The pin then records where it
+was read from (`tickets.workflow_from`, `default` or `branch`), the commit it was read at is kept at
+`refs/forge/workflow/<n>`, and **a ticket pinned from its own branch never merges without a person's
+approval** (§ Merging). Re-pinning from the default branch ends that.
 
 ## Validation (rejects the file, never partially runs it)
 

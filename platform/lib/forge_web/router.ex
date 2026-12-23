@@ -224,6 +224,7 @@ defmodule ForgeWeb.Router do
     post "/tickets/:project/:number/clear-warm-build", TicketController, :clear_warm_build
     post "/tickets/:project/:number/title", TicketController, :title
     post "/tickets/:project/:number/milestone", TicketController, :milestone
+    post "/tickets/:project/:number/workflow-edits", TicketController, :workflow_edits
     post "/tickets/:project/:number/move", TicketController, :move
     get "/projects/:project/milestones", MilestoneController, :index
     post "/projects/:project/milestones", MilestoneController, :create

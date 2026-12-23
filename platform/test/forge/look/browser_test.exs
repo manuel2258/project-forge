@@ -1108,7 +1108,17 @@ defmodule Forge.Look.BrowserTest do
                        "the menu to fold once the server has answered the choice"
                      )
                    end,
-                   # The next item: a time in the past is said in the menu and nothing moves.
+                   # The next item: a time in the past is said in the menu and nothing moves. The item
+                   # just snoozed has a `#queue-later` too, so the menu's folding is what says the
+                   # reply is drawn. A settle that began before it could end within half a second of
+                   # the next item's buttons moving, and the press would be swallowed.
+                   fn session ->
+                     until(
+                       session,
+                       "return !document.querySelector('#queue-later-menu')",
+                       "the next item to be drawn"
+                     )
+                   end,
                    ~s|wait "#queue-later"|,
                    &settle/1,
                    ~s|click "#queue-later"|,

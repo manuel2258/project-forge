@@ -875,6 +875,15 @@ defmodule Forge.Git.BackendContract do
         assert {:error, {_, _}} = Git.changed_paths(repo, base, "nope", [])
       end
 
+      test "changed_paths with renames: false lists a removal and an addition each under its own path",
+           %{repo: repo, base: base} do
+        # `a.txt` moved as it was: git's default reading pairs the two as one rename.
+        head = commit(repo, %{"a.txt" => nil, "moved.txt" => "one\n"})
+
+        assert {:ok, ["a.txt", "moved.txt"]} =
+                 Git.changed_paths(repo, base, head, [], renames: false)
+      end
+
       test "lfs_changes lists the files where a side is a pointer, with what each stands for", %{
         repo: repo,
         base: base

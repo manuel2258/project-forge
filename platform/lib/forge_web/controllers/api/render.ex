@@ -281,6 +281,8 @@ defmodule ForgeWeb.Api.Render do
       branch: t.branch,
       base_commit: t.base_commit,
       workflow_commit: t.workflow_commit,
+      workflow_edits: t.workflow_edits,
+      workflow_from: t.workflow_from,
       ticket_type: t.ticket_type,
       pending_transition: t.pending_transition,
       on_hold: Ticket.held?(t),

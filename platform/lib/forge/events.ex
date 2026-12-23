@@ -170,6 +170,23 @@ defmodule Forge.Events do
     )
   end
 
+  @doc """
+  What the push rule refused a job's push for, the newest of them: `paths` (at most 30, each cut at
+  120), `count` and `ref`, or nil when no push of the job was refused
+  (`docs/design/own-workflow.md` § The push rule).
+  """
+  @spec push_refusal(String.t()) :: map() | nil
+  def push_refusal(job_id) do
+    Repo.one(
+      from(e in Event,
+        where: e.job_id == ^job_id and e.type == "job.push_refused",
+        order_by: [desc: e.seq],
+        limit: 1,
+        select: e.payload
+      )
+    )
+  end
+
   @doc "A ticket's answers that have an attachment row, oldest first."
   @spec answered_with_files(String.t()) :: [Event.t()]
   def answered_with_files(ticket_id) do
@@ -1024,6 +1041,20 @@ defmodule Forge.Events do
       |> Enum.reject(&is_nil/1)
       |> Enum.join("; ")
 
+  # A pin read from the ticket's own branch says so (`docs/design/own-workflow.md`); the actor is the
+  # job (the event's own job), the person, or the engine.
+  defp describe(
+         %Event{
+           type: "ticket.repinned",
+           actor: actor,
+           payload: %{"from" => from, "to" => to, "branch" => branch}
+         },
+         bound
+       ),
+       do:
+         "workflow re-pinned #{if actor["kind"] == "system", do: "by the engine, "}" <>
+           "#{short(from)} → #{short(to)}, read from #{bounded(branch, 40, bound)}"
+
   defp describe(
          %Event{type: "ticket.repinned", actor: actor, payload: %{"from" => from, "to" => to}},
          _bound
@@ -1031,6 +1062,27 @@ defmodule Forge.Events do
        do:
          "workflow re-pinned #{if actor["kind"] == "system", do: "by the engine, "}" <>
            "#{short(from)} → #{short(to)}"
+
+  defp describe(%Event{type: "ticket.workflow_edits", payload: %{"on" => on}}, _bound),
+    do:
+      if(on,
+        do: "switched on: its jobs and chats may change its workflow",
+        else: "switched off: what is changed under .forge/ is no longer applied"
+      )
+
+  defp describe(
+         %Event{type: "chat.merged_into_ticket", payload: %{"to" => to, "kind" => kind}},
+         _bound
+       ),
+       do: "a conversation merged into the ticket's branch (#{kind}), now at #{short(to)}"
+
+  defp describe(%Event{type: "job.push_refused", payload: %{"paths" => paths} = p}, bound) do
+    count = p["count"] || length(paths)
+    shown = paths |> Enum.take(3) |> Enum.map_join(", ", &bounded(&1, 120, bound))
+    more = if count > 3, do: " and #{count - 3} more", else: ""
+
+    "push refused: it changed #{count} path(s) under .forge/ with the ticket's switch off — #{shown}#{more}"
+  end
 
   defp describe(
          %Event{type: "ticket.base_moved", payload: %{"from" => from, "to" => to}},

@@ -113,6 +113,7 @@ What the wrapper does set:
 | `FORGE_NO_REWRITE` | `1` for a token whose **effective** access **in this project** is developer or admin (a person's *admin* is a developer where they are not a project admin; a job's effective access is its grant's, `tokens.md` § A job's access), which may not rewrite any branch except those in `FORGE_REWRITABLE_REFS`; otherwise unset |
 | `FORGE_REWRITABLE_REFS` | the refs a token under `FORGE_NO_REWRITE` may still rewrite: a job's own ticket branch, so that a job holding a *developer* grant can still squash its own work (ticket 109); otherwise unset |
 | `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n` | only for a ticket token: `transfer.hideRefs` `refs`, then `!refs/heads/<default>` and `!refs/heads/<branch>` for each chosen ticket (a ticket token's git is read-only, so only upload-pack serves it), and `uploadpack.allow{Tip,Reachable,Any}SHA1InWant=false` |
+| `FORGE_WORKFLOW_FIXED_REF`, `FORGE_REFUSAL_FILE` | only for a `git-receive-pack` POST made with a job's token to its own project, when its ticket's own-workflow switch is off (ticket 108): `refs/heads/ticket/<n>`, and where the hook writes the paths it refused. Both are in `@cleared`, so nothing on the network sets them |
 | `FORGE_TOKEN_ID`, `FORGE_TICKET_ID`, `FORGE_PROJECT` | identity for the hook's messages |
 | `FORGE_INTERNAL` | **`nil`**, always |
 
@@ -227,6 +228,19 @@ write to `ticket/<n>`) and the CGI strips from every
 - A push with an empty `FORGE_ALLOWED_REFS` and no `FORGE_INTERNAL` writes nothing.
 - A developer's or admin's credential (`FORGE_NO_REWRITE=1`) is fast-forward only on every branch it may write, ticket branches included — a job may be working on one, and a rewrite would drop its commits — **except the refs `FORGE_REWRITABLE_REFS` names**: a job's own ticket branch, which a job holding a *developer* grant may still squash or amend, since no one else is writing it. Only the platform's own `FORGE_INTERNAL` pushes are exempt from both, and none sets both. `pre-receive` reads the variable, and `Hooks.install` rewrites the hook on existing repositories at boot as for every hook.
 
+- **A job's push may not change `.forge/` while its ticket's own-workflow switch is off** (ticket 108,
+  `own-workflow.md` § The push rule). With `FORGE_WORKFLOW_FIXED_REF` set, for that ref only, the hook
+  takes the paths under `.forge` changed `old→new` and the paths differing `default→new`, both from
+  `diff-tree -r -z --no-renames --name-only` (with `old` replaced by the default branch when it is the
+  zero id), and **refuses the push when the two share a path**: a path may change only to what the default
+  branch holds, and only what the push changes is looked at. The hook writes the paths NUL-separated to
+  `FORGE_REFUSAL_FILE`, prints one `forge: …` line with the count and up to 30 sanitised paths, and
+  denies. The file, and not the hook's stderr, is how `Forge.Git.Http.report_refusal/2` learns of it, because a
+  hook's stderr never reaches the fd it reads (§ What the mirrors say about themselves, *Neither outcome reaches the event log*): it
+  appends `job.push_refused` `{ref, paths, count}`. The hook never sees an internal push, a person's token
+  or a project's token with the variable, and the switch is read at the push. **Known consequence:** with
+  the switch off, a job's merge of the default branch that touches a `.forge/` file the ticket changed
+  earlier is refused. `Forge.Git.Hooks` rewrites the hook at boot, no migration.
 - **A branch a push leaves behind must not point at an LFS object forge does not hold** (§ Git
   LFS, *Verification*). It is checked last, after every ref has passed the rules above, and for
   every pushed `refs/heads/*` tip — the platform's own pushes (a merge, an update step) included,

@@ -1805,7 +1805,11 @@ on the same screen.
 **The top bar**: the queue button; the ticket's title over its subline — `#39 · ● review`, its
 state per § The three axes, then a status that is not `active` — and no *waiting on you*: the
 foot bar says that in amber, and at 412px the words were what the ellipsis cut,
-taking the state with them (UX pass, B13); the project, `game ›`. Tapping the title drops
+taking the state with them (UX pass, B13); the project, `game ›`. **While the ticket's pin was read from its own branch the subline starts with *own workflow***
+(ticket 108, `own-workflow.md`), in warning ink, drawn before the mark, on every view (Steps, Changes, Docs, Activity) and at every width,
+switch on or off: *own workflow · #39 · ● review*. It comes first because the end of that line is cut on a phone, and what is
+cut instead is the end of the step's words — so anyone opening the ticket learns that its merge will wait for them
+(option 1B of `workbench`, `archive/108/workbench/`). Tapping the title drops
 **the details** (`6d`) — and on a chat step's Talk it drops the *ticket's* details, as on every other view, by
 going to the ticket's page with `?details=1` (§ The Accept area). At the foot, in the dock above the strip, **the way
 forward's bar** when something waits (§ The way forward). Under the top bar there is nothing but bands.
@@ -2030,10 +2034,23 @@ documents the ticket holds and opens Docs** (*3 documents ›*, drawn when there
 lists none, and no chip: what a document is belongs to Docs), then the notices that are true of the
 ticket now, and **Cancel ticket last**, in red. A step's Talk opens this same panel (§ The Accept area).
 
-Tapping the title drops the ticket's details: its facts (type, workflow and its pin, branch,
+Tapping the title drops the ticket's details: its facts (type, workflow and its pin — **`<12-character commit> · from ticket/<n>`, the second part in warning ink, while the pin was read from the ticket's own branch**, and the commit alone otherwise (ticket 108) — branch,
 admitted — and, for a ticket a schedule admitted, *Admitted by the schedule `name`, due 2026-11-23, in
 ana@example.com's name*, from its `ticket.admitted` event — jobs and usage in windows, the capacity lines written out for the project's pool —
-§ Usage), what it pinned, and its lifecycle actions. Three notices live here, each shown only while
+§ Usage), what it pinned, and its lifecycle actions. **Under the facts, the own-workflow switch** (ticket 108, `own-workflow.md`; option 1B): a switch reading *Its jobs
+and chats may change its workflow*, drawn as the credential auto switch is (`role="switch"`, `aria-checked`), and a
+line under it. One tap turns it on or off, with no confirm, also while a job runs; a member of the project may use it, and
+whoever may only read the ticket sees its state and cannot change it (the refusal is on the act on the server and not only
+in the button). The line, by state:
+
+- **On**: *what they change under `.forge/` on `ticket/<n>` applies before its next step* and, while the ticket runs on a workflow from
+  its own branch, *merging into the default branch waits for a person's approval*.
+- **Off, still on its own workflow**: *what is changed under `.forge/` is no longer applied*, and *merging into the default branch still
+  waits for a person's approval until the ticket is re-pinned from the default branch*.
+- **Off, on a pin read from the default branch** (a choice the refinement does not draw): the line is the hint *When on, what its jobs and chats
+  change under `.forge/` on `ticket/<n>` applies before its next step.*
+
+Three notices live here, each shown only while
 true, and a fourth block, the warm build, only when the workflow declares one:
 
 - **A ticket whose pin the default branch has moved past**, under the `workflow` fact: the paths
@@ -2046,6 +2063,12 @@ true, and a fourth block, the warm build, only when the workflow declares one:
   nothing more where it is the step's (the workflow there has no such state, or it is not a step: a
   hand re-pin asks only that the ticket's own state exist there) — until a re-pin, by anyone, comes after it. Once the engine has re-pinned, the pin is the
   default branch's head and the notice is gone by itself.
+- **A change that could not be applied** (ticket 108), drawn while the ticket's latest stick is `workflow_refused`: the commit it was
+  read at, **the reason** (the validator's error, or the secret it named) as text, never markup, cut at 300 characters with the whole of it a tap away
+  (a `<details>`), the commit the ticket stays on, and that running the step again — or a chat's merge into the ticket — can repair it.
+  The ticket reads *stuck* as any stuck ticket does, in the queue too, and the drift notice above is not drawn while this one is.
+  **A job refused at the push for changing `.forge/` with the switch off** says so on its page (`#push-refused`) and in Activity's line for
+  `job.push_refused`, naming the paths: at most 30, each cut at 120 characters, then *and N more*.
 - **A ticket a merge has put in conflict**, shaped like the re-pin notice: *`main` no longer merges
   with this ticket's changeset since #12 merged* — or *since a conversation merged*, or *`main` no
   longer merges with this ticket's changeset* when it conflicted already — the paths, and **Send to
@@ -2711,6 +2734,18 @@ Changes tab and the merge row are not drawn there, and a merge refused from that
 it; on a conflict the column draws the two ways out where *Merge into main* would be. End it stays in the details. The column is
 as wide as the person has dragged it (§ Three layouts).
 
+**A chat about a ticket whose own-workflow switch is on offers a second merge, in the same row** (ticket 108, option 2A of `workbench`;
+`own-workflow.md` § A chat merges into the ticket) — **never a second row**. The row's meta says that the branch merges cleanly into
+`ticket/<n>` and into the default branch (*merges cleanly: ticket/<n>, main*), or which one it does not. With two targets those
+facts come before the count of commits, so that what a phone cuts from the end of the line is the count. **Merge** drops the panel, which asks where and ends with two buttons:
+**Into main** (secondary) and **Into ticket/<n>** (the row's colour). It costs no height on a phone. **On a wide screen** the right-hand column has
+**Merge into ticket/<n>** under **Merge into main**. Where the merge into the ticket is refused (a job or command of the ticket live, the
+ticket queued, merging or waiting for an approval, done or cancelled, the merge conflicting; a step's own chat does not count against itself), the
+panel says why in a line and **Into ticket/<n>** is disabled while **Into main** still works; a refusal the server makes after the press is said in
+the panel (or the column) the same way. **Resolve ›** replaces Merge only when neither target is clean. **With no `commit-message` the row still offers
+Merge while the switch is on**, with **Into main** disabled and a reason line (a choice the refinement does not draw: the merge into the ticket needs no commit
+message), where today it draws no button. With the switch off the row, its panel and the column are exactly as above.
+
 ### Talk
 
 `15a`. The transcript, pinned to the bottom per § Motion and structure, then from the bottom up:
@@ -3261,7 +3296,14 @@ and `mix forge.admit` still take the choice as an explicit parameter and refuse 
 in the title does not start the ticket**: a browser clicks a form's first submit button for it, and
 the first would be *Start now*, so the ticket form begins with a hidden submit button that sends no
 choice, which is refused with the sentence that says to use the button. A ticket
-admitted on hold has run nothing and asked nothing until it is released. A release
+admitted on hold has run nothing and asked nothing until it is released.
+
+**The ticket form carries the own-workflow switch** (ticket 108, option 3A of `workbench`, *the same look as the toggle in the ticket's
+details*): under Milestone, a switch and not a drawn checkbox, off by default, with a hint saying that what its jobs and chats change under
+`.forge/` applies before the ticket's next step and that merging into the default branch then waits for a person. It is a checkbox input with
+`role="switch"` drawn as the switch, so its state survives a reconnect with the rest of the form (§ A reconnect is not a reload). A ticket a
+schedule admits and a proposal a person accepts start with it off; the proposal reader and the bulk bar do not offer it. At 375px everything above is
+reachable and readable. A release
 started from the project page's release block starts at once.
 
 **A project** is made rarely and from nowhere in particular, so it is offered on the projects page

@@ -63,6 +63,13 @@ The row records who (a person or a token, as an approval's author is), through w
      its road.
    - the same step otherwise: the hold is released as `release/2` releases it, replaying what waited.
 
+**A hand-back applies the ticket's workflow when its own-workflow switch is on** (ticket 108,
+`own-workflow.md` § A hand-back applies too): after phase 1 records what was pushed, the workflow at the
+handed-back head is read and applied as at a job's end, in the second transaction before the move, and
+a change that cannot be applied sticks the ticket in the step it rests in. The apply is skipped, and
+`ticket.handed_back` says so, when an approval is pending or the ticket is queued. A person's own push to a
+ticket they took over is not held to the push rule (`git-hosting.md` § `pre-receive`).
+
 `commits` is `git log F..head`, at most 20 `{sha, subject}` (the subject made printable: bytes that are
 not UTF-8 show as U+FFFD) and a `more` count, where `F` is the
 latest changeset's commit **when a job recorded it** and it descends from the head the take-over saw

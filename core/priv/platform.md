@@ -268,7 +268,10 @@ When a person asks you to bring the project up to the latest forge release:
   release.* still counts as read.
 - Commit on the conversation's branch and tell the person to merge it.
 
-This is a conversation's work and never a job's: a job may not edit anything under `.forge/`.
+This is a conversation's work and never a job's: a job may not edit anything under `.forge/`, and a
+push of a job's that changes it is refused — **unless a person has switched on its ticket's own
+workflow** (the switch in the ticket's details), when its jobs and chats may change `.forge/` on the
+ticket's branch and the ticket runs on it before its next step.
 
 ## Releases
 

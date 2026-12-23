@@ -3343,4 +3343,184 @@ defmodule Forge.Conversations do
       ticket: chat.ticket_id && Tickets.get!(chat.ticket_id)
     }
   end
+
+  # -- merging into the ticket ---------------------------------------------------------------
+
+  @doc """
+  Why `chat`'s branch may not be merged into its ticket's branch right now, as `{code, words}`, or nil
+  when it may (`docs/design/own-workflow.md` § A chat merges into the ticket). **One function for the
+  page and for the act**, so the button and the refusal cannot disagree. Nothing moves in any of these:
+
+    * `:switch_off` — the ticket's switch is off (the merge into the ticket exists only while it is on);
+    * `:closed` — the ticket is done or cancelled;
+    * `:queued` — it is in the merge queue;
+    * `:merging` / `:updating` — it rests in a state that merges or brings the branch up to date;
+    * `:approval_pending` — an approval waits for a person;
+    * `:job_live` — a job or command of the ticket is running;
+    * `:step_live` — another conversation, a chat step's, is open (**this chat's own never counts
+      against itself**).
+
+  A conversation about no ticket has none to merge into (`:no_ticket`).
+  """
+  @spec ticket_merge_refusal(Job.t(), Tickets.Ticket.t() | nil) :: {atom(), String.t()} | nil
+  def ticket_merge_refusal(%Job{kind: :chat, ticket_id: nil}, _ticket),
+    do: {:no_ticket, "this conversation is about no ticket"}
+
+  def ticket_merge_refusal(%Job{kind: :chat} = chat, %Tickets.Ticket{} = ticket) do
+    ticket_refusal(ticket) || running_refusal(chat, ticket)
+  end
+
+  # What the ticket's own standing says: its switch, its status, the queue, the state it rests in.
+  defp ticket_refusal(%Tickets.Ticket{} = ticket) do
+    workflow = Tickets.parsed_workflow(ticket)
+
+    cond do
+      not ticket.workflow_edits ->
+        {:switch_off, "the ticket's workflow may not be changed: its switch is off"}
+
+      ticket.status in [:done, :cancelled] ->
+        {:closed, "the ticket is #{ticket.status}"}
+
+      Forge.MergeQueue.queued?(ticket) ->
+        {:queued, "the ticket is in the merge queue"}
+
+      is_map(ticket.pending_transition) ->
+        {:approval_pending, "an approval waits for a person"}
+
+      true ->
+        state_refusal(workflow, ticket)
+    end
+  end
+
+  # The state it rests in: one that merges, or one that brings the branch up to date.
+  defp state_refusal({:ok, _} = workflow, ticket) do
+    cond do
+      merging?(workflow, ticket) -> {:merging, "the ticket is merging"}
+      updating?(workflow, ticket) -> {:updating, "the ticket is bringing its branch up to date"}
+      true -> nil
+    end
+  end
+
+  defp state_refusal(_unreadable, _ticket), do: nil
+
+  # What is running on the ticket: a job or command, or another step's conversation.
+  defp running_refusal(chat, ticket) do
+    cond do
+      run_live?(ticket.id) ->
+        {:job_live, "a job of the ticket is running"}
+
+      Enum.any?(Jobs.live_step_chats(ticket.id), &(&1.id != chat.id)) ->
+        {:step_live, "another conversation, a step of the ticket, is open"}
+
+      true ->
+        nil
+    end
+  end
+
+  defp merging?({:ok, workflow}, ticket),
+    do: ForgeCore.Workflow.merges_on_enter?(workflow, ticket.state)
+
+  defp updating?({:ok, workflow}, ticket),
+    do: ForgeCore.Workflow.updates_on_enter?(workflow, ticket.state)
+
+  # A job or a command of the ticket handed to a machine, or waiting for one: the work a push to the
+  # ticket's branch could race.
+  defp run_live?(ticket_id) do
+    Repo.exists?(
+      from j in Job,
+        where:
+          j.ticket_id == ^ticket_id and j.kind in [:workflow, :command] and
+            j.status in [:pending, :running, :waiting, :parked]
+    )
+  end
+
+  @doc """
+  Merges the whole of `chat`'s branch into its ticket's branch, pressed by `user`: fast-forward, a
+  merge commit `Merge chat/<id> into ticket/<n>`, or nothing when it is already in
+  (`docs/design/own-workflow.md` § A chat merges into the ticket). Refused, with nothing moved, as
+  `ticket_merge_refusal/2` says, and `{:error, {:conflict, paths}}` when the two conflict — the chat
+  brings the ticket's branch in and tries again.
+
+  It is recorded as a new `changeset` version authored by `user`, as a hand-back is, with
+  `chat.merged_into_ticket`, and **the workflow at the new head is applied at once**, or the ticket
+  stuck on it when it cannot be (`Forge.Engine.put_own_merge/4`). The conversation is not ended and its
+  branch is kept: it may merge into the ticket again. Held under the ticket's update lock, so it
+  never interleaves with an update step.
+
+  `{:ok, %{kind: :current | :forwarded | :merged, to: sha}}`.
+  """
+  @spec merge_into_ticket(Job.t(), User.t()) :: {:ok, map()} | {:error, term()}
+  def merge_into_ticket(%Job{kind: :chat, ticket_id: ticket_id} = chat, %User{} = user)
+      when is_binary(ticket_id) do
+    :global.trans(
+      {{:forge_update, ticket_id}, self()},
+      fn -> merge_into_ticket_locked(chat, user) end,
+      [node()]
+    )
+  end
+
+  def merge_into_ticket(%Job{kind: :chat}, %User{}), do: {:error, {:refused, :no_ticket}}
+
+  defp merge_into_ticket_locked(%Job{} = chat, %User{} = user) do
+    ticket = Tickets.get!(chat.ticket_id)
+    repo = ticket |> Tickets.project_of() |> Projects.repo_path()
+
+    with nil <- ticket_merge_refusal(chat, ticket) |> refused_as_error(),
+         {:ok, source} <- Git.resolve(repo, "refs/heads/" <> Jobs.chat_branch(chat)),
+         message = "Merge chat/#{chat.id} into #{ticket.branch}\n",
+         {:ok, brought} <- bring_in(ticket, source, message, user) do
+      own = Forge.Engine.own_change(ticket, brought.to)
+      record_merge_into_ticket(ticket, chat, user, Map.put(brought, :source, source), own)
+    end
+  end
+
+  defp refused_as_error(nil), do: nil
+  defp refused_as_error({code, words}), do: {:error, {:refused, code, words}}
+
+  defp bring_in(ticket, source, message, user) do
+    case Forge.Update.bring_in(ticket, source, message, user) do
+      {:conflict, paths} -> {:error, {:conflict, paths}}
+      other -> other
+    end
+  end
+
+  defp record_merge_into_ticket(ticket, chat, user, brought, own) do
+    repo = ticket |> Tickets.project_of() |> Projects.repo_path()
+    actor = {:user, user.id}
+
+    Multi.new()
+    |> Multi.run(:locked, fn repo_, _changes ->
+      {:ok, repo_.one!(from t in Tickets.Ticket, where: t.id == ^ticket.id, lock: "FOR UPDATE")}
+    end)
+    |> Forge.Artifacts.put_changeset(:changeset, ticket.id, actor, brought.to)
+    |> Jobs.put_base(ticket, repo, brought.to)
+    |> Events.log(:merged_event, "chat.merged_into_ticket", actor, fn changes ->
+      %{
+        ticket_id: ticket.id,
+        job_id: chat.id,
+        payload: %{
+          "from" => brought.from,
+          "to" => brought.to,
+          "chat_head" => brought.source,
+          "kind" => Atom.to_string(brought.kind),
+          "version_id" => changes[{:changeset, :version}].id
+        }
+      }
+    end)
+    |> Multi.merge(fn %{locked: locked} = changes ->
+      moved = Forge.Engine.base_moved(locked, changes[:base])
+      Forge.Engine.put_own_merge(Multi.new(), moved, own, actor)
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, changes} ->
+        Events.notify(ticket.id)
+
+        {:ok,
+         Map.merge(brought, %{ticket: changes[:ticket] || changes[:repin] || changes.locked})}
+
+      {:error, _step, reason, _changes} ->
+        {:error, reason}
+    end
+  end
 end

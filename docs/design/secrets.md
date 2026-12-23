@@ -104,7 +104,14 @@ states:
   base commit and pinned at admission (`workflow-grammar-v1.md` § Pinning), so who receives a
   secret changes only by a merge a person approved, and an agent cannot grant itself one from its
   branch. A ticket admitted before the change keeps the list it was pinned with, until a person
-  re-pins it (`workflow-grammar-v1.md` § Pinning).
+  re-pins it (`workflow-grammar-v1.md` § Pinning). **A ticket whose own-workflow switch is on** may
+  change the list on its own branch, and the rule is then kept another way: a workflow read from the
+  ticket's branch that names a secret no state or command of the **baseline** (the workflow the ticket
+  was last pinned to from the default branch) names is not applied, and the ticket sticks naming the
+  secret (`own-workflow.md` § Secrets: the baseline). A secret is added through the default branch and a
+  re-pin, as before. **What that does not stop**: a name the baseline holds may be moved to another state
+  or command, and a command whose script the ticket now writes can use a secret an earlier state had,
+  since a command's script is its author's to read.
 - **A library can carry the list** (`ticket-types.md` § Imports). A command a library declares
   brings its `secrets` with it, and a state that `extends` a library's template takes the
   template's list unless it writes its own — the keys a type writes replace the template's whole,

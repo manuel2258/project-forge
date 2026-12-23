@@ -557,8 +557,13 @@ defmodule Forge.Git.Cli do
     end
   end
 
+  # `renames: false` reads a rename as a removal and an addition.
+  defp renames_flag(opts) do
+    if Keyword.get(opts, :renames, true), do: [], else: ["--no-renames"]
+  end
+
   defp diff_args(command, flags, base, head, paths, opts) do
-    renames = if Keyword.get(opts, :renames, true), do: [], else: ["--no-renames"]
+    renames = renames_flag(opts)
     paths = Enum.map(paths, &{:path, &1})
 
     @paths_as_written ++
@@ -1169,14 +1174,20 @@ defmodule Forge.Git.Cli do
     end
   end
 
-  @doc "The paths under `pathspec` that differ from `base` to `head`, unquoted."
-  @spec changed_paths(repo(), sha(), sha(), [String.t()]) ::
+  @doc """
+  The paths under `pathspec` that differ from `base` to `head`, unquoted. `renames: false` reads a
+  rename as a removal and an addition (`--no-renames`).
+  """
+  @spec changed_paths(repo(), sha(), sha(), [String.t()], keyword()) ::
           {:ok, [String.t()]} | {:error, term()}
-  def changed_paths(repo, base, head, pathspec) do
+  def changed_paths(repo, base, head, pathspec, opts \\ []) do
     pathspec = Enum.map(pathspec, &{:path, &1})
+    renames = renames_flag(opts)
 
     args =
-      @paths_as_written ++ ["diff", "--name-only", {:data, "#{base}..#{head}"}, "--" | pathspec]
+      @paths_as_written ++
+        ["diff", "--name-only"] ++
+        renames ++ [{:data, "#{base}..#{head}"}, "--" | pathspec]
 
     with {:ok, out} <- run(repo, args, stderr: :separate) do
       {:ok,

@@ -188,6 +188,16 @@ defmodule ForgeWeb.Operator.Actions do
          do: {:ok, "Warm build cleared"}
   end
 
+  # The switch that lets a ticket's own jobs and chats change its workflow: a person's act, one tap
+  # and no question (`docs/design/own-workflow.md` § The switch). The guard is `Operator`'s.
+  defp act("workflow-edits", %{"ticket" => id, "on" => on}, socket)
+       when on in ["true", "false"] do
+    with {:ok, ticket} <- Operator.set_workflow_edits(ticket(id), user(socket), on == "true") do
+      {:ok,
+       if(ticket.workflow_edits, do: "Its workflow may be changed", else: "Its workflow is fixed")}
+    end
+  end
+
   defp act("repin", %{"ticket" => id}, socket) do
     with {:ok, ticket} <- Operator.repin(ticket(id), user(socket)) do
       {:ok, "Re-pinned at #{String.slice(ticket.workflow_commit, 0, 12)}"}
@@ -430,6 +440,10 @@ defmodule ForgeWeb.Operator.Actions do
   def describe({:not_repinnable, status}), do: "a #{status} ticket cannot be re-pinned"
   def describe(:already_pinned), do: "the ticket is already pinned at the default branch's head"
   def describe(:pending_approval), do: "decide the pending approval first"
+
+  def describe(:stale_repin),
+    do: "the ticket's switch or workflow changed while that was read; look again and re-pin"
+
   def describe(:queued), do: "the ticket is in the merge queue; take it out first"
   def describe(:merging), do: "it is being merged right now, which cannot be taken back"
 

@@ -327,7 +327,15 @@ it for the author).
   document for every job. What the agent can act on is the retry; what the platform does about a
   ceiling is not the agent's to know.
 - Do not edit anything under `.forge/` in this job: workflows, the libraries they import, prompts
-  and command scripts are all read where the ticket was pinned.
+  and command scripts are all read where the ticket was pinned. **That is the text with the ticket's
+  own-workflow switch off, and it adds that a push changing anything under `.forge/` is refused and
+  this run's work lost** (`own-workflow.md` § The push rule, held by `pre-receive`). **With the switch
+  on** (ticket 108) the block says the job may change anything under `.forge/`, and that a change takes
+  effect when the job ends, before the next step is chosen (a conversation's: when a person merges it
+  into the ticket). The two texts are `<!-- fixed-workflow -->` and `<!-- own-workflow -->` blocks of
+  `preamble.md` § Rules and `chat-preamble.md` § The workflow, chosen by the spec's `workflow_edits`
+  (nil reads as off). A job re-run after a change that could not be applied is told why, in a section of
+  its own with the reason fenced as data, and its manifest names the branch a workflow was read from.
 - Do not write outside the repository and `$FORGE_JOB/out/` — and `$FORGE_JOB/invoke.json`, when
   the manifest lists commands this job may run.
 

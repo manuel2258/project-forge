@@ -45,7 +45,8 @@ defmodule ForgeWeb.TicketViews do
            attachment.withdrawn ticket.warm_cleared page.published page.data_changed
            page.outside_access queue.snoozed queue.brought_back
            access.requested access.granted access.refused access.withdrawn
-           job.waiting_for_access ticket.archived ticket.unpacked)
+           job.waiting_for_access ticket.archived ticket.unpacked
+           ticket.workflow_edits chat.merged_into_ticket job.push_refused)
 
   @doc """
   Who an event of the ticket's Activity was made by, in the words the product uses: a person by
@@ -1306,7 +1307,13 @@ defmodule ForgeWeb.TicketViews do
       <.fact_list id="ticket-facts">
         <:fact label="branch">{@ticket.branch}</:fact>
         <:fact label="base">{String.slice(@ticket.base_commit || "", 0, 12)}</:fact>
-        <:fact label="workflow">{String.slice(@ticket.workflow_commit || "", 0, 12)}</:fact>
+        <:fact label="workflow">
+          {String.slice(@ticket.workflow_commit || "", 0, 12)}<span
+            :if={@ticket.workflow_from == :branch}
+            id="workflow-from"
+            class="text-warning"
+          > · from {@ticket.branch}</span>
+        </:fact>
         <:fact :if={@queue} label="merge queue">{merge_queue_place(@queue)}</:fact>
         <:fact label="step">{@ticket.state} · visit {max(@visits, 1)}</:fact>
         <%!-- Left out until a figure is reported: `5h — · week —` read as broken text. --%>
@@ -1344,6 +1351,14 @@ defmodule ForgeWeb.TicketViews do
       >
         {Format.counted(@docs_count, "document")} ›
       </.link>
+
+      <.workflow_switch ticket={@ticket} refusal={@refusal} />
+
+      <%!-- What was refused when the ticket's own change to its workflow could not be applied: the
+            ticket is stuck on its last good workflow (`own-workflow.md` § A change that cannot be
+            applied). Its reason is the validator's words or a secret's name, so text and never
+            markup, cut here and whole behind a tap. --%>
+      <.refused_change :if={@refused_change} stop={@refused_change} />
 
       <%!-- A ticket reads its workflow, prompts and command scripts at its pin for its whole life,
             so a fix that lands on the default branch does not reach it until a person says so
@@ -1429,7 +1444,7 @@ defmodule ForgeWeb.TicketViews do
         id="details-refusal"
         refusal={@refusal}
         at={
-          ~w(repin integrate cancel-ticket restore-ticket hold-ticket retitle set-milestone clear-warm-build)
+          ~w(repin integrate cancel-ticket restore-ticket hold-ticket retitle set-milestone clear-warm-build workflow-edits)
         }
       />
     </div>
@@ -1514,6 +1529,125 @@ defmodule ForgeWeb.TicketViews do
     """
   end
 
+  attr :ticket, :map, required: true
+  attr :refusal, :any, default: nil
+
+  # The switch that lets the ticket's own jobs and chats change its workflow
+  # (`docs/design/own-workflow.md` § The switch, `ui.md` § The details): one tap, no confirm, drawn as
+  # the credential auto switch is. A refusal is said under it, in the panel it was pressed in.
+  defp workflow_switch(assigns) do
+    assigns = assign(assigns, :line, workflow_switch_line(assigns.ticket))
+
+    ~H"""
+    <div id="workflow-edits-panel" class="ticket-workflow-switch">
+      <button
+        :if={@ticket.status in Forge.Tickets.Ticket.open_statuses()}
+        type="button"
+        role="switch"
+        id="workflow-edits"
+        aria-checked={to_string(@ticket.workflow_edits)}
+        phx-click="workflow-edits"
+        phx-value-ticket={@ticket.id}
+        phx-value-on={to_string(!@ticket.workflow_edits)}
+        class="credential-auto"
+      >
+        <span>Its jobs and chats may change its workflow</span>
+        <span class="credential-switch" aria-hidden="true" />
+      </button>
+      <p :if={!(@ticket.status in Forge.Tickets.Ticket.open_statuses())} id="workflow-edits-state">
+        Its jobs and chats {if @ticket.workflow_edits, do: "could", else: "could not"} change its workflow.
+      </p>
+      <p id="workflow-edits-line" class="mt-1 text-[12.5px] text-ink-3">{@line}</p>
+      <Actions.refused id="workflow-edits-refusal" refusal={@refusal} at={~w(workflow-edits)} />
+    </div>
+    """
+  end
+
+  @doc false
+  @spec workflow_switch_line(map()) :: String.t()
+  def workflow_switch_line(%{workflow_edits: true, workflow_from: from, branch: branch}) do
+    "What they change under .forge/ on #{branch} applies before its next step." <>
+      if(from == :branch,
+        do: " Merging into the default branch waits for a person's approval.",
+        else: ""
+      )
+  end
+
+  def workflow_switch_line(%{workflow_edits: false, workflow_from: :branch}) do
+    "What is changed under .forge/ is no longer applied. Merging into the default branch still " <>
+      "waits for a person's approval until the ticket is re-pinned from the default branch."
+  end
+
+  def workflow_switch_line(%{workflow_edits: false, branch: branch}) do
+    "When on, what its jobs and chats change under .forge/ on #{branch} applies before its next step."
+  end
+
+  attr :refused, :map, required: true
+
+  @doc """
+  What a job was told when its push was refused for changing `.forge/` with the ticket's switch off:
+  the paths, at most 30 and each cut at 120 characters, then how many more
+  (`docs/design/own-workflow.md` § The push rule). Paths are a job's own words: text, never markup.
+  """
+  def push_refused(assigns) do
+    paths = Enum.take(assigns.refused["paths"] || [], 30)
+    count = assigns.refused["count"] || length(paths)
+
+    assigns =
+      assign(assigns,
+        paths: Enum.map(paths, &String.slice(&1, 0, 120)),
+        more: max(count - length(paths), 0)
+      )
+
+    ~H"""
+    <div id="push-refused" class="ticket-notice">
+      <p class="text-ink-2">
+        Its push was refused: it changed what is under .forge/ while the ticket's workflow could not
+        be changed, and this run's work was lost.
+      </p>
+      <ul class="mt-1 flex flex-col gap-0.5 font-mono break-all text-ink-2">
+        <li :for={path <- @paths}>{path}</li>
+      </ul>
+      <p :if={@more > 0} id="push-refused-more" class="mt-1 text-ink-3">and {@more} more</p>
+    </div>
+    """
+  end
+
+  attr :stop, :map, required: true
+
+  defp refused_change(assigns) do
+    why = assigns.stop["why"] || ""
+    assigns = assign(assigns, why: why, cut: String.length(why) > 300)
+
+    ~H"""
+    <div id="workflow-refused" class="ticket-notice">
+      <p class="text-ink-2">
+        A change to its workflow, read at <span class="font-mono">{String.slice(@stop["commit"] || "", 0, 12)}</span>, was not applied:
+      </p>
+      <p id="workflow-refused-why" class="mt-1 break-words text-ink-2">
+        {String.slice(@why, 0, 300)}{if @cut, do: "…"}
+      </p>
+      <details :if={@cut} id="workflow-refused-whole" class="mt-1">
+        <summary class="cursor-pointer text-link">The whole of it</summary>
+        <p class="mt-1 break-words whitespace-pre-wrap text-ink-2">{@why}</p>
+      </details>
+      <p :if={@stop["stays_on"]} class="mt-1 text-ink-2">
+        It stays on <span class="font-mono">{String.slice(@stop["stays_on"], 0, 12)}</span>. Run the
+        step again, or merge a repair into the ticket's branch, and it is tried again.
+      </p>
+    </div>
+    """
+  end
+
+  @doc """
+  The word the top bar leads the subline with on every view of a ticket whose pin was read from its
+  own branch, in the warning ink: that ticket's merge waits for a person whatever its workflow says
+  (`docs/design/own-workflow.md` § What a person sees). Nil for any other.
+  """
+  @spec own_workflow_lead(map() | nil) :: String.t() | nil
+  def own_workflow_lead(%{workflow_from: :branch}), do: "own workflow"
+  def own_workflow_lead(_ticket), do: nil
+
   attr :drift, :map, required: true
   attr :ticket, :map, required: true
   attr :project, :map, required: true
@@ -1529,7 +1663,7 @@ defmodule ForgeWeb.TicketViews do
     ~H"""
     <div id="pin-drift" class="ticket-notice">
       <p class="text-ink-2">
-        {@project.default_branch} has changed what this ticket runs since it was pinned:
+        {@drift.branch || @project.default_branch} has changed what this ticket runs since it was pinned:
       </p>
       <ul class="mt-1 flex flex-col gap-0.5 font-mono break-all text-ink-2">
         <li :for={path <- @drift.paths}>{path}</li>
@@ -1729,7 +1863,7 @@ defmodule ForgeWeb.TicketViews do
       />
       <div :if={@drift && @ticket.status in Forge.Tickets.Ticket.open_statuses()} id="pin-drift">
         <p class="text-sm/[1.55] text-ink-2">
-          {@project.default_branch} has a workflow it can be pinned to instead.
+          {@drift.branch || @project.default_branch} has a workflow it can be pinned to instead.
         </p>
         <.repin {assigns} />
       </div>

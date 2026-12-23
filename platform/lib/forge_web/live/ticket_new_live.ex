@@ -50,6 +50,7 @@ defmodule ForgeWeb.TicketNewLive do
              "title" => "",
              "body" => "",
              "milestone_id" => "",
+             "workflow_edits" => "false",
              "start_commit" => ""
            },
            as: :ticket
@@ -177,7 +178,9 @@ defmodule ForgeWeb.TicketNewLive do
       body: String.trim(params["body"] || ""),
       ticket_type: params["ticket_type"],
       on_hold: on_hold(params["on_hold"]),
-      milestone_id: if(params["milestone_id"] in [nil, ""], do: nil, else: params["milestone_id"])
+      milestone_id:
+        if(params["milestone_id"] in [nil, ""], do: nil, else: params["milestone_id"]),
+      workflow_edits: params["workflow_edits"] == "true"
     }
 
     attrs = attrs |> Map.merge(outside(params)) |> Map.put(:via, :page)
@@ -408,6 +411,27 @@ defmodule ForgeWeb.TicketNewLive do
           prompt="None"
           options={Enum.map(@milestones, &{&1.name, &1.id})}
         />
+
+        <%!-- The switch a ticket is admitted with (`docs/design/own-workflow.md` § The switch): drawn as
+              the ticket's own switch is, and a form field, so a form that comes back keeps it. --%>
+        <label id="ticket-workflow-edits-field" class="credential-auto form-switch">
+          <span>Its jobs and chats may change its workflow</span>
+          <input type="hidden" name={@form[:workflow_edits].name} value="false" />
+          <input
+            type="checkbox"
+            role="switch"
+            id="ticket-workflow-edits"
+            name={@form[:workflow_edits].name}
+            value="true"
+            checked={@form[:workflow_edits].value in [true, "true"]}
+            class="sr-only"
+          />
+          <span class="credential-switch" aria-hidden="true" />
+        </label>
+        <p id="ticket-workflow-edits-hint" class="-mt-2 text-[12.5px]/[1.5] text-ink-3">
+          What its jobs and chats change under .forge/ applies before the ticket's next step.
+          Merging into the default branch then waits for a person's approval.
+        </p>
 
         <%!-- Outside work is admitted already taken over, and may start from any commit forge holds
               (`docs/design/outside-work.md` § Outside work). A full commit id, never a name. --%>

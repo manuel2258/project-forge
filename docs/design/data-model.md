@@ -487,6 +487,24 @@ Usage in weighted tokens). A `usage.restated` event carries `runs`, the signed n
 `rule: "model"`; ticket 122's event, with no `rule`, is the earlier restate, whose migration now does
 nothing.
 
+## A ticket that may change its own workflow (ticket 108)
+
+`docs/design/own-workflow.md`. Three columns on `tickets`, in a migration that makes this change breaking;
+no backfill, so every existing row is `default` and null.
+
+| Column | Is |
+|---|---|
+| `tickets.workflow_edits` | boolean, not null, default false: the switch. |
+| `tickets.workflow_from` | `Ecto.Enum` `default \| branch`, not null, default `default`: where the pin was read from. `branch` makes every transition into a merging state need a person's approval. |
+| `tickets.baseline_secrets` | `text[]`: null while `workflow_from` is `default`; the secret names the pin used when the first pin from the branch was made, otherwise. A check constraint holds `(workflow_from = 'branch') = (baseline_secrets IS NOT NULL)`. |
+
+New event types: `ticket.workflow_edits` `{on, via}`; `chat.merged_into_ticket` `{from, to, chat_head,
+kind, version_id}`; `job.push_refused` `{ref, paths (at most 30, each cut at 120), count}`. `ticket.repinned`
+gains `"branch" => "ticket/<n>"` when the pin was read from the ticket's own branch. A change that could
+not be applied is the ticket's stick `{:workflow_refused, facts}` (`commit`, `code`, `why`, `secret`,
+`stays_on`, and `job_id` and `outcome` from a job's end), not an event of its own. The commit a branch pin
+was read at is kept at `refs/forge/workflow/<n>` in the project's repository.
+
 ## A ticket's warm build (ticket 76)
 
 `docs/design/worker-tier.md` § The command copy. The rows say only facts; the copy itself is on a

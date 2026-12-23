@@ -171,6 +171,18 @@ over days on a real node, pushes to real phones, and a scheduled ticket of a rea
 merged end to end (`docs/design/schedules.md` § Not verified here). `.forge/workflows/weekly.yml` declares one,
 `weekly-maintenance`, Mondays at 06:00 UTC.
 
+`docs/design/own-workflow.md` is the standard for a ticket that may change its own workflow: a switch on the
+ticket that only a person turns (any member of its project on the page; Tickets *write* on a person's token,
+never a job's or a project's). While it is on, a job's push, a hand-back or a chat's merge into the ticket may
+change `.forge/` on `ticket/<n>` and the ticket runs on it from its next step (read before the edge out of the
+job's state is chosen, as a pin read once at one commit and kept at `refs/forge/workflow/<n>`). **A ticket
+pinned to a workflow from its own branch never merges without a person's approval**, whatever that workflow
+says, and the guard follows the pin, not the switch; a change that adds a secret outside the baseline, or does
+not validate, sticks the ticket on its last good workflow; and with the switch off a job's push that changes
+`.forge/` is refused by `pre-receive` and its run's work lost. **It is built** (ticket 108), a migration and no
+worker protocol bump. **Not verified here:** a real agent, a real hook with a real client, and the screens on a
+real phone (`docs/design/own-workflow.md` § Not verified here).
+
 `docs/design/commands.md` is the standard for commands: a fixed script a workflow declares once,
 run as a job of its own — by a command state on entry, its exit statuses mapped to an outcome, or
 by an agent that writes `$FORGE_JOB/invoke.json` and parks until its commands are done. **It is

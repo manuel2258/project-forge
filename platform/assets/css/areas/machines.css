@@ -284,6 +284,10 @@
   }
   .credential-auto[aria-checked="true"] .credential-switch { background: var(--link); }
   .credential-auto[aria-checked="true"] .credential-switch::after { left: 21px; }
+  /* The same switch as a form field: a checkbox that is not drawn, its state carried by :has. */
+  .form-switch:has(input:checked) .credential-switch { background: var(--link); }
+  .form-switch:has(input:checked) .credential-switch::after { left: 21px; }
+  .form-switch:has(input:focus-visible) .credential-switch { outline: 2px solid var(--link); outline-offset: 2px; }
   .credential-build-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
   .credential-build-list { display: flex; min-width: 0; flex-direction: column; }
   .credential-build { display: flex; min-width: 0; flex-direction: column; gap: 2px; padding: 6px 0; }

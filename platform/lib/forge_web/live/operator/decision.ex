@@ -256,6 +256,9 @@ defmodule ForgeWeb.Operator.Decision do
   def merge(_page, _chat), do: nil
 
   defp merge_of(page, chat) do
+    # Read again: the switch is a person's to turn while this page is open.
+    into_ticket = into_ticket(page[:ticket] && Tickets.get!(page.ticket.id), chat)
+
     conflict =
       case Merge.check_chat(chat) do
         {:conflict, paths} -> paths
@@ -270,9 +273,30 @@ defmodule ForgeWeb.Operator.Decision do
       commits: length(page.commits),
       head: Enum.map(page.commits, & &1.sha),
       commit_message: page.commit_message,
-      conflict: conflict
+      conflict: conflict,
+      into_ticket: into_ticket
     }
   end
+
+  # The second merge, into the chat's ticket's own branch, offered while the ticket's switch is on
+  # (`docs/design/own-workflow.md` § A chat merges into the ticket): the ticket, why it is refused
+  # now (`Forge.Conversations.ticket_merge_refusal/2`, the function the act asks too) and the
+  # paths that clash. Nil for a chat of no ticket and for a ticket whose switch is off.
+  defp into_ticket(%{workflow_edits: true} = ticket, chat) do
+    refusal = Forge.Conversations.ticket_merge_refusal(chat, ticket)
+
+    conflict =
+      with nil <- refusal,
+           {:conflict, paths} <- Merge.check_chat_into_ticket(chat, ticket) do
+        paths
+      else
+        _clean_refused_or_unknown -> nil
+      end
+
+    %{ticket: ticket, refusal: refusal && elem(refusal, 1), conflict: conflict}
+  end
+
+  defp into_ticket(_ticket, _chat), do: nil
 
   # -- events --------------------------------------------------------------------------------
 
@@ -356,6 +380,29 @@ defmodule ForgeWeb.Operator.Decision do
 
   # The second route into the default branch (`Forge.Operator.merge_chat/2`): a person pressing
   # Merge on a diff they can see.
+  defp dispatch("decision:merge", %{"into" => "ticket"}, socket, reload) do
+    %{chat: chat, current_scope: %{user: user}} = socket.assigns
+
+    case Operator.merge_chat_into_ticket(chat, user) do
+      {:ok, _result} ->
+        socket
+        |> decided()
+        |> Toast.put("Merged #{branch(chat)}", "into #{socket.assigns.ticket.branch}")
+        |> reload.()
+
+      {:error, {:conflict, paths}} ->
+        socket
+        |> reload.()
+        |> refuse("It does not merge cleanly: #{Enum.join(paths, ", ")}.")
+
+      {:error, {:refused, _code, words}} ->
+        socket |> reload.() |> refuse("Could not merge: #{words}.")
+
+      {:error, reason} ->
+        socket |> reload.() |> refuse("Could not merge: #{Actions.describe(reason)}.")
+    end
+  end
+
   defp dispatch("decision:merge", _params, socket, reload) do
     %{chat: chat, project: project, current_scope: %{user: user}} = socket.assigns
 
@@ -508,7 +555,9 @@ defmodule ForgeWeb.Operator.Decision do
   drops: what happens and where the ticket goes, what it pins or commits, any warning, then the
   secondary act and the primary.
   """
-  def row(%{decision: %{kind: :merge}} = assigns) do
+  def row(%{decision: %{kind: :merge} = decision} = assigns) do
+    assigns = assign(assigns, :resolve, resolve?(decision))
+
     ~H"""
     <%!-- With no message written there is nothing to merge yet, and the row says so with no
           button to press: the merge would be refused (`conversations.md` § Commits). --%>
@@ -518,31 +567,29 @@ defmodule ForgeWeb.Operator.Decision do
     <%!-- On Changes itself it would lead where it stands, above the ways out it points at: there
           the row states the conflict and draws no button (UX re-check #11). --%>
     <.frame_row
-      open={@open and is_nil(@decision.conflict)}
+      open={@open and not @resolve}
       kind="branch"
-      action={merge_action(@decision.conflict, @tab)}
+      action={merge_action(@resolve, @tab)}
       tone="neutral"
-      disabled={is_nil(@decision.commit_message)}
-      patch={@decision.conflict && ~p"/chats/#{@decision.chat.id}?tab=changes"}
+      disabled={is_nil(@decision.commit_message) and is_nil(@decision.into_ticket)}
+      patch={if @resolve, do: ~p"/chats/#{@decision.chat.id}?tab=changes"}
     >
       <:title>
         {branch(@decision.chat)}
         <.diff_stat added={@decision.diff.added} removed={@decision.diff.removed} />
       </:title>
       <:meta>
-        {commits(@decision.commits)} ·
-        <span :if={is_nil(@decision.commit_message)} id="decision-unwritten">
-          nothing to merge yet: no commit message is written
+        <%!-- With two targets the facts come first: the line is cut at a phone's width, and what is
+              cut is then the count of commits, not where the merge goes. --%>
+        <span :if={is_nil(@decision.into_ticket)}>{commits(@decision.commits)} ·</span>
+        <span
+          :for={{{id, tone, text}, at} <- Enum.with_index(merge_facts(@decision))}
+          id={id}
+          class={tone}
+        >
+          {if at > 0, do: "· "}{text}
         </span>
-        <span :if={@decision.conflict} id="decision-conflict" class="text-danger">
-          conflicts with {@decision.project.default_branch} in {Enum.join(
-            @decision.conflict,
-            ", "
-          )}
-        </span>
-        <span :if={@decision.commit_message && !@decision.conflict}>
-          merges cleanly into {@decision.project.default_branch}
-        </span>
+        <span :if={@decision.into_ticket}>· {commits(@decision.commits)}</span>
       </:meta>
       <.drop_panel
         id="decision-panel"
@@ -560,16 +607,80 @@ defmodule ForgeWeb.Operator.Decision do
 
             <.refusal error={@error} />
 
+            <%!-- While the ticket's switch is on, the same row offers the second merge, into the
+                  ticket's own branch (`own-workflow.md` § A chat merges into the ticket): **Into
+                  main** secondary, **Into ticket/N** the row's colour. Where the second is refused,
+                  or the first has no message to carry, a line says why and that button is disabled;
+                  the other still works. --%>
+            <p
+              :if={@decision.into_ticket && @decision.into_ticket.refusal}
+              id="decision-into-ticket-refusal"
+              class="text-[12.5px] text-ink-2"
+            >
+              Not into {@decision.into_ticket.ticket.branch}: {@decision.into_ticket.refusal}.
+            </p>
+            <p
+              :if={@decision.into_ticket && @decision.into_ticket.conflict}
+              id="decision-into-ticket-conflict"
+              class="text-[12.5px] text-danger"
+            >
+              It does not merge cleanly into {@decision.into_ticket.ticket.branch}: {Enum.join(
+                @decision.into_ticket.conflict,
+                ", "
+              )}.
+            </p>
+            <p
+              :if={@decision.into_ticket && @decision.conflict}
+              id="decision-main-conflict"
+              class="text-[12.5px] text-danger"
+            >
+              It does not merge cleanly into {@decision.project.default_branch}: {Enum.join(
+                @decision.conflict,
+                ", "
+              )}.
+            </p>
+            <p
+              :if={@decision.into_ticket && is_nil(@decision.commit_message)}
+              id="decision-main-refusal"
+              class="text-[12.5px] text-ink-2"
+            >
+              Not into {@decision.project.default_branch}: no commit message is written.
+            </p>
+
             <div class="ui-drop-actions">
               <.button type="button" variant="quiet" phx-click="decision:close">Cancel</.button>
               <.button
-                :if={@decision.commit_message}
+                :if={is_nil(@decision.into_ticket) and @decision.commit_message}
                 type="submit"
                 variant="neutral"
                 fill
                 phx-disable-with="Merging…"
               >
                 Merge
+              </.button>
+              <.button
+                :if={@decision.into_ticket}
+                type="submit"
+                name="into"
+                value="main"
+                variant="outline"
+                disabled={is_nil(@decision.commit_message) or @decision.conflict != nil}
+                phx-disable-with="Merging…"
+              >
+                Into {@decision.project.default_branch}
+              </.button>
+              <.button
+                :if={@decision.into_ticket}
+                type="submit"
+                name="into"
+                value="ticket"
+                variant="neutral"
+                disabled={
+                  @decision.into_ticket.refusal != nil or @decision.into_ticket.conflict != nil
+                }
+                phx-disable-with="Merging…"
+              >
+                Into {@decision.into_ticket.ticket.branch}
               </.button>
             </div>
           </div>
@@ -578,6 +689,55 @@ defmodule ForgeWeb.Operator.Decision do
       </.drop_panel>
     </.frame_row>
     """
+  end
+
+  # What the merge row's meta says of where the merge would go: the facts that hold, in order, as
+  # `{id, tone, text}`. Without the second merge, only `main`; with it (`own-workflow.md` § A chat
+  # merges into the ticket), also whether it merges cleanly into `ticket/<n>` — or which of the two
+  # it does not, so the row says what the panel's two buttons will find.
+  defp merge_facts(%{into_ticket: ticket} = decision) do
+    main = decision.project.default_branch
+
+    [
+      if(is_nil(decision.commit_message) and is_nil(ticket),
+        do: {"decision-unwritten", nil, "nothing to merge yet: no commit message is written"}
+      ),
+      if(decision.conflict,
+        do:
+          {"decision-conflict", "text-danger",
+           "conflicts with #{main} in #{Enum.join(decision.conflict, ", ")}"}
+      ),
+      if(ticket && ticket.conflict,
+        do:
+          {"decision-ticket-conflict", "text-danger",
+           "conflicts with #{ticket.ticket.branch} in #{Enum.join(ticket.conflict, ", ")}"}
+      ),
+      if(ticket && ticket.refusal,
+        do: {"decision-ticket-refused", nil, "not into #{ticket.ticket.branch} now"}
+      ),
+      clean_fact(decision)
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp clean_fact(%{into_ticket: ticket} = decision) do
+    clean =
+      Enum.reject(
+        [
+          if(ticket != nil and is_nil(ticket.refusal) and is_nil(ticket.conflict),
+            do: ticket.ticket.branch
+          ),
+          if(decision.commit_message && !decision.conflict, do: decision.project.default_branch)
+        ],
+        &is_nil/1
+      )
+
+    case clean do
+      [] -> nil
+      [one] -> {"decision-clean", nil, "merges cleanly into #{one}"}
+      # Both, in fewer words than "into … and …", which a phone cuts before the second.
+      both -> {"decision-clean", nil, "merges cleanly: #{Enum.join(both, ", ")}"}
+    end
   end
 
   attr :error, :string, required: true
@@ -596,9 +756,15 @@ defmodule ForgeWeb.Operator.Decision do
     """
   end
 
-  defp merge_action(nil, _tab), do: "Merge"
-  defp merge_action(_conflict, "changes"), do: nil
-  defp merge_action(_conflict, _tab), do: "Resolve"
+  # Resolve stands for the merge only when neither target is clean: while the merge into the ticket
+  # can be made, the panel stays, whatever main says (`ui.md` § A chat).
+  defp resolve?(%{conflict: nil}), do: false
+  defp resolve?(%{into_ticket: %{refusal: nil, conflict: nil}}), do: false
+  defp resolve?(_decision), do: true
+
+  defp merge_action(false, _tab), do: "Merge"
+  defp merge_action(true, "changes"), do: nil
+  defp merge_action(true, _tab), do: "Resolve"
 
   attr :open, :boolean, required: true
   attr :kind, :string, required: true

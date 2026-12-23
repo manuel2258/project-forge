@@ -509,6 +509,38 @@ defmodule ForgeCore.Workflow do
   end
 
   @doc """
+  The workflow as a ticket **pinned from its own branch** reads it: every transition into a state
+  that merges on entry also approves `changeset`, whatever it declared
+  (`docs/design/own-workflow.md` § The merge waits for a person). Applied by the platform when it
+  reads such a pin and never stored, so the guard ends with the pin that needs it. An edge that
+  already lists `changeset` is left as it is, so the approval is never listed twice.
+  """
+  @spec with_merge_approval(t()) :: t()
+  def with_merge_approval(%__MODULE__{transitions: transitions} = workflow) do
+    guarded =
+      Enum.map(transitions, fn %Transition{to: to, approve: approve} = transition ->
+        if merges_on_enter?(workflow, to) and @changeset not in approve,
+          do: %{transition | approve: approve ++ [@changeset]},
+          else: transition
+      end)
+
+    %{workflow | transitions: guarded}
+  end
+
+  @doc """
+  The names of the project secrets the workflow hands out, over every state and every command,
+  each once and sorted: what `docs/design/own-workflow.md` § The secrets a change may name compares
+  between the baseline and a change read from a ticket's own branch.
+  """
+  @spec secret_names(t()) :: [String.t()]
+  def secret_names(%__MODULE__{states: states, commands: commands}) do
+    (Enum.flat_map(states, fn {_name, state} -> state.secrets end) ++
+       Enum.flat_map(commands, fn {_name, command} -> command.secrets end))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  @doc """
   Every edge a ticket can move along: the declared transitions, and each merging or updating state's
   `on_conflict` as an edge out of it. What a walk of the graph follows — reachability, what runs
   before what — because the ticket reaches an `on_conflict` target only by it. Not what

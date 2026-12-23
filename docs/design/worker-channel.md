@@ -491,6 +491,14 @@ link how the script ended instead. The worker reads `keep_build` defensively and
 from a list that is malformed. A machine below the protocol that carries a command at all is
 unchanged, and no minimum moves.
 
+**What a job is told about its ticket's own workflow is an addition** (ticket 108,
+`docs/design/own-workflow.md` § What a job is told): `workflow_edits` in a job's spec (nil, or
+`{"on", "branch"}`), filled at run time for a workflow job and a ticket conversation. No bump, because
+absent already reads as off, which is the text every job had: an older worker's spec parser drops the key
+and its preamble neither grants the permission nor says that a push changing `.forge/` is refused, so the
+agent is told less and nothing runs wrongly. The refusal itself is made by the platform's hook and needs
+nothing of the worker: a refused push is a push that failed.
+
 **The carried session is an addition** (`docs/design/claude-code-events.md` § Resume): a prefix
 to upload the harness session under, `session` to restore and `fork_session` on `assign`, and a
 `session_blob` and `version` in a result's or a turn's harness summary. An older worker ignores

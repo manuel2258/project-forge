@@ -185,6 +185,24 @@ defmodule Forge.Merge do
     with {:ok, plan} <- chat_plan(chat), do: check_refs(plan)
   end
 
+  @doc """
+  Whether a conversation's branch would merge cleanly into its ticket's branch
+  (`Forge.Update.bring_in/4`'s dry run, which the chat's page draws its second button from): `:ok`
+  when either holds the other or `merge-tree` is clean, `{:conflict, paths}` otherwise.
+  """
+  @spec check_chat_into_ticket(Job.t(), Ticket.t()) ::
+          :ok | {:conflict, [String.t()]} | {:error, term()}
+  def check_chat_into_ticket(%Job{kind: :chat} = chat, %Ticket{} = ticket) do
+    repo = ticket |> Tickets.project_of() |> Projects.repo_path()
+
+    with {:ok, source} <- Git.resolve(repo, "refs/heads/" <> Jobs.chat_branch(chat)),
+         {:ok, head} <- Git.resolve(repo, "refs/heads/" <> ticket.branch) do
+      if Git.ancestor?(repo, source, head) or Git.ancestor?(repo, head, source),
+        do: :ok,
+        else: forget_tree(merge_tree(repo, head, source))
+    end
+  end
+
   # **A source that has landed merges cleanly**, as `perform/4` treats it (`already: true`): a
   # squash-merged commit merged again against its old base would conflict with its own change
   # wherever the default branch has touched the same file since, which is what a reopened ticket

@@ -209,7 +209,8 @@ defmodule ForgeWeb.TicketLive do
       events: Events.newest_for_ticket(ticket.id, 10),
       activity: nil,
       transcripts: [],
-      drift: Tickets.drift(ticket, project),
+      drift: drift_of(ticket, project),
+      refused_change: Engine.workflow_refused_stop(ticket),
       paused: false,
       snooze: nil,
       now: DateTime.utc_now()
@@ -313,7 +314,8 @@ defmodule ForgeWeb.TicketLive do
       # Where the ticket stands in its project's merge queue, or nil (`ui.md` § Steps).
       queue: Forge.MergeQueue.places(project.id)[ticket.id],
       stuck_reason: Engine.why_stuck(ticket),
-      drift: Tickets.drift(ticket, project),
+      drift: drift_of(ticket, project),
+      refused_change: Engine.workflow_refused_stop(ticket),
       conflict: conflict,
       rebase_outcome: conflict && conflict.send_to && Engine.rebase_outcome(ticket, workflow),
       human_state: Ways.human_state?(ticket, workflow),
@@ -1248,6 +1250,7 @@ defmodule ForgeWeb.TicketLive do
       capacity={@capacity}
       title={@ticket.title}
       subline={@subline}
+      subline_lead={TicketViews.own_workflow_lead(@ticket)}
       context={{@project.name, ~p"/projects/#{@project.name}"}}
       views={
         WorkScreen.views([{"steps", "Steps", nil}], ~p"/tickets/#{@project.name}/#{@ticket.number}")
@@ -1284,6 +1287,7 @@ defmodule ForgeWeb.TicketLive do
       capacity={@capacity}
       title={@ticket.title}
       subline={@subline}
+      subline_lead={TicketViews.own_workflow_lead(@ticket)}
       mark={@mark}
       running={@running}
       context={{@project.name, ~p"/projects/#{@project.name}"}}
@@ -1412,5 +1416,12 @@ defmodule ForgeWeb.TicketLive do
       data-since={@since && DateTime.to_iso8601(@since)}
     />
     """
+  end
+
+  # What the pin has fallen behind: nothing while the ticket is stopped on a change of its own that
+  # was refused, whose notice says what to do instead (`docs/design/own-workflow.md` § A change that
+  # cannot be applied).
+  defp drift_of(ticket, project) do
+    if Engine.workflow_refused_stop(ticket), do: nil, else: Tickets.drift(ticket, project)
   end
 end

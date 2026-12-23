@@ -86,7 +86,14 @@ anywhere in it (`ticket-types.md`) — and the pinning enforces what the preambl
 The consequence is the familiar one from every CI system and should be stated rather than
 discovered: **a ticket that changes a command script sees the change only after it merges.** That
 is correct — a build script under review must not be the build script judging it — but the first
-person to hit it will think it is a bug. The other half of it is that a fix merged by another
+person to hit it will think it is a bug. **That sentence is reversed for a ticket whose own-workflow
+switch is on** (`own-workflow.md`, ticket 108): its jobs and chats may change a command's script on the
+ticket's branch, and the ticket runs on it from its next step, so the build script under review may be
+the one judging it. What still protects the default branch is that such a ticket never merges without a
+person's approval of the changeset (`workflow-grammar-v1.md` § Merging), which carries the script in its
+diff. With the switch off the preamble's rule is held at the push, not only asked
+(`git-hosting.md` § `pre-receive`). A command whose script a ticket changes still starts from the copy
+an earlier script kept (§ The command copy in `worker-tier.md`). The other half of it is that a fix merged by another
 ticket does not reach this one either, until a person re-pins it (`workflow-grammar-v1.md`
 § Pinning).
 

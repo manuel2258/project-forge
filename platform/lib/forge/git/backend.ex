@@ -62,7 +62,7 @@ defmodule Forge.Git.Backend do
   @callback blob_lines(repo(), sha(), String.t(), pos_integer(), pos_integer()) ::
               {:ok, %{lines: [String.t()], more: boolean(), binary: boolean()}}
               | {:error, :not_found}
-  @callback changed_paths(repo(), sha(), sha(), [String.t()]) ::
+  @callback changed_paths(repo(), sha(), sha(), [String.t()], keyword()) ::
               {:ok, [String.t()]} | {:error, term()}
   @callback lfs_changes(repo(), sha(), String.t()) ::
               {:ok, %{String.t() => {integer() | nil, integer() | nil}}} | {:error, term()}

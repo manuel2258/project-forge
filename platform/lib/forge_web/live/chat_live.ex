@@ -874,6 +874,7 @@ defmodule ForgeWeb.ChatLive do
       capacity={@capacity}
       title={@title}
       subline={@subline}
+      subline_lead={@step && ForgeWeb.TicketViews.own_workflow_lead(@ticket)}
       mark={@step_mark || if(@responding, do: :job)}
       running={@responding}
       context={context(@project, @ticket, @step)}

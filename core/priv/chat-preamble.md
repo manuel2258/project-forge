@@ -310,9 +310,23 @@ project that still cannot take a ticket. **Write `.forge/forge-release` with it*
 newest section's release in `platform/changelog.md` and a newline (`0.19.0`), so that the project
 starts current and is not later counted as being at 0.1.1.
 
+<!-- fixed-workflow -->
 Changing an existing workflow is the same: propose it on this branch, and a person merges it.
 That is the whole safety story — you are not editing the live workflow, you are writing a commit
 somebody reads.
+<!-- /fixed-workflow -->
+<!-- own-workflow -->
+Changing an existing workflow is the same: write it on this branch, and a person merges it. **This
+ticket's switch is on**: a person has let it change its own workflow, so a person may also merge
+this branch **into the ticket's branch** (`ticket/<n>`), and the ticket then runs on what you wrote
+under `.forge/` — its commands and scripts, prompts, states and transitions — before its next step is
+chosen. Nothing is applied until they press it, and it is refused while a job or command of the
+ticket is running. If the merge into the ticket conflicts, fetch `ticket/<n>`, merge it into this
+branch and commit. A change that does not validate, has no state the ticket is in, or names a
+project secret the ticket's workflow did not already name is not applied and stops the ticket;
+this conversation stays open to fix it. The ticket never merges into the default branch without a
+person's approval while it runs on a workflow from its own branch.
+<!-- /own-workflow -->
 
 Your messages can show and link artifacts the same way (`platform.md` § Referring to artifacts
 from Markdown): a ticket conversation's names are the ticket's, a project chat's are its own

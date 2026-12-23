@@ -75,6 +75,60 @@ defmodule Forge.Update do
     end
   end
 
+  @typedoc "What bringing a chat's branch into the ticket's did: `:current` (already in), `:forwarded` or `:merged`."
+  @type brought :: %{kind: :current | :forwarded | :merged, from: String.t(), to: String.t()}
+
+  @doc """
+  Brings `source`, a commit, into `ticket`'s branch by the platform's own push
+  (`docs/design/own-workflow.md` § A chat merges into the ticket): **fast-forward** when the branch is
+  in it, **a merge commit** with `message` (the person `user` its author, the platform the committer)
+  when the two have both moved and merge cleanly, and **already in** when the branch holds it.
+  Every write is the platform's push of the new head with a lease on the head it read, as an update
+  step's is, and a branch pushed to since is refused rather than overwritten. A conflict writes nothing
+  and says where. The caller holds `{:forge_update, ticket.id}` so that this never interleaves with an
+  update step.
+  """
+  @spec bring_in(Ticket.t(), String.t(), String.t(), Forge.Accounts.User.t() | nil) ::
+          {:ok, brought()} | {:conflict, [String.t()]} | {:error, term()}
+  def bring_in(%Ticket{} = ticket, source, message, user \\ nil) do
+    repo = ticket |> Tickets.project_of() |> Projects.repo_path()
+    ref = "refs/heads/" <> ticket.branch
+
+    with {:ok, head} <- Git.resolve(repo, ref) do
+      cond do
+        Git.ancestor?(repo, source, head) ->
+          {:ok, %{kind: :current, from: head, to: head}}
+
+        Git.ancestor?(repo, head, source) ->
+          push_in(repo, ref, head, source, :forwarded)
+
+        true ->
+          merge_in(repo, ref, head, source, message, user)
+      end
+    end
+  end
+
+  defp merge_in(repo, ref, head, source, message, user) do
+    case Merge.merge_tree(repo, head, source) do
+      {:ok, tree} ->
+        with {:ok, sha} <- Merge.commit_tree(repo, tree, [head, source], message, user),
+             do: push_in(repo, ref, head, sha, :merged)
+
+      {:conflict, paths} ->
+        {:conflict, paths}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp push_in(repo, ref, head, new, kind) do
+    case Git.push_internal(repo, "#{new}:#{ref}", lease: {ref, head}) do
+      :ok -> {:ok, %{kind: kind, from: head, to: new}}
+      {:error, reason} -> {:error, {:push_failed, reason}}
+    end
+  end
+
   # The one more attempt, from the head the branch has now. Whatever it returns is final, but for
   # one thing: it failing with the branch moved *again* is the sign someone is pushing to it.
   defp retry(plan) do
@@ -212,6 +266,12 @@ defmodule Forge.Update do
   end
 
   # -- what a visit records, and how it reads ---------------------------------------------------
+
+  @doc "The ticket's head after a result: the commit the visit left its branch at, nil for a failure."
+  @spec head_of(result()) :: String.t() | nil
+  def head_of({:conflict, %{head: head}, _retried}), do: head
+  def head_of({:error, _reason}), do: nil
+  def head_of({_kind, %{to: to}}), do: to
 
   @doc "The default branch's head a result merged or met, or nil for a failure."
   @spec default_of(result()) :: String.t() | nil

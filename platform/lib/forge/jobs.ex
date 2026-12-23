@@ -1796,7 +1796,7 @@ defmodule Forge.Jobs do
       step: if(Job.step?(job), do: step_of(job, ticket))
     }
 
-    spec = put_access(spec, job)
+    spec = spec |> put_access(job) |> put_workflow_edits(ticket)
 
     spec = if Job.step?(job), do: begin_step(spec), else: spec
 
@@ -1828,6 +1828,7 @@ defmodule Forge.Jobs do
       |> put_start(job)
       |> lower_budget(job, ticket)
       |> put_access(job)
+      |> put_workflow_edits(ticket)
 
     {results, _logs} = Commands.results(job)
     {entered, _logs} = Commands.entered(job)
@@ -1859,6 +1860,15 @@ defmodule Forge.Jobs do
         %{spec | inputs: spec.inputs ++ [answers]}
     end
   end
+
+  # **Whether the ticket may change its own workflow**, read at assignment and never stored: the
+  # switch is a person's to turn between a job's creation and its start, and the run is told what is
+  # so now (`docs/design/own-workflow.md` § What a job is told). A conversation of no ticket is told
+  # nothing, which reads as off.
+  defp put_workflow_edits(%Spec{} = spec, %Ticket{workflow_edits: on, branch: branch}),
+    do: %{spec | workflow_edits: %{"on" => on == true, "branch" => branch}}
+
+  defp put_workflow_edits(%Spec{} = spec, nil), do: spec
 
   # **What the run is told it can reach in forge**, and how its request was decided: filled at
   # assignment from the grant in force and the request a person decided that no run has been told of

@@ -186,8 +186,24 @@ artifacts from Markdown says.
 ## Rules
 
 - Budgets are fixed. The platform enforces the turn and cost limits regardless of what you do.
+<!-- fixed-workflow -->
 - Do not edit anything under `.forge/` in this job: the workflows, the libraries they import,
-  the prompts and the command scripts are all read where the ticket was pinned.
+  the prompts and the command scripts are all read where the ticket was pinned. **A push that
+  changes anything under `.forge/` is refused, and this run's work with it.**
+<!-- /fixed-workflow -->
+<!-- own-workflow -->
+- **A person has let this ticket change its own workflow.** You may change anything under
+  `.forge/` on this branch — the ticket's type file and the libraries it imports, the prompts, the
+  command scripts, a state or a transition — as ordinary commits. A change takes effect when this
+  job ends, before the next step is chosen, so you may add a way out of your own state and take
+  it. It is read once, at the commit your job ends on. **A change that does not validate, has no
+  state this ticket is in, or names a project secret the ticket's workflow did not already name is
+  not applied and stops the ticket**, with the reason shown; a secret is added through the default
+  branch, not by a ticket for itself. **A ticket running on a workflow from its own branch never
+  merges into the default branch without a person's approval**, whatever the workflow says, so do
+  not spend effort removing an approval. If the person turns the switch off while you run, a push
+  that changes `.forge/` is refused and this run's work with it.
+<!-- /own-workflow -->
 - Do not write outside the repository and `$FORGE_JOB/out/` — and `$FORGE_JOB/invoke.json`,
   when your manifest lists commands you may run.
 - When the work is done and the outputs are written, stop.

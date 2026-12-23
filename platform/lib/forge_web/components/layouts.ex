@@ -50,6 +50,14 @@ defmodule ForgeWeb.Layouts do
     default: nil,
     doc: "mono, under the title: the object's number and state"
 
+  attr :subline_lead, :string,
+    default: nil,
+    doc: """
+    a word drawn in the warning ink before the subline, on every view of the object: a ticket pinned
+    to a workflow read from its own branch says `own workflow` (`docs/design/own-workflow.md` §
+    What a person sees)
+    """
+
   attr :mark, :atom,
     default: nil,
     values: [nil, :job, :update, :human, :terminal, :unknown],
@@ -180,7 +188,7 @@ defmodule ForgeWeb.Layouts do
         >
           <:subline :if={@subline}>
             <ForgeWeb.Indicators.mark :if={@mark} topology={@mark} running={@running} />
-            {@subline}
+            <span :if={@subline_lead} class="subline-lead">{@subline_lead} · </span>{@subline}
           </:subline>
         </.top_bar>
         <.desktop_header
@@ -228,7 +236,7 @@ defmodule ForgeWeb.Layouts do
               </h1>
               <span :if={@subline} class="frame-subline">
                 <ForgeWeb.Indicators.mark :if={@mark} topology={@mark} running={@running} />
-                {@subline}
+                <span :if={@subline_lead} class="subline-lead">{@subline_lead} · </span>{@subline}
               </span>
             </div>
           </div>

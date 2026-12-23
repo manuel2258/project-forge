@@ -150,6 +150,9 @@ defmodule ForgeCore.Engine do
 
     * `{:transition, t}` - take the step's one edge out. `max` binds it: an edge the engine takes
       on its own has to stop somewhere, as a job's does.
+    * `{:approval, t}` - the edge needs a person's approval, which only a pin read from the
+      ticket's own branch can make true of an update step's edge (`Workflow.with_merge_approval/1`:
+      a validated file refuses `approve` out of an update step). The ticket waits for it.
     * `{:conflict, edge}` - take the edge to the step's `on_conflict`, outcome `merge_conflict`.
       No count binds it: the loop it makes is bounded by the `max` on the edges it runs through, by
       a person, or by the ticket's token cap (the validator requires none of them).
@@ -157,14 +160,17 @@ defmodule ForgeCore.Engine do
   """
   @spec after_update(Workflow.t(), Workflow.state_name(), :done | :conflict, counts()) ::
           {:transition, Transition.t()}
+          | {:approval, Transition.t()}
           | {:conflict, Transition.t()}
           | {:stuck, {:max_exceeded, Transition.t()} | :no_conflict_state | :no_edge}
   def after_update(%Workflow{} = workflow, state_name, :done, counts) do
     case Workflow.transitions_from(workflow, state_name) do
       [%Transition{} = edge | _] ->
-        if exhausted?(edge, counts),
-          do: {:stuck, {:max_exceeded, edge}},
-          else: {:transition, edge}
+        cond do
+          exhausted?(edge, counts) -> {:stuck, {:max_exceeded, edge}}
+          Transition.requires_approval?(edge) -> {:approval, edge}
+          true -> {:transition, edge}
+        end
 
       # Unreachable for a validated workflow, which refuses an update step with no transition out
       # (`ForgeCore.Workflow.Validator`), and a stored pin is not validated again: this is what a

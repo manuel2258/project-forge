@@ -123,6 +123,9 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     "/api/v1/tickets/:project/:number/events" => :member,
     "/api/v1/tickets/:project/:number/review" => :member,
     "/api/v1/tickets/:project/:number/clear-warm-build" => :member,
+    # The switch for a ticket's own workflow: any member as a person (`Operator.set_workflow_edits/3`
+    # refuses a job's and a project's token).
+    "/api/v1/tickets/:project/:number/workflow-edits" => :member,
     "/api/v1/tickets/:project/:number/jobs/:job_id" => :member,
     # A command's log with its times, and the ticket's kept copies explored and downloaded: reads, for
     # every member and a project token of either access; a copy is reached only through its ticket
@@ -512,6 +515,9 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     # The warm build's clear (`Forge.Operator.clear_warm_build/2`), resolving its ticket off the
     # wire before it asks `:use`.
     {"operator/actions.ex", "clear-warm-build"} => :member,
+    # The own-workflow switch (`Forge.Operator.set_workflow_edits/3`), a person's act that asks `:use`
+    # on its ticket and refuses a token that is not a person's.
+    {"operator/actions.ex", "workflow-edits"} => :member,
 
     # A card's draft is the page's alone, the same as a question form's: nothing is written
     # until the form it sits in is submitted, and that submit carries its own guard.

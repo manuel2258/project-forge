@@ -575,7 +575,8 @@ defmodule Forge.Operator do
   def admit(%Project{} = project, actor, attrs) do
     {files, attrs} = Map.pop(attrs, :attachments)
 
-    with :ok <- allow(project, actor, :use, {:tickets, :write}),
+    with :ok <- admit_switch(attrs, actor),
+         :ok <- allow(project, actor, :use, {:tickets, :write}),
          {:ok, attrs} <- start_or_hold(attrs, actor),
          {:ok, ticket} <-
            attach(
@@ -592,6 +593,11 @@ defmodule Forge.Operator do
       {:ok, ticket}
     end
   end
+
+  # A ticket may be admitted with its switch on, and the switch is a person's: the same refusal as
+  # turning it on later (`set_workflow_edits/3`). Asking for it off, or not asking, asks nothing.
+  defp admit_switch(%{workflow_edits: true}, actor), do: person_only(actor)
+  defp admit_switch(_attrs, _actor), do: :ok
 
   # The version of the ticket's text the admission wrote: files attached to a ticket are attached to it.
   defp ticket_version(%Ticket{id: id}),
@@ -1070,6 +1076,34 @@ defmodule Forge.Operator do
     end
   end
 
+  @doc """
+  Turns on or off a ticket's switch for changing its own workflow (`Forge.Tickets.set_workflow_edits/4`,
+  `docs/design/own-workflow.md` § The switch). **Only a person turns it**: a person at the page, or
+  one of their own tokens holding Tickets *write* — never a job's token (granted or not), which
+  reaches no door that does, and never a project's token. Any member of the ticket's project may.
+  """
+  @spec set_workflow_edits(Ticket.t(), actor(), boolean()) :: {:ok, Ticket.t()} | {:error, term()}
+  def set_workflow_edits(%Ticket{} = ticket, actor, on?) when is_boolean(on?) do
+    with :ok <- person_only(actor),
+         :ok <- allow(ticket, actor, :use, {:tickets, :write}),
+         {:ok, changed} <- Tickets.set_workflow_edits(ticket, on?, Actor.of(actor), door(actor)) do
+      notify(changed)
+    end
+  end
+
+  # What the switch asks of whoever turns it: a person's own act. A job's token is refused whether or
+  # not it was granted more, and a project's token — which is nobody (`Guard.person_id/1`) — too.
+  defp person_only(%User{}), do: :ok
+  defp person_only(%Token{job_id: job_id}) when is_binary(job_id), do: {:error, :forbidden}
+
+  defp person_only(%Token{} = token),
+    do: if(Guard.person_id(token), do: :ok, else: {:error, :forbidden})
+
+  defp person_only(_nobody), do: {:error, :forbidden}
+
+  defp door(%User{}), do: "page"
+  defp door(%Token{}), do: "api"
+
   @doc "Changes a ticket's title (`Forge.Tickets.retitle/3`); a release's is refused."
   @spec retitle(Ticket.t(), actor(), String.t()) :: {:ok, Ticket.t()} | {:error, term()}
   def retitle(%Ticket{} = ticket, actor, title) when is_binary(title) do
@@ -1300,6 +1334,16 @@ defmodule Forge.Operator do
 
       merged
     end
+  end
+
+  @doc """
+  Merges a ticket conversation's whole branch into its ticket's branch, pressed by a member
+  (`Forge.Conversations.merge_into_ticket/2`, `docs/design/own-workflow.md`): only while the ticket's
+  switch is on, and the workflow at the new head is applied at once.
+  """
+  @spec merge_chat_into_ticket(Job.t(), User.t()) :: {:ok, map()} | {:error, term()}
+  def merge_chat_into_ticket(%Job{kind: :chat} = chat, %User{} = user) do
+    with :ok <- allow(chat, user, :use), do: Conversations.merge_into_ticket(chat, user)
   end
 
   ## Project settings — the admin's, not the member's

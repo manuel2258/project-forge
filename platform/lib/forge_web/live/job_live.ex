@@ -748,6 +748,7 @@ defmodule ForgeWeb.JobLive do
       capacity={@capacity}
       title={@ticket.title}
       subline={subline(@ticket, @job, @spec)}
+      subline_lead={ForgeWeb.TicketViews.own_workflow_lead(@ticket)}
       mark={job_mark(@job)}
       running={@job.status == :running}
       context={{@project.name, ~p"/projects/#{@project.name}"}}
@@ -819,7 +820,11 @@ defmodule ForgeWeb.JobLive do
   end
 
   defp job_page(assigns) do
-    assigns = assign(assigns, spent: spent(assigns.runs))
+    assigns =
+      assign(assigns,
+        spent: spent(assigns.runs),
+        push_refused: Forge.Events.push_refusal(assigns.job.id)
+      )
 
     ~H"""
     <div id="job-page" class="job-page">
@@ -849,6 +854,7 @@ defmodule ForgeWeb.JobLive do
           <.job_status :if={is_nil(@job.outcome)} status={@job.status} />
         </div>
         <.stop_control stoppable={stoppable?(@job, @ticket)} refusal={@stop_refusal} />
+        <ForgeWeb.TicketViews.push_refused :if={@push_refused} refused={@push_refused} />
 
         <%!-- **The turns a job used, not a ratio.** `job.turns` is the harness's `num_turns`
               summed over every invocation this job has had — a run the engine resumed after a

@@ -202,7 +202,13 @@ defmodule Forge.CommandsTest do
     test "runs the script from the pinned commit, not the one the agent edited", context do
       [job] = pending(context.ticket)
       assignment = FakeWorker.assign(job, context.worker)
-      FakeWorker.commit(assignment, ".forge/commands/build.sh", "#!/bin/sh\nexit 0\n")
+
+      # A job's own push of `.forge/` is refused while the ticket's switch is off (ticket 108,
+      # `docs/design/own-workflow.md` § The push rule), so the branch is edited the way a person's
+      # push edits it: the pinned script must still be the one the command runs.
+      commit_to(Forge.Projects.repo_path(context.project), context.ticket.branch, %{
+        ".forge/commands/build.sh" => "#!/bin/sh\nexit 0\n"
+      })
 
       written = %{"implementation.md" => "---\noutcome: done\n---\n# Done\n"}
       {:ok, _job} = FakeWorker.finish(assignment, "success", written: written)
@@ -210,7 +216,9 @@ defmodule Forge.CommandsTest do
       ticket = Tickets.get!(context.ticket.id)
       [build | _] = pending(ticket, :command) |> Enum.sort_by(& &1.attempt)
       assert Jobs.spec(build).command["script"] == @build
-      assert Jobs.spec(build).command["at"] == head(context.repo, ticket)
+
+      assert Jobs.spec(build).command["at"] ==
+               head(Forge.Projects.repo_path(context.project), ticket)
     end
 
     test "is assigned with a read-only token, a key for its log, and no credential", context do
@@ -304,6 +312,31 @@ defmodule Forge.CommandsTest do
       end
 
       assert Tickets.get!(ticket.id).state == "review_ready"
+    end
+
+    # A command batch ends a state as a job does: what the ticket's branch changed in its workflow
+    # while the commands ran is pinned before the edge out of `checking` is chosen
+    # (`docs/design/own-workflow.md` § When a change is read).
+    test "applies what the ticket's branch changed in its workflow when the batch is decided",
+         context do
+      {:ok, on} = Forge.Operator.set_workflow_edits(context.ticket, context.user, true)
+      ticket = implement(%{context | ticket: on})
+      assert ticket.state == "checking"
+
+      head =
+        commit_to(Forge.Projects.repo_path(context.project), ticket.branch, %{
+          ".forge/workflow.yml" =>
+            String.replace(@workflow, "ticket_tokens: 5M", "ticket_tokens: 6M")
+        })
+
+      for job <- pending(ticket, :command) do
+        {:ok, _job} = job |> FakeWorker.assign(context.worker) |> FakeWorker.finish_command(0)
+      end
+
+      done = Tickets.get!(ticket.id)
+      assert done.state == "review_ready"
+      assert done.workflow_commit == head
+      assert done.workflow_from == :branch
     end
 
     test "a command that ended with no status fails the batch", context do

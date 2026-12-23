@@ -25,6 +25,7 @@ defmodule Forge.Look.Setups do
     "snooze" => Forge.Look.Setups.Snooze,
     "jump" => Forge.Look.Setups.Jump,
     "ticket" => Forge.Look.Setups.Ticket,
+    "own_workflow" => Forge.Look.Setups.OwnWorkflow,
     "repo_file" => Forge.Look.Setups.RepoFile,
     "repo" => Forge.Look.Setups.Repo,
     "accounts" => Forge.Look.Setups.Accounts,

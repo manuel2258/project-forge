@@ -718,6 +718,44 @@ defmodule ForgeWeb.ChatViews do
             Merge into {@project.default_branch}
           </.button>
         </form>
+        <%!-- The second merge, into the ticket's own branch, while the ticket's switch is on
+              (`own-workflow.md` § A chat merges into the ticket): under Merge into main, a line
+              saying why when it is refused. --%>
+        <form
+          :if={@merge.into_ticket}
+          id="aside-merge-ticket-form"
+          phx-submit="decision:merge"
+          class="flex flex-col gap-2"
+        >
+          <input type="hidden" name="into" value="ticket" />
+          <p
+            :if={@merge.into_ticket.refusal}
+            id="aside-merge-ticket-refusal"
+            class="text-[12.5px] text-ink-2"
+          >
+            Not into {@merge.into_ticket.ticket.branch}: {@merge.into_ticket.refusal}.
+          </p>
+          <p
+            :if={@merge.into_ticket.conflict}
+            id="aside-merge-ticket-conflict"
+            class="text-[12.5px] text-danger"
+          >
+            It does not merge cleanly into {@merge.into_ticket.ticket.branch}: {Enum.join(
+              @merge.into_ticket.conflict,
+              ", "
+            )}.
+          </p>
+          <.button
+            type="submit"
+            variant="neutral"
+            size="md"
+            class="w-full"
+            disabled={@merge.into_ticket.refusal != nil or @merge.into_ticket.conflict != nil}
+            phx-disable-with="Merging…"
+          >
+            Merge into {@merge.into_ticket.ticket.branch}
+          </.button>
+        </form>
       </section>
 
       <.fact_list id="aside-facts" dense>

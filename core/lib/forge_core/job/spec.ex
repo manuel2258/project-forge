@@ -202,7 +202,14 @@ defmodule ForgeCore.Job.Spec do
     # when it resumes, string keys: `decision` (`"granted"` or `"refused"`), `granted` (what it
     # holds now, in words), `by` and `comment`. Filled at run time and never stored; nil for every
     # run that was not parked on a request.
-    access_decision: nil
+    access_decision: nil,
+    # Whether the ticket's jobs and chats may change its workflow, string keys, filled at run time
+    # and never stored: `on` (the switch, as it is when the run starts) and `branch` (the ticket's
+    # branch, which holds what they change). Nil reads as off, which is every run that was built
+    # before the switch and every one of a project chat (`docs/design/own-workflow.md` § What a job
+    # is told). The worker needs no protocol for it: it composes the preamble from it, and a worker
+    # that does not know the key only fails to grant the permission.
+    workflow_edits: nil
   ]
 
   @workflow_keys [
@@ -238,6 +245,7 @@ defmodule ForgeCore.Job.Spec do
           start: %{String.t() => term()} | nil,
           access: %{String.t() => String.t() | nil} | nil,
           access_decision: %{String.t() => String.t() | nil} | nil,
+          workflow_edits: %{String.t() => boolean() | String.t() | nil} | nil,
           ticket:
             %{number: pos_integer(), title: String.t(), ticket_type: String.t() | nil} | nil,
           state: String.t() | nil,
@@ -426,9 +434,17 @@ defmodule ForgeCore.Job.Spec do
       extension: extension_from_map(get.(:extension)),
       start: start_from_map(get.(:start)),
       access: words_from_map(get.(:access), ~w(reach may git granted_by)),
-      access_decision: words_from_map(get.(:access_decision), ~w(decision granted by comment))
+      access_decision: words_from_map(get.(:access_decision), ~w(decision granted by comment)),
+      workflow_edits: workflow_edits_from_map(get.(:workflow_edits))
     }
   end
+
+  # String keys whichever way it arrived; `on` a real boolean, so a stored `false` is not read as
+  # absent by `nested/2`'s `||`.
+  defp workflow_edits_from_map(nil), do: nil
+
+  defp workflow_edits_from_map(map),
+    do: %{"on" => nested(map, :on) == true, "branch" => nested(map, :branch)}
 
   # Every entry's keys present whichever way the spec arrived, so the manifest and the worker read
   # them by string and a spec built in memory renders as one read back from the row. Nil stays nil:
@@ -559,7 +575,21 @@ defmodule ForgeCore.Job.Spec do
 
     # Only a jump says so (`docs/design/job-prompt.md` § How the job arrived): no transition of the
     # workflow led here.
-    if nested(map, :jump) == true, do: Map.put(entered, "jump", true), else: entered
+    entered = if nested(map, :jump) == true, do: Map.put(entered, "jump", true), else: entered
+
+    # Only a run again of a state whose workflow change was not applied says so
+    # (`docs/design/own-workflow.md` § Running the state again): `commit`, `why`, `stays_on`.
+    case nested(map, :workflow_refused) do
+      nil ->
+        entered
+
+      refused ->
+        Map.put(entered, "workflow_refused", %{
+          "commit" => nested(refused, :commit),
+          "why" => nested(refused, :why),
+          "stays_on" => nested(refused, :stays_on)
+        })
+    end
   end
 
   defp budget_from_map(nil), do: nil

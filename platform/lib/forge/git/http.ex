@@ -38,7 +38,8 @@ defmodule Forge.Git.Http do
   # `HTTP_GIT_PROTOCOL` is what a web server hands `http-backend` for the client's `Git-Protocol`
   # header, which it turns into `GIT_PROTOCOL`: nothing here sets it, and nothing inherited may.
   @cleared ~w(FORGE_INTERNAL FORGE_ALLOWED_REF FORGE_ALLOWED_REFS FORGE_NO_REWRITE FORGE_REWRITABLE_REFS FORGE_TOKEN_ID FORGE_TICKET_ID FORGE_PROJECT
-              FORGE_GIT_TOKEN FORGE_GIT_URL HTTP_GIT_PROTOCOL)
+              FORGE_GIT_TOKEN FORGE_GIT_URL HTTP_GIT_PROTOCOL FORGE_WORKFLOW_FIXED_REF
+              FORGE_REFUSAL_FILE)
 
   # What a ticket token's repository answers to, and no more (`docs/design/tokens.md` § Git): the
   # three ways `upload-pack` can be told to serve an object no visible ref reaches, all off.
@@ -54,22 +55,22 @@ defmodule Forge.Git.Http do
     dir = Path.join(Forge.Jobs.data_dir(), "git-http")
     File.mkdir_p!(dir)
     stem = Path.join(dir, Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false))
-    paths = {stem <> ".in", stem <> ".out", stem <> ".err"}
+    paths = {stem <> ".in", stem <> ".out", stem <> ".err", stem <> ".refused"}
 
     try do
       run(conn, project, tail, token, paths)
     after
       # The response has been sent by then: send_file/5 completes before the conn is returned.
-      {in_path, out_path, err_path} = paths
-      Enum.each([in_path, out_path, err_path], &File.rm/1)
+      {in_path, out_path, err_path, refused_path} = paths
+      Enum.each([in_path, out_path, err_path, refused_path], &File.rm/1)
     end
   end
 
-  defp run(conn, project, tail, token, {in_path, out_path, err_path}) do
+  defp run(conn, project, tail, token, {in_path, out_path, err_path, refused_path}) do
     case capture_body(conn, in_path) do
       {:ok, conn, length} ->
         repo_path = Projects.repo_path(project)
-        env = env(conn, project, repo_path, tail, token, length)
+        env = env(conn, project, repo_path, tail, token, length, refused_path)
 
         {_out, status} =
           Forge.Git.spawn_cmd("sh", ["-c", script(), "forge-git", in_path, out_path, err_path],
@@ -78,6 +79,7 @@ defmodule Forge.Git.Http do
           )
 
         report(err_path, project, token)
+        report_refusal(refused_path, token)
 
         if status == 0 do
           record_pushes(conn, project, tail, token, repo_path, in_path)
@@ -131,7 +133,7 @@ defmodule Forge.Git.Http do
     end
   end
 
-  defp env(conn, project, repo_path, tail, token, length) do
+  defp env(conn, project, repo_path, tail, token, length, refused_path) do
     path_info = "/" <> Path.basename(repo_path) <> "/" <> Enum.join(tail, "/")
 
     # A ticket token is served protocol v0 only: v2 serves any object it is asked for, hidden refs
@@ -140,6 +142,7 @@ defmodule Forge.Git.Http do
     protocol = if ticket?, do: nil, else: header(conn, "git-protocol")
     cleared = Enum.map(if(ticket?, do: ["GIT_PROTOCOL" | @cleared], else: @cleared), &{&1, nil})
     access = Guard.git_access(token, project)
+    fixed = fixed_workflow_ref(conn, tail, project, token)
 
     set =
       [
@@ -172,12 +175,34 @@ defmodule Forge.Git.Http do
           {"FORGE_REWRITABLE_REFS", rewritable(token, project)},
           {"FORGE_TOKEN_ID", token.id},
           {"FORGE_TICKET_ID", token.ticket_id},
-          {"FORGE_PROJECT", project.name}
+          {"FORGE_PROJECT", project.name},
+          {"FORGE_WORKFLOW_FIXED_REF", fixed},
+          {"FORGE_REFUSAL_FILE", fixed && refused_path}
         ]
 
     # The cleared list comes first so a variable this request does set wins over its removal.
     Enum.uniq_by(Enum.reject(set, &(elem(&1, 1) == nil)) ++ cleared, &elem(&1, 0))
   end
+
+  # **A job's push may not change `.forge/` while its ticket's switch is off**
+  # (`docs/design/own-workflow.md` § The push rule): the ref `pre-receive` holds to it, or nil. Only a
+  # receive-pack request made with a job's token, of its own project, whose ticket's switch is read
+  # **now**, at the push, and not as it was when the job started. A person's token, the platform's own
+  # pushes (which are not requests here at all) and a job whose ticket is switched on get none.
+  defp fixed_workflow_ref(
+         %{method: "POST"},
+         ["git-receive-pack"],
+         %Project{id: project_id},
+         %Token{job_id: job_id, project_id: project_id, ticket_id: ticket_id}
+       )
+       when is_binary(job_id) and is_binary(ticket_id) do
+    case Forge.Repo.get(Ticket, ticket_id) do
+      %Ticket{workflow_edits: false, branch: branch} -> "refs/heads/" <> branch
+      _on_or_gone -> nil
+    end
+  end
+
+  defp fixed_workflow_ref(_conn, _tail, _project, _token), do: nil
 
   # **A ticket token sees only its tickets' branches and the default branch**
   # (`docs/design/tokens.md` § Git). Everything under `refs` is hidden from both services, then the
@@ -327,6 +352,36 @@ defmodule Forge.Git.Http do
         :ok
     end
   end
+
+  # What `pre-receive` wrote when it refused a push for changing `.forge/` (`workflow_fixed` in the
+  # hook): the count, then the first paths, NUL-separated. Recorded against the job, which is how its
+  # page and its ticket say why the run's work was lost (`job.push_refused`).
+  defp report_refusal(path, %Token{job_id: job_id, ticket_id: ticket_id} = token)
+       when is_binary(job_id) do
+    with {:ok, text} <- File.read(path),
+         [count | paths] <- String.split(text, <<0>>, trim: true),
+         {count, ""} <- Integer.parse(count) do
+      Forge.Events.append("job.push_refused", actor(token), %{
+        ticket_id: ticket_id,
+        job_id: job_id,
+        payload: %{
+          "ref" => token.ref,
+          # The `take` is an equivalent mutant: the hook writes the count and at most 30 paths, so
+          # nothing past 30 is here to drop. It is kept against a hook that writes more.
+          "paths" => paths |> Enum.take(30) |> Enum.map(&clean_path/1),
+          "count" => count
+        }
+      })
+    end
+
+    :ok
+  end
+
+  defp report_refusal(_path, _token), do: :ok
+
+  # A path is bytes to git: one that is not UTF-8 would make the event's JSON fail, and with it the
+  # record of why the push was refused.
+  defp clean_path(path), do: path |> String.replace_invalid() |> String.slice(0, 120)
 
   # Its own branch **of its own project**: another project's `ticket/<n>` is a different branch
   # with the same name, which a grant of *developer* over every project lets the job push to but

@@ -9,6 +9,10 @@
 #   FORGE_NO_REWRITE   set to 1 for a developer or admin credential: no non-fast-forward anywhere
 #   FORGE_REWRITABLE_REFS  the refs that exemption leaves out: a job's own branch, which it may
 #                      still squash though a grant has made its credential a developer's
+#   FORGE_WORKFLOW_FIXED_REF  the ticket branch a job's push may not change `.forge/` on, set only for a
+#                      job's token whose ticket's switch for changing its own workflow is off
+#                      (docs/design/own-workflow.md § The push rule); with FORGE_REFUSAL_FILE, where
+#                      a refusal writes the paths it names for the platform to record
 #   FORGE_INTERNAL     set to 1 only by the platform's own pushes (the merge, a release's tag, an update step's write to ticket/<n>), never
 #                      by anything on the network
 set -euo pipefail
@@ -43,6 +47,53 @@ may_rewrite() {
 deny() {
   echo "forge: $1" >&2
   exit 1
+}
+
+# **A job's push may not change `.forge/` while its ticket's switch is off.** Called for the one ref
+# FORGE_WORKFLOW_FIXED_REF names. A path may change in this push only to what the default branch
+# holds at that path, so a job's own merge of the default branch is never refused, and only what the
+# push itself changes is looked at, so `.forge/` changes already on the branch stay. Both lists come
+# from `diff-tree -r -z --no-renames --name-only` and their intersection is the refusal. A new branch
+# (old is zero) is measured from the default branch. The refusal prints up to 30 paths without the
+# `forge: ` prefix, so that they are not 30 rows of the platform's record, and writes the count and
+# the first 30 NUL-separated to FORGE_REFUSAL_FILE.
+workflow_fixed() {
+  local old=$1 new=$2 from path shown=0 count=0
+  local -a pushed=() against=() hit=()
+  local -A differs=()
+  from=$old
+  [ "$from" = "$zero" ] && from="refs/heads/$default"
+  # Both reads fail open (`|| true`): were the default branch missing, nothing would be refused. A
+  # hosted repository always has one, so this is documented in `own-workflow.md` § What it leaves alone.
+  mapfile -d '' -t pushed < <(git diff-tree -r -z --no-renames --name-only "$from" "$new" -- .forge 2> /dev/null || true)
+  [ ${#pushed[@]} -gt 0 ] || return 0
+  mapfile -d '' -t against < <(git diff-tree -r -z --no-renames --name-only "refs/heads/$default" "$new" -- .forge 2> /dev/null || true)
+  for path in "${against[@]}"; do differs[$path]=1; done
+  for path in "${pushed[@]}"; do
+    [ -n "${differs[$path]:-}" ] && hit+=("$path")
+  done
+  [ ${#hit[@]} -gt 0 ] || return 0
+
+  count=${#hit[@]}
+  echo "forge: this push changes $count path(s) under .forge/, and this ticket's workflow may not be changed (its switch is off):" >&2
+  for path in "${hit[@]}"; do
+    [ "$shown" -lt 30 ] || break
+    echo "  $(printf '%s' "$path" | LC_ALL=C tr -d '[:cntrl:]' | cut -c1-120)" >&2
+    shown=$((shown + 1))
+  done
+  [ "$count" -le 30 ] || echo "  ...and $((count - 30)) more" >&2
+  if [ -n "${FORGE_REFUSAL_FILE:-}" ]; then
+    {
+      printf '%s\0' "$count"
+      shown=0
+      for path in "${hit[@]}"; do
+        [ "$shown" -lt 30 ] || break
+        printf '%s\0' "$path"
+        shown=$((shown + 1))
+      done
+    } > "$FORGE_REFUSAL_FILE"
+  fi
+  deny "the whole push is refused: nothing is written"
 }
 
 # The branch tips this push writes, for the LFS check after the rules below have passed.
@@ -115,6 +166,10 @@ while read -r old new ref; do
     refs/heads/chat/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) : ;;
     *) deny "branches are ticket/<number> or chat/<id>; $ref is not" ;;
   esac
+
+  if [ -n "${FORGE_WORKFLOW_FIXED_REF:-}" ] && [ "$ref" = "$FORGE_WORKFLOW_FIXED_REF" ]; then
+    workflow_fixed "$old" "$new"
+  fi
 
   # A job may rewrite its own branch: it squashes, and a resume may amend. The record that an
   # approval attaches to is the changeset version's sha, not the ref, so a rewrite loses nothing

@@ -278,6 +278,15 @@ the ticket's branch is written by its jobs, and a chat writing the same ref woul
 muddy what the changeset means. A chat that wants its work on the ticket is a chat that produces
 a branch you merge.
 
+**Reversed for a ticket whose own-workflow switch is on** (ticket 108, `own-workflow.md` § A chat
+merges into the ticket): a person may press **Merge into `ticket/<n>`** on the page of a conversation
+about the ticket, which merges the chat's whole branch into the ticket's branch as a new `changeset`
+version authored by that person, and applies the workflow at the new head. The race this paragraph
+names is closed by refusing it, with nothing moved, while anything of the ticket is live — a workflow
+job, a command, another step chat — while the ticket is queued, merging or has an approval pending,
+when it is done or cancelled, and when the merge conflicts. The chat is not ended by it and its branch
+is kept; the merge into the default branch stays offered beside it.
+
 **A chat's branch merges from the chat's own page.** That page is shaped like a ticket's: the
 conversation, and beside it the diff of `chat/<id>` against the default branch, with a merge
 affordance — in the redesign a **neutral** decision row, because nobody is waiting on a chat's
@@ -499,6 +508,13 @@ ticket chat is given for a refused move.
   commit the chat is ended with reason `accepted`, which ends a conversation as `closed` does:
   its branch is abandoned and the machine released. One whose machine was released is accepted the
   same way.
+- **A merge into the ticket mid-step** (ticket 108, `own-workflow.md`): while the ticket's switch is on, a
+  step chat may merge its branch into `ticket/<n>` as any ticket chat may, and it is the one exception to
+  *nothing changes the pin while something is live on the ticket*. **Accept then leaves the step on the
+  workflow the ticket has by then**: the outcomes offered and their edges are the new workflow's, and
+  `Engine.accept/5` re-reads the ticket and refuses `:workflow_changed` when the pin it locks differs
+  from the one the person was shown. A change that cannot be applied sticks the ticket in the step, and
+  the chat stays open to fix it.
 - **Cancel and restore.** Cancelling the ticket stops a live step chat with reason `cancelled`
   (`Conversations.cancel_step/2`), its branch kept. That is not an ending: restoring the ticket
   leaves the conversation one a message carries on. While the ticket is cancelled a send is

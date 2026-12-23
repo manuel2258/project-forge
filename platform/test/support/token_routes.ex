@@ -73,6 +73,9 @@ defmodule ForgeWeb.TokenRoutes do
       {:post, "/api/v1/tickets/:project/:number/hand-back"} => route({:tickets, :write}),
       {:post, "/api/v1/tickets/:project/:number/keep-work"} => route({:tickets, :write}),
       {:post, "/api/v1/tickets/:project/:number/clear-warm-build"} => route({:builds, :write}),
+      # A person's own act: a project's token is refused here, and a job's by the operation.
+      {:post, "/api/v1/tickets/:project/:number/workflow-edits"} =>
+        route({:tickets, :write}, person: true),
       {:post, "/api/v1/tickets/:project/:number/title"} => route({:tickets, :write}),
       {:post, "/api/v1/tickets/:project/:number/milestone"} => route({:tickets, :write}),
       {:post, "/api/v1/tickets/:project/:number/move"} => route({:tickets, :write}),

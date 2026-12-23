@@ -34,6 +34,19 @@ defmodule Forge.Tickets.Ticket do
     field :workflow, :map
     field :workflow_commit, :string
     field :ticket_type, :string
+
+    # Whether the ticket's jobs and chats may change its workflow, which only a person turns
+    # (`docs/design/own-workflow.md`). Off for every ticket that never had it on.
+    field :workflow_edits, :boolean, default: false
+
+    # Where the pin was read from: the default branch (or what the platform reads the way admission
+    # does) or the ticket's own branch. The merge guard follows this and not the switch.
+    field :workflow_from, Ecto.Enum, values: [:default, :branch], default: :default
+
+    # The names of the secrets the workflow of the last pin from the default branch hands out, kept
+    # from the first pin read from the branch on and nil while the pin is the default branch's own.
+    field :baseline_secrets, {:array, :string}
+
     field :state, :string
     field :status, Ecto.Enum, values: [:active, :stuck, :done, :cancelled], default: :active
     field :usage, :integer, default: 0
@@ -101,7 +114,8 @@ defmodule Forge.Tickets.Ticket do
       :held_at,
       :held_entry,
       :milestone_id,
-      :position
+      :position,
+      :workflow_edits
     ])
     |> validate_required([
       :project_id,
@@ -124,8 +138,19 @@ defmodule Forge.Tickets.Ticket do
   """
   def repin_changeset(ticket, attrs) do
     ticket
-    |> cast(attrs, [:workflow, :workflow_commit])
-    |> validate_required([:workflow, :workflow_commit])
+    |> cast(attrs, [:workflow, :workflow_commit, :workflow_from, :baseline_secrets])
+    |> validate_required([:workflow, :workflow_commit, :workflow_from])
+    |> check_constraint(:baseline_secrets, name: :tickets_baseline_follows_branch_pin)
+  end
+
+  @doc """
+  Changeset for a person turning the switch (`Forge.Tickets.set_workflow_edits/4`), and nothing
+  else.
+  """
+  def workflow_edits_changeset(ticket, attrs) do
+    ticket
+    |> cast(attrs, [:workflow_edits])
+    |> validate_required([:workflow_edits])
   end
 
   @doc """
@@ -147,6 +172,9 @@ defmodule Forge.Tickets.Ticket do
     ticket
     |> cast(attrs, [:workflow, :workflow_commit, :base_commit])
     |> validate_required([:workflow, :workflow_commit, :base_commit])
+    # Read from the default branch, as admission reads it: nothing it pins is the ticket's own.
+    |> put_change(:workflow_from, :default)
+    |> put_change(:baseline_secrets, nil)
   end
 
   @doc "Changeset for the hold: `held_at`, what waits on it, and nothing else."

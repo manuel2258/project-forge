@@ -45,6 +45,9 @@ defmodule ForgeWeb.Api.TicketController do
     clear_warm_build: {:builds, :write},
     title: {:tickets, :write},
     milestone: {:tickets, :write},
+    # A person's own act: a job's token and a project's are refused here and again by
+    # `Operator.set_workflow_edits/3` (`docs/design/own-workflow.md` § Who turns the switch).
+    workflow_edits: {:person, {:tickets, :write}},
     move: {:tickets, :write},
     accept_proposal: {:tickets, :write},
     decline_proposal: {:tickets, :write}
@@ -192,7 +195,8 @@ defmodule ForgeWeb.Api.TicketController do
       outside_work: outside_work(params),
       start_commit: params["start_commit"],
       via: :api,
-      milestone_id: params["milestone_id"]
+      milestone_id: params["milestone_id"],
+      workflow_edits: workflow_edits(params)
     }
 
     with %{} = project <- Projects.by_name(name) || {:error, :not_found},
@@ -206,6 +210,11 @@ defmodule ForgeWeb.Api.TicketController do
   defp on_hold(%{"on_hold" => value}) when value in [true, "true"], do: true
   defp on_hold(%{"on_hold" => value}) when value in [false, "false"], do: false
   defp on_hold(_params), do: nil
+
+  # The switch a ticket is admitted with (`docs/design/own-workflow.md`): `true` turns it on, and
+  # anything else is not asking. `Operator.admit/3` refuses it to anyone but a person.
+  defp workflow_edits(%{"workflow_edits" => value}) when value in [true, "true"], do: true
+  defp workflow_edits(_params), do: nil
 
   # Outside work is opened in place of a start or a hold (`docs/design/outside-work.md`): `true`
   # asks for it, and anything else is not asking.
@@ -642,6 +651,12 @@ defmodule ForgeWeb.Api.TicketController do
     do: respond(conn, Operator.set_milestone(conn.assigns.ticket, Reach.actor(conn), id))
 
   def milestone(_conn, _params), do: {:error, {:bad_request, "milestone_id is an id or null"}}
+
+  # The switch that lets the ticket's own jobs change its workflow: `{"on": true | false}`.
+  def workflow_edits(conn, %{"on" => on}) when is_boolean(on),
+    do: respond(conn, Operator.set_workflow_edits(conn.assigns.ticket, Reach.actor(conn), on))
+
+  def workflow_edits(_conn, _params), do: {:error, {:bad_request, "on is true or false"}}
 
   # `to` is `top`, `up`, `down` or `bottom`; `before` is the number of a ticket in the same order.
   # **A `before` outside the token's reach answers as one that does not exist**, `:not_in_order`:

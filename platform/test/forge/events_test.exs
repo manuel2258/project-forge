@@ -113,6 +113,86 @@ defmodule Forge.EventsTest do
     refute Events.summary(%{hibernated | payload: %{"reason" => "cancelled"}}) =~ "update"
   end
 
+  # What the ticket's own workflow adds to a ticket's story (`docs/design/own-workflow.md` § Events).
+  test "the events of a ticket's own workflow are said in words" do
+    on = %Event{type: "ticket.workflow_edits", payload: %{"on" => true, "via" => "page"}}
+    off = %Event{type: "ticket.workflow_edits", payload: %{"on" => false, "via" => "page"}}
+
+    assert Events.summary(on) =~ "switched on"
+    assert Events.summary(off) =~ "switched off"
+
+    sha = String.duplicate("a", 40)
+    other = String.duplicate("b", 40)
+
+    from_branch = %Event{
+      type: "ticket.repinned",
+      actor: %{"kind" => "system"},
+      payload: %{"from" => sha, "to" => other, "branch" => "ticket/7"}
+    }
+
+    assert Events.summary(from_branch) =~ "read from ticket/7"
+
+    plain = %Event{
+      type: "ticket.repinned",
+      actor: %{"kind" => "user"},
+      payload: %{"from" => sha, "to" => other}
+    }
+
+    refute Events.summary(plain) =~ "read from"
+
+    merged = %Event{
+      type: "chat.merged_into_ticket",
+      payload: %{"from" => sha, "to" => other, "kind" => "merged"}
+    }
+
+    assert Events.summary(merged) =~ "merged into the ticket's branch (merged)"
+
+    paths = for i <- 1..30, do: ".forge/commands/c#{i}.sh"
+    refused = %Event{type: "job.push_refused", payload: %{"paths" => paths, "count" => 35}}
+
+    assert Events.summary(refused) =~ "changed 35 path(s) under .forge/"
+    assert Events.summary(refused) =~ "and 32 more"
+    assert Events.summary(refused) =~ "c3.sh"
+    refute Events.summary(refused) =~ "c4.sh"
+
+    three = %Event{
+      type: "job.push_refused",
+      payload: %{"paths" => Enum.take(paths, 3), "count" => 3}
+    }
+
+    refute Events.summary(three) =~ "more"
+
+    # Each path is cut at 120 characters.
+    long = ".forge/" <> String.duplicate("x", 200)
+    cut = %Event{type: "job.push_refused", payload: %{"paths" => [long], "count" => 1}}
+
+    assert Events.summary(cut) =~ String.slice(long, 0, 120)
+    refute Events.summary(cut) =~ String.slice(long, 0, 121)
+  end
+
+  test "push_refusal/1 is the newest refusal of the job's push, and nil with none" do
+    ticket = ticket_fixture()
+    job = job_fixture(%{ticket: ticket})
+    assert Events.push_refusal(job.id) == nil
+
+    {:ok, _first} =
+      Events.append("job.push_refused", {:job, job.id}, %{
+        ticket_id: ticket.id,
+        job_id: job.id,
+        payload: %{"paths" => ["a"], "count" => 1}
+      })
+
+    {:ok, _second} =
+      Events.append("job.push_refused", {:job, job.id}, %{
+        ticket_id: ticket.id,
+        job_id: job.id,
+        payload: %{"paths" => ["b"], "count" => 1}
+      })
+
+    assert %{"paths" => ["b"]} = Events.push_refusal(job.id)
+    assert Events.push_refusal(Ecto.UUID.generate()) == nil
+  end
+
   # A usage limit and a swap of credentials (`docs/design/ui.md` § Activity): in words, and naming
   # nobody. The credential's id, name and owner are in the payload and on no member's Activity.
   describe "summary/1 of a usage limit and a swap of credentials" do

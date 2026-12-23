@@ -7,7 +7,20 @@ defmodule Forge.Engine do
   import Ecto.Query, only: [from: 2]
 
   alias Ecto.Multi
-  alias Forge.{Actor, Artifacts, Events, Jobs, Merge, MergeQueue, ReleaseRecords, Repo, Tickets}
+
+  alias Forge.{
+    Actor,
+    Artifacts,
+    Events,
+    Jobs,
+    Merge,
+    MergeQueue,
+    OwnWorkflow,
+    ReleaseRecords,
+    Repo,
+    Tickets
+  }
+
   alias Forge.Events.Event
   alias Forge.Jobs.{Extension, Extensions, Job, Start}
   alias Forge.MergeQueue.Entry
@@ -20,21 +33,101 @@ defmodule Forge.Engine do
 
   @taken_out_reason "taken out of the merge queue: choose how it goes on"
 
-  @doc "Runs `put_after_job/4` in its own transaction."
+  @doc """
+  Runs `put_job_end/5` in its own transaction: what follows a finished job, after the workflow change
+  it left on the ticket's branch is applied when the ticket's switch is on
+  (`docs/design/own-workflow.md` § When a change is read).
+  """
   @spec after_job(Ticket.t(), Job.t(), String.t()) :: {:ok, Ticket.t()} | {:error, term()}
   def after_job(%Ticket{} = ticket, %Job{} = job, outcome) do
     Multi.new()
-    |> put_after_job(ticket, job, outcome)
+    |> put_job_end(ticket, job, outcome, own_change(ticket))
     |> Repo.transaction()
     |> case do
       {:ok, changes} ->
-        moved = Map.get(changes, :ticket, ticket)
+        moved = moved(changes, ticket)
         {:ok, entered(ticket, moved)}
 
       {:error, step, reason, _} ->
         {:error, {step, reason}}
     end
   end
+
+  # The ticket as the transaction left it: moved by the edge, else by the re-pin alone, else as it was.
+  defp moved(changes, %Ticket{} = ticket),
+    do: Map.get(changes, :ticket) || Map.get(changes, :repin) || ticket
+
+  # What the ticket's own branch changed in its workflow, read before the transaction that applies it
+  # (`Forge.OwnWorkflow` reads git and never holds a lock): nil when the switch is off, which is
+  # every ticket that never had it on. `at` is the head to read, nil for the branch's own.
+  @doc false
+  @spec own_change(Ticket.t(), String.t() | nil) :: nil | OwnWorkflow.result()
+  def own_change(ticket, at \\ nil)
+
+  def own_change(%Ticket{workflow_edits: true} = ticket, at) do
+    case OwnWorkflow.prepare(ticket, at: at) do
+      :none -> nil
+      result -> result
+    end
+  end
+
+  def own_change(%Ticket{}, _at), do: nil
+
+  @doc """
+  Adds what follows a finished job to `multi`, **after** the change it left in its ticket's workflow
+  is applied, so the edge out of its state is chosen on the workflow the ticket then has
+  (`docs/design/own-workflow.md` § When a change is read): `own` is `own_change/2`'s answer, read
+  before the transaction. Under the ticket's lock the switch and the pin are read again, and a change
+  prepared against anything else is not applied; a job whose ticket moved on applies nothing, as it
+  decides nothing. A change that cannot be applied sticks the ticket in the job's state, on its last
+  good workflow, with the job and its outcome kept for when a change does apply. With no change
+  (`own` nil) the edge is chosen all the same on the row read under the lock, never on `ticket`, which
+  may have been read before a branch pin was written.
+  """
+  @spec put_job_end(Multi.t(), Ticket.t(), Job.t(), String.t(), nil | OwnWorkflow.result()) ::
+          Multi.t()
+  def put_job_end(multi, %Ticket{id: id}, %Job{} = job, outcome, own) do
+    key = {:own, id}
+
+    multi
+    |> Multi.run(key, fn repo, _changes -> {:ok, lock_ticket(repo, id)} end)
+    |> Multi.merge(fn changes -> put_own(Map.fetch!(changes, key), job, outcome, own) end)
+  end
+
+  defp lock_ticket(repo, ticket_id),
+    do: repo.one!(from(t in Ticket, where: t.id == ^ticket_id, lock: "FOR UPDATE"))
+
+  # The edge is chosen on the row read under the lock, never on the one read before it: a chat's
+  # merge into the ticket or a person's Re-pin may have written a branch pin between the two, and the
+  # workflow of the row before it has no merge guard (`docs/design/own-workflow.md` § The merge guard).
+  defp put_own(%Ticket{} = locked, %Job{} = job, outcome, own) do
+    if own_current?(locked, own) and locked.state == job.state and locked.status == :active,
+      do: put_own_step(own, locked, job, outcome),
+      else: put_after_job(Multi.new(), locked, job, outcome)
+  end
+
+  defp put_own_step({:apply, prepared}, locked, job, outcome) do
+    Multi.new()
+    |> put_repin(locked, prepared, :system, job.id)
+    |> Multi.merge(fn %{repin: repinned} ->
+      put_after_job(Multi.new(), repinned, job, outcome)
+    end)
+  end
+
+  defp put_own_step({:refuse, refusal}, locked, job, outcome) do
+    facts = OwnWorkflow.stop_facts(refusal, locked, %{"job_id" => job.id, "outcome" => outcome})
+    put_stuck(Multi.new(), locked, OwnWorkflow.reason(refusal), {:workflow_refused, facts})
+  end
+
+  # A change was prepared against a pin with the switch on; it is applied only if both still hold
+  # under the lock.
+  defp own_current?(
+         %Ticket{workflow_edits: true, workflow_commit: pinned},
+         {_kind, %{against: pinned}}
+       ),
+       do: true
+
+  defp own_current?(%Ticket{}, _own), do: false
 
   # A transition the engine took by itself may land in a state with an entry action, exactly as
   # one a person approved may.
@@ -51,7 +144,11 @@ defmodule Forge.Engine do
   `resume_placement/2` can find the tickets that an arrival — an assignment, a template enabled or
   edited, a machine offering more — may have unblocked.
   """
-  @spec stick(Ticket.t(), String.t(), :placement | {:branch_moved, map()} | nil) ::
+  @spec stick(
+          Ticket.t(),
+          String.t(),
+          :placement | {:branch_moved | :workflow_refused, map()} | nil
+        ) ::
           {:ok, Ticket.t()} | {:error, term()}
   def stick(%Ticket{} = ticket, reason, cause \\ nil) do
     # Locked and re-read: the scheduler decides to stick from a ticket it read earlier, and one
@@ -1047,6 +1144,9 @@ defmodule Forge.Engine do
   `inspect/1`, and each surface draws the sentence as text.
   """
   @spec refusal(term()) :: String.t() | nil
+  def refusal(:workflow_changed),
+    do: "the ticket's workflow changed while you were reading it; read the step again"
+
   def refusal({:unknown_state, to}), do: "the workflow has no state called #{quoted(to)}"
 
   def refusal({:missing_input, [_ | _] = needs}) do
@@ -2277,7 +2377,11 @@ defmodule Forge.Engine do
          {:ok, pushed} <- record_push(fresh, actor) do
       opts = Keyword.put(opts, :start, start)
 
-      Repo.transaction(fn -> close_and_move(id, actor, opts, pushed) end)
+      # With the switch on, the workflow at the head handed back is read here, before any lock, and
+      # applied inside the transaction as a job's end applies it (`docs/design/own-workflow.md`).
+      own = own_change(fresh, pushed.head)
+
+      Repo.transaction(fn -> close_and_move(id, actor, opts, pushed, own) end)
       |> case do
         {:ok, moved} ->
           MergeQueue.kick(moved.project_id)
@@ -2291,18 +2395,69 @@ defmodule Forge.Engine do
   end
 
   # Phase two, inside one transaction: a refusal anywhere rolls the whole of it back.
-  defp close_and_move(id, actor, opts, pushed) do
+  defp close_and_move(id, actor, opts, pushed, own) do
     allow = Keyword.get(opts, :allow, fn -> :ok end)
 
     with {:ok, locked} <- lock_taken(Repo, id),
          {:ok, :allowed} <- allowed(allow),
          to = Keyword.get(opts, :to) || locked.state,
          {:ok, :allowed} <- allowed_move(opts, to, locked),
-         {:ok, cleared} <- close_takeover(locked, actor, to, pushed, opts),
-         {:ok, moved} <- move_back(cleared, locked, to, actor, opts) do
+         skipped = own_skipped(locked, own),
+         {:ok, cleared} <- close_takeover(locked, actor, to, pushed, opts, skipped),
+         {:ok, applied} <- put_own_back(cleared, own, skipped, actor),
+         {:ok, moved} <- move_on(applied, locked, to, actor, opts) do
       moved
     else
       {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  # A change that cannot be applied sticks the ticket where it is and the hand-back's move is not made:
+  # a person repairs the workflow and moves it on (`docs/design/own-workflow.md` § When a change is read).
+  defp move_on({:stuck, %Ticket{} = stuck}, _locked, _to, _actor, _opts), do: {:ok, stuck}
+
+  defp move_on({:open, %Ticket{} = ticket}, locked, to, actor, opts),
+    do: move_back(ticket, locked, to, actor, opts)
+
+  # Why a prepared change is not applied by this hand-back, said on `ticket.handed_back`: an approval
+  # is waiting, whose edge the new workflow may not have, or the ticket is queued to merge.
+  defp own_skipped(_locked, nil), do: nil
+
+  defp own_skipped(%Ticket{} = locked, _own) do
+    cond do
+      is_map(locked.pending_transition) -> "an approval is pending"
+      MergeQueue.queued?(locked) -> "the ticket is in the merge queue"
+      true -> nil
+    end
+  end
+
+  defp put_own_back(%Ticket{} = cleared, own, skipped, actor) do
+    if is_nil(own) or skipped != nil or not own_current?(cleared, own) do
+      {:ok, {:open, cleared}}
+    else
+      apply_own_back(cleared, own, actor)
+    end
+  end
+
+  defp apply_own_back(cleared, {:apply, prepared}, actor) do
+    Multi.new()
+    |> put_repin(cleared, prepared, actor)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{repin: repinned}} -> {:ok, {:open, repinned}}
+      {:error, _step, reason, _changes} -> {:error, reason}
+    end
+  end
+
+  defp apply_own_back(cleared, {:refuse, refusal}, _actor) do
+    facts = OwnWorkflow.stop_facts(refusal, cleared)
+
+    Multi.new()
+    |> put_stuck(cleared, OwnWorkflow.reason(refusal), {:workflow_refused, facts})
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{ticket: stuck}} -> {:ok, {:stuck, stuck}}
+      {:error, _step, reason, _changes} -> {:error, reason}
     end
   end
 
@@ -2405,7 +2560,7 @@ defmodule Forge.Engine do
 
   # Phase two's first half: the hand-back's half of the row, the hold cleared (kept for a release,
   # which replays what waited under it) and the event.
-  defp close_takeover(%Ticket{} = locked, actor, to, pushed, opts) do
+  defp close_takeover(%Ticket{} = locked, actor, to, pushed, opts, skipped) do
     keep_hold? = to == locked.state and not (locked.status == :stuck and retryable?(locked))
     back = Actor.columns(actor)
 
@@ -2434,15 +2589,17 @@ defmodule Forge.Engine do
     |> Multi.update(:ticket, Ticket.takeover_changeset(locked, cleared))
     |> Events.log(:handed_back_event, "ticket.handed_back", actor, %{
       ticket_id: locked.id,
-      payload: %{
-        "from" => locked.state,
-        "to" => to,
-        "via" => attrs.back_via,
-        "note" => attrs.note,
-        "head" => pushed.head,
-        "commits" => pushed.commits,
-        "version_id" => pushed.version_id
-      }
+      payload:
+        %{
+          "from" => locked.state,
+          "to" => to,
+          "via" => attrs.back_via,
+          "note" => attrs.note,
+          "head" => pushed.head,
+          "commits" => pushed.commits,
+          "version_id" => pushed.version_id
+        }
+        |> put_workflow_skipped(skipped)
     })
     |> Repo.transaction()
     |> case do
@@ -2451,6 +2608,10 @@ defmodule Forge.Engine do
       {:error, _step, reason, _changes} -> {:error, reason}
     end
   end
+
+  # A workflow change prepared for the hand-back and left for later says why.
+  defp put_workflow_skipped(payload, nil), do: payload
+  defp put_workflow_skipped(payload, why), do: Map.put(payload, "workflow_not_applied", why)
 
   defp move_back(%Ticket{} = cleared, %Ticket{state: state}, to, actor, opts) when to == state do
     cond do
@@ -2480,6 +2641,22 @@ defmodule Forge.Engine do
   end
 
   def branch_moved_stop(%Ticket{}), do: nil
+
+  @doc """
+  The ticket's current refused-change stop: the payload of its latest `ticket.stuck` when the ticket
+  is stuck and that event's cause is `workflow_refused` (`commit`, `code`, `why`, `secret`,
+  `stays_on` and, from a job's end, `job_id` and `outcome`), else nil
+  (`docs/design/own-workflow.md` § A change that cannot be applied).
+  """
+  @spec workflow_refused_stop(Ticket.t()) :: map() | nil
+  def workflow_refused_stop(%Ticket{status: :stuck} = ticket) do
+    case latest_stick(ticket) do
+      %{"cause" => "workflow_refused"} = payload -> payload
+      _other -> nil
+    end
+  end
+
+  def workflow_refused_stop(%Ticket{}), do: nil
 
   @doc """
   Keeps the work of the job a moved-branch stop names (`docs/design/outside-work.md` § Keeping the
@@ -2516,12 +2693,14 @@ defmodule Forge.Engine do
          {:ok, stop} <- stop_for(fresh, job_id),
          {:ok, kept} <- kept_commit(fresh, stop, job_id),
          {:ok, merged} <- merge_kept(fresh, kept, job_id) do
-      record_kept(fresh, {actor, allow, via(opts, actor)}, {stop, job_id, merged})
+      # The kept work may carry a workflow change, which applies as a job's end applies it.
+      own = own_change(fresh, merged.to)
+      record_kept(fresh, {actor, allow, via(opts, actor)}, {stop, job_id, merged, own})
     end
   end
 
   # The record, once the git work is done: one transaction that re-reads the stop under the lock.
-  defp record_kept(%Ticket{id: id} = fresh, {actor, allow, via}, {stop, job_id, merged}) do
+  defp record_kept(%Ticket{id: id} = fresh, {actor, allow, via}, {stop, job_id, merged, own}) do
     Multi.new()
     |> Multi.run(:locked, fn repo, _changes -> lock_stuck(repo, id) end)
     |> Multi.run(:allowed, fn _repo, _changes -> allowed(allow) end)
@@ -2531,7 +2710,7 @@ defmodule Forge.Engine do
         else: {:error, :stale_stop}
     end)
     |> Multi.merge(fn %{locked: locked} ->
-      put_kept(locked, actor, stop, job_id, merged, via)
+      put_kept(locked, actor, stop, job_id, {merged, own}, via)
     end)
     |> Repo.transaction()
     |> case do
@@ -2607,7 +2786,7 @@ defmodule Forge.Engine do
     end
   end
 
-  defp put_kept(%Ticket{} = locked, actor, stop, job_id, merged, via) do
+  defp put_kept(%Ticket{} = locked, actor, stop, job_id, {merged, own}, via) do
     job = Repo.get!(Job, job_id)
     outcome = stop["outcome"]
 
@@ -2629,14 +2808,70 @@ defmodule Forge.Engine do
     # `changeset` diffed from `base_commit` of the struct it is built from, and `put_base/5` above
     # wrote the new base to the row only (`Forge.Jobs` does the same with `moved_base/2`).
     |> Multi.merge(fn changes ->
-      put_kept_next(base_moved(locked, changes[:base]), actor, job, outcome)
+      put_kept_own(base_moved(locked, changes[:base]), own, actor, job, outcome)
     end)
   end
 
-  defp base_moved(%Ticket{} = ticket, nil), do: ticket
+  # The change the kept work carried, applied before what follows it is chosen, or the ticket stuck on it.
+  defp put_kept_own(%Ticket{} = ticket, own, actor, job, outcome) do
+    cond do
+      is_nil(own) or not own_current?(ticket, own) ->
+        put_kept_next(ticket, actor, job, outcome)
 
-  defp base_moved(%Ticket{} = ticket, %Ticket{base_commit: base}),
+      match?({:apply, _}, own) ->
+        {:apply, prepared} = own
+
+        Multi.new()
+        |> put_repin(ticket, prepared, actor, job.id)
+        |> Multi.merge(fn %{repin: repinned} -> put_kept_next(repinned, actor, job, outcome) end)
+
+      true ->
+        {:refuse, refusal} = own
+
+        facts =
+          OwnWorkflow.stop_facts(refusal, ticket, %{"job_id" => job.id, "outcome" => outcome})
+
+        put_stuck(Multi.new(), ticket, OwnWorkflow.reason(refusal), {:workflow_refused, facts})
+    end
+  end
+
+  @doc false
+  @spec base_moved(Ticket.t(), Ticket.t() | nil) :: Ticket.t()
+  def base_moved(%Ticket{} = ticket, nil), do: ticket
+
+  def base_moved(%Ticket{} = ticket, %Ticket{base_commit: base}),
     do: %{ticket | base_commit: base}
+
+  @doc """
+  Adds to `multi` what a chat's merge into the ticket does to the workflow
+  (`docs/design/own-workflow.md` § A chat merges into the ticket): applies `own`, the change read at
+  the new head (`own_change/2`), by the person's name, or sticks the ticket on it — in the state it is
+  in, with no job and no outcome to defer. A change applied to a ticket stuck on an earlier refusal ends
+  that stop (`put_unstick_applied/4`). Nothing when there is no change, or when the switch or the pin
+  is no longer what it was read against.
+  """
+  @spec put_own_merge(Multi.t(), Ticket.t(), nil | OwnWorkflow.result(), Forge.Actor.t()) ::
+          Multi.t()
+  def put_own_merge(multi, %Ticket{} = locked, own, actor) do
+    cond do
+      is_nil(own) or not own_current?(locked, own) ->
+        multi
+
+      match?({:apply, _}, own) ->
+        {:apply, prepared} = own
+
+        multi
+        |> put_repin(locked, prepared, actor)
+        |> Multi.merge(fn %{repin: repinned} ->
+          put_unstick_applied(Multi.new(), locked, repinned, actor)
+        end)
+
+      true ->
+        {:refuse, refusal} = own
+        facts = OwnWorkflow.stop_facts(refusal, locked)
+        put_stuck(multi, locked, OwnWorkflow.reason(refusal), {:workflow_refused, facts})
+    end
+  end
 
   # What follows a kept job's work: its own outcome, as `put_after_job/4` takes it from an active
   # ticket, or — a run with no outcome — the state again. `put_after_job/4` and `put_retry/3` each
@@ -2749,6 +2984,9 @@ defmodule Forge.Engine do
   end
 
   defp put_retry(%Ticket{} = locked, actor, opts) do
+    # Read while the ticket is still stuck: a run again after a refused change is told why
+    # (`docs/design/own-workflow.md` § Running the state again).
+    refused = workflow_refused_stop(locked)
     workflow = Tickets.workflow(locked)
     left = Spend.ticket_remaining(locked, workflow)
     need = Extensions.restart_need(workflow, locked.state)
@@ -2804,12 +3042,22 @@ defmodule Forge.Engine do
         ticket,
         workflow,
         ticket.state,
-        again(ticket, restart.note),
+        refused_arrival(again(ticket, restart.note), refused, ticket),
         false,
         restart_id: restart.id,
         start: Start.person_request(choice, Start.request(:fresh, :person), actor)
       )
     end)
+  end
+
+  # The arrival the run again is told, with the refused change added when the stop was one — and an
+  # earlier run's copy of one removed, which the arrival it was read from carries on.
+  defp refused_arrival(nil, nil, _ticket), do: nil
+  defp refused_arrival(entered, nil, _ticket), do: Map.delete(entered, "workflow_refused")
+
+  defp refused_arrival(entered, stop, %Ticket{state: state}) do
+    (entered || %{"from" => state, "by" => "person", "comment" => nil})
+    |> Map.put("workflow_refused", Map.take(stop, ["commit", "why", "stays_on"]))
   end
 
   # What a person asked of how a state run again begins, read under the lock: the word, and that a
@@ -3033,18 +3281,19 @@ defmodule Forge.Engine do
   """
   @spec repin(Ticket.t(), String.t()) :: {:ok, Ticket.t()} | {:error, term()}
   def repin(%Ticket{} = ticket, user_id) do
-    with {:ok, prepared} <- Tickets.prepare_repin(Forge.Projects.get!(ticket.project_id), ticket) do
+    with {:ok, prepared} <- repin_read(ticket) do
+      actor = actor(user_id)
+
       Multi.new()
       |> Multi.run(:open, fn repo, _changes -> lock_open(repo, ticket.id, :not_repinnable) end)
       |> Multi.run(:repinnable, fn _repo, %{open: open} -> repinnable(open, prepared) end)
-      |> Multi.merge(fn %{open: open} ->
-        put_repin(Multi.new(), open, prepared, actor(user_id))
-      end)
+      |> Multi.merge(fn %{open: open} -> put_repin_unstick(open, prepared, actor) end)
       |> Repo.transaction()
       |> case do
-        {:ok, %{repin: ticket}} ->
-          Events.notify(ticket.id)
-          {:ok, ticket}
+        {:ok, changes} ->
+          moved = moved(changes, ticket)
+          Events.notify(moved.id)
+          {:ok, entered(ticket, moved)}
 
         {:error, _step, reason, _changes} ->
           {:error, reason}
@@ -3052,23 +3301,157 @@ defmodule Forge.Engine do
     end
   end
 
+  defp put_repin_unstick(open, prepared, actor) do
+    Multi.new()
+    |> put_repin(open, prepared, actor)
+    |> Multi.merge(fn %{repin: repinned} ->
+      put_unstick_applied(Multi.new(), open, repinned, actor)
+    end)
+  end
+
+  # What a person's Re-pin reads: the default branch's workflow as it is now — or, **while the ticket's
+  # switch is on, the ticket's own branch** (`docs/design/own-workflow.md` § When a change is read),
+  # never the default branch, so a Re-pin does not throw away the ticket's own changes. A refusal of
+  # a change is shown on the act and does not stick the ticket.
+  defp repin_read(%Ticket{workflow_edits: true} = ticket) do
+    case OwnWorkflow.prepare(ticket) do
+      :none -> {:error, :already_pinned}
+      {:apply, prepared} -> {:ok, prepared}
+      {:refuse, refusal} -> {:error, {:workflow_refused, refusal}}
+    end
+  end
+
+  defp repin_read(%Ticket{} = ticket),
+    do: Tickets.prepare_repin(Forge.Projects.get!(ticket.project_id), ticket)
+
   # The update and its event, shared by a person's re-pin and an update step's
   # (`docs/design/workflow-grammar-v1.md` § Pinning). Keyed `:repin`, not `:ticket`: the step takes
   # its edge out in the same transaction and `put_transition` and `put_stuck` write `:ticket`.
-  defp put_repin(multi, %Ticket{} = open, prepared, actor) do
+  #
+  # **A pin read from the ticket's own branch** (`Forge.OwnWorkflow`) is written with where it was read
+  # from and the secrets baseline, its commit is kept reachable once the row is written, and its event
+  # says the branch. `job_id` is the job whose end applied it, nil for a person's, a merge's or the
+  # engine's.
+  defp put_repin(multi, %Ticket{} = open, prepared, actor, job_id \\ nil) do
     multi
     |> Multi.update(
       :repin,
-      Ticket.repin_changeset(open, %{workflow: prepared.yaml_map, workflow_commit: prepared.base})
+      Ticket.repin_changeset(
+        open,
+        Map.merge(
+          %{workflow: prepared.yaml_map, workflow_commit: prepared.base},
+          OwnWorkflow.columns(prepared)
+        )
+      )
     )
+    |> Multi.run(:workflow_ref, fn _repo, %{repin: repinned} ->
+      with :ok <- OwnWorkflow.pin(repinned, prepared), do: {:ok, :kept}
+    end)
     |> Events.log(:repin_event, "ticket.repinned", actor, %{
       ticket_id: open.id,
-      payload: %{"from" => open.workflow_commit, "to" => prepared.base}
+      job_id: job_id,
+      payload: repin_event_payload(open, prepared)
     })
   end
 
-  defp repinnable(%Ticket{} = ticket, %{base: base, workflow: workflow}) do
+  defp repin_event_payload(%Ticket{} = open, %{source: :branch} = prepared),
+    do: %{
+      "from" => open.workflow_commit,
+      "to" => prepared.base,
+      "branch" => open.branch
+    }
+
+  defp repin_event_payload(%Ticket{} = open, prepared),
+    do: %{"from" => open.workflow_commit, "to" => prepared.base}
+
+  # **Unsticking** (`docs/design/own-workflow.md` § Unsticking): a change that applies to a ticket whose
+  # latest stick was a refused change ends the stop. With the job and the outcome the stop kept, the
+  # edge the job's end deferred is chosen now, on the workflow the change brought; without one (a
+  # chat's merge, a hand-back), a state that runs no job — a human state, a chat step — is waiting for
+  # a person and goes back to `active`, and any other stays stuck with the notice gone, offering
+  # Run again and its edges.
+  defp put_unstick_applied(multi, %Ticket{status: :stuck} = open, %Ticket{} = repinned, actor) do
+    case workflow_refused_stop(open) do
+      nil -> multi
+      stop -> put_unstick_refused(multi, repinned, stop, actor)
+    end
+  end
+
+  defp put_unstick_applied(multi, _open, _repinned, _actor), do: multi
+
+  defp put_unstick_refused(multi, %Ticket{} = repinned, stop, actor) do
+    workflow = Tickets.workflow(repinned)
+
     cond do
+      job = deferred_job(stop, repinned) ->
+        multi
+        |> put_active(repinned, actor)
+        |> Multi.merge(fn %{unstuck: active} ->
+          put_after_job(Multi.new(), active, job, stop["outcome"])
+        end)
+
+      waits_for_person?(workflow, repinned.state) ->
+        put_active(multi, repinned, actor)
+
+      true ->
+        put_stuck(
+          multi,
+          repinned,
+          "its workflow change was applied; run the step again or choose a way on"
+        )
+    end
+  end
+
+  # The job whose end a refused change deferred, when it is still this state's.
+  defp deferred_job(%{"job_id" => job_id, "outcome" => outcome}, %Ticket{state: state})
+       when is_binary(job_id) and is_binary(outcome) do
+    case Repo.get(Job, job_id) do
+      %Job{state: ^state} = job -> job
+      _gone_or_another_states -> nil
+    end
+  end
+
+  defp deferred_job(_stop, _ticket), do: nil
+
+  # A state no job of its own is running in: a human state, or a chat step.
+  defp waits_for_person?(%Workflow{} = workflow, name) do
+    case Workflow.state(workflow, name) do
+      nil -> false
+      %State{} = state -> not State.runs?(state) or State.chat?(state)
+    end
+  end
+
+  defp put_active(multi, %Ticket{} = ticket, actor) do
+    multi
+    |> Multi.update(
+      :unstuck,
+      Ticket.progress_changeset(ticket, %{
+        state: ticket.state,
+        status: :active,
+        usage: ticket.usage,
+        pending_transition: nil
+      })
+    )
+    |> Events.log(:unstuck_event, "ticket.unstuck", actor, %{
+      ticket_id: ticket.id,
+      payload: %{"reason" => "its workflow change was applied"}
+    })
+  end
+
+  # A Re-pin writes what it read, so it is made only on the switch and the pin it read them under:
+  # a change prepared from the branch needs the switch still on and the pin it was prepared against,
+  # a read of the default branch needs the switch still off (`Forge.OwnWorkflow` moduledoc).
+  defp repin_current?(%Ticket{} = open, %{source: _branch_or_default, against: against}),
+    do: open.workflow_edits and open.workflow_commit == against
+
+  defp repin_current?(%Ticket{} = open, _prepared_from_the_default_branch),
+    do: not open.workflow_edits
+
+  defp repinnable(%Ticket{} = ticket, %{base: base, workflow: workflow} = prepared) do
+    cond do
+      not repin_current?(ticket, prepared) ->
+        {:error, :stale_repin}
+
       ticket.workflow_commit == base ->
         {:error, :already_pinned}
 
@@ -3705,7 +4088,7 @@ defmodule Forge.Engine do
          {:ok, transition} <- accepted_edge(ticket, workflow, chat, outcome),
          {:ok, source} <- accepted_merge(ticket, workflow, transition) do
       Multi.new()
-      |> Multi.run(:locked, fn repo, _changes -> lock_open(repo, ticket.id, :not_active) end)
+      |> Multi.run(:locked, fn repo, _changes -> lock_same_workflow(repo, ticket) end)
       |> Multi.run(:step, fn repo, %{locked: locked} ->
         accepted_step(repo, locked, workflow, chat, outcome, seen)
       end)
@@ -3748,6 +4131,22 @@ defmodule Forge.Engine do
           {:error, {step, reason}}
       end
     end
+  end
+
+  # **Accept is decided on the workflow the person was shown.** A chat's merge into the ticket
+  # mid-step may have pinned another since (`docs/design/own-workflow.md` § A chat merges into the
+  # ticket), and the outcomes and edges read here are the old one's: refused, and the page read
+  # again shows the new.
+  defp same_workflow(
+         %Ticket{workflow_commit: commit, workflow_from: from} = locked,
+         %Ticket{workflow_commit: commit, workflow_from: from}
+       ),
+       do: {:ok, locked}
+
+  defp same_workflow(%Ticket{}, %Ticket{}), do: {:error, :workflow_changed}
+
+  defp lock_same_workflow(repo, %Ticket{id: id} = ticket) do
+    with {:ok, locked} <- lock_open(repo, id, :not_active), do: same_workflow(locked, ticket)
   end
 
   defp accepted_transition(changes) do
@@ -4479,8 +4878,14 @@ defmodule Forge.Engine do
   # The queue test here keeps the git half from running for a ticket waiting in the line, which would
   # move its branch with nothing recorded. The one in `lock_updating/2` holds against an entry made
   # while the git half ran, which this gate cannot see; each has a test that fails without it.
-  defp runnable_update(%Ticket{status: :active, state: state, held_at: nil} = open, state),
-    do: if(MergeQueue.queued?(open), do: :skip, else: {:run, open})
+  #
+  # A step waiting for a person's approval of its edge — which only a pin read from the ticket's own
+  # branch can make true (`ForgeCore.Engine.after_update/4`) — is not run again.
+  defp runnable_update(
+         %Ticket{status: :active, state: state, held_at: nil, pending_transition: nil} = open,
+         state
+       ),
+       do: if(MergeQueue.queued?(open), do: :skip, else: {:run, open})
 
   defp runnable_update(%Ticket{}, _state_name), do: :skip
 
@@ -4506,6 +4911,18 @@ defmodule Forge.Engine do
   # fail does next to its branch. A failed visit moved nothing and re-pins nothing.
   defp update_repin(_project, _open, {:error, _reason}), do: :none
 
+  # **While the ticket's switch is on it reads the ticket's own branch**, as the step brought it up to
+  # date, and never the default branch, so the step does not throw away the ticket's own changes
+  # (`docs/design/own-workflow.md` § When a change is read). A change it cannot apply is skipped like
+  # any other re-pin there, and the next job's end meets it and stops the ticket.
+  defp update_repin(_project, %Ticket{workflow_edits: true} = open, result) do
+    case OwnWorkflow.prepare(open, at: Forge.Update.head_of(result)) do
+      :none -> :none
+      {:apply, prepared} -> repin_if_step(prepared, open)
+      {:refuse, refusal} -> {:skip, refusal.code, refusal.why}
+    end
+  end
+
   defp update_repin(project, %Ticket{} = open, result) do
     default = Forge.Update.default_of(result)
 
@@ -4517,7 +4934,7 @@ defmodule Forge.Engine do
         repin_if_step(prepared, open)
 
       {:error, reason} ->
-        {:skip, code_of(reason), Forge.Update.skip_words(reason)}
+        {:skip, OwnWorkflow.code(reason), Forge.Update.skip_words(reason)}
     end
   end
 
@@ -4532,11 +4949,6 @@ defmodule Forge.Engine do
 
   defp not_a_step(name), do: {:skip, "not_an_update_step", "#{name} is not an update step there"}
 
-  # A code added here is a file's own reason only when `Forge.Update.file_refusal?/1` says so.
-  defp code_of({:ticket_type_gone, _name, _path}), do: "type_gone"
-  defp code_of([%ForgeCore.Error{} | _]), do: "invalid"
-  defp code_of(_other), do: "unreadable"
-
   # Public, and `@doc false`, so a test can record a visit for a ticket that a hold reached between
   # the git half and here: that window is not one a test can open from outside.
   @doc false
@@ -4545,7 +4957,9 @@ defmodule Forge.Engine do
   def record_update(open, project, result, repin) do
     Multi.new()
     |> Multi.run(:open, fn repo, _changes -> lock_updating(repo, open) end)
-    |> Multi.merge(fn %{open: locked} -> put_update(locked, project, result, repin) end)
+    |> Multi.merge(fn %{open: locked} ->
+      put_update(locked, project, result, current_repin(locked, repin))
+    end)
     |> Repo.transaction()
     |> case do
       {:ok, _changes} ->
@@ -4574,6 +4988,15 @@ defmodule Forge.Engine do
     end
   end
 
+  # What the step read was read under a switch and a pin, and a person's switch and Re-pin do not take
+  # the step's lock: a re-pin is written only on the switch and the pin it was prepared under, as a
+  # Re-pin's is (`repin_current?/2`). Otherwise the visit is recorded and the edge taken without it;
+  # the next job's end or a person's Re-pin reads again.
+  defp current_repin(%Ticket{} = locked, {:repin, prepared} = repin),
+    do: if(repin_current?(locked, prepared), do: repin, else: :none)
+
+  defp current_repin(_locked, other), do: other
+
   defp stick_update(ticket, reason) do
     case stick(ticket, reason) do
       {:ok, stuck} -> stuck
@@ -4601,6 +5024,11 @@ defmodule Forge.Engine do
       put_update_edge(Multi.new(), moved_by_update(locked, changes, repin), workflow, decision)
     end)
   end
+
+  # The edge is decided on the workflow the ticket then has, with the merge guard a pin from its own
+  # branch carries (`Forge.Tickets.parsed_workflow/1`).
+  defp update_workflow(%Ticket{}, {:repin, %{source: :branch, workflow: workflow}}),
+    do: Workflow.with_merge_approval(workflow)
 
   defp update_workflow(%Ticket{}, {:repin, %{workflow: workflow}}), do: workflow
   defp update_workflow(%Ticket{} = locked, _no_repin), do: Tickets.workflow(locked)
@@ -4640,9 +5068,15 @@ defmodule Forge.Engine do
         _unmoved -> locked
       end
 
-    case repin do
-      {:repin, prepared} ->
-        %{locked | workflow: prepared.yaml_map, workflow_commit: prepared.base}
+    case {repin, changes} do
+      {{:repin, prepared}, %{repin: %Ticket{} = repinned}} ->
+        %{
+          locked
+          | workflow: prepared.yaml_map,
+            workflow_commit: prepared.base,
+            workflow_from: repinned.workflow_from,
+            baseline_secrets: repinned.baseline_secrets
+        }
 
       _none_or_skip ->
         locked
@@ -4681,11 +5115,21 @@ defmodule Forge.Engine do
 
       _clean ->
         case Core.after_update(workflow, state, :done, rounds(locked.id)) do
-          {:transition, edge} -> {:transition, edge}
+          {:transition, edge} ->
+            {:transition, edge}
+
+          # An edge a pin read from the ticket's own branch approves (`Workflow.with_merge_approval/1`):
+          # the ticket waits for a person (`docs/design/own-workflow.md` § The merge guard).
+          {:approval, edge} ->
+            {:approval, edge}
+
           # A pin with no edge out of the step, which a validated workflow cannot have
           # (`ForgeCore.Engine.after_update/4`): stuck with a word, not a crash in the transaction.
-          {:stuck, :no_edge} -> {:stick, "the update step has no transition out"}
-          {:stuck, reason} -> {:stick, stuck_reason(reason, rounds(locked.id))}
+          {:stuck, :no_edge} ->
+            {:stick, "the update step has no transition out"}
+
+          {:stuck, reason} ->
+            {:stick, stuck_reason(reason, rounds(locked.id))}
         end
     end
   end
@@ -4699,6 +5143,15 @@ defmodule Forge.Engine do
   # (`docs/design/workflow-grammar-v1.md` § Bringing the branch up to date).
   defp put_update_edge(multi, ticket, workflow, {:conflict, edge}),
     do: put_transition(multi, ticket, workflow, edge, Workflow.merge_conflict_outcome(), :system)
+
+  defp put_update_edge(multi, ticket, workflow, {:approval, edge}),
+    do:
+      put_pending_approval(
+        multi,
+        ticket,
+        Workflow.approving(workflow, edge),
+        Transition.outcome(edge)
+      )
 
   defp put_update_edge(multi, ticket, _workflow, {:stick, reason}),
     do: put_stuck(multi, ticket, reason)
@@ -4726,6 +5179,7 @@ defmodule Forge.Engine do
 
   defp put_went(payload, {:transition, edge}), do: Map.put(payload, "went", edge.to)
   defp put_went(payload, {:conflict, edge}), do: Map.put(payload, "went", edge.to)
+  defp put_went(payload, {:approval, edge}), do: Map.put(payload, "approval", edge.to)
   defp put_went(payload, {:stick, reason}), do: Map.put(payload, "stuck", reason)
   defp put_went(payload, :hold), do: Map.put(payload, "held", true)
 
@@ -4739,7 +5193,7 @@ defmodule Forge.Engine do
   @spec recover_updates() :: non_neg_integer()
   def recover_updates do
     from(t in Ticket,
-      where: t.status == :active and is_nil(t.held_at),
+      where: t.status == :active and is_nil(t.held_at) and is_nil(t.pending_transition),
       where: fragment("(?->'states'->?->'on_enter')::text like '%update%'", t.workflow, t.state)
     )
     |> Repo.all()

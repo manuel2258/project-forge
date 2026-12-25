@@ -47,7 +47,15 @@ defmodule Forge.Queue do
   """
   @type item :: %{
           kind:
-            :question | :assumption | :approval | :stuck | :review | :access | :chat | :schedule,
+            :question
+            | :assumption
+            | :approval
+            | :stuck
+            | :review
+            | :access
+            | :chat
+            | :schedule
+            | :proposal,
           ticket: Ticket.t() | nil,
           project: Projects.Project.t(),
           since: DateTime.t(),
@@ -405,12 +413,18 @@ defmodule Forge.Queue do
          decisions(unheld) ++
          access(unheld) ++
          chats(project_ids, ticket) ++
-         schedules(project_ids, ticket))
+         schedules(project_ids, ticket) ++
+         proposals(project_ids, ticket))
       |> put_refs()
       |> Enum.split_with(&waiting?/1)
 
     oldest_first(waiting) ++ oldest_first(assumed)
   end
+
+  # A proposal that began waiting after ticket 127's release belongs to no ticket: it is in the
+  # queue of every member of its project until anyone decides it (`Forge.Proposals.items/2`).
+  defp proposals(_project_ids, %Ticket{}), do: []
+  defp proposals(project_ids, nil), do: Forge.Proposals.items(project_ids)
 
   # A schedule belongs to no ticket.
   defp schedules(_project_ids, %Ticket{}), do: []

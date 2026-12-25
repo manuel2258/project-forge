@@ -420,12 +420,47 @@ defmodule ForgeWeb.Mcp.Tools do
               str(
                 "With `outside_work`: the full commit id to start from, any commit the project's repository holds."
               ),
-            "milestone_id" => str("A milestone of the project, optional.")
+            "milestone_id" => str("A milestone of the project, optional."),
+            "priority" =>
+              enum("How soon it is wanted; normal when not given.", ["high", "normal", "low"]),
+            "depends" => %{
+              "type" => "array",
+              "items" => %{"type" => "integer"},
+              "description" =>
+                "Numbers of tickets of the project it waits on. A ticket that waits on an open ticket cannot be started: open it on hold."
+            }
           },
           ["project", "title"]
         ),
         "Opens a ticket.",
         &open_ticket/2
+      ),
+      tool(
+        "set_priority",
+        {:tickets, :write},
+        ticket_schema(
+          %{"priority" => enum("The new priority.", ["high", "normal", "low"])},
+          ["priority"]
+        ),
+        "Sets an open ticket's priority; it goes to the bottom of its new group.",
+        &set_priority/2
+      ),
+      tool(
+        "add_dependency",
+        {:tickets, :write},
+        ticket_schema(
+          %{"on" => int("The number of a ticket of the same project this one waits on.")},
+          ["on"]
+        ),
+        "Makes the ticket wait on another open or merged ticket of its project. A ticket that has never started cannot start while it waits. A loop is refused, naming the tickets in it.",
+        &add_dependency/2
+      ),
+      tool(
+        "remove_dependency",
+        {:tickets, :write},
+        ticket_schema(%{"on" => int("The number of the ticket it no longer waits on.")}, ["on"]),
+        "Removes a dependency.",
+        &remove_dependency/2
       ),
       tool(
         "take_over",
@@ -745,9 +780,17 @@ defmodule ForgeWeb.Mcp.Tools do
     tickets = project |> Tickets.list(filters) |> Reach.visible(scope)
     started = MapSet.new(Tickets.started_ids(Enum.map(tickets, & &1.id)))
     names = Milestones.names(project.id)
+    ids = Enum.map(tickets, & &1.id)
+    depends = Forge.Tickets.Dependencies.for_tickets(ids)
+    origins = Forge.Proposals.origins(ids)
 
     Enum.map(tickets, fn ticket ->
-      Render.ticket(ticket, project.name, started: ticket.id in started, milestones: names)
+      Render.ticket(ticket, project.name,
+        started: ticket.id in started,
+        milestones: names,
+        depends: depends,
+        origins: origins
+      )
     end)
   end
 
@@ -986,6 +1029,8 @@ defmodule ForgeWeb.Mcp.Tools do
         ticket_type: args["ticket_type"],
         on_hold: args["on_hold"],
         milestone_id: args["milestone_id"],
+        priority: args["priority"],
+        depends: args["depends"],
         via: :mcp,
         attachments: nil
       }
@@ -1071,6 +1116,28 @@ defmodule ForgeWeb.Mcp.Tools do
 
   defp keep_job_work(scope, %{"job_id" => job_id} = args),
     do: write(scope, args, &Operator.keep_work(&1, &2, job_id, via: :mcp))
+
+  defp set_priority(scope, %{"priority" => priority} = args),
+    do: write(scope, args, &Operator.set_priority(&1, &2, priority))
+
+  # A number the token does not reach is one that does not exist.
+  defp add_dependency(scope, %{"on" => on} = args),
+    do: with_dependency(scope, args, on, &Operator.add_dependency/3)
+
+  defp remove_dependency(scope, %{"on" => on} = args),
+    do: with_dependency(scope, args, on, &Operator.remove_dependency/3)
+
+  defp with_dependency(scope, args, on, operation) do
+    on_ticket(scope, args, fn ticket, project ->
+      found = Tickets.get_by_number(project, on)
+
+      if found && Reach.ticket?(scope, found) do
+        ticket |> operation.(actor(scope), on) |> ticket_answer(project)
+      else
+        {:error, :no_such_dependency}
+      end
+    end)
+  end
 
   defp hold(scope, args), do: write(scope, args, &Operator.hold/2)
   defp release(scope, args), do: write(scope, args, &Operator.release(&1, &2, via: :mcp))

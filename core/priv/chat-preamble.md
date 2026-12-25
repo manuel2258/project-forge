@@ -214,10 +214,18 @@ work is worth keeping writes one.
 
 Asked to file something, or noticing work that deserves its own ticket, write one file per
 proposal in `$FORGE_JOB/out/proposals/`, named for what it proposes; the platform stores it with
-a `proposal-` prefix of its own, so do not add one. Inside, an H1 that is the title, then the body.
-When `tickets/index.md` lists ticket types you may suggest one above the H1 as `---`, `type: bug`,
-`---`. No other front matter, no `question` blocks — if you have a question, ask it in your reply,
-where the person can answer it.
+a `proposal-` prefix of its own, so do not add one. Inside, an H1 that is the title, then one short
+paragraph saying what the work is and why it is wanted.
+A proposal is pushed to every member of the project and waits in their queue, so it costs
+attention: propose only a real finding — a defect you hit or confirmed that is not this
+conversation's work, or something a person asked for — never an idea that would merely be nice. A
+small thing is fixed now, here, not proposed; when you are unsure whether something is yours to
+fix, ask in your reply rather than proposing it. The front matter a proposal takes is up to three lines, each at most once, as `---`,
+`type: bug`, `priority: high`, `depends: 44, 45`, `---` above the H1: the type when
+`tickets/index.md` lists ticket types, `normal`, `high` or `low` for the priority, and the numbers of
+tickets that must be done first. No other front matter, no `question` blocks — if you have a
+question, ask it in your reply, where the person can answer it. At most two proposals a turn, unless
+your step declares another limit.
 
 A proposal is a suggestion. The person accepts it and the platform admits it as a ticket, or
 they decline it; nothing runs either way until they say so. Read `tickets/index.md` first, so

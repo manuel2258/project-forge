@@ -100,6 +100,8 @@ defmodule ForgeWeb.Router do
       live "/projects/new", ProjectNewLive
       live "/projects/:name", ProjectLive
       live "/projects/:name/settings", ProjectSettingsLive
+      live "/projects/:name/backlog", BacklogLive
+      live "/projects/:name/milestones/:id", MilestoneLive
       # The repository the project holds, read-only. See docs/design/ui.md
       # § The project's repository.
       live "/projects/:name/repo", RepoLive
@@ -226,6 +228,9 @@ defmodule ForgeWeb.Router do
     post "/tickets/:project/:number/milestone", TicketController, :milestone
     post "/tickets/:project/:number/workflow-edits", TicketController, :workflow_edits
     post "/tickets/:project/:number/move", TicketController, :move
+    post "/tickets/:project/:number/priority", TicketController, :priority
+    post "/tickets/:project/:number/dependencies", TicketController, :add_dependency
+    delete "/tickets/:project/:number/dependencies/:on", TicketController, :remove_dependency
     get "/projects/:project/milestones", MilestoneController, :index
     post "/projects/:project/milestones", MilestoneController, :create
     post "/projects/:project/milestones/:id", MilestoneController, :update

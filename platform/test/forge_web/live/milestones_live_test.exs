@@ -1,7 +1,7 @@
 defmodule ForgeWeb.MilestonesLiveTest do
   @moduledoc """
-  The Milestones view, the Tickets list's *On hold* and the ticket page's band
-  (`docs/design/ui.md` § Milestones): what a member does there, what is refused and where it is
+  The backlog and a milestone's page, the Tickets list's *On hold* and the ticket page's band
+  (`docs/design/ui.md` § The backlog page, § A milestone's page): what a member does there, what is refused and where it is
   said, and that what a person wrote is shown as text.
   """
 
@@ -41,7 +41,9 @@ defmodule ForgeWeb.MilestonesLiveTest do
     milestone
   end
 
-  defp view_url(project), do: ~p"/projects/#{project.name}?view=milestones"
+  defp view_url(project), do: ~p"/projects/#{project.name}/backlog"
+
+  defp milestone_url(project, m), do: ~p"/projects/#{project.name}/milestones/#{m.id}"
 
   describe "the view" do
     test "a project with no milestones says what one is for and offers to create one", ctx do
@@ -51,7 +53,7 @@ defmodule ForgeWeb.MilestonesLiveTest do
 
       assert has_element?(view, "#milestones-none", "named goal")
       assert has_element?(view, "#milestone-create")
-      assert has_element?(view, "#ms-rows-none", "Loose idea")
+      assert has_element?(view, "#ms-unplaced", "Loose idea")
 
       view |> form("#milestone-create", %{"name" => "0.4 saves"}) |> render_submit()
 
@@ -85,18 +87,24 @@ defmodule ForgeWeb.MilestonesLiveTest do
       ticket = held!(project, user, "Top of the list", milestone_id: m.id)
       {:ok, view, _html} = live(conn, view_url(project))
 
-      assert has_element?(view, "#ms-rows-#{m.id}-#{ticket.number} .ms-flag--held", "on hold")
+      assert has_element?(
+               view,
+               "#ms-rows-#{m.id}-normal-rows-#{ticket.number} .ms-flag--held",
+               "on hold"
+             )
 
       assert has_element?(
                view,
-               "#ms-rows-#{m.id}-#{ticket.number}",
+               "#ms-rows-#{m.id}-normal-rows-#{ticket.number}",
                "starts refining when released"
              )
 
-      view |> element("#ms-rows-#{m.id}-#{ticket.number} button", "Release") |> render_click()
+      view
+      |> element("#ms-rows-#{m.id}-normal-rows-#{ticket.number} button", "Release")
+      |> render_click()
 
       refute Tickets.get!(ticket.id).held_at
-      refute has_element?(view, "#ms-rows-#{m.id}-#{ticket.number} .ms-flag--held")
+      refute has_element?(view, "#ms-rows-#{m.id}-normal-rows-#{ticket.number} .ms-flag--held")
       assert [%{state: "refining"}] = Forge.Jobs.for_ticket(ticket.id)
     end
 
@@ -106,7 +114,7 @@ defmodule ForgeWeb.MilestonesLiveTest do
       ticket = held!(project, user, "By hand", milestone_id: m.id)
       {:ok, _} = Operator.take_over(ticket, user)
       {:ok, view, _html} = live(conn, view_url(project))
-      row = "#ms-rows-#{m.id}-#{ticket.number}"
+      row = "#ms-rows-#{m.id}-normal-rows-#{ticket.number}"
 
       assert view |> element(row) |> render() =~ "taken over · #{user.email}"
       refute has_element?(view, row <> " button", "Release")
@@ -176,7 +184,7 @@ defmodule ForgeWeb.MilestonesLiveTest do
       before = length(Forge.Events.for_ticket(a.id))
       render_click(view, "milestones:ticket_move", %{"ticket" => a.id, "to" => "up"})
       assert length(Forge.Events.for_ticket(a.id)) == before
-      assert has_element?(view, "#ms-rows-none-#{a.number} button[disabled]")
+      assert has_element?(view, "#ms-rows-none-normal-rows-#{a.number} button[disabled]")
     end
 
     test "a ticket of another project named by id is refused and moved nowhere", ctx do
@@ -243,7 +251,7 @@ defmodule ForgeWeb.MilestonesLiveTest do
 
       render_change(view, "milestones:place", %{"ticket" => t.id, "milestone" => m.id})
       assert Repo.get!(Forge.Tickets.Ticket, t.id).milestone_id == m.id
-      assert has_element?(view, "#ms-rows-#{m.id}-#{t.number}")
+      assert has_element?(view, "#ms-rows-#{m.id}-normal-rows-#{t.number}")
 
       render_change(view, "milestones:place", %{"ticket" => t.id, "milestone" => ""})
       assert Repo.get!(Forge.Tickets.Ticket, t.id).milestone_id == nil
@@ -258,7 +266,7 @@ defmodule ForgeWeb.MilestonesLiveTest do
 
       render_click(view, "milestones:close", %{"id" => m.id})
       assert has_element?(view, "#ms-closed-#{m.id}", "Short lived")
-      assert has_element?(view, "#ms-rows-none-#{t.number}", "Orphaned")
+      assert has_element?(view, "#ms-rows-none-normal-rows-#{t.number}", "Orphaned")
       refute has_element?(view, "article#ms-#{m.id}")
 
       render_click(view, "milestones:reopen", %{"id" => m.id})
@@ -266,21 +274,71 @@ defmodule ForgeWeb.MilestonesLiveTest do
       refute has_element?(view, "#ms-closed")
     end
 
-    test "milestones are renamed and ordered from the page", ctx do
+    test "a milestone is renamed on its own page, and ordered from the backlog", ctx do
       %{conn: conn, project: project, user: user} = ctx
       {:ok, a} = Operator.create_milestone(project, user, %{name: "Alpha"})
       {:ok, b} = Operator.create_milestone(project, user, %{name: "Beta"})
-      {:ok, view, _html} = live(conn, view_url(project))
+      {:ok, page, _html} = live(conn, milestone_url(project, a))
 
-      view
+      page
       |> form("#ms-edit-#{a.id}", %{"name" => "Alpha 2", "description" => "Why it matters"})
       |> render_submit()
 
-      assert has_element?(view, "#ms-#{a.id} .ms-name", "Alpha 2")
-      assert has_element?(view, "#ms-#{a.id} .ms-description", "Why it matters")
+      assert has_element?(page, "#ms-#{a.id} .ms-name", "Alpha 2")
+      assert has_element?(page, "#ms-#{a.id} .ms-description", "Why it matters")
 
+      {:ok, view, _html} = live(conn, view_url(project))
       render_click(view, "milestones:move", %{"id" => b.id, "to" => "top"})
       assert Enum.map(Milestones.list(project.id), & &1.id) == [b.id, a.id]
+    end
+
+    test "a milestone's page shows its own tickets only, releases the top one and offers to close",
+         ctx do
+      %{conn: conn, project: project, user: user} = ctx
+      m = create_milestone!(project, user, "Goal")
+      t = held!(project, user, "In it", milestone_id: m.id)
+      held!(project, user, "Elsewhere")
+      {:ok, page, _html} = live(conn, milestone_url(project, m))
+
+      assert has_element?(page, "#milestone-page .ms-title", "In it")
+      refute has_element?(page, "#milestone-page .ms-title", "Elsewhere")
+      refute has_element?(page, "#ms-close-band-#{m.id}")
+
+      page |> element("#ms-release-top button") |> render_click()
+      refute Tickets.get!(t.id).held_at
+
+      Forge.TicketFixtures.merged!(t, 0)
+
+      Repo.update_all(from(x in Forge.Tickets.Ticket, where: x.id == ^t.id), set: [status: :done])
+      notify!(t)
+
+      assert has_element?(page, "#ms-close-band-#{m.id}", "Everything in it is merged")
+
+      page |> element("#ms-close-offer-#{m.id}") |> render_click()
+      refute has_element?(page, "#ms-close-band-#{m.id}")
+    end
+
+    test "another project's milestone is not found here", ctx do
+      %{conn: conn, project: project, user: user} = ctx
+
+      {:ok, other} =
+        Projects.register(
+          %{name: "mp-#{System.unique_integer([:positive])}", repo_path: seeded_repo()},
+          user
+        )
+
+      theirs = create_milestone!(other, user, "Theirs")
+
+      assert_error_sent :not_found, fn -> get(conn, milestone_url(project, theirs)) end
+    end
+
+    test "the old view's address leads to the backlog", ctx do
+      %{conn: conn, project: project} = ctx
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               live(conn, ~p"/projects/#{project.name}?view=milestones")
+
+      assert to == view_url(project)
     end
 
     # The current milestone is drawn first and takes no part in the order; the others are ordered
@@ -493,7 +551,7 @@ defmodule ForgeWeb.MilestonesLiveTest do
 
       t = held!(project, user, "Placed live")
       {:ok, _} = Operator.set_milestone(t, user, m.id)
-      assert has_element?(two, "#ms-rows-#{m.id}-#{t.number}", "Placed live")
+      assert has_element?(two, "#ms-rows-#{m.id}-normal-rows-#{t.number}", "Placed live")
     end
 
     test "another project's milestone changes do no work on this page", ctx do
@@ -525,7 +583,7 @@ defmodule ForgeWeb.MilestonesLiveTest do
       assert view
              |> render()
              |> Floki.parse_document!()
-             |> Floki.find("#ms-rows-#{m.id} > li")
+             |> Floki.find("#ms-rows-#{m.id}-normal-rows > li")
              |> length() == 200
     end
   end

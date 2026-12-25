@@ -88,6 +88,28 @@ defmodule ForgeWeb.ProjectTicketsTest do
       refute out =~ "forge##{ticket.number}"
     end
 
+    # A priority that is not the ordinary one and the open tickets a ticket waits on, in words.
+    test "a row says a priority that is not normal and what it waits on, and otherwise nothing" do
+      ticket = %{ticket_fixture() | priority: :high}
+      plain = %{ticket_fixture() | priority: :normal}
+
+      rows =
+        ProjectTickets.rows(
+          [ticket, plain],
+          Map.merge(facts(ticket, pending(:workflow)), %{
+            live: %{},
+            waits: %{ticket.id => [3, 5]}
+          })
+        )
+
+      out = html(rows, %{named: %{ticket.project_id => "a", plain.project_id => "b"}})
+
+      assert out =~ "high priority"
+      assert out =~ "waits on #3, #5"
+      assert length(String.split(out, "priority")) == 2
+      assert length(String.split(out, "waits on")) == 2
+    end
+
     # Numbers repeat across projects, so a list of several names each row's project, links into
     # it, and takes its DOM id from the ticket's id.
     test "named rows read forge#53, link into their own project and are keyed by id" do

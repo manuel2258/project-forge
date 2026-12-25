@@ -79,7 +79,10 @@ state.
 
 `docs/design/ticket-proposals.md` is the standard for what an agent may say about the project
 itself: any job may propose a ticket, no job may write one, and every job is handed the project's
-tickets to read.
+tickets to read. **A new proposal is a queue item every member is pushed and a person sorts** (declined,
+or admitted on hold or to start now, into a milestone or none; ticket 127), at most two a job unless
+the state declares `proposals: 0..5`; each has a priority and may wait on other tickets, and a ticket
+that waits cannot be started the first time.
 
 `docs/design/identity.md` is the standard for who a user is, which projects they reach, and whose
 credential funds the work. Its first step is built: approval, `node_admin`, project membership,

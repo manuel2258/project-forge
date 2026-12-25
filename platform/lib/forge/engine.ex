@@ -1846,11 +1846,14 @@ defmodule Forge.Engine do
     end
   end
 
-  defp release_hold(%Ticket{} = ticket, actor) do
+  # `waits?` is false for a hand-back, which is never refused for a dependency
+  # (`docs/design/workflow-grammar-v1.md` § Dependencies of a ticket's first start).
+  defp release_hold(%Ticket{} = ticket, actor, waits? \\ true) do
     with {:ok, fresh} <- fresh_held(ticket),
          {:ok, prepared} <- prepare_release(fresh) do
       Multi.new()
       |> Multi.run(:open, fn repo, _changes -> lock_held(repo, ticket.id) end)
+      |> Multi.run(:waits, fn repo, %{open: open} -> check_waits(repo, open, waits?) end)
       |> Multi.run(:refresh, fn repo, %{open: open} -> refresh(repo, open, prepared) end)
       |> Multi.merge(fn %{refresh: refresh} -> put_refreshed_event(Multi.new(), refresh) end)
       |> Multi.update(:released, fn %{refresh: %{ticket: before}} ->
@@ -1877,11 +1880,27 @@ defmodule Forge.Engine do
           before = changes.refresh.ticket
           {:ok, entered(before, moved) |> replayed_update(before, moved)}
 
-        {:error, step, reason, _changes} when step in [:open, :refresh, :branch] ->
+        {:error, step, reason, _changes} when step in [:open, :waits, :refresh, :branch] ->
           {:error, reason}
 
         {:error, step, reason, _changes} ->
           {:error, {step, reason}}
+      end
+    end
+  end
+
+  # A ticket that has never started cannot start while it waits on another ticket: the numbers it
+  # waits on are the refusal. Read under the ticket's row lock, which `Dependencies.add/3` also
+  # holds, so a release and an add cannot cross. A started ticket goes on whatever it waits on.
+  defp check_waits(_repo, _open, false), do: {:ok, nil}
+
+  defp check_waits(repo, %Ticket{} = open, true) do
+    if Tickets.started?(open) do
+      {:ok, nil}
+    else
+      case Forge.Tickets.Dependencies.blocking(repo, open.id) do
+        [] -> {:ok, nil}
+        numbers -> {:error, {:waits_on, numbers}}
       end
     end
   end
@@ -2617,7 +2636,10 @@ defmodule Forge.Engine do
     cond do
       cleared.held_at == nil -> retry(cleared, actor, start: opts[:start])
       opts[:start] != nil -> {:error, {:start, :held, []}}
-      true -> release_hold(cleared, actor)
+      # Passing `true` here is an equivalent mutant: a ticket handed back was taken over, a
+      # take-over is a start, and `check_waits/3` lets a started ticket go whatever it waits on. The
+      # `false` says so, that a reader sees a hand-back is never refused for waiting.
+      true -> release_hold(cleared, actor, false)
     end
   end
 

@@ -142,6 +142,48 @@ defmodule ForgeWeb.Api.HoldMilestonesApiTest do
     end
   end
 
+  # The column is a 32-bit integer, and a query for a larger number raises before it reaches the
+  # table: such a number is the number of no ticket, and answers as one.
+  test "a dependency on a ticket number past the integer range names nothing",
+       %{conn: conn, project: project} do
+    %{"number" => number} = admit(conn, project, %{"on_hold" => true}) |> json_response(201)
+    url = "/api/v1/tickets/#{project.name}/#{number}"
+
+    # The column is int4 at both ends: a number below its range raises as one above it does.
+    for on <- [3_000_000_000, "99999999999", -3_000_000_000, "-99999999999"] do
+      assert %{"error" => %{"reason" => "no_such_dependency"}} =
+               conn |> post(url <> "/dependencies", %{"on" => on}) |> json_response(422)
+
+      assert %{"error" => %{"reason" => "no_such_dependency"}} =
+               conn |> delete(url <> "/dependencies/#{on}") |> json_response(422)
+    end
+  end
+
+  # Only text or a number names a ticket: an object, a list or a flag is no ticket's number.
+  test "a dependency that is not a number or text names nothing",
+       %{conn: conn, project: project} do
+    %{"number" => number} = admit(conn, project, %{"on_hold" => true}) |> json_response(201)
+
+    for on <- [%{"a" => 1}, [1], true] do
+      assert %{"error" => %{"reason" => "no_such_dependency"}} =
+               conn
+               |> post("/api/v1/tickets/#{project.name}/#{number}/dependencies", %{"on" => on})
+               |> json_response(422)
+    end
+  end
+
+  test "a place before a ticket number past the integer range is no place in the order",
+       %{conn: conn, project: project} do
+    %{"number" => number} = admit(conn, project, %{"on_hold" => true}) |> json_response(201)
+
+    for before <- [3_000_000_000, "99999999999"] do
+      assert %{"error" => %{"reason" => "not_in_order"}} =
+               conn
+               |> post("/api/v1/tickets/#{project.name}/#{number}/move", %{"before" => before})
+               |> json_response(422)
+    end
+  end
+
   test "a milestone is made, described, marked, closed, reopened and ordered", %{
     conn: conn,
     project: project

@@ -23,7 +23,8 @@ defmodule ForgeWeb.McpTest do
             read_document get_change list_pages read_page open_ticket take_over hand_back
             write_document answer_question decide move_ticket run_again stop_run keep_job_work
             hold release cancel restore unpack_ticket write_page_key get_command_steps list_builds
-            list_build_folder read_build_file download_build search_documents list_jobs)
+            list_build_folder read_build_file download_build search_documents list_jobs
+            set_priority add_dependency remove_dependency)
 
   setup %{conn: conn} do
     repo = seeded_repo()
@@ -329,6 +330,41 @@ defmodule ForgeWeb.McpTest do
                })
 
       assert nul =~ "not text"
+    end
+  end
+
+  describe "a ticket's priority and what it waits on at admission" do
+    test "are taken by open_ticket, which refuses to start one that waits",
+         %{conn: conn, write: write, project: project} do
+      base = ticket_fixture(%{project: project})
+
+      args = %{
+        "project" => project.name,
+        "title" => "Later",
+        "priority" => "high",
+        "depends" => [base.number]
+      }
+
+      assert {:error, %{"error" => %{"reason" => "waits_on"}}} =
+               tool(conn, write, "open_ticket", Map.put(args, "on_hold", false))
+
+      assert {:ok, %{"ticket" => %{"priority" => "high", "waits_on" => [number]}}} =
+               tool(conn, write, "open_ticket", Map.put(args, "on_hold", true))
+
+      assert number == base.number
+    end
+
+    # The column is a 32-bit integer and a query for more raises before it reaches the table.
+    test "a dependency number past the integer range names no ticket, as the API says",
+         %{conn: conn, write: write, project: project} do
+      ticket = ticket_fixture(%{project: project})
+      args = %{"project" => project.name, "number" => ticket.number}
+
+      for name <- ~w(add_dependency remove_dependency),
+          on <- [3_000_000_000, 99_999_999_999, -3_000_000_000] do
+        assert {:error, %{"error" => %{"reason" => "no_such_dependency"}}} =
+                 tool(conn, write, name, Map.put(args, "on", on))
+      end
     end
   end
 

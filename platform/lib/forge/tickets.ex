@@ -4,7 +4,7 @@ defmodule Forge.Tickets do
   records the ticket body as the `ticket` artifact, and creates the first job.
   """
 
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [from: 2, subquery: 1, union_all: 2]
 
   alias Ecto.Multi
   alias Forge.{Artifacts, Events, Git, Jobs, Projects, Repo, TicketTypes}
@@ -14,6 +14,11 @@ defmodule Forge.Tickets do
   alias Forge.Tickets.Ticket
   alias ForgeCore.Workflow
   alias ForgeCore.Workflow.Parser
+
+  require Forge.Tickets.Ticket
+
+  # The largest number a ticket can have: its column is a 32-bit integer.
+  @max_number ForgeCore.Proposal.max_ticket_number()
 
   @doc """
   Admits a ticket to `project`. `attrs` needs `:title`; `:body` and `:ticket_type` are optional.
@@ -39,6 +44,11 @@ defmodule Forge.Tickets do
 
         {:error, :milestone, :milestone, _changes} ->
           {:error, :milestone}
+
+        # What the ticket would wait on, and a dependency that is not the project's: said as they
+        # are, not wrapped in the step.
+        {:error, :dependencies, reason, _changes} ->
+          {:error, reason}
 
         {:error, step, reason, _changes} ->
           {:error, {step, reason}}
@@ -420,8 +430,14 @@ defmodule Forge.Tickets do
 
     multi
     |> Multi.run(:number, fn repo_, _ ->
-      # Serialises admissions per project so two never take the same number.
-      repo_.one!(from p in Project, where: p.id == ^project.id, lock: "FOR UPDATE")
+      # Serialises admissions per project so two never take the same number. `FOR NO KEY UPDATE`,
+      # not `FOR UPDATE`: this transaction goes on to insert dependencies, which take a key-share
+      # lock on each dependency's ticket row, while a release holds that row and then writes an
+      # event, whose foreign key takes a key-share lock on this one. `FOR UPDATE` conflicts with
+      # that lock where `FOR NO KEY UPDATE` does not, so the two cannot wait for each other, and
+      # two admissions (and `Dependencies` and `Milestones`, which take the same mode) still do.
+      # The mode is an equivalent mutant in the suite, whose sandbox runs a test on one connection.
+      repo_.one!(from p in Project, where: p.id == ^project.id, lock: "FOR NO KEY UPDATE")
       {:ok, next_number(repo_, project)}
     end)
     |> Multi.run(:milestone, fn repo_, _ ->
@@ -443,15 +459,19 @@ defmodule Forge.Tickets do
             ticket_type: prepared.ticket_type,
             state: workflow.initial,
             workflow_edits: attrs[:workflow_edits] == true
-          },
+          }
+          |> put_priority(Map.get(attrs, :priority)),
           place_attrs(
             project,
             milestone,
-            attrs[:on_hold] == true or attrs[:outside_work] == true,
+            held?(attrs),
             workflow.initial
           )
         )
       )
+    end)
+    |> Multi.run(:dependencies, fn repo_, %{ticket: ticket} ->
+      put_dependencies(repo_, ticket, Map.get(attrs, :depends) || [], held?(attrs))
     end)
     |> Events.log(:admitted, "ticket.admitted", actor, fn %{ticket: ticket} ->
       %{
@@ -465,8 +485,10 @@ defmodule Forge.Tickets do
           }
           |> put_schedule(attrs[:schedule])
           |> put_outside(attrs, base)
+          |> put_admitted_priority(ticket)
       }
     end)
+    |> put_admit_dependency_events(actor)
     |> put_admit_switch(attrs, actor)
     |> put_admit_takeover(attrs, actor)
     |> Multi.merge(fn %{ticket: ticket} ->
@@ -503,6 +525,70 @@ defmodule Forge.Tickets do
         do: Jobs.put_step_branch(Multi.new(), :step_branch, changes.first_job, ticket),
         else: Multi.new()
     end)
+  end
+
+  # What a ticket was admitted waiting on is an event each, naming who admitted it, the same one
+  # `Dependencies.add/3` writes later (Security 7: every change of what a ticket waits on says by
+  # whom), and after `ticket.admitted`, so Activity reads in the order it happened.
+  defp put_admit_dependency_events(multi, actor) do
+    Multi.run(multi, :dependency_events, fn _repo, %{ticket: ticket, dependencies: targets} ->
+      Enum.each(targets, &Forge.Tickets.Dependencies.log_added(ticket, &1, actor))
+      {:ok, Enum.map(targets, & &1.number)}
+    end)
+  end
+
+  # Admitted on hold, outside work included: what a ticket that waits on an open one may still be.
+  defp held?(attrs), do: attrs[:on_hold] == true or attrs[:outside_work] == true
+
+  # A priority said at admission is in the event, so Activity shows it came so; normal is what a
+  # ticket is without one.
+  defp put_admitted_priority(payload, %Ticket{priority: :normal}), do: payload
+
+  defp put_admitted_priority(payload, %Ticket{priority: p}),
+    do: Map.put(payload, "priority", Atom.to_string(p))
+
+  defp put_priority(attrs, nil), do: attrs
+  defp put_priority(attrs, priority), do: Map.put(attrs, :priority, priority)
+
+  # The tickets the new one is admitted waiting on, by number within the project (another project's
+  # number is one that does not exist), and the refusal to start while any is open. Admitting on
+  # hold is never refused. The project's row is locked by `:number` above, which is the lock
+  # `Dependencies.add/3` holds, so no cycle is possible here either: the new ticket has no
+  # dependents yet.
+  defp put_dependencies(_repo, _ticket, [], _held), do: {:ok, []}
+
+  defp put_dependencies(repo, %Ticket{} = ticket, numbers, held) do
+    numbers = numbers |> Enum.filter(&is_integer/1) |> Enum.uniq()
+    in_range = Enum.filter(numbers, &(&1 in 1..ForgeCore.Proposal.max_ticket_number()))
+
+    targets =
+      repo.all(
+        from t in Ticket,
+          where:
+            t.project_id == ^ticket.project_id and t.number in ^in_range and
+              t.status != :cancelled,
+          select: %{id: t.id, number: t.number, title: t.title, status: t.status}
+      )
+
+    if length(targets) == length(numbers) do
+      waiting =
+        for %{status: status, number: number} <- targets, Ticket.open?(status), do: number
+
+      if waiting != [] and not held do
+        {:error, {:waits_on, Enum.sort(waiting)}}
+      else
+        now = DateTime.utc_now(:second)
+
+        repo.insert_all(
+          Forge.Tickets.Dependency,
+          Enum.map(targets, &%{ticket_id: ticket.id, depends_on_id: &1.id, inserted_at: now})
+        )
+
+        {:ok, Enum.sort_by(targets, & &1.number)}
+      end
+    else
+      {:error, :no_such_dependency}
+    end
   end
 
   # A ticket admitted with its switch on records the turn, as turning it on later does
@@ -679,7 +765,7 @@ defmodule Forge.Tickets do
   @spec fetch(String.t(), String.t()) :: {:ok, Ticket.t(), Project.t()} | :error
   def fetch(project_name, number) when is_binary(project_name) and is_binary(number) do
     with %Project{} = project <- Projects.by_name(project_name),
-         {n, ""} when n > 0 and n <= 2_147_483_647 <- Integer.parse(number),
+         {n, ""} when n > 0 and n <= @max_number <- Integer.parse(number),
          %Ticket{} = ticket <- Repo.get_by(Ticket, project_id: project.id, number: n) do
       {:ok, ticket, project}
     else
@@ -700,6 +786,19 @@ defmodule Forge.Tickets do
   @spec last_number(Project.t()) :: pos_integer() | nil
   def last_number(%Project{id: project_id}),
     do: Repo.one(from t in Ticket, where: t.project_id == ^project_id, select: max(t.number))
+
+  @doc """
+  The ticket of `project` that has `number`, or nil. **A number no ticket can have is nobody's, not
+  a crash**: the column is a 32-bit integer and a query for a larger one raises
+  `DBConnection.EncodeError` before it reaches the table, so a number off the wire (an API body, an
+  MCP argument) is asked here and not of `Repo.get_by/2`.
+  """
+  @spec get_by_number(Project.t(), term()) :: Ticket.t() | nil
+  def get_by_number(%Project{id: project_id}, number)
+      when is_integer(number) and number > 0 and number <= @max_number,
+      do: Repo.get_by(Ticket, project_id: project_id, number: number)
+
+  def get_by_number(%Project{}, _number), do: nil
 
   @spec get_by_number!(Project.t(), pos_integer()) :: Ticket.t()
   def get_by_number!(%Project{id: project_id}, number) do
@@ -783,38 +882,37 @@ defmodule Forge.Tickets do
   def started_ids([]), do: []
 
   def started_ids(ticket_ids) do
+    Repo.all(
+      from s in subquery(started_query()),
+        where: s.ticket_id in ^ticket_ids,
+        distinct: true,
+        select: s.ticket_id
+    )
+  end
+
+  # Every ticket that has started (`started?/1`), as a query of `%{ticket_id: id}`: the one
+  # definition `started_ids/1` asks, filtered to the tickets it is given.
+  defp started_query do
     ran =
-      Repo.all(
-        from j in Job,
-          where: j.ticket_id in ^ticket_ids,
-          where:
-            (j.kind in [:workflow, :command] and not is_nil(j.started_at)) or
-              (j.kind == :chat and not is_nil(j.state)),
-          distinct: true,
-          select: j.ticket_id
-      )
+      from j in Job,
+        where: not is_nil(j.ticket_id),
+        where:
+          (j.kind in [:workflow, :command] and not is_nil(j.started_at)) or
+            (j.kind == :chat and not is_nil(j.state)),
+        select: %{ticket_id: j.ticket_id}
 
     # **A take-over is a start**: work was begun outside, so a release must not re-pin the ticket
     # at the default branch's head and move its branch (`docs/design/outside-work.md`).
-    taken =
-      Repo.all(
-        from k in Forge.Tickets.Takeover,
-          where: k.ticket_id in ^ticket_ids,
-          distinct: true,
-          select: k.ticket_id
-      )
+    taken = from k in Forge.Tickets.Takeover, select: %{ticket_id: k.ticket_id}
 
     # **A chat's merge into the ticket is a start too**: the branch holds work a release must not move
     # it from under (`docs/design/own-workflow.md` § A chat merges into the ticket).
     merged =
-      Repo.all(
-        from e in Forge.Events.Event,
-          where: e.ticket_id in ^ticket_ids and e.type == "chat.merged_into_ticket",
-          distinct: true,
-          select: e.ticket_id
-      )
+      from e in Forge.Events.Event,
+        where: e.type == "chat.merged_into_ticket" and not is_nil(e.ticket_id),
+        select: %{ticket_id: e.ticket_id}
 
-    Enum.uniq(ran ++ taken ++ merged)
+    ran |> union_all(^taken) |> union_all(^merged)
   end
 
   @doc """

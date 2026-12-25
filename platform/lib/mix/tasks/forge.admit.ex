@@ -1,10 +1,14 @@
 defmodule Mix.Tasks.Forge.Admit do
-  @shortdoc "Admits a ticket: mix forge.admit PROJECT TITLE (--start | --hold) [--milestone NAME] [--type TYPE] [--body-file FILE] [--user EMAIL]"
+  @shortdoc "Admits a ticket: mix forge.admit PROJECT TITLE (--start | --hold) [--milestone NAME] [--priority high|normal|low] [--depends 44,45] [--type TYPE] [--body-file FILE] [--user EMAIL]"
   @moduledoc """
   Admits a ticket to a project. **Exactly one of `--start` and `--hold` is required**, with neither
   chosen for you: `--start` creates its first pending job, `--hold` admits it on hold, running
   nothing until it is released (`docs/design/workflow-grammar-v1.md` § Holding a ticket).
   `--milestone` names an open milestone of the project to put it in, at the bottom of that order.
+  `--priority` is `high`, `normal` (the default) or `low`; `--depends` names tickets of the project, by
+  number, that it waits on: admitting one that waits on an open ticket with `--start` is refused,
+  with `--hold` it is not (`docs/design/workflow-grammar-v1.md` § Dependencies of a ticket's first
+  start).
   `--type` names the ticket type, required when the project's `.forge/workflows/` holds more than
   one (`docs/design/ticket-types.md`).
   """
@@ -14,7 +18,7 @@ defmodule Mix.Tasks.Forge.Admit do
   alias Forge.{CLI, Projects, Tickets}
 
   @usage "usage: mix forge.admit PROJECT TITLE (--start | --hold) [--milestone NAME] " <>
-           "[--type TYPE] [--body-file FILE] [--user EMAIL]"
+           "[--priority high|normal|low] [--depends 44,45] [--type TYPE] [--body-file FILE] [--user EMAIL]"
 
   @impl true
   def run(args) do
@@ -26,7 +30,9 @@ defmodule Mix.Tasks.Forge.Admit do
           type: :string,
           start: :boolean,
           hold: :boolean,
-          milestone: :string
+          milestone: :string,
+          priority: :string,
+          depends: :string
         ]
       )
 
@@ -48,7 +54,9 @@ defmodule Mix.Tasks.Forge.Admit do
       body: body,
       ticket_type: Keyword.get(opts, :type),
       on_hold: on_hold,
-      milestone_id: milestone_id(project, Keyword.get(opts, :milestone))
+      milestone_id: milestone_id(project, Keyword.get(opts, :milestone)),
+      priority: priority(Keyword.get(opts, :priority)),
+      depends: depends(Keyword.get(opts, :depends))
     }
 
     case Tickets.admit(project, attrs, {:user, user.id}) do
@@ -64,6 +72,20 @@ defmodule Mix.Tasks.Forge.Admit do
       {:error, reason} ->
         CLI.fail(ForgeWeb.Operator.Admission.explain(reason))
     end
+  end
+
+  defp priority(nil), do: nil
+  defp priority(word) when word in ~w(high normal low), do: String.to_existing_atom(word)
+  defp priority(_other), do: CLI.fail("--priority is high, normal or low")
+
+  defp depends(nil), do: []
+
+  defp depends(text) do
+    numbers = ForgeWeb.Components.DependsOn.parse(text)
+
+    if numbers == [] or length(numbers) != length(String.split(text, ",")),
+      do: CLI.fail("--depends is ticket numbers separated by commas, such as 44,45"),
+      else: numbers
   end
 
   defp milestone_id(_project, nil), do: nil

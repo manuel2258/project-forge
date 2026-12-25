@@ -1,7 +1,7 @@
 defmodule Forge.Milestones do
   @moduledoc """
   Milestones — named goals of a project, in an order — and the priority order of the tickets in
-  them (`docs/design/ui.md` § Milestones).
+  them (`docs/design/ui.md` § The backlog page).
 
   Unguarded, as the contexts are: `Forge.Operator` guards what a person or a write token may do
   and passes the actor. Every write here is one transaction that writes its event.
@@ -9,8 +9,15 @@ defmodule Forge.Milestones do
   ## Orders
 
   A milestone has one order over its tickets, and the tickets in no milestone have an order of
-  their own: `tickets.position`, within `(project_id, milestone_id)`. Only **open** tickets
-  (active or stuck) are ordered by it; a merged or cancelled ticket keeps whatever place it had.
+  their own: `tickets.priority`, then `tickets.position`, within `(project_id, milestone_id)`. Only
+  **open** tickets (active or stuck) are ordered by it; a merged or cancelled ticket keeps whatever
+  place it had.
+
+  **A priority groups the order** (ticket 127): high, then normal, then low, and the person's order
+  within each. A move or a drag changes a ticket's place within its group only; a ticket whose
+  priority changes goes to the bottom of its new group (`next_position/3` is the bottom of the whole
+  list, so of any group). Positions are dense within a group and may repeat across groups, which
+  nothing reads: the order is `(priority, position, number)`.
 
   **Every write that changes an order locks the list it changes** — the project's row first and,
   for a milestone's list, the milestone's after it (`move_ticket/3` through `lock_list/2`; the
@@ -219,7 +226,7 @@ defmodule Forge.Milestones do
 
     with {:ok, milestone} <- fetch_locked(project_id, id),
          :ok <- if(Milestone.open?(milestone), do: :ok, else: {:error, :already_closed}) do
-      moved = open_ids(project_id, milestone.id)
+      moved = open_ids(project_id, milestone.id, :all)
       base = next_position(Repo, project_id, nil)
 
       moved
@@ -449,7 +456,7 @@ defmodule Forge.Milestones do
   end
 
   defp order(%Ticket{} = ticket, to, actor) do
-    ids = open_ids(ticket.project_id, ticket.milestone_id)
+    ids = open_ids(ticket.project_id, ticket.milestone_id, ticket.priority)
 
     with {:ok, ordered} <- reorder(ids, ticket.id, to),
          :changed <- changed(ordered, ids) do
@@ -515,13 +522,77 @@ defmodule Forge.Milestones do
 
   defp place(_ids, _id, _index, _other), do: {:error, :not_in_order}
 
-  defp open_ids(project_id, milestone_id) do
+  # The open tickets of a list in order. A priority names one group; `:all` is the whole list in
+  # priority order, which closing a milestone carries to the bottom of the no-milestone list and
+  # records in the `milestone.closed` event's `moved`, in that order.
+  #
+  # Leaving `t.priority` out of this order changes nothing in the positions it then hands out (they
+  # interleave the groups, and a list is read by `(priority, position)`, so each group keeps its
+  # order), but it does change `moved`, which is kept for good and served by the events API: the
+  # test of `close/3` asserts that order.
+  defp open_ids(project_id, milestone_id, :all) do
     Repo.all(
       from t in in_list(project_id, milestone_id),
         where: t.status in ^Ticket.open_statuses(),
+        order_by: [asc: t.priority, asc: t.position, asc: t.number],
+        select: t.id
+    )
+  end
+
+  defp open_ids(project_id, milestone_id, priority) do
+    Repo.all(
+      from t in in_list(project_id, milestone_id),
+        where: t.status in ^Ticket.open_statuses() and t.priority == ^priority,
         order_by: [asc: t.position, asc: t.number],
         select: t.id
     )
+  end
+
+  @doc """
+  Sets an open ticket's priority. The ticket goes to the bottom of its new group, and the change is
+  an event naming who, the old and the new priority. `{:error, {:not_open, status}}` for a merged or
+  cancelled ticket, which keeps the one it had; the same priority is `{:ok, :unchanged}`.
+  """
+  @spec set_priority(Ticket.t(), Ticket.priority(), Events.actor()) ::
+          {:ok, Ticket.t() | :unchanged} | {:error, term()}
+  def set_priority(%Ticket{id: id, project_id: project_id}, priority, actor)
+      when priority in [:high, :normal, :low] do
+    write(project_id, fn -> set_priority_in(id, project_id, priority, actor) end)
+  end
+
+  defp set_priority_in(id, project_id, priority, actor) do
+    milestone_id = Repo.one(from t in Ticket, where: t.id == ^id, select: t.milestone_id)
+    lock_list(project_id, milestone_id)
+    ticket = Repo.one!(from t in Ticket, where: t.id == ^id, lock: "FOR UPDATE")
+
+    cond do
+      not Ticket.open?(ticket.status) ->
+        {:error, {:not_open, ticket.status}}
+
+      ticket.milestone_id != milestone_id ->
+        {:error, :moved}
+
+      ticket.priority == priority ->
+        {:ok, :unchanged}
+
+      true ->
+        position = next_position(Repo, project_id, ticket.milestone_id)
+
+        {:ok, changed} =
+          ticket |> Ticket.priority_changeset(priority, position) |> Repo.update()
+
+        {:ok, _event} =
+          Events.append("ticket.priority_set", actor, %{
+            project_id: project_id,
+            ticket_id: id,
+            payload: %{
+              "from" => Atom.to_string(ticket.priority),
+              "to" => Atom.to_string(priority)
+            }
+          })
+
+        {:ok, changed}
+    end
   end
 
   # -- reads -----------------------------------------------------------------------------------
@@ -542,14 +613,16 @@ defmodule Forge.Milestones do
     :takeover_id,
     :pending_transition,
     :milestone_id,
-    :position
+    :position,
+    :priority
   ]
 
   @doc """
-  What the Milestones view draws, from one read of the tickets and one of the merge events: the
-  open milestones in their order, each with `open` tickets in its order, `merged` ones and its
-  `progress`; the `unplaced` open tickets in no milestone, in their order; and the `closed`
-  milestones with the same.
+  What the backlog page draws, from one read of the tickets and one of the merge events: the open
+  milestones in their order, each with `open` tickets in its priority order, `groups` of them
+  (`[%{priority:, tickets:}]`, high first, an empty group left out), `merged` ones, its `progress`,
+  `offers_close` and `top`; the `unplaced` open tickets in no milestone, in their order, with their
+  `unplaced_groups`; and the `closed` milestones with the same.
 
   A ticket is **merged** when it is `done` and has a `ticket.merged` event (`Forge.Tickets.Doing.merged/2`
   reads it the same way); one that is done without a merge counts toward nothing and sits with the
@@ -557,12 +630,26 @@ defmodule Forge.Milestones do
 
   `progress` is `%{merged:, total:, on_hold:, in_flight:}`: merged out of open and merged
   together, and the open ones counted apart as on hold and in flight.
+
+  **`offers_close`** is a milestone with no open ticket and at least one merged: it is finished and
+  a person may close it; nothing does. **`top`** is the first ticket in its priority order that is
+  on hold, not taken over, and either started or waiting on no open ticket — the one *Release the top
+  ticket* releases.
+
+  Beside the lists, for the tickets they draw: `waits` (ticket id → the tickets it depends on, each
+  `%{id, number, status}`), `started` (a `MapSet` of the held tickets' ids that have started) and `marks` (ticket id →
+  the numbers of the open dependencies placed **below** it in the page's order — current milestone,
+  the other open ones, then the unplaced — which the page marks; the order is never rearranged).
   """
   @spec overview(String.t()) :: %{
           milestones: [map()],
           closed: [map()],
           unplaced: [map()],
-          current: Milestone.t() | nil
+          unplaced_groups: [map()],
+          current: Milestone.t() | nil,
+          waits: map(),
+          started: MapSet.t(),
+          marks: map()
         }
   def overview(project_id) do
     milestones = list(project_id)
@@ -574,27 +661,66 @@ defmodule Forge.Milestones do
             t.project_id == ^project_id and
               (t.status in ^Ticket.open_statuses() or
                  (t.status == :done and not is_nil(t.milestone_id))),
-          order_by: [asc: t.position, asc: t.number],
+          order_by: [asc: t.priority, asc: t.position, asc: t.number],
           select: struct(t, ^@ticket_fields)
       )
 
     takers = Forge.Tickets.Doing.takers(tickets)
     tickets = Enum.map(tickets, &%{&1 | holder: takers[&1.id]})
+    ids = Enum.map(tickets, & &1.id)
 
     merged = merged_ids(project_id, for(t <- tickets, t.status == :done, do: t.id))
+    waits = Forge.Tickets.Dependencies.for_tickets(ids)
+    started = MapSet.new(Forge.Tickets.started_ids(for t <- tickets, Ticket.held?(t), do: t.id))
     by_milestone = Enum.group_by(tickets, & &1.milestone_id)
 
     {open, closed} = Enum.split_with(milestones, &Milestone.open?/1)
+    context = %{merged: merged, waits: waits, started: started}
+
+    entries = Enum.map(open, &entry(&1, by_milestone[&1.id] || [], context))
+    unplaced = Enum.filter(by_milestone[nil] || [], &Ticket.open?(&1.status))
+
+    # The page's order of open tickets: the current milestone, the others, then the unplaced.
+    {pinned, others} = Enum.split_with(entries, & &1.milestone.current)
+    ordered = Enum.flat_map(pinned ++ others, & &1.open) ++ unplaced
 
     %{
-      milestones: Enum.map(open, &entry(&1, by_milestone[&1.id] || [], merged)),
-      closed: Enum.map(closed, &entry(&1, by_milestone[&1.id] || [], merged)),
-      unplaced: Enum.filter(by_milestone[nil] || [], &Ticket.open?(&1.status)),
-      current: Enum.find(open, & &1.current)
+      milestones: entries,
+      closed: Enum.map(closed, &entry(&1, by_milestone[&1.id] || [], context)),
+      unplaced: unplaced,
+      unplaced_groups: groups(unplaced),
+      current: Enum.find(open, & &1.current),
+      waits: waits,
+      started: started,
+      marks: marks(ordered, waits)
     }
   end
 
-  defp entry(milestone, tickets, merged) do
+  @doc """
+  One milestone of the project for its own page: its entry as `overview/1` draws it, with `usage`,
+  the weighted tokens every one of its tickets has spent so far (the merged and cancelled too), and
+  the rest of the overview's reads. `nil` when the id is not this project's.
+  """
+  @spec page(String.t(), String.t()) :: map() | nil
+  def page(project_id, id) do
+    with %Milestone{} = milestone <- get(project_id, id) do
+      overview = overview(project_id)
+
+      entry =
+        Enum.find(overview.milestones ++ overview.closed, &(&1.milestone.id == milestone.id))
+
+      usage =
+        Repo.one(
+          from t in Ticket,
+            where: t.milestone_id == ^milestone.id,
+            select: type(coalesce(sum(t.usage), 0), :integer)
+        )
+
+      Map.merge(overview, %{entry: Map.put(entry, :usage, usage || 0)})
+    end
+  end
+
+  defp entry(milestone, tickets, %{merged: merged, waits: waits, started: started}) do
     {open, done} = Enum.split_with(tickets, &Ticket.open?(&1.status))
     on_hold = Enum.count(open, &Ticket.held?/1)
     merged_count = Enum.count(done, &(&1.id in merged))
@@ -602,14 +728,50 @@ defmodule Forge.Milestones do
     %{
       milestone: milestone,
       open: open,
+      groups: groups(open),
       merged: done,
       progress: %{
         merged: merged_count,
         total: length(open) + merged_count,
         on_hold: on_hold,
         in_flight: length(open) - on_hold
-      }
+      },
+      offers_close: Milestone.open?(milestone) and open == [] and merged_count > 0,
+      top: top(open, waits, started)
     }
+  end
+
+  # High, normal, low; a group with no ticket is not there. The tickets arrive in order.
+  defp groups(tickets) do
+    for priority <- [:high, :normal, :low],
+        in_group = Enum.filter(tickets, &(&1.priority == priority)),
+        in_group != [],
+        do: %{priority: priority, tickets: in_group}
+  end
+
+  defp top(open, waits, started) do
+    Enum.find(open, fn ticket ->
+      Ticket.held?(ticket) and ticket.takeover_id == nil and
+        (MapSet.member?(started, ticket.id) or
+           not Enum.any?(waits[ticket.id] || [], &Forge.Tickets.Dependencies.blocking?/1))
+    end)
+  end
+
+  defp marks(ordered, waits) do
+    place = ordered |> Enum.with_index() |> Map.new(fn {t, index} -> {t.number, index} end)
+    index_of = ordered |> Enum.with_index() |> Map.new(fn {t, index} -> {t.id, index} end)
+
+    for ticket <- ordered,
+        below =
+          for(
+            %{number: number} = dependency <- waits[ticket.id] || [],
+            Forge.Tickets.Dependencies.blocking?(dependency),
+            Map.get(place, number, -1) > index_of[ticket.id],
+            do: number
+          ),
+        below != [],
+        into: %{},
+        do: {ticket.id, below}
   end
 
   defp merged_ids(_project_id, []), do: MapSet.new()
@@ -642,8 +804,15 @@ defmodule Forge.Milestones do
   defp unwrap({:ok, value}), do: value
   defp unwrap({:error, reason}), do: Repo.rollback(reason)
 
-  defp lock_project(project_id),
-    do: Repo.one!(from p in Project, where: p.id == ^project_id, lock: "FOR UPDATE", select: p.id)
+  # `FOR NO KEY UPDATE`: a release takes its ticket's row and then writes events, whose foreign key
+  # takes a key-share lock on the project's row, which `FOR UPDATE` would conflict with and this does
+  # not. Two callers here still wait for each other, and for admission, which takes the same mode.
+  # The mode is an equivalent mutant in the suite, whose sandbox runs a test on one connection.
+  defp lock_project(project_id) do
+    Repo.one!(
+      from p in Project, where: p.id == ^project_id, lock: "FOR NO KEY UPDATE", select: p.id
+    )
+  end
 
   # The list a write orders: the project's row for no milestone, else the project's and then the
   # milestone's (the lock order the moduledoc names).

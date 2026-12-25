@@ -363,7 +363,7 @@ defmodule ForgeWeb.UI.Forms do
   `face` is `%{label, name, value}`: a submit button sending `name=value`. Each of `items` is
   `%{id, label, name, value}` and, with `click` set, `%{id, label, value, click}`: without `click`
   it is a submit button of its own, so that choosing it admits at once (the proposal reader, the
-  bulk bar); with `click` it is a plain button that sends that event with `phx-value-how`, which
+  bulk bar), and `disabled: true` greys it (`title` says why); with `click` it is a plain button that sends that event with `phx-value-how`, which
   changes what the face says and sends (the ticket form, whose *Outside work* adds a field). The
   menu is a native `<details>`, so it needs no script, and a patch closes it, which is what
   choosing wants. `up` opens it above the button, for one that sits at the foot of the screen.
@@ -419,7 +419,8 @@ defmodule ForgeWeb.UI.Forms do
               role="menuitem"
               name={item.name}
               value={item.value}
-              disabled={@disabled}
+              disabled={@disabled or item[:disabled] == true}
+              title={item[:title]}
               phx-disable-with={@busy}
               class="ui-split-item"
             >

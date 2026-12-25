@@ -105,8 +105,9 @@ These decisions are settled. They are not to be reopened.
   (`docs/design/conversations.md` § In the queue, and on the phone); then to every waiting kind,
   once the phone became a client the operator develops from rather than an inbox for questions;
   then to a schedule that fails to admit or switches itself off, which every member of the project
-  is told of on the phone and in the queue (`docs/design/schedules.md` § Alerts).
-  See `docs/design/ui.md` § The phone.*
+  is told of on the phone and in the queue (`docs/design/schedules.md` § Alerts); then to **every new
+  ticket proposal**, which a job writes and a person must sort, though nothing is blocked on it
+  (ticket 127, below). See `docs/design/ui.md` § The phone.*
 - Additional views: ticket timeline, job view showing the pinned input manifest, and merge approval showing the diff alongside the verification report, the documents the change was built from, the questions answered, and total cost. *Amended by the UI redesign (`docs/design/ui.md`): the board is dropped — a project's tickets are one list and its workflow a map with the open tickets on it — and the review page is folded into the ticket's Changes view, where the merge approval still shows the documents the change was built from, the questions answered and the cost, under Files and in the approval's panel. Reverses "board" in this list; the person deciding the redesign confirmed it. `/board` and the review page's address are gone.*
 - Live output is shown on a page about one piece of work that the operator has opened — a
   conversation's reply and tool calls, a ticket's running job, a job's stream — and never on a
@@ -114,8 +115,15 @@ These decisions are settled. They are not to be reopened.
   generalised a true point about unattended work into a ban on live output as such, and then
   narrows its first replacement ("where the operator is waiting for it") from who is waiting to
   who is looking. `docs/design/ui.md` § Motion and structure carries the distinction.*
-- Ticket proposals are digested, never queued: the queue's decisions are what will not move until
-  a person acts, and a proposal blocks nothing. *Widened: a schedule that failed to admit or switched
+- ~~Ticket proposals are digested, never queued.~~ **Reversed (ticket 127): every proposal recorded
+  after that release is a queue item for every member of its project, pushed, and decided once on
+  arrival** — declined, or admitted on hold or to start now. The earlier line reasoned that a proposal
+  blocks nothing; the pile it left (114 open on forge, some done, some duplicated, while people kept
+  the same ideas as held tickets) showed that what is kept out of the queue is never decided. Agents
+  are told to propose far less instead: only real findings, two a job unless the state says
+  otherwise (`proposals: 0..5`), small things fixed where they are
+  (`docs/design/ticket-proposals.md` § Where it surfaces). Proposals open at that release stay in the
+  Proposals view and are never queued. *Earlier widening, kept: a schedule that failed to admit or switched
   itself off is in the queue, since nothing it was meant to start will start until a person looks
   (`docs/design/schedules.md` § Alerts). The queue also serves open non-blocking
   questions, beneath its decisions and in no count of what is waiting (`docs/design/ui.md` § Not

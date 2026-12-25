@@ -52,6 +52,10 @@ defmodule ForgeWeb.Components.Snooze do
   attr :size, :string, default: "lg", doc: "the dock's height: Later is as tall as its neighbours"
   attr :fill, :boolean, default: false, doc: "takes the whole row, as the buttons around it"
 
+  attr :all, :integer,
+    default: nil,
+    doc: "on a proposal: how many wait, for the rows that snooze all of them at once"
+
   attr :down, :boolean,
     default: false,
     doc: "the menu drops below its button, for one at the head of a panel (the details' row)"
@@ -156,6 +160,41 @@ defmodule ForgeWeb.Components.Snooze do
           >
             Snooze
           </button>
+          <button
+            :if={@all}
+            type="submit"
+            form={@id <> "-form"}
+            name="choice"
+            value="all:picked"
+            class="ui-btn ui-btn--outline ui-btn--md"
+          >
+            Snooze all {@all}
+          </button>
+        </div>
+        <div :if={@all} id={@id <> "-all"} class="snooze-all">
+          <p class="snooze-head">All {@all} proposals in your queue</p>
+          <button
+            :if={@skip}
+            type="submit"
+            form={@id <> "-form"}
+            name="choice"
+            value="all:skip"
+            class="snooze-row"
+          >
+            <span class="snooze-row-main"><span>Skip them for this pass</span></span>
+          </button>
+          <button
+            :for={{choice, label} <- @times}
+            type="submit"
+            form={@id <> "-form"}
+            name="choice"
+            value={"all:#{choice}"}
+            data-choice={choice}
+            class="snooze-row"
+          >
+            <span class="snooze-row-main"><span>{label}</span></span>
+            <span :if={choice != :forever} class="snooze-at" data-at={choice}></span>
+          </button>
         </div>
         <.error_note :if={@refusal} id={@id <> "-refusal"} class="snooze-refusal">
           {@refusal}
@@ -188,7 +227,8 @@ defmodule ForgeWeb.Components.Snooze do
           // The form is elsewhere in the page (`form/1`), the rows its submit buttons by `form=`.
           this.form = document.getElementById(this.el.dataset.form)
           this.stamp = (event) => {
-            const choice = event.submitter && event.submitter.value
+            // A proposal's *all N* rows carry the same times under an `all:` prefix.
+            const choice = event.submitter && event.submitter.value.replace(/^all:/, "")
             const until = this.form.querySelector("input[name=until]")
             const picked = this.el.querySelector("input[name=at]")
             const moment = at(choice, new Date(), picked && picked.value)
@@ -207,8 +247,9 @@ defmodule ForgeWeb.Components.Snooze do
               ? day(moment) + " " + clock(moment)
               : clock(moment)
           }
-          const evening = this.el.querySelector("[data-choice=evening]")
-          if (evening) evening.hidden = now.getHours() >= 18
+          for (const evening of this.el.querySelectorAll("[data-choice=evening]")) {
+            evening.hidden = now.getHours() >= 18
+          }
         }
       }
     </script>

@@ -171,6 +171,13 @@ the ticket waits there, holding no process, until a transition is taken by a hum
 engine. `initial` names the state a ticket enters at admission. A
 state with no outgoing transitions is terminal.
 
+**`proposals: <0..5>` on a job state or a chat step is how many ticket proposals one job of the
+state — or one turn of the conversation — may write** (ticket 127;
+`ticket-proposals.md` § Any job, and its limit). Absent, the platform's default of two applies. A
+number outside 0 to 5, or a non-integer, is refused, and so is the key on a command state, a human
+state or an update step, where nothing proposes. It needs no declaration to *permit* proposing:
+every job may. A chat step's value is the limit of each of its turns, not of the conversation.
+
 **A human state may declare `produces`: documents a person writes while the ticket rests there**,
 on the ticket's Steps, under its current step, or through `POST …/artifacts/:name`. `human_testing` declaring
 `test-report.md` is the case: the person who tried the build is the one the next job needs to
@@ -528,6 +535,20 @@ the commit can, and an infrastructure fault there is the one way the branch is l
 head under the old pin (a later release is then refused with `:branch_moved`). A move by hand out of the
 state (`choose` — a jump included —, `integrate`, a retry) clears `held_transition`: it replaces the transition that
 waited, which is then not taken.
+
+**Dependencies of a ticket's first start** (ticket 127). A ticket may depend on other open or merged
+tickets of its project (`ticket_dependencies`); it **waits on** each until that ticket is done —
+merged, or finished with nothing to merge — and a cancelled dependency no longer blocks. **Only a
+first start is blocked:** release of a ticket that has never started (below), admitting a ticket to
+start now, and sorting a proposal to start now are refused with `{:waits_on, numbers}`, naming the
+tickets, checked under the same row lock as the release or the add, so two people at once can neither
+start a waiting ticket nor make a cycle. A dependency added to a ticket already admitted and not yet
+started leaves its pending job pending until the other ticket is done: the scheduler passes it over
+(`Forge.Tickets.Dependencies.unstartable/0`, which asks only the tickets that wait whether they have
+started) and the claim refuses it under the same row lock. A ticket
+that has started goes on when released and keeps
+showing what it waits on; a hand-back of a taken-over ticket is never refused; admitting on hold is
+never refused. Nothing starts a ticket because its dependency merged.
 
 **A ticket that never started** — `Forge.Tickets.started?/1`: no workflow job or command has
 `started_at`, and no chat step's conversation has opened (a derived read, no column to keep true;

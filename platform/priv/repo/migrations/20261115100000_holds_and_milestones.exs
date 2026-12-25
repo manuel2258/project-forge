@@ -2,7 +2,7 @@ defmodule Forge.Repo.Migrations.HoldsAndMilestones do
   use Ecto.Migration
 
   # A hold is a flag on the ticket, not a status (`docs/design/workflow-grammar-v1.md` § Holding a
-  # ticket), and a milestone is a named goal with an order (`docs/design/ui.md` § Milestones).
+  # ticket), and a milestone is a named goal with an order (`docs/design/ui.md` § The backlog page).
   #
   # **Nothing existing changes meaning.** Every ticket is in no milestone, ordered by its number,
   # and not on hold, so a node that never holds a ticket behaves as before.

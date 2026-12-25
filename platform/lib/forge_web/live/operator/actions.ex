@@ -298,7 +298,32 @@ defmodule ForgeWeb.Operator.Actions do
          do: {:ok, "Milestone changed"}
   end
 
+  defp act("set-priority", %{"ticket" => id, "priority" => priority}, socket) do
+    with {:ok, _ticket} <- Operator.set_priority(ticket(id), user(socket), priority),
+         do: {:ok, "Priority changed"}
+  end
+
+  defp act("add-dependency", %{"ticket" => id, "number" => number}, socket) do
+    with {:ok, number} <- dependency_number(number),
+         {:ok, _ticket} <- Operator.add_dependency(ticket(id), user(socket), number),
+         do: {:ok, "Now waits on ##{number}"}
+  end
+
+  defp act("remove-dependency", %{"ticket" => id, "number" => number}, socket) do
+    with {:ok, number} <- dependency_number(number),
+         {:ok, _ticket} <- Operator.remove_dependency(ticket(id), user(socket), number),
+         do: {:ok, "No longer waits on ##{number}"}
+  end
+
   defp act(_event, _params, _socket), do: :unknown
+
+  # A ticket number off the wire; a pick of the select's empty option names nothing.
+  defp dependency_number(number) do
+    case Integer.parse(to_string(number)) do
+      {n, ""} when n > 0 -> {:ok, n}
+      _none -> {:error, :no_such_dependency}
+    end
+  end
 
   defp ticket(id), do: row!(id, &Tickets.get!/1, Forge.Tickets.Ticket)
 
@@ -388,6 +413,19 @@ defmodule ForgeWeb.Operator.Actions do
 
   def describe(:blank), do: "a title cannot be empty"
   def describe({:not_open, status}), do: "a #{status} ticket keeps its place and its milestone"
+  def describe(:invalid_priority), do: "priority is high, normal or low"
+
+  def describe(:no_such_dependency),
+    do: "that is not a ticket of this project that can be waited on"
+
+  def describe({:waits_on, numbers}),
+    do:
+      "it waits on #{Enum.map_join(numbers, ", ", &"##{&1}")}, which is still open, so it cannot be started yet"
+
+  def describe({:cycle, numbers}),
+    do: "that would make a loop: #{Enum.map_join(numbers, " → ", &"##{&1}")}"
+
+  def describe(:proposal_changed), do: "the proposal changed while this was done; read it again"
   def describe(:moved), do: "it moved to another order while this was done; try again"
   def describe(:not_in_order), do: "that is not in this order any more"
   def describe(:milestone), do: "that milestone is closed or does not exist"

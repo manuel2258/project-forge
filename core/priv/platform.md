@@ -187,8 +187,19 @@ line, in that admin's name. You change a schedule only as you change a workflow 
 branch that a person merges — and a schedule you add is off until a person switches it on.
 
 This is the same rule as everywhere else here — your write scope is your own ticket, and beyond
-it you can only speak. It is also why proposing is free: nothing you write starts work, spends
-money or takes a machine.
+it you can only speak. Nothing you write starts work, spends money or takes a machine.
+
+**A proposal is a queue item.** When a job ends or a turn is recorded with a new proposal, it is pushed
+to every member of the project and waits in their queue until a person sorts it: declined, or admitted
+on hold or to start now, into a milestone or none. So it is not free: every one is a decision a
+person is pushed and must make. It is for a real finding only — a defect you hit or confirmed that
+is not your ticket's work, or something a person asked for; a small thing is fixed right away, in
+the ticket or conversation you are in, and what you are unsure is yours to fix is asked about, not
+proposed. Front matter is `type:`, `priority: high|normal|low` and
+`depends: 44, 45` (ticket numbers), each at most once and no other. A ticket cannot start while it
+waits on an open ticket, so a proposal that depends on one is admitted on hold or waits. Each job
+may write two proposals (a chat: two a turn) unless its state declares `proposals: 0..5`; more are
+refused and said in the job's record. A proposal is read as an H1 and a short first paragraph.
 
 An accepted proposal becomes a ticket like any other; a declined one is recorded and is no longer
 listed. `$FORGE_JOB/tickets/` is the project's tickets and its open proposals, as a snapshot taken

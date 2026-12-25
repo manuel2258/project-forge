@@ -569,7 +569,11 @@ defmodule Forge.Operator do
   `:start_commit_without_outside_work`. `attrs[:via]` is the door (`:page`, `:api`, `:mcp`) the
   take-over is recorded under. `attrs[:milestone_id]` is optional: the
   ticket goes to the bottom of that open milestone of this project (`{:error, :milestone}` for
-  any other), or of the no-milestone order.
+  any other), or of the no-milestone order. **`attrs[:priority]`** (`:high | :normal | :low`, normal
+  when absent; `{:error, :invalid_priority}` otherwise) and **`attrs[:depends]`** (ticket numbers of
+  this project; `{:error, :no_such_dependency}` for one that is not, another project's included) are
+  optional, and **a ticket that would wait on an open ticket cannot be started**:
+  `{:error, {:waits_on, numbers}}` unless it is admitted on hold.
   """
   @spec admit(Project.t(), actor(), map()) :: {:ok, Ticket.t()} | {:error, term()}
   def admit(%Project{} = project, actor, attrs) do
@@ -578,6 +582,7 @@ defmodule Forge.Operator do
     with :ok <- admit_switch(attrs, actor),
          :ok <- allow(project, actor, :use, {:tickets, :write}),
          {:ok, attrs} <- start_or_hold(attrs, actor),
+         {:ok, attrs} <- sorting(attrs),
          {:ok, ticket} <-
            attach(
              [attachments: files],
@@ -622,6 +627,44 @@ defmodule Forge.Operator do
       true -> {:error, :start_or_hold}
     end
   end
+
+  # The priority and dependencies a person says for a ticket or a proposal being sorted: a priority
+  # that is not one of the three, or a dependency that is not a positive number, is refused. Absent
+  # is absent. Whether a number is a ticket of this project is `Tickets.put_admit/5`'s to say, under
+  # the project's lock.
+  defp sorting(attrs) do
+    with {:ok, priority} <- priority_of(Map.get(attrs, :priority)),
+         {:ok, depends} <- depends_of(Map.get(attrs, :depends)) do
+      {:ok,
+       attrs
+       |> Map.delete(:priority)
+       |> Map.delete(:depends)
+       |> put_if(:priority, priority)
+       |> put_if(:depends, depends)}
+    end
+  end
+
+  defp put_if(map, _key, nil), do: map
+  defp put_if(map, key, value), do: Map.put(map, key, value)
+
+  defp priority_of(nil), do: {:ok, nil}
+  defp priority_of(""), do: {:ok, nil}
+  defp priority_of(value) when value in [:high, :normal, :low], do: {:ok, value}
+
+  defp priority_of(value) when value in ["high", "normal", "low"],
+    do: {:ok, String.to_existing_atom(value)}
+
+  defp priority_of(_other), do: {:error, :invalid_priority}
+
+  defp depends_of(nil), do: {:ok, nil}
+
+  defp depends_of(list) when is_list(list) do
+    if Enum.all?(list, &(is_integer(&1) and &1 > 0)),
+      do: {:ok, Enum.uniq(list)},
+      else: {:error, :no_such_dependency}
+  end
+
+  defp depends_of(_other), do: {:error, :no_such_dependency}
 
   # A proposal is accepted started or on hold, and never as outside work: a start commit for a
   # proposal the reader may bulk-accept means nothing (`docs/design/outside-work.md`).
@@ -730,6 +773,36 @@ defmodule Forge.Operator do
       [] -> {:error, :not_waiting}
       {:error, _reason} = refusal -> refusal
     end
+  end
+
+  @doc """
+  Snoozes the proposals among `refs` that are still waiting proposals in `user`'s **own** queue, as
+  `snooze/4` snoozes one — for "all N proposals" on a proposal's Later menu. The refs are what the
+  page drew; one decided meanwhile is no longer an item and is passed over, and nobody else's queue
+  is read or changed. `{:error, :not_waiting}` when none of them is. A proposal's snooze logs no
+  Activity line: it is not its ticket's decision.
+  """
+  @spec snooze_proposals(User.t(), [term()], term(), term()) ::
+          {:ok, pos_integer()} | {:error, atom()}
+  def snooze_proposals(%User{} = user, refs, choice, until) when is_list(refs) do
+    now = DateTime.utc_now(:second)
+
+    with {:ok, user} <- fresh(user),
+         {:ok, choice, until} <- Forge.Queue.Snoozes.parse(choice, until, now),
+         [_ | _] = items <- proposal_items(user, refs) do
+      snoozed(user, items, choice, until)
+    else
+      [] -> {:error, :not_waiting}
+      {:error, _reason} = refusal -> refusal
+    end
+  end
+
+  defp proposal_items(user, refs) do
+    read = Forge.Queue.read(user)
+
+    (read.items ++ read.snoozed)
+    |> Enum.filter(&(&1.kind == :proposal and &1.ref in refs))
+    |> Enum.uniq_by(& &1.ref)
   end
 
   @doc """
@@ -1132,6 +1205,44 @@ defmodule Forge.Operator do
   def move_ticket(%Ticket{} = ticket, actor, to) do
     with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
          {:ok, _moved} <- Milestones.move_ticket(ticket, to, Actor.of(actor)) do
+      notify(ticket)
+    end
+  end
+
+  @doc """
+  Sets an open ticket's priority (`Forge.Milestones.set_priority/3`): a member's write, or a token
+  with Tickets *write*. `{:error, :invalid_priority}` for anything but high, normal or low.
+  """
+  @spec set_priority(Ticket.t(), actor(), term()) :: {:ok, Ticket.t()} | {:error, term()}
+  def set_priority(%Ticket{} = ticket, actor, priority) do
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
+         {:ok, priority} when priority != nil <- priority_of(priority),
+         {:ok, _changed} <- Milestones.set_priority(ticket, priority, Actor.of(actor)) do
+      notify(ticket)
+    else
+      {:ok, nil} -> {:error, :invalid_priority}
+      other -> other
+    end
+  end
+
+  @doc """
+  Makes `ticket` depend on the ticket of its project numbered `on`
+  (`Forge.Tickets.Dependencies.add/3`): `{:error, :no_such_dependency}` for another project's,
+  `{:error, {:cycle, numbers}}` for a loop. A member's write, or a token with Tickets *write*.
+  """
+  @spec add_dependency(Ticket.t(), actor(), term()) :: {:ok, Ticket.t()} | {:error, term()}
+  def add_dependency(%Ticket{} = ticket, actor, on) do
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
+         {:ok, _added} <- Forge.Tickets.Dependencies.add(ticket, on, Actor.of(actor)) do
+      notify(ticket)
+    end
+  end
+
+  @doc "Removes a ticket's dependency on the ticket numbered `on`; guarded as `add_dependency/3` is."
+  @spec remove_dependency(Ticket.t(), actor(), term()) :: {:ok, Ticket.t()} | {:error, term()}
+  def remove_dependency(%Ticket{} = ticket, actor, on) do
+    with :ok <- allow(ticket, actor, :use, {:tickets, :write}),
+         {:ok, _removed} <- Forge.Tickets.Dependencies.remove(ticket, on, Actor.of(actor)) do
       notify(ticket)
     end
   end
@@ -1712,6 +1823,7 @@ defmodule Forge.Operator do
     with :ok <- allow_proposal(version_id, actor),
          :ok <-
            if(Proposals.get(version_id), do: proposal_start_or_hold(Map.new(opts)), else: :ok),
+         {:ok, opts} <- proposal_sorting(opts),
          {:ok, %Ticket{} = ticket} <-
            attach(
              files,
@@ -1725,6 +1837,14 @@ defmodule Forge.Operator do
       # became has one of its own that nobody is looking at yet.
       notify_origin(version_id)
       notify(ticket)
+    end
+  end
+
+  # `:priority` and `:depends` given with the accept, checked as an admission's are; left out, the
+  # proposal's own suggestions stand (`Forge.Proposals.accept/5`).
+  defp proposal_sorting(opts) do
+    with {:ok, sorted} <- sorting(Map.take(Map.new(opts), [:priority, :depends])) do
+      {:ok, opts |> Keyword.drop([:priority, :depends]) |> Keyword.merge(Map.to_list(sorted))}
     end
   end
 
@@ -1953,8 +2073,15 @@ defmodule Forge.Operator do
   # nothing needs telling.
   defp notify_origin(version_id) do
     case Proposals.get(version_id) do
-      %{job: %{ticket_id: ticket_id}} when is_binary(ticket_id) -> Events.notify(ticket_id)
-      _other -> :ok
+      %{job: %{ticket_id: ticket_id, project_id: project_id}} ->
+        # A decision takes a proposal out of every member's queue, and a project chat's has no
+        # ticket whose change would say so: the project's queue is told directly.
+        Events.notify_queue(project_id)
+        Events.notify_project(project_id)
+        if is_binary(ticket_id), do: Events.notify(ticket_id), else: :ok
+
+      _other ->
+        :ok
     end
   end
 

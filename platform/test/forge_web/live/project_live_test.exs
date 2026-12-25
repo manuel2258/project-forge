@@ -718,7 +718,7 @@ defmodule ForgeWeb.ProjectLiveTest do
                5
 
       refute has_element?(view, "nav.ui-strip #tab-workflow")
-      assert has_element?(view, "nav.ui-strip #tab-milestones")
+      assert has_element?(view, "nav.ui-strip #tab-backlog")
 
       assert view
              |> render()

@@ -144,7 +144,11 @@ defmodule ForgeWeb.FrameTest do
           tag_status: :tagged
         })
 
+      {:ok, milestone} =
+        Forge.Milestones.create(project, %{name: "First"}, {:user, user.id})
+
       ids = %{
+        "/projects/:name/milestones/:id" => milestone.id,
         "/workers/:id" => worker.id,
         "/chats/:id" => chat.id,
         "/chats/:id/artifacts/:name/:version/read" => chat.id,

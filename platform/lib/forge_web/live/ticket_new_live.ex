@@ -50,6 +50,8 @@ defmodule ForgeWeb.TicketNewLive do
              "title" => "",
              "body" => "",
              "milestone_id" => "",
+             "priority" => "normal",
+             "depends" => "",
              "workflow_edits" => "false",
              "start_commit" => ""
            },
@@ -59,13 +61,41 @@ defmodule ForgeWeb.TicketNewLive do
      |> assign_workflow(chosen)}
   end
 
+  # A switch of project leaves the dependencies the new project has no ticket for: they are not
+  # drawn (`chosen_depends/2`), so the hidden field must not keep them either, or Create would be
+  # refused for a dependency there is no chip to take off.
+  defp keep_depends_of_project(socket) do
+    form = socket.assigns.form
+    offered = MapSet.new(socket.assigns.depends_options, & &1.number)
+
+    kept =
+      form.params["depends"]
+      |> ForgeWeb.Components.DependsOn.parse()
+      |> Enum.filter(&MapSet.member?(offered, &1))
+      |> ForgeWeb.Components.DependsOn.join()
+
+    assign(socket, form: to_form(Map.put(form.params, "depends", kept), as: :ticket))
+  end
+
+  defp chosen_depends(value, options) do
+    by_number = Map.new(options, &{&1.number, &1})
+    for n <- ForgeWeb.Components.DependsOn.parse(value), option = by_number[n], do: option
+  end
+
   defp assign_workflow(socket, nil),
-    do: assign(socket, project: nil, types: nil, workflow: nil, milestones: [])
+    do:
+      assign(socket, project: nil, types: nil, workflow: nil, milestones: [], depends_options: [])
 
   defp assign_workflow(socket, name) do
     case Enum.find(socket.assigns.projects, &(&1.name == name)) do
       nil ->
-        assign(socket, project: nil, types: nil, workflow: nil, milestones: [])
+        assign(socket,
+          project: nil,
+          types: nil,
+          workflow: nil,
+          milestones: [],
+          depends_options: []
+        )
 
       project ->
         socket
@@ -73,7 +103,8 @@ defmodule ForgeWeb.TicketNewLive do
           project: project,
           types: project |> Tickets.types() |> ReleaseTickets.ordinary(),
           # The open milestones a ticket may be admitted into, in their order.
-          milestones: project.id |> Forge.Milestones.list() |> Enum.filter(&Milestone.open?/1)
+          milestones: project.id |> Forge.Milestones.list() |> Enum.filter(&Milestone.open?/1),
+          depends_options: Forge.Tickets.Dependencies.options(project.id)
         )
         |> assign_chosen()
     end
@@ -128,15 +159,32 @@ defmodule ForgeWeb.TicketNewLive do
   defp blocked?(project, workflow), do: project != nil and match?({:error, _reason}, workflow)
 
   @impl true
-  def handle_event("validate", %{"ticket" => params}, socket) do
+  def handle_event("validate", %{"ticket" => params} = sent, socket) do
+    # A pick of the dependency select, which is no field of the ticket: folded into `depends`.
+    params =
+      case ForgeWeb.Components.DependsOn.fold(
+             Map.merge(%{"depends" => params["depends"]}, Map.take(sent, ["depends_add"]))
+           ) do
+        %{"depends" => depends} -> Map.put(params, "depends", depends)
+      end
+
     socket =
       assign(socket, form: to_form(params, as: :ticket), error: nil, how: how(params["how"]))
 
     if params["project"] == (socket.assigns.project && socket.assigns.project.name) do
       {:noreply, assign_chosen(socket)}
     else
-      {:noreply, assign_workflow(socket, params["project"])}
+      {:noreply, socket |> assign_workflow(params["project"]) |> keep_depends_of_project()}
     end
+  end
+
+  # A chip of the dependencies taken off.
+  def handle_event("depends_remove", %{"number" => number}, socket) do
+    form = socket.assigns.form
+    held = ForgeWeb.Components.DependsOn.parse(form.params["depends"])
+    left = held -- ForgeWeb.Components.DependsOn.parse(number)
+    params = Map.put(form.params, "depends", ForgeWeb.Components.DependsOn.join(left))
+    {:noreply, assign(socket, form: to_form(params, as: :ticket))}
   end
 
   # The menu's choice. It only changes what the face says and sends; nothing is admitted.
@@ -180,6 +228,8 @@ defmodule ForgeWeb.TicketNewLive do
       on_hold: on_hold(params["on_hold"]),
       milestone_id:
         if(params["milestone_id"] in [nil, ""], do: nil, else: params["milestone_id"]),
+      priority: params["priority"],
+      depends: ForgeWeb.Components.DependsOn.parse(params["depends"]),
       workflow_edits: params["workflow_edits"] == "true"
     }
 
@@ -212,6 +262,8 @@ defmodule ForgeWeb.TicketNewLive do
        when reason in [
               :start_or_hold,
               :milestone,
+              :invalid_priority,
+              :no_such_dependency,
               :release_title,
               :blank,
               :outside_work_starts,
@@ -220,6 +272,7 @@ defmodule ForgeWeb.TicketNewLive do
             ],
        do: ForgeWeb.Operator.Actions.describe(reason)
 
+  defp refusal({:waits_on, _numbers} = reason), do: ForgeWeb.Operator.Actions.describe(reason)
   defp refusal(reason), do: Admission.explain(reason)
 
   defp on_hold("true"), do: true
@@ -410,6 +463,24 @@ defmodule ForgeWeb.TicketNewLive do
           label="Milestone"
           prompt="None"
           options={Enum.map(@milestones, &{&1.name, &1.id})}
+        />
+
+        <.input
+          field={@form[:priority]}
+          type="select"
+          label="Priority"
+          options={[{"High", "high"}, {"Normal", "normal"}, {"Low", "low"}]}
+        />
+
+        <input type="hidden" name={@form[:depends].name} value={@form[:depends].value} />
+        <ForgeWeb.Components.DependsOn.picker
+          :if={@project}
+          id="ticket-new-depends"
+          chosen={chosen_depends(@form[:depends].value, @depends_options)}
+          options={@depends_options}
+          add="validate"
+          remove="depends_remove"
+          inline
         />
 
         <%!-- The switch a ticket is admitted with (`docs/design/own-workflow.md` § The switch): drawn as

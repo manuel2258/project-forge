@@ -80,6 +80,11 @@ defmodule Forge.Tickets.Ticket do
     field :held_entry, :map
     field :position, :integer, default: 0
 
+    # How soon a person wants it started: high, normal or low (`docs/design/ui.md` § The backlog
+    # page). It groups every priority order — ordering by `(priority, position)` is that order —
+    # and does not touch which job gets a machine first.
+    field :priority, Ecto.Enum, values: [high: 1, normal: 2, low: 3], default: :normal
+
     # The open take-over, while the ticket is being worked on outside forge: a hold with a name on
     # it (`docs/design/outside-work.md`). Always with `held_at`, which the database checks.
     belongs_to :takeover, Forge.Tickets.Takeover
@@ -96,6 +101,12 @@ defmodule Forge.Tickets.Ticket do
 
     timestamps(type: :utc_datetime)
   end
+
+  @type priority :: :high | :normal | :low
+
+  @doc "Changeset for a person changing an open ticket's priority: it goes to `position`, the bottom of its list."
+  def priority_changeset(ticket, priority, position),
+    do: change(ticket, priority: priority, position: position)
 
   @doc "Changeset for admitting a ticket. Everything pinned is required up front."
   def admit_changeset(ticket, attrs) do
@@ -115,6 +126,7 @@ defmodule Forge.Tickets.Ticket do
       :held_entry,
       :milestone_id,
       :position,
+      :priority,
       :workflow_edits
     ])
     |> validate_required([

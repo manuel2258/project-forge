@@ -47,6 +47,8 @@ defmodule Forge.Backlog do
     bodies = bodies(project.id)
     proposals = proposals(project.id)
     milestones = milestones(project)
+    waits = waits(tickets)
+    tickets = Enum.map(tickets, &Map.put(&1, :waits, Map.get(waits, &1.id, [])))
 
     files =
       Enum.map(tickets, fn ticket ->
@@ -81,6 +83,7 @@ defmodule Forge.Backlog do
           ticket_type: t.ticket_type,
           held_at: t.held_at,
           milestone_id: t.milestone_id,
+          priority: t.priority,
           id: t.id
         }
     )
@@ -151,6 +154,27 @@ defmodule Forge.Backlog do
     end)
   end
 
+  # The open tickets each ticket waits on, by number: a job reading the backlog is told what is not
+  # to be started yet, so it does not propose or plan around it as if it were free
+  # (`docs/design/ticket-proposals.md` § What a job is told).
+  defp waits(tickets) do
+    dependencies = Forge.Tickets.Dependencies.for_tickets(Enum.map(tickets, & &1.id))
+
+    Map.new(dependencies, fn {id, list} ->
+      {id, for(d <- list, Forge.Tickets.Dependencies.blocking?(d), do: d.number)}
+    end)
+  end
+
+  # What is worth saying beside a ticket's status: a priority that is not the ordinary one and what
+  # it waits on, nothing for the ticket that has neither.
+  defp marks(ticket) do
+    if(ticket.priority != :normal, do: ["#{ticket.priority} priority"], else: []) ++
+      if(ticket.waits != [],
+        do: ["waits on #{Enum.map_join(ticket.waits, ", ", &"##{&1}")}"],
+        else: []
+      )
+  end
+
   defp body(ticket, bodies, names) do
     text = Map.get(bodies, ticket.id) || "# #{ticket.title}\n\n#{ticket.body}"
 
@@ -158,6 +182,7 @@ defmodule Forge.Backlog do
     fields =
       Enum.reject([ticket.ticket_type, ticket.state, ticket.status, ticket.branch], &is_nil/1) ++
         if(ticket.held_at, do: ["on hold"], else: []) ++
+        marks(ticket) ++
         if(ticket.milestone_id, do: ["milestone #{names[ticket.milestone_id]}"], else: [])
 
     """
@@ -228,7 +253,13 @@ defmodule Forge.Backlog do
     rows =
       Enum.map(tickets, fn t ->
         type = if typed?, do: [t.ticket_type || "—"], else: []
-        status = if t.held_at, do: "#{t.status}, on hold", else: to_string(t.status)
+
+        status =
+          Enum.join(
+            [to_string(t.status)] ++ if(t.held_at, do: ["on hold"], else: []) ++ marks(t),
+            ", "
+          )
+
         milestone = if placed?, do: [escape(names[t.milestone_id]) |> dash()], else: []
         [t.number | type] ++ [t.state, status] ++ milestone ++ [escape(t.title)]
       end)

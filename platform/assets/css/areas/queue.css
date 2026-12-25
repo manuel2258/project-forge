@@ -68,6 +68,17 @@
   .queue-pinned { max-height: 22rem; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 6px; }
 
   /* The dock: Later and the way on, at the reading measure under the item. */
+  /* A proposal in the queue (docs/design/ui.md § The queue): read at a reading column's width, its
+     title and first paragraph large, the sorting in the foot. Nothing here is wider than its column. */
+  .queue-proposal { max-width: 38rem; }
+  .queue-proposal-title { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; overflow-wrap: anywhere; }
+  .queue-proposal-lead { margin: 0; overflow-wrap: anywhere; font-size: 16px; line-height: 1.55; color: var(--ink-2); }
+  .queue-proposal-all { max-width: 38rem; }
+  .queue-proposal-form { display: flex; width: 100%; max-width: 38rem; flex-direction: column; gap: 10px; margin: 0 auto; padding: 10px 0; border-top: 1px solid var(--border); }
+  .queue-proposal-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
+  .queue-proposal-fields[hidden] { display: none; }
+  .queue-proposal-fields .depends-on { grid-column: 1 / -1; }
+  .queue-proposal-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
   .queue-dock { display: flex; flex-wrap: wrap; width: 100%; max-width: 38rem; gap: 8px; margin: 0 auto; padding: 10px 0; border-top: 1px solid var(--border); }
   /* A ready-to-merge ticket has its link and a way to send it back: three buttons do not fit a phone
      in a row, so the second fill button goes to a row of its own rather than off the edge. */

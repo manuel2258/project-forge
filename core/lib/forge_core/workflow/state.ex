@@ -35,6 +35,7 @@ defmodule ForgeCore.Workflow.State do
     :on_conflict,
     :opens,
     :on_return,
+    :proposals,
     chat: false,
     inputs: [],
     produces: [],
@@ -108,7 +109,11 @@ defmodule ForgeCore.Workflow.State do
           chat: boolean(),
           # A job state's: how a ticket's return to it starts (`ForgeCore.Workflow.Start`), nil when
           # not declared (`docs/design/workflow-grammar-v1.md` § How a return starts).
-          on_return: ForgeCore.Workflow.Start.t() | nil
+          on_return: ForgeCore.Workflow.Start.t() | nil,
+          # A job state's, or a chat step's: how many ticket proposals one job of it — or one turn
+          # of the conversation — may write, 0 to 5; nil means the platform's default
+          # (`docs/design/ticket-proposals.md` § Any job, and its limit).
+          proposals: 0..5 | nil
         }
 
   @doc "The entry actions v1 knows."

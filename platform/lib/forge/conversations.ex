@@ -955,6 +955,7 @@ defmodule Forge.Conversations do
     |> case do
       {:ok, %{job: chat, turn: event} = changes} ->
         Forge.Jobs.Blobs.announce(changes)
+        Proposals.announce(changes)
         Events.notify_job(chat.id, event)
         Events.notify_changed(chat)
         # A turn ending is the event worth a notification; an interrupted one is not, because

@@ -30,22 +30,47 @@ This also makes loops a non-problem. Ticket A's job proposes B, whose job propos
 terminates, because a person stands between each pair. There is no `propose_depth` and there does
 not need to be one.
 
-## Any job, and no grammar key
+## Any job, and its limit
 
 Every job may already ask a question. Nothing in `.forge/workflow.yml` permits it; it is in the
 platform preamble, identical on every project, and the grammar has no `question` key at all. A
 proposal is the same shape of thing — something the agent noticed that only a person can decide —
 so it is permitted the same way, for every job, with no declaration.
 
-The alternative was a per-state key (`can_propose: { tickets: 3 }`, in the `can_spawn` idiom).
-It is rejected, and not only for being more grammar. **Discovery is not predictable by state.**
-An implementing job that finds a follow-up in a state whose author did not think to declare
-`can_propose` would either drop the finding or fail the job over it, and a silent drop is what
-`docs/poc-plan.md` § Definition of usable rules out.
+The alternative was a per-state key to *permit* it (`can_propose: { tickets: 3 }`, in the
+`can_spawn` idiom). It is rejected, and not only for being more grammar. **Discovery is not
+predictable by state.** An implementing job that finds a follow-up in a state whose author did not
+think to declare `can_propose` would either drop the finding or fail the job over it, and a silent
+drop is what `docs/poc-plan.md` § Definition of usable rules out. That is unchanged: no state needs
+a key to propose.
 
-What bounds it is a cap on proposals per job, held by the platform beside the daily spend cap.
-Not a workflow key: how many follow-ups an agent may raise is not the project's business to
-declare, for the same reason the state that discovers them cannot be known in advance.
+**What changed in ticket 127 is the limit, not the permission.** A proposal is now a decision a
+person is pushed and must make (§ Where it surfaces), so it is no longer nearly free, and the limit
+per job falls from five to **two** by default. A state may **raise or lower its own, from 0 to 5**,
+with `proposals: <n>` on a job state or a chat step (`workflow-grammar-v1.md` § Semantics). The
+earlier version of this note kept the limit out of the workflow ("how many follow-ups an agent may
+raise is not the project's business to declare"), and that was reversed because one job — forge's
+weekly advisory, whose whole task is to propose — needs five while every other job needs two, and
+only the workflow can tell the platform which job that is.
+
+`Forge.Proposals.limit/1` answers it for a job: the state's `proposals`, read from the ticket's
+pinned workflow, else `Forge.Jobs.config(:max_proposals_per_job, 2)`. The settings key is the
+platform's default, held beside the daily spend cap, not a project's.
+
+- **A workflow job's limit counts what it already stored**, so a job resumed after a question
+  cannot add a capful on the second run.
+- **A conversation's counts per turn.** A person starts every turn, so the flood the limit guards
+  against cannot come from one, and a limit over the conversation's life would silence a long chat
+  for good. Only the files *new in a turn's report* count against that turn's limit. A file refused
+  in one turn and left in the folder stays refused: the event names the file and a digest of its
+  text, and the same text reported again is neither stored nor logged a second time. A rewrite of it
+  is another text and is new, and so is a revision of a file that is stored: writing back, over a
+  stored file, the text that was refused earlier is a revision, which the limit never refuses.
+- What goes over the limit is refused with an event naming each file, never dropped.
+- **Not in this ticket:** the advisory's own `proposals: 5` (`weekly.yml`). A job of this ticket
+  cannot push `.forge/`, and a node on the previous release would refuse the unknown key and break
+  the file until the release is deployed. Until a conversation after the release adds it, the
+  advisory is held to the default.
 
 ## Shape
 
@@ -56,14 +81,29 @@ in the bundled form — stable keys per block, a second block type in `ForgeCore
 per proposal, an open-ness rule parallel to the one questions already have — is a consequence of
 the bundling and disappears without it.
 
-**A proposal's only front matter is the ticket type it suggests.** It is an H1 and prose, written
-with `parse: false`, which makes it byte-identical to the `ticket` document admission already
-writes (`"# #{title}\n\n#{body}"`, also `parse: false`, in `Tickets.put_admit/5`) — preceded,
-when the agent suggests a type, by `---`, `type: <name>`, `---`, which `ForgeCore.Proposal` reads
-as one line of one key and never as YAML (`ticket-types.md` § Proposals). The title is the H1.
+**A proposal's only front matter is what it suggests: a type, a priority and dependencies.** It is
+an H1 and prose, written with `parse: false`, which makes it byte-identical to the `ticket`
+document admission already writes (`"# #{title}\n\n#{body}"`, also `parse: false`, in
+`Tickets.put_admit/5`) — preceded, when the agent suggests any, by `---`, up to one line each of
+`type: <name>`, `priority: high|normal|low` and `depends: [44, 45]` (also `44` or `#44`), `---`,
+which `ForgeCore.Proposal` reads by pattern, one line of each key, and never as YAML
+(`ticket-types.md` § Proposals). **An invalid priority, or a dependency item that is not a positive
+whole number a ticket can have (up to 2147483647, a Postgres integer), is ignored and the proposal stays readable**; an invalid `type:` is still an error,
+as is any other line or a repeated one. A suggestion takes effect only when a person sorts the
+proposal: an agent never sets a priority or a dependency. The title is the H1.
 Accepting splits it back off and admits it by the same steps `admit/3` runs (§ Accepting) — a
 proposal is a `ticket` document that has not been admitted yet, and that is the whole mechanism;
-the type it suggests chooses the workflow and never reaches the ticket's body.
+what it suggests chooses the workflow, the priority and the waits, and never reaches the ticket's
+body.
+
+**The body opens on one short paragraph saying what and why**, enough to judge it in the queue
+(`ForgeCore.Proposal.lead/1` is the first paragraph, which the queue item shows in full). The
+prompt asks for it; the platform does not check it.
+
+**The platform re-parses what it stores.** A worker of an earlier release refuses `priority:` and
+`depends:` and sends the text as `raw`; `Forge.Proposals` parses every `raw` with the platform's own
+parser and stores `to_document/1` of the result (or the text as unreadable), so no worker protocol
+bump was needed, and a conversation's proposals keep their suggested type, which they used to lose.
 
 This is also the one thing that had to be got right rather than merely chosen, and the reason is
 not the one it first looks like. `Artifacts.put_version/7` parses every document unless
@@ -148,9 +188,16 @@ of it.
 **Acceptance asks two things the person says, and neither has a default.** *Start now* or *Put on
 hold*: a ticket admitted on hold exists, numbered and titled, and has run and asked nothing until it
 is released (`workflow-grammar-v1.md` § Holding a ticket); and an optional **milestone**, an open one
-of the project, into which the ticket goes at the bottom of its order (`ui.md` § Milestones). Both
-travel through `Proposals.accept/5` into `put_admit/5`, so they commit with the decision or not at
-all. The API and the one-at-a-time and bulk forms ask the same.
+of the project, into which the ticket goes at the bottom of its priority group (`ui.md` § The
+backlog page). Both travel through `Proposals.accept/5` into `put_admit/5`, so they commit with the
+decision or not at all. The API and the one-at-a-time and bulk forms ask the same.
+
+**It also takes a priority and dependencies, which do have defaults:** the proposal's suggestion
+where it is valid in this project, else normal and none. **A ticket that waits on another cannot be
+started** (`workflow-grammar-v1.md` § Dependencies of a ticket's first start): sorting such a
+proposal to *start now* is refused naming the tickets, as admitting does, and on hold it is
+admitted. The ticket records the proposal it came from (`Proposals.origin/1`), and its page lists
+every proposal its jobs wrote with what became of each (`Proposals.for_ticket/1`).
 
 Acceptance and the admission it causes are one transaction. The decision row carries the new
 ticket (§ Deciding), so the link is a foreign key in both directions rather than a payload field
@@ -182,6 +229,12 @@ The row earns its keep beyond avoiding that. It carries `ticket_id`, set when ac
 the provenance link in both directions as a foreign key rather than a payload field to be dug out
 of the event log. It is the queryable index for a versioned, attributed record, which is exactly
 what `docs/design/data-model.md` says `answer` is and for the same reason.
+
+**A decision attaches to the proposal's latest version, and only that one.** Accept, decline and
+decline-all that name an older version are refused with `:proposal_changed`, and the item redraws
+with the new text. Before ticket 127 an older version could be accepted while the newer one stayed
+open. The decision transaction and the recording of a revision or a reopen both lock the artifact's
+row (`FOR UPDATE`), so a decision and an agent's rewrite cannot cross.
 
 **Open-ness is the same rule questions already use**, without reusing their machinery: a proposal
 is open while the latest version of its artifact has no decision. A newer version has no decision
@@ -229,10 +282,10 @@ case this must not also swallow. A workflow job's folder likewise survives a par
 question, and there the platform does not lean on this: `Forge.Jobs` records proposals only from
 a run that finished, never from one that stopped to wait.
 
-**The cap is on the job, not on the call.** `Forge.Proposals.cap/0` is a platform setting beside
-the daily spend cap, and what is already stored counts against it — otherwise a conversation could
-add a capful every turn and have no cap at all. What goes over it is refused with an event naming
-each file, never dropped.
+**The limit is on the job, not on the call** (§ Any job, and its limit): what a workflow job already
+stored counts against it, and a conversation's counts per turn. What goes over it is refused with
+an event naming each file (and a digest of its text, so the same text left in the folder stays
+refused), never dropped.
 
 ## Malformed degrades, never drops
 
@@ -274,28 +327,48 @@ outputs) — proposes again from work that stands.
 
 ## Where it surfaces
 
-**Proposals are digested, not queued.** The queue's decisions are what will not move until a
-person acts, and a proposal blocks nothing — no job waits on it and no ticket is stuck behind it.
-`docs/decisions.md` already draws this line: push for blocking questions, everything else
-digested. The queue is no longer only decisions — open non-blocking questions follow them, as
-`assumption` lines that no count of what is waiting includes (`ui.md` § Not waiting on you) —
-and a proposal is not one of those either, for the two reasons below: how many there would be,
-and that its decision belongs on the project page.
+**A new proposal is a queue item, for every member, and it is pushed.** This reverses the note's
+first answer ("digested, never queued") and `docs/decisions.md`'s line to match. The first answer
+reasoned that a proposal blocks nothing, and that eighteen jobs proposing two each would spend the
+queue's promise on the one class of item that could wait. **The pile it left is the reply**: a
+proposal kept out of the queue was never decided — 114 were open on forge, some already done, some
+duplicated — while people kept the same ideas as tickets on hold. The remedy is to make the agent
+propose far less (two per job, only real findings, § Any job, and its limit; the prompts say so) and
+to make each one a decision made once, on arrival, on the phone: declined, or admitted on hold or to
+start now, into a milestone or none.
 
-Putting them in the queue would be the more obvious choice and it is the wrong one. Eighteen jobs
-proposing two each is how the queue's promise — that you can reach the end of it and be done —
-stops being true, and it would be spent on the one class of item that could have waited.
+- **One item per proposal** (`Queue` kind `:proposal`, `ticket: nil`, the project set), in the queue
+  of every current member of its project, counted wherever the queue is counted. It leaves every
+  queue once anyone has decided it. It is an item whether or not the ticket it came from is on
+  hold, done or cancelled: it is not that ticket's decision.
+- **Only waits that begin after the release.** `queued_proposals` has one row for each proposal
+  whose *current wait* started after ticket 127 shipped (`artifact_id`, `project_id`, `since`). A
+  proposal is an item when it is open **and** has a row. There is no backfill, so the proposals open
+  at the release stay out of the queue, send no push and are decided in the Proposals view as
+  before. The row is written by the two writers of a proposal version, and only when the version
+  *starts a wait*: a new file, a revision of a file whose latest version is decided, and a reopen
+  (`since = now`). **A revision of an undecided proposal leaves the row, or its absence, alone**: a
+  rewrite keeps its item, its snooze and its push.
+- **The item's reference** is `proposal:<artifact_id>:<unix since>`, its push tag and queue key
+  `proposal-<artifact_id>`. A reopen is a new wait, so a new reference, and it pushes again.
+- **The push** is sent after the transaction commits, by `Proposals.announce/1`: `Push.Watch` is
+  per ticket and a project chat's proposal has no ticket (the precedent is `Forge.Schedules`). It
+  names the project, where the proposal came from and its title, **never the paragraph or the body**,
+  and goes only to members when it is sent. An agent rewriting an undecided proposal does not push
+  again.
+- **An unreadable proposal is an item too**, marked so, and can only be declined.
+- **Later** is on every proposal item, and its menu also offers each choice for *all N proposals* in
+  the viewer's own queue (`ui.md` § Snoozing). A proposal's snooze logs no Activity line, as a
+  schedule's alert logs none: it is not its ticket's decision.
+- **The Proposals view stays**: it lists every open proposal, queued or not, with its reader, bulk
+  bar and history, and a decision made there leaves every queue.
 
-They are decided on the project page, where every open proposal on the project is in one place:
-what each says, where it came from, Accept and Decline. A ticket page *names* what its own jobs
-proposed and links there rather than offering the decision too — the affordance that commits
-belongs in one place, and two of them means one you did not open. The endpoints and the page
-sections are in `docs/design/api-and-ui.md`; a proposal is named there by its **version** id,
-never its artifact's, because a decision attaches to an exact version.
+The endpoints and the page sections are in `docs/design/api-and-ui.md`; a proposal is named there
+by its **version** id, never its artifact's, because a decision attaches to an exact version.
 
-The daily digest counts them, under "proposed" rather than "waiting on you". Folding them into
-that count would make the queue's promise — reach the end of it and be done — read as broken by
-things that were never in it.
+**The digest** counts an item under *waiting on you*, like any queued item. *Proposed* counts only
+the open proposals that are **not** queue items (`Proposals.open_count/1`), so nothing is counted
+twice.
 
 ## Not in this
 
@@ -318,7 +391,8 @@ things that were never in it.
 *A ticket on hold is shown as such, and a ticket's milestone is shown: the index's status cell reads
 `active, on hold`, a milestone column appears only where some ticket has a milestone, and a Milestones
 section only where the project has an open one, and a ticket's file header names both. A project with no milestones and nothing on hold
-gets the index it always did.*
+gets the index it always did.* **Since ticket 127 the status cell also carries a priority that is
+not normal and `waits on #N` for each dependency not yet done**, and the file header says the same.
 
 Proposing without reading produces duplicates on the first day: three jobs on three tickets each
 notice the same missing module and each propose it. So every job is given the project's tickets,
@@ -405,13 +479,15 @@ prompt says and `job.archive_read` records.
 
 ## Open
 
-Nothing. Both halves are built — every job may propose and every job is handed the backlog — and
-the conversation half came with them, because a conversation is a job and writing its preamble
-made the gap obvious: it promised proposals were recorded and nothing recorded them.
+Built in ticket 127: the queue item, the limit and its key, the two front matter lines, the latest
+version rule, and the priority and dependencies a proposal is sorted with. Not verified here: a push
+of a proposal to a real phone, and a real agent writing a proposal in the shape the prompt now asks
+for.
 
 § Not in this still holds, unchanged: modifying an existing ticket, rewriting a ticket body, and
-a ticket row in a pre-admission state are all out, with their reasons. So is any grammar key —
-`can_propose`, a per-state backlog opt-in, a declared cap — for the reason § Any job gives.
+a ticket row in a pre-admission state are all out, with their reasons. So is a `can_propose` key
+that *permits* proposing. Finding duplicate or already finished proposals, and clearing the ones
+open before the release, are out of ticket 127 as well.
 
 The first thing to disagree with a decision here should change this note before it changes the
 code.

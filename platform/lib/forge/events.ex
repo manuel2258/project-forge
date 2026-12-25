@@ -876,7 +876,7 @@ defmodule Forge.Events do
     do: "schedule #{name}: alert dismissed"
 
   # The hold and milestones (`docs/design/workflow-grammar-v1.md` § Holding a ticket,
-  # `docs/design/ui.md` § Milestones). *On hold*, *hold* and *release*: never *paused*, which is the
+  # `docs/design/ui.md` § The backlog page, § A milestone's page). *On hold*, *hold* and *release*: never *paused*, which is the
   # spend and capacity pauses' word.
   defp describe(%Event{type: "ticket.held"}, _bound), do: "put on hold"
   defp describe(%Event{type: "ticket.released"}, _bound), do: "released from hold"
@@ -949,6 +949,15 @@ defmodule Forge.Events do
 
   defp describe(%Event{type: "ticket.milestone_set", payload: p}, _bound),
     do: "milestone #{p["from_name"] || "none"} → #{p["to_name"] || "none"}"
+
+  defp describe(%Event{type: "ticket.priority_set", payload: p}, _bound),
+    do: "priority #{p["from"]} → #{p["to"]}"
+
+  defp describe(%Event{type: "ticket.dependency_added", payload: p}, bound),
+    do: "now waits on ##{p["on"]} #{bounded(p["on_title"] || "", 80, bound)}"
+
+  defp describe(%Event{type: "ticket.dependency_removed", payload: p}, bound),
+    do: "no longer waits on ##{p["on"]} #{bounded(p["on_title"] || "", 80, bound)}"
 
   defp describe(%Event{type: "ticket.moved", payload: %{"in" => place} = p}, _bound),
     do: "moved to place #{p["to"]} in #{place}"

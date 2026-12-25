@@ -27,6 +27,8 @@ defmodule ForgeWeb.ProposalsView do
           body: String.t(),
           readable: boolean(),
           suggested: String.t() | nil,
+          priority: atom() | nil,
+          depends: [pos_integer()],
           at: DateTime.t()
         }
 
@@ -64,10 +66,10 @@ defmodule ForgeWeb.ProposalsView do
   end
 
   defp item(found) do
-    {title, body, readable, suggested} =
+    {title, body, readable, suggested, priority, depends} =
       case ForgeCore.Proposal.parse(found.version.content || "") do
-        {:ok, proposal} -> {proposal.title, proposal.body, true, proposal.ticket_type}
-        {:error, errors} -> {nil, ForgeCore.Error.format(errors), false, nil}
+        {:ok, p} -> {p.title, p.body, true, p.ticket_type, p.priority, p.depends}
+        {:error, errors} -> {nil, ForgeCore.Error.format(errors), false, nil, nil, []}
       end
 
     %{
@@ -77,6 +79,8 @@ defmodule ForgeWeb.ProposalsView do
       body: body,
       readable: readable,
       suggested: suggested,
+      priority: priority,
+      depends: depends,
       at: found.version.inserted_at
     }
   end
@@ -219,11 +223,16 @@ defmodule ForgeWeb.ProposalsView do
   attr :error, :string, default: nil
   attr :now, :any, required: true
   attr :project, :string, default: nil, doc: "the project's name: with it, files can be attached"
+  attr :options, :list, default: [], doc: "the project's tickets a proposal may wait on"
 
   def reader(assigns) do
+    draft = "propose-#{assigns.item.version_id}"
+
     assigns =
       assign(assigns,
-        draft: "propose-#{assigns.item.version_id}",
+        depends: depends(assigns.drafts, draft, assigns.item, assigns.options),
+        priority: priority(assigns.drafts, draft, assigns.item),
+        draft: draft,
         typeless: typeless?(assigns.types, chosen(assigns.drafts, assigns.item)),
         in_group:
           Enum.find_index(assigns.group.items, &(&1.version_id == assigns.item.version_id)) + 1
@@ -285,6 +294,34 @@ defmodule ForgeWeb.ProposalsView do
             </option>
           </select>
         </label>
+        <label :if={@item.readable} class="proposal-type">
+          <span class="ui-field-label">Priority</span>
+          <select name="priority" class="ui-field-input" aria-label="Priority">
+            <option
+              :for={p <- ~w(high normal low)}
+              value={p}
+              selected={p == @priority}
+            >
+              {String.capitalize(p)}
+            </option>
+          </select>
+        </label>
+        <input
+          :if={@item.readable}
+          type="hidden"
+          name="depends"
+          value={ForgeWeb.Components.DependsOn.join(Enum.map(@depends, & &1.number))}
+        />
+        <ForgeWeb.Components.DependsOn.picker
+          :if={@item.readable}
+          id={"proposal-depends-#{@item.version_id}"}
+          chosen={@depends}
+          options={@options}
+          add="draft:change"
+          remove="proposal:depends_remove"
+          values={%{"form" => @draft, "id" => @item.version_id}}
+          inline
+        />
         <%!-- Enter breaks a line: a one-line input submitted with the first button
               (`docs/design/ui.md` § The affordance rule). --%>
         <%!-- Files go to the ticket this admits; declining takes none, and what was attached is
@@ -362,6 +399,29 @@ defmodule ForgeWeb.ProposalsView do
     """
   end
 
+  # The priority a proposal's select is drawn on: what the person chose, else what it suggests,
+  # else normal.
+  defp priority(drafts, draft, item) do
+    case Drafts.field(drafts, draft, "priority", nil) do
+      nil -> to_string(item.priority || :normal)
+      chosen -> chosen
+    end
+  end
+
+  # What a proposal waits on as the reader draws it: what the person chose (the form's `depends`
+  # field), else the numbers it suggests that name a ticket here. A number no ticket of the project
+  # has is dropped, and what it was is said nowhere: it was never offered.
+  defp depends(drafts, draft, item, options) do
+    numbers =
+      case Drafts.field(drafts, draft, "depends", nil) do
+        nil -> item.depends
+        text -> ForgeWeb.Components.DependsOn.parse(text)
+      end
+
+    by_number = Map.new(options, &{&1.number, &1})
+    for n <- numbers, option = by_number[n], do: option
+  end
+
   # The type a proposal's select is drawn on: what the person chose if they chose, and the
   # suggestion until they do. `Drafts.field/4` cannot carry the fallback, because choosing the
   # empty option is a choice — *Choose a type*, deliberately back to nothing — and a draft holding
@@ -422,6 +482,18 @@ defmodule ForgeWeb.ProposalsView do
             selected={type.name == Drafts.field(@drafts, "bulk", "ticket_type")}
           >
             {type.name}
+          </option>
+        </select>
+        <select name="priority" class="ui-field-input" aria-label="Priority">
+          <option value="" selected={Drafts.field(@drafts, "bulk", "priority") in [nil, ""]}>
+            As each suggests
+          </option>
+          <option
+            :for={p <- ~w(high normal low)}
+            value={p}
+            selected={Drafts.field(@drafts, "bulk", "priority") == p}
+          >
+            {String.capitalize(p)}
           </option>
         </select>
         <select

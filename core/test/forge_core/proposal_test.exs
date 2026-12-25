@@ -44,11 +44,11 @@ defmodule ForgeCore.ProposalTest do
     # may hold is the ticket type it suggests. Written as its own case because the failure it
     # guards against is an agent reusing the document habit — an `outcome` here would be read as
     # nothing, and is refused and shown rather than silently ignored.
-    test "refuses front matter holding anything but the type" do
+    test "refuses front matter holding anything but the three suggestions" do
       assert {:error, [%Error{path: "front_matter", message: message}]} =
                Proposal.parse("---\noutcome: done\n---\n\n# Title\n\nBody.")
 
-      assert message =~ "only the ticket type"
+      assert message =~ "only type:, priority: and depends:"
 
       assert {:error, [%Error{path: "front_matter"}]} =
                Proposal.parse("---\ntype: bug\noutcome: done\n---\n# Title\n\nBody.")
@@ -72,6 +72,71 @@ defmodule ForgeCore.ProposalTest do
                Proposal.parse("---  \ntype: bug\n---\n# Title\n\nBody.")
 
       assert {:ok, %Proposal{ticket_type: nil}} = Proposal.parse("# Title\n\nBody.")
+    end
+
+    test "reads a suggested priority and dependencies, in any order" do
+      {:ok, proposal} =
+        Proposal.parse("---\ndepends: [44, 45]\npriority: high\ntype: bug\n---\n# Title\n\nBody.")
+
+      assert {proposal.ticket_type, proposal.priority, proposal.depends} ==
+               {"bug", :high, [44, 45]}
+
+      assert {:ok, %Proposal{priority: :low, depends: []}} =
+               Proposal.parse("---\npriority: \"Low\"\n---\n# Title\n\nBody.")
+
+      assert {:ok, %Proposal{priority: :normal, ticket_type: nil}} =
+               Proposal.parse("---\npriority: normal\n---\n# Title\n\nBody.")
+    end
+
+    test "reads a dependency as a list, a bare number or a #number" do
+      for {text, expected} <- [
+            {"[44, 45]", [44, 45]},
+            {"44", [44]},
+            {"#44", [44]},
+            {"[#44, #45]", [44, 45]},
+            {"[44, 44]", [44]}
+          ] do
+        assert {:ok, %Proposal{depends: ^expected}} =
+                 Proposal.parse("---\ndepends: #{text}\n---\n# Title\n\nBody."),
+               text
+      end
+    end
+
+    # A suggestion is not worth refusing the proposal that carries it.
+    test "ignores a priority or dependency that is not valid and stays readable" do
+      assert {:ok, %Proposal{priority: nil, title: "Title"}} =
+               Proposal.parse("---\npriority: urgent\n---\n# Title\n\nBody.")
+
+      assert {:ok, %Proposal{priority: nil}} =
+               Proposal.parse("---\npriority:\n---\n# Title\n\nBody.")
+
+      # A ticket's number is a database integer: one past it names no ticket, and is dropped.
+      for bad <- ["", "banana", "[]", "0", "-3", "4.5", "2147483648", "99999999999"] do
+        assert {:ok, %Proposal{depends: []}} =
+                 Proposal.parse("---\ndepends: #{bad}\n---\n# Title\n\nBody."),
+               bad
+      end
+
+      # Items are read one by one: the valid ones stay.
+      assert {:ok, %Proposal{depends: [44, 46]}} =
+               Proposal.parse("---\ndepends: [44, soon, 0, 46]\n---\n# Title\n\nBody.")
+
+      # The largest number a ticket can have is kept.
+      assert {:ok, %Proposal{depends: [2_147_483_647]}} =
+               Proposal.parse("---\ndepends: [2147483647, 2147483648]\n---\n# Title\n\nBody.")
+    end
+
+    test "refuses a repeated key and an unknown one, as a second type always was" do
+      for front <- [
+            "priority: high\npriority: low",
+            "depends: 4\ndepends: 5",
+            "type: a\ntype: b",
+            "due: monday"
+          ] do
+        assert {:error, [%Error{path: "front_matter"}]} =
+                 Proposal.parse("---\n#{front}\n---\n# Title\n\nBody."),
+               front
+      end
     end
 
     test "refuses a type that is not a name, and front matter that is not closed" do
@@ -164,6 +229,20 @@ defmodule ForgeCore.ProposalTest do
 
     # The suggestion is kept in the stored text, because the text is all that is stored; the
     # ticket a proposal becomes is admitted from the title and body alone.
+    test "writes every suggestion it has, and round-trips them" do
+      {:ok, proposal} =
+        Proposal.parse("---\npriority: high\ndepends: #7, 9\ntype: bug\n---\n# Title\n\nBody.")
+
+      document = Proposal.to_document(proposal)
+      assert document == "---\ntype: bug\npriority: high\ndepends: [7, 9]\n---\n# Title\n\nBody."
+
+      assert {:ok, %Proposal{ticket_type: "bug", priority: :high, depends: [7, 9]}} =
+               Proposal.parse(document)
+
+      {:ok, plain} = Proposal.parse("# Title\n\nBody.")
+      assert Proposal.to_document(plain) == "# Title\n\nBody."
+    end
+
     test "keeps a suggested type as front matter, and round-trips it" do
       {:ok, proposal} = Proposal.parse("---\ntype: bug\n---\n# Title\n\nBody.")
 
@@ -171,6 +250,22 @@ defmodule ForgeCore.ProposalTest do
 
       assert {:ok, %Proposal{ticket_type: "bug", title: "Title"}} =
                proposal |> Proposal.to_document() |> Proposal.parse()
+    end
+  end
+
+  describe "lead/1" do
+    test "is the body's first paragraph" do
+      {:ok, proposal} =
+        Proposal.parse(
+          "# T\n\nWhat and why, in one go.\nStill the same one.\n\nDetail below.\n\nMore."
+        )
+
+      assert Proposal.lead(proposal) == "What and why, in one go.\nStill the same one."
+    end
+
+    test "is the whole body when it is one paragraph" do
+      {:ok, proposal} = Proposal.parse("# T\n\nOnly this.")
+      assert Proposal.lead(proposal) == "Only this."
     end
   end
 end

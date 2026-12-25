@@ -34,6 +34,8 @@ defmodule ForgeWeb.ProjectTickets do
           running: boolean(),
           held: boolean(),
           milestone: String.t() | nil,
+          priority: :high | :normal | :low,
+          waits: [pos_integer()],
           latest: String.t() | nil,
           decision: boolean(),
           changed: DateTime.t(),
@@ -43,7 +45,8 @@ defmodule ForgeWeb.ProjectTickets do
   @doc """
   One row per open ticket, ordered: the tickets waiting on you, then the rest, each by last change,
   newest first. `facts` holds `:items` (the project's queue items), `:live`, `:said`, `:places`,
-  `:paused`, `:milestones` (milestone names by id), `:held` (what waits on each ticket on hold,
+  `:paused`, `:milestones` (milestone names by id), `:waits` (the open tickets each waits on, by ticket id, as numbers; none where it is absent),
+  `:held` (what waits on each ticket on hold,
   by ticket id: `Forge.Queue.held_items/1`) and `:now`.
 
   **A ticket on hold is drawn quietly, below the rest**, whatever waits on it: its decisions are
@@ -95,11 +98,26 @@ defmodule ForgeWeb.ProjectTickets do
       running: running,
       held: Ticket.held?(ticket),
       milestone: Map.get(facts[:milestones] || %{}, ticket.milestone_id),
+      priority: ticket.priority,
+      waits: Map.get(facts[:waits] || %{}, ticket.id, []),
       latest: latest,
       decision: decision,
       changed: ticket.updated_at,
       tone: tone
     }
+  end
+
+  # A priority that is not the ordinary one and what the ticket waits on, said in words on its row;
+  # a ticket that is neither shows nothing.
+  attr :row, :map, required: true
+
+  defp marks(assigns) do
+    ~H"""
+    <span :if={@row.priority != :normal} class="ticket-mark">{@row.priority} priority</span>
+    <span :if={@row.waits != []} class="ticket-mark">
+      waits on {Enum.map_join(@row.waits, ", ", &"##{&1}")}
+    </span>
+    """
   end
 
   # Whether a ticket has spent more than half of what its workflow allows it: the phone row shows
@@ -254,6 +272,7 @@ defmodule ForgeWeb.ProjectTickets do
               <span class="ui-row-title ticket-row-title">{row.ticket.title}</span>
               <span :if={row.ticket.ticket_type} class="ui-type-badge">{row.ticket.ticket_type}</span>
               <span :if={row.milestone} class="ticket-milestone">{row.milestone}</span>
+              <.marks row={row} />
               <span :if={not row.aged} class="ticket-row-age">{Format.ago(row.changed, @now)}</span>
             </div>
             <div class="ui-row-meta ticket-row-meta">
@@ -326,6 +345,7 @@ defmodule ForgeWeb.ProjectTickets do
             {row.ticket.title}
             <span :if={row.ticket.ticket_type} class="ui-type-badge">{row.ticket.ticket_type}</span>
             <span :if={row.milestone} class="ticket-milestone">{row.milestone}</span>
+            <.marks row={row} />
           </span>
           <span :if={row.latest} class={["ui-row-latest", row.decision && "ticket-latest--decision"]}>
             {row.latest}

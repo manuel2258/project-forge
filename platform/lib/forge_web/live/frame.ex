@@ -63,7 +63,8 @@ defmodule ForgeWeb.Frame do
        # `:frame_recount` itself and must not have the page's own timer send it too.
        interval: @recount,
        follow: nil,
-       hears: false
+       hears: false,
+       queue_of: nil
      })
      |> attach_hook(:frame, :handle_info, &info/2)
      |> attach_hook(:frame, :handle_event, &event/3)}
@@ -72,10 +73,11 @@ defmodule ForgeWeb.Frame do
   defp projects(user), do: user |> Projects.list() |> MapSet.new(& &1.id)
 
   # Before any read: a change in a project the viewer is not in is dropped here, on the message
-  # alone. The membership set is the one the tick last read.
+  # alone. The membership set is the one the tick last read. A page that draws one project's
+  # tickets is handed that project's afterwards (`hear_queue/2`).
   defp info({:queue_changed, project_id}, socket) do
     if MapSet.member?(socket.assigns.frame.projects, project_id),
-      do: {:halt, changed(socket)},
+      do: {pass_on(socket.assigns.frame, project_id), changed(socket)},
       else: {:halt, socket}
   end
 
@@ -114,6 +116,9 @@ defmodule ForgeWeb.Frame do
 
   defp info(_message, socket), do: {:cont, socket}
 
+  defp pass_on(%{queue_of: project_id}, project_id), do: :cont
+  defp pass_on(_frame, _project_id), do: :halt
+
   # Leading edge: the first change in a second is counted at once, the rest of that second are one
   # recount at its end.
   defp changed(%{assigns: %{frame: %{throttled: true}}} = socket), do: put(socket, dirty: true)
@@ -149,6 +154,14 @@ defmodule ForgeWeb.Frame do
   @spec show(Phoenix.LiveView.Socket.t(), :details | :usage) :: Phoenix.LiveView.Socket.t()
   def show(socket, panel) when panel in [:details, :usage],
     do: put(socket, open: panel, menu: nil)
+
+  @doc """
+  Asks to be handed `{:queue_changed, project_id}` for that one project, after the frame has counted
+  it: every change of one of its tickets sends it, so a page that draws them reads again on it and
+  on nothing from another project.
+  """
+  @spec hear_queue(Phoenix.LiveView.Socket.t(), String.t()) :: Phoenix.LiveView.Socket.t()
+  def hear_queue(socket, project_id), do: put(socket, queue_of: project_id)
 
   @doc """
   Asks to be handed `{:snoozes_changed, user_id}` after the frame has counted it, by a page that

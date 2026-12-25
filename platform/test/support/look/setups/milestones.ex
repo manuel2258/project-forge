@@ -1,11 +1,11 @@
 defmodule Forge.Look.Setups.Milestones do
   @moduledoc """
-  A project with milestones and tickets on hold (`docs/design/ui.md` § Milestones): a current
+  A project with milestones and tickets on hold (`docs/design/ui.md` § The backlog page): a current
   milestone with held, in-flight and merged tickets, a second open one and a closed one, tickets in
   no milestone (one held), a held ticket with a run still going (Stop now) and one with a blocking
   question, a milestone of two hundred tickets for the phone, and one with a long hostile name.
   Users: `member` (a project admin), `newcomer` (in no project). Paths: `project`, `milestones`
-  (the view, which holds the two-hundred milestone too), `held` (a held ticket with a run going),
+  (the backlog page, which holds the two-hundred milestone too), `held` (a held ticket with a run going),
   `asking` (a held ticket with a blocking question), `held_idle` (a held ticket that never
   started) and `new` (the ticket form).
 
@@ -95,7 +95,7 @@ defmodule Forge.Look.Setups.Milestones do
       users: %{"member" => member, "newcomer" => newcomer},
       paths: %{
         "project" => base,
-        "milestones" => base <> "?view=milestones",
+        "milestones" => base <> "/backlog",
         "held" => "/tickets/#{project.name}/#{running.number}",
         "asking" => "/tickets/#{project.name}/#{asking.number}",
         "held_idle" => "/tickets/#{project.name}/#{held_idle.number}",

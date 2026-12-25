@@ -1,6 +1,6 @@
 defmodule ForgeWeb.Api.MilestoneController do
   @moduledoc """
-  A project's milestones over the API (`docs/design/ui.md` § Milestones): everything the
+  A project's milestones over the API (`docs/design/ui.md` § The backlog page, § A milestone's page): everything the
   Milestones view does, as data. Nested under the project, so every route is scoped to it by
   construction: a project the caller is not a member of is a 404, as a ticket in one is, and a
   milestone id of another project answers `not_found` too (`Forge.Milestones.get/2` resolves it

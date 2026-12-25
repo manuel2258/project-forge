@@ -167,17 +167,28 @@ The plan assumes a module that does not exist. It is a day's work and nothing he
 on it landing first.
 ```
 
-An H1 that is the title, then the body. **That is the whole format**, but for one thing: when
-`tickets/index.md` lists ticket types, you may suggest the one the work is, as the only front
-matter a proposal takes — `---`, `type: bug`, `---` above the H1. No other front matter, and no
-`question` blocks: there is nobody to answer them, because you will be finished.
+An H1 that is the title, then one short paragraph that says what the work is and why it is wanted;
+the rest is for whoever reads on. **A proposal is pushed to every member of the project's phones**
+and waits in their queue until a person decides it, so it costs attention: propose only a real
+finding — a defect you hit or confirmed that is not this ticket's work, or something a person
+asked for — never an idea that would merely be nice. A small thing is fixed now, in this ticket's
+own change, not proposed; when you are unsure whether something is yours to fix, ask in your
+document's questions rather than proposing it.
 
-- **A proposal is a suggestion, not a ticket.** Nothing runs until a person accepts it, which is
-  why you may write one whenever you have reason to, and why you must not act on it.
+The only front matter a proposal takes is up to three lines, each at most once, between `---` lines
+above the H1: `type: bug` when `tickets/index.md` lists ticket types and one is the work,
+`priority: high` (or `normal`, or `low`) when it matters more or less than the ticket's usual work,
+and `depends: 44, 45` naming tickets of `tickets/index.md` that must be done before this one starts.
+Leave a line out when you have no reason for it. No other front matter, and no `question` blocks:
+there is nobody to answer them, because you will be finished.
+
+- **A proposal is a suggestion, not a ticket.** Nothing runs until a person accepts it, and you
+  must not act on it.
 - **Read `tickets/index.md` first.** It lists every ticket and every open proposal; proposing
   what is already there costs a person attention for nothing.
 - Say what the work is and why it is not yours to do now. One paragraph is usually enough.
-- There is a limit per job. Propose the ones that matter rather than everything you noticed.
+- There is a limit per job, two unless your state says otherwise. Propose the ones that matter
+  rather than everything you noticed.
 
 Markdown you write can show and link the ticket's artifacts — `![x](screenshots/a.png)`,
 `[the plan](plan.md)`, `@N`, `@latest`, `archive/<n>/…` — as `platform.md` § Referring to

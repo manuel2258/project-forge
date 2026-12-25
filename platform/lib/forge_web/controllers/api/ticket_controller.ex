@@ -1,7 +1,7 @@
 defmodule ForgeWeb.Api.TicketController do
   use ForgeWeb, :controller
 
-  alias Forge.{Artifacts, Events, Jobs, Operator, Projects, Proposals, Queue, Repo, Tickets}
+  alias Forge.{Artifacts, Events, Jobs, Operator, Projects, Proposals, Queue, Tickets}
   alias Forge.Tokens.Guard
   alias ForgeWeb.Api.{Reach, Render}
 
@@ -49,6 +49,9 @@ defmodule ForgeWeb.Api.TicketController do
     # `Operator.set_workflow_edits/3` (`docs/design/own-workflow.md` § Who turns the switch).
     workflow_edits: {:person, {:tickets, :write}},
     move: {:tickets, :write},
+    priority: {:tickets, :write},
+    add_dependency: {:tickets, :write},
+    remove_dependency: {:tickets, :write},
     accept_proposal: {:tickets, :write},
     decline_proposal: {:tickets, :write}
   }
@@ -105,7 +108,8 @@ defmodule ForgeWeb.Api.TicketController do
 
   defp queue_reached?(_conn, %{kind: :chat}), do: false
 
-  defp queue_reached?(conn, %{kind: :schedule, project: project}),
+  # A proposal, like a schedule's alert, is the project's and not a ticket's.
+  defp queue_reached?(conn, %{kind: kind, project: project}) when kind in [:schedule, :proposal],
     do: Guard.whole_project?(Reach.actor(conn), project)
 
   defp queue_reached?(conn, %{ticket: %Forge.Tickets.Ticket{} = ticket}),
@@ -150,9 +154,17 @@ defmodule ForgeWeb.Api.TicketController do
   defp render_all(tickets, project) do
     started = MapSet.new(Tickets.started_ids(Enum.map(tickets, & &1.id)))
     names = Forge.Milestones.names(project.id)
+    ids = Enum.map(tickets, & &1.id)
+    depends = Forge.Tickets.Dependencies.for_tickets(ids)
+    origins = Forge.Proposals.origins(ids)
 
     Enum.map(tickets, fn ticket ->
-      Render.ticket(ticket, project.name, started: ticket.id in started, milestones: names)
+      Render.ticket(ticket, project.name,
+        started: ticket.id in started,
+        milestones: names,
+        depends: depends,
+        origins: origins
+      )
     end)
   end
 
@@ -196,7 +208,9 @@ defmodule ForgeWeb.Api.TicketController do
       start_commit: params["start_commit"],
       via: :api,
       milestone_id: params["milestone_id"],
-      workflow_edits: workflow_edits(params)
+      workflow_edits: workflow_edits(params),
+      priority: params["priority"],
+      depends: params["depends"]
     }
 
     with %{} = project <- Projects.by_name(name) || {:error, :not_found},
@@ -652,6 +666,42 @@ defmodule ForgeWeb.Api.TicketController do
 
   def milestone(_conn, _params), do: {:error, {:bad_request, "milestone_id is an id or null"}}
 
+  # `{"priority": "high" | "normal" | "low"}`.
+  def priority(conn, %{"priority" => priority}),
+    do: respond(conn, Operator.set_priority(conn.assigns.ticket, Reach.actor(conn), priority))
+
+  def priority(_conn, _params), do: {:error, :invalid_priority}
+
+  # `{"on": <number of a ticket of this project>}`. **A ticket outside the token's reach answers as
+  # one that does not exist**, as `move`'s `before` does: otherwise a ticket token could ask which
+  # numbers exist.
+  def add_dependency(conn, %{"on" => on}) do
+    with {:ok, number} <- dependency_number(conn, on) do
+      respond(conn, Operator.add_dependency(conn.assigns.ticket, Reach.actor(conn), number))
+    end
+  end
+
+  def add_dependency(_conn, _params), do: {:error, :no_such_dependency}
+
+  def remove_dependency(conn, %{"on" => on}) do
+    with {:ok, number} <- dependency_number(conn, on) do
+      respond(conn, Operator.remove_dependency(conn.assigns.ticket, Reach.actor(conn), number))
+    end
+  end
+
+  # `on` is whatever the body holds: only text or a number is read, as `move_target/2` does `before`.
+  defp dependency_number(conn, on) when is_integer(on) or is_binary(on) do
+    with {n, ""} <- Integer.parse(to_string(on)),
+         %{} = found <- Tickets.get_by_number(conn.assigns.project, n),
+         true <- Reach.ticket?(conn, found) do
+      {:ok, n}
+    else
+      _none -> {:error, :no_such_dependency}
+    end
+  end
+
+  defp dependency_number(_conn, _on), do: {:error, :no_such_dependency}
+
   # The switch that lets the ticket's own jobs change its workflow: `{"on": true | false}`.
   def workflow_edits(conn, %{"on" => on}) when is_boolean(on),
     do: respond(conn, Operator.set_workflow_edits(conn.assigns.ticket, Reach.actor(conn), on))
@@ -675,8 +725,7 @@ defmodule ForgeWeb.Api.TicketController do
     project = conn.assigns.project
 
     with {n, ""} <- Integer.parse(to_string(number)),
-         %{id: id} = found <-
-           Repo.get_by(Forge.Tickets.Ticket, project_id: project.id, number: n),
+         %{id: id} = found <- Tickets.get_by_number(project, n),
          true <- Reach.ticket?(conn, found) do
       {:ok, {:before, id}}
     else
@@ -711,7 +760,12 @@ defmodule ForgeWeb.Api.TicketController do
              Reach.actor(conn),
              params["comment"],
              params["ticket_type"],
-             [on_hold: on_hold(params), milestone_id: params["milestone_id"]] ++ files(conn)
+             [
+               on_hold: on_hold(params),
+               milestone_id: params["milestone_id"],
+               priority: params["priority"],
+               depends: params["depends"]
+             ] ++ files(conn)
            ) do
       json(conn, Render.ticket(ticket, project_name(ticket)))
     end

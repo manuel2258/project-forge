@@ -293,8 +293,45 @@ defmodule ForgeWeb.Api.Render do
       waiting_on_release: waiting_on_release(t),
       milestone: milestone(t, opts),
       position: t.position,
+      priority: t.priority,
+      depends_on: depends_on(t, opts),
+      waits_on: for(d <- depends_on(t, opts), d.status in [:active, :stuck], do: d.ticket),
+      origin:
+        opts
+        |> Keyword.get_lazy(:origins, fn -> Forge.Proposals.origins([t.id]) end)
+        |> Map.get(t.id)
+        |> origin(),
       inserted_at: t.inserted_at,
       updated_at: t.updated_at
+    }
+  end
+
+  # What the ticket depends on, each with that ticket's number and status — the satisfied and the
+  # cancelled too, which a client reads as done and as cancelled; `waits_on` is the numbers of the
+  # open ones. A list reads every row's in one query (`:depends`).
+  defp depends_on(%Ticket{id: id}, opts) do
+    opts
+    |> Keyword.get_lazy(:depends, fn -> Forge.Tickets.Dependencies.for_tickets([id]) end)
+    |> Map.get(id, [])
+    |> Enum.map(&%{ticket: &1.number, status: &1.status})
+  end
+
+  # The proposal a ticket was admitted from and the ticket or conversation whose job wrote it; nil
+  # when it was not admitted from a proposal.
+  defp origin(nil), do: nil
+
+  defp origin(origin) do
+    %{
+      proposal_version_id: origin.version_id,
+      artifact: origin.artifact,
+      title: origin.title,
+      from:
+        case origin do
+          %{kind: :chat, from_ticket: nil} -> %{kind: "chat"}
+          %{kind: :chat, from_ticket: t} -> %{kind: "chat", ticket: t.number}
+          %{from_ticket: nil} -> %{kind: "job"}
+          %{from_ticket: t} -> %{kind: "ticket", ticket: t.number}
+        end
     }
   end
 
@@ -647,10 +684,14 @@ defmodule ForgeWeb.Api.Render do
   the artifact would let a client accept text nobody had looked at.
   """
   def proposal(%{artifact: artifact, version: version} = found) do
-    {title, body, type} =
+    {title, body, type, priority, depends} =
       case ForgeCore.Proposal.parse(version.content || "") do
-        {:ok, proposal} -> {proposal.title, proposal.body, proposal.ticket_type}
-        {:error, errors} -> {nil, ForgeCore.Error.format(errors), nil}
+        {:ok, proposal} ->
+          {proposal.title, proposal.body, proposal.ticket_type, proposal.priority,
+           proposal.depends}
+
+        {:error, errors} ->
+          {nil, ForgeCore.Error.format(errors), nil, nil, []}
       end
 
     %{
@@ -659,6 +700,8 @@ defmodule ForgeWeb.Api.Render do
       title: title,
       body: body,
       suggested_type: type,
+      suggested_priority: priority,
+      suggested_depends: depends,
       readable: title != nil,
       job_id: artifact.job_id,
       ticket_number: found[:ticket_number],

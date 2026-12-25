@@ -686,6 +686,10 @@ defmodule Forge.Jobs do
         where:
           j.status == :pending and
             (j.kind == :chat or (t.status == :active and is_nil(t.held_at))),
+        # Nor one of a ticket that has never started and waits on another.
+        where:
+          j.kind == :chat or
+            j.ticket_id not in ^Forge.Tickets.Dependencies.unstartable(),
         # `locktype = 'advisory'` is an equivalent mutant: another kind of lock with a class of 60, an
         # object of this hash and a sub-id of 2 would be a lock on an object by that oid, which the
         # suite cannot make. `objsubid` and `database` are asserted (`attachments_test.exs`).
@@ -2648,7 +2652,13 @@ defmodule Forge.Jobs do
     held =
       repo.one!(from t in Ticket, where: t.id == ^ticket_id, lock: "FOR SHARE", select: t.held_at)
 
-    if held == nil, do: {:ok, :pending}, else: {:error, {:changed, :held}}
+    # Read under the lock `Dependencies.add/3` takes on the ticket, so a claim and an add cannot
+    # cross.
+    cond do
+      held != nil -> {:error, {:changed, :held}}
+      Forge.Tickets.Dependencies.unstartable?(repo, ticket_id) -> {:error, {:changed, :waiting}}
+      true -> {:ok, :pending}
+    end
   end
 
   # A job keeps its credential while it is usable, so a different one here means the first was
@@ -3217,8 +3227,13 @@ defmodule Forge.Jobs do
     })
     |> Repo.transaction()
     |> case do
-      {:ok, changes} -> {:ok, changes}
-      {:error, step, reason, _} -> {:error, {step, reason}}
+      {:ok, changes} ->
+        # What this run's proposals began waiting is pushed now it is committed, never inside.
+        Proposals.announce(changes)
+        {:ok, changes}
+
+      {:error, step, reason, _} ->
+        {:error, {step, reason}}
     end
   end
 

@@ -49,9 +49,12 @@ defmodule ForgeWeb.ProjectSettingsLiveTest do
   test "the strip is the project's views", %{conn: conn, project: project} do
     {:ok, view, _html} = live(conn, ~p"/projects/#{project.name}/settings")
 
-    for key <- ~w(tickets milestones merge chats proposals) do
+    for key <- ~w(tickets merge chats proposals) do
       assert has_element?(view, ~s|#tab-#{key}[href="/projects/#{project.name}?view=#{key}"]|)
     end
+
+    # The backlog is a page of its own.
+    assert has_element?(view, ~s|#tab-backlog[href="/projects/#{project.name}/backlog"]|)
 
     # At most five tabs: Workflow is not in the phone's strip (`ui.md` § The bottom strip).
     refute has_element?(view, "#tab-workflow")

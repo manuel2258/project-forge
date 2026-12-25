@@ -77,6 +77,29 @@ defmodule Mix.Tasks.Forge.AdmitTest do
     assert Tickets.list(project) == []
   end
 
+  test "--priority and --depends are taken, and a start that would wait is said in words", %{
+    project: project,
+    user: user
+  } do
+    base = ["--type", "bug", "--user", user.email]
+    Admit.run([project.name, "First", "--hold"] ++ base)
+    [%{number: first}] = Tickets.list(project)
+
+    later = [project.name, "Later", "--priority", "high", "--depends", "#{first}"] ++ base
+
+    assert_raise Mix.Error, ~r/it waits on ##{first}, which is still open/, fn ->
+      Admit.run(later ++ ["--start"])
+    end
+
+    Admit.run(later ++ ["--hold"])
+
+    ticket = Enum.find(Tickets.list(project), &(&1.title == "Later"))
+    assert ticket.priority == :high
+
+    assert [%{number: ^first}] =
+             Forge.Tickets.Dependencies.for_tickets([ticket.id])[ticket.id]
+  end
+
   describe "start or hold" do
     test "exactly one of --start and --hold is required, and nothing is admitted without it", %{
       project: project,

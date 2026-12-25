@@ -940,7 +940,7 @@ view falls back to the object's default.
 |---|---|
 | a ticket | Steps · Changes · Docs · Activity, and Talk while it has a live or step conversation |
 | a chat | Talk · Changes · Docs · Activity |
-| a project, its repository and its settings | Tickets · Milestones · Merge · Chats · Proposals on a phone's strip, and Workflow too on a desktop's view tabs |
+| a project, its repository and its settings | Tickets · Backlog · Merge · Chats · Proposals on a phone's strip, and Workflow too on a desktop's view tabs |
 | machines | Machines · Templates · Credentials |
 
 **A job takes the ticket's strip** (§ The job page), and a chat step the ticket's (§ The Accept
@@ -1301,6 +1301,21 @@ in words if sent. At the end of the pass, the first item to arrive is drawn.
 
 ### What each kind shows
 
+- **A proposal** (ticket 127, option QA; `ticket-proposals.md` § Where it surfaces), one item per
+  proposal for every member of its project. Top to bottom: the eyebrow *Proposal · i of n · age*; where
+  it came from (*From ticket #42 · Act 4 rework · reviewing*, or the conversation by its opening); the
+  title; the agent's **what-and-why paragraph in full at reading size**; what it suggested (type,
+  priority, dependencies); and *Read all of it ›*, an in-place disclosure drawn by the Proposals
+  reader's renderer so the decision stays on the item. At its **sticky foot**: **Milestone**,
+  **Priority** and **Type** (Type only on a project with types), each preset to the suggestion where it
+  is valid here and otherwise to none, normal and nothing chosen; the suggested dependencies with
+  *change*; **Decline**, which opens an optional reason box above the foot's buttons (they become
+  *Cancel* and *Decline*); and **◆ Put on hold** as the face of a split button whose menu holds **Start
+  now**. A type that must be chosen disables both with the reason; a dependency not yet done disables
+  Start now alone, with the reason. **On a desktop the item is as wide as the queue's reading
+  column**, its fields never stretched across the screen. The form's values are drafts and survive a
+  reconnect. **An unreadable proposal** shows its text as written and offers only Decline. Words from
+  an agent are text, never markup.
 - **A schedule that failed or switched itself off** (`docs/design/schedules.md` § Alerts) is an item
   of its own with no ticket: the eyebrow *schedule failed* or *schedule switched off*, a sentence
   naming the schedule and why (*Schedule weekly-cleanup could not admit its ticket: its workflow
@@ -1551,6 +1566,8 @@ ticket's decision and is an item, and a non-blocking question stays in *Not wait
 ticket admitted on hold and never started has no decision to list (`Forge.Queue.for_ticket/1`);
 `Forge.Queue.held/1` is what lists the others.
 
+**A proposal item counts like any waiting item** — the queue button, the subline, the projects page, the JSON API, the CLI and the digest (whose *proposed* then counts only the open proposals that are not items) — **for every member of its project, until anyone decides it**, whether or not the ticket it came from is on hold, done or cancelled.
+
 **A snoozed item is counted in none of the places the queue is counted for the person who snoozed it** (§ Snoozing):
 the count is the number of items the pass draws, and a snoozed item is drawn in *Snoozed*, not in the pass. The title
 menu's *Accounts N* is not one of them: it is the number of people awaiting approval on the node, which a snooze of the
@@ -1590,7 +1607,7 @@ and the events.
 **What is snoozed is one wait, named by a reference the server builds** (`Forge.Queue`, the `ref` of
 every item): a document version's questions, an approval or a stuck or review rest *at the moment it
 began* (the ticket's latest state-moving event, so a hold, a release, a usage tick or a retitle never
-changes it), a conversation's waiting reply, an access request, a schedule's alert, the node admin's accounts item. The
+changes it), a conversation's waiting reply, an access request, a schedule's alert, a proposal (`proposal:<artifact>:<unix since>`; a reopen is a new wait), the node admin's accounts item. **On a proposal, where more than one waits, the menu also offers every choice for *all N proposals in your queue*** (*Skip them for this pass* among them): the proposals in the viewer's own queue at that moment, in every project they are in, one decided meanwhile passed over; a proposal that arrives afterwards is an item and pushes as usual. A proposal's snooze, like a schedule alert's, logs no Activity line: it is not its ticket's decision. The
 person's own queue resolves the reference, so another project's item, one that stopped waiting and a
 held one are all refused with the same words, *It is no longer waiting on you.* Nobody snoozes or
 brings back for someone else, a node admin included, and no job, token, MCP call or CLI does either:
@@ -1665,9 +1682,9 @@ as a blocking question by accident; the page draws it at the end of the pass:
 
 Anything that starts waiting on a human pushes to the phones of the people in its project — a
 blocking question, an approval, a stuck ticket, a ticket ready for review, a conversation's reply,
-a schedule that failed or switched itself off —
+a schedule that failed or switched itself off, **a new proposal** —
 and links to the object: a ticket's URL, which opens on the view holding what waits (§ The ticket),
-a conversation's Talk, and a schedule's row on the Workflow view. An assumption, which waits on nobody, is digested. **A ticket on hold pushes nothing, and neither
+a conversation's Talk, a schedule's row on the Workflow view, and a proposal's own item (`/?item=proposal-<id>`; its text names the project, where it came from and the title, **never the paragraph or the body**). An assumption, which waits on nobody, is digested. **A ticket on hold pushes nothing, and neither
 does its release**: what waits on it is taken as seen while it is held and at the release, so a
 decision that arose while it was held is never pushed, and one that starts waiting after the release
 pushes as usual (`Forge.Push.Watch`). The rule is
@@ -2037,7 +2054,7 @@ ticket now, and **Cancel ticket last**, in red. A step's Talk opens this same pa
 Tapping the title drops the ticket's details: its facts (type, workflow and its pin — **`<12-character commit> · from ticket/<n>`, the second part in warning ink, while the pin was read from the ticket's own branch**, and the commit alone otherwise (ticket 108) — branch,
 admitted — and, for a ticket a schedule admitted, *Admitted by the schedule `name`, due 2026-11-23, in
 ana@example.com's name*, from its `ticket.admitted` event — jobs and usage in windows, the capacity lines written out for the project's pool —
-§ Usage), what it pinned, and its lifecycle actions. **Under the facts, the own-workflow switch** (ticket 108, `own-workflow.md`; option 1B): a switch reading *Its jobs
+§ Usage), what it pinned, and its lifecycle actions. **Priority and Depends on stand beside Milestone** (a select; a picker that adds from the project's open and merged tickets and removes each; neither can be changed on a ticket that is not open; a dependency that would make a cycle is refused, naming the tickets). **Proposed by** names the proposal the ticket was admitted from and the ticket or conversation whose job wrote it, and **Proposed here** lists every proposal the ticket's jobs wrote with what became of it — open (a link to its queue item, or to the Proposals reader when it is not queued), declined with its reason, or admitted with the ticket it became. **Under the facts, the own-workflow switch** (ticket 108, `own-workflow.md`; option 1B): a switch reading *Its jobs
 and chats may change its workflow*, drawn as the credential auto switch is (`role="switch"`, `aria-checked`), and a
 line under it. One tap turns it on or off, with no confirm, also while a job runs; a member of the project may use it, and
 whoever may only read the ticket sees its state and cannot change it (the refusal is on the act on the server and not only
@@ -2948,7 +2965,7 @@ to Talk never adds or removes the column. **Only while the step has its bar**: a
 
 `/projects/:name`, `7a`–`7h`, `21c`–`21e`. The project's own page: its top bar is the project's
 name over *12 open · 2 waiting on you*, with **`+ New`** in the right slot; tapping the title drops
-**the details** (`7f`); the views are **Tickets · Milestones · Merge · Chats · Workflow · Proposals**.
+**the details** (`7f`); the views are **Tickets · Backlog · Merge · Chats · Workflow · Proposals**. **Backlog is a page of its own** (§ The backlog page), reached from the same tab; on the wide layout (≥1440), where no view tabs are drawn, the action row has **Backlog ›** and the side column no longer holds milestones.
 
 **There is no board.** `/board` — every project at once, a column per state — is gone, and so is
 the project page's own board. What the board answered is answered by Tickets, which says what each
@@ -2978,52 +2995,80 @@ stuck ticket reads *on hold* and not *stuck*. Its latest line says what waits, i
 kicker words (*approval · 2 blocking questions*). It is in *Waiting* only for an ordinary
 conversation about it, which is an item. **The list is unchanged by a snooze**: a ticket the viewer has snoozed an item of keeps its *Waiting*
 row and the filter's counts (§ Snoozing), and only the project page's subline count drops. A row names the ticket's milestone where
-it has one. The table's usage is a right-aligned figure.
+it has one, marks a **high** or **low** priority (a normal one is not marked) and says **waits on #N** for each dependency not yet done. The table's usage is a right-aligned figure.
 
-### Milestones
+### The backlog page
 
-**The Milestones view**: the current milestone first, then the other open ones in their order, then
-the tickets in no milestone, each list in its **priority order**; the closed milestones fold at the
-end, each reopenable. A milestone is a named goal of one project — a name (at most 80 characters),
-an optional description (at most 2,000) and **no date**: nothing would act on one, and a date nobody
-maintains is wrong without anyone noticing. It is first-class rather than a label. It is shown with
-its **progress** — merged tickets out of its open and merged together, cancelled counting towards
-nothing — and, alongside, its open tickets counted apart as *on hold* and *in flight*. Its open
-tickets are listed in order, on hold and in flight alike, each with its state, and its merged
-tickets fold beneath. A milestone is never deleted, only closed: closing moves its open tickets to
-the bottom of the no-milestone list, keeps its merged and cancelled ones, and unmarks it if it was
-current; reopening brings nothing back. At most one open milestone is *current*, marked by a
-person and independent of the order; a closed one cannot be.
+`/projects/:name/backlog` (ticket 127, option A of the `workbench` page; it replaces the Milestones
+view, whose address `?view=milestones` now leads here). **One long page, a full page and not a view
+squeezed beside Tickets** — the Milestones view sat in the side column from 768px and its rows'
+buttons and select left a title one character wide (`grafik.png`). It has the project's title row
+and tabs with Backlog selected, then: *New milestone* at the head; **every open milestone as a
+full-width card**, the current one first and the others in their order; the tickets in no
+milestone; the closed milestones folded at the end, each reopenable.
 
-**A taken-over ticket's row says *taken over · Manu* where it said *on hold*, and its Release reads
-Hand back**: the same step, no note (`outside-work.md`). **Every row of a ticket on hold has Release**, so the routine — open the current milestone, release
-its top ticket — is one tap from the list. It does what releasing from the ticket does, is refused
-the same way, and says why on the row. **Order is changed both ways, wherever order is drawn** — the Milestones view: by dragging
-a row by its handle, and by the move buttons on it — to the top, up one, down one — and each does
-the same thing, so a phone can do all of it. **Milestones are ordered the same way**, a card's handle
-and its *Top*, *↑* and *↓*, worked out against the order drawn: the current milestone is pinned
-first and so has no handle and its buttons are disabled (unmark it to order it), the others are
-ordered among themselves, and a card dropped above the current one lands first among them. A drag
-ends in one event, and the server's reply says whether the order stands: where it was refused, or
-changed nothing, the browser puts the order it drew back. A ticket is put into, out of or between milestones by
-the *Move to* select on its row and from the ticket's details; a ticket goes to the bottom of the
-order it enters.
+A milestone is a named goal of one project — a name (at most 80 characters), an optional description
+(at most 2,000) and **no date**: nothing would act on one, and a date nobody maintains is wrong
+without anyone noticing. It is first-class rather than a label, and **gets no state of its own**:
+open, closed and *current* already give the mechanic. A card shows its name (a link to its page),
+*current* where it is, its description, **a progress bar** with today's figure under it — merged
+tickets out of its open and merged together, cancelled counting towards nothing (*14 of 19 merged ·
+4 on hold · 1 in flight*) — its open tickets under **High**, **Normal** and **Low**, a count each
+(a group with no ticket is not drawn), and its merged tickets folded beneath. A milestone is never
+deleted, only closed: closing moves its open tickets to the bottom of the no-milestone list, keeps
+its merged and cancelled ones, and unmarks it if it was current; reopening brings nothing back. At
+most one open milestone is *current*, marked by a person and independent of the order.
+
+**A priority groups every priority order** — each milestone's and the no-milestone list's: high
+before normal before low, then the person's order within a group. A ticket whose priority changes
+goes to the bottom of its new group; moving or dragging one changes its place within its group only
+(`Forge.Milestones.move_ticket/3` refuses a `before` in another group). Priority does not touch
+which job gets a machine first.
+
+**A ticket's row is one title and one line of facts.** The title is two lines at most, then cut; the
+line under it is the state, *on hold*, what waits on a person, and **waits on #N** for each dependency
+not yet done — with *#N is placed below it* when it is (the order is
+never rearranged). The row's actions are **Release** (on a held ticket; disabled, with the reason,
+when it never started and waits on another; a taken-over ticket reads *taken over · Manu* and
+**Hand back** instead) and **⋯**, whose menu holds **Top**, **↑**, **↓**, **Move to**, **Priority**
+and **Depends on**; the drag handle stays. **No action ever narrows the title to less than its own
+line**, at any width (below 768px the title has the row's whole line and the actions stand beside the
+facts under it), and `phone_fit_browser_test.exs` measures it. Each priority group is its own
+sortable list, so a drag cannot leave its group, and **Move to** is how a ticket changes milestone.
+A drag ends in one event, and the server's reply says whether the order stands: where it was refused,
+or changed nothing, the browser puts the order it drew back.
+
+**The top ticket of a milestone** is the first in its priority order that is on hold, not taken over,
+and either started or waiting on no dependency — the first such high one, else normal, else low. It is
+what *Release the top ticket* on the milestone's page releases.
+
+**A finished milestone offers to close**: with no open ticket and at least one merged, its card
+draws a band, *Everything in it is merged.*, with **Close milestone**. Nothing closes it by itself; one
+with open tickets, or with none at all, offers nothing.
 
 *With nothing to show*: a project with no open milestone says what one is for and offers to create
-one, above its tickets in no milestone — and, where every one it has is closed, that they are and
-that one can be reopened below; one with no current milestone says none is marked and how to
-mark one; a milestone with no tickets says how a ticket is put in it. *Two people at once*: the
-view and every list that shows order, hold or milestone update for everyone looking, through a topic
-of the project's own (`Events.subscribe_project/1`) so that no other project's page does any work; a
-move is relative to the order read under a lock, so two people reordering at once both see the same
-final order and neither's move is lost unless both moved the same ticket. A half-typed name,
-description or title survives a reconnect, and a drag cut off by one moves nothing.
+one, above its tickets in no milestone; where every one it has is closed, it says so and that one can
+be reopened below; one with no current milestone says none is marked and how to mark one; a
+milestone with no open tickets says how a ticket is put in it. *Two people at once*: the page
+updates for its own project's milestone writes (`Events.subscribe_project/1`) and for the queue's
+`{:queue_changed, project_id}` of its own project only — it never answers the global tickets topic, so
+it is not another page that rebuilds on every ticket change; a move is relative to the order read
+under a lock. A half-typed name or description survives a reconnect, and a drag cut off by one
+moves nothing.
 
-**The drag is the page's first gesture code**, and departs from what this note said of Select's
-long-press (§ Proposals), which was left unbuilt for that reason: the person chose both ways of
-ordering, so the move buttons are not a fallback. It is a colocated hook on pointer events, not
-HTML5 drag and drop, which is poor on touch, with no dependency; it pushes one event on pointer-up
-and cancels and restores the order when the socket drops.
+**The drag is a colocated hook on pointer events**, not HTML5 drag and drop, which is poor on touch,
+with no dependency; it pushes one event on pointer-up and cancels and restores the order when the
+socket drops. The move buttons are not a fallback: the person chose both ways of ordering.
+
+### A milestone's page
+
+`/projects/:name/milestones/:id` (option M), reached from the milestone's name wherever it is drawn;
+an id that is not this project's answers Not found. Its name and *current*, its description, its
+progress bar and figure **with the tokens its tickets have spent so far** (drawn as `capacity.md`
+draws usage), **Release the top ticket (#N)** — absent when there is none —, its open tickets grouped
+by priority with the same rows as the backlog page and its merged tickets folded. A finished
+milestone draws the close band. Rename, describe, mark current, close and reopen are here as on the
+card.
 
 ### Merge
 
@@ -3130,8 +3175,12 @@ past the page, boxes at their size, as before.
 
 ### Proposals
 
-`7e`, `8a`–`8g`. **Proposals are the project's decisions** (`ticket-proposals.md`), decided here and
-nowhere else.
+`7e`, `8a`–`8g`. **Proposals are the project's decisions** (`ticket-proposals.md`). A proposal recorded after ticket 127 is
+decided in the queue (§ What each kind shows); **this view stays, and lists every open one**, queued
+or from before the release, and a decision made here leaves every queue. Its reader and bulk bar gain
+**Priority** (the proposal's suggestion, else normal; the bar's select is preset *As each suggests*),
+and the reader **Depends on** (the valid suggestions, changeable; the bar admits each with its own).
+Start now is refused for one that waits.
 
 - **Grouped by where they came from** (`8a`), newest batch first: a chat that ended with three
   ideas, a ticket split into four. A group is the **job** that wrote them, so two runs of one
@@ -3286,7 +3335,7 @@ list (a release).
 **Every way of admitting a ticket asks the same two things, and the person's forms answer the first
 for them**: *Start now* or *Put on hold*, as **one split submit button** whose face is *Start now*
 and whose menu offers *Put on hold* — on the ticket form, on a proposal in the reader and on the
-bulk bar — and an optional **milestone**, an open one of the project. (Ticket 79 reversed an earlier
+bulk bar — an optional **milestone**, an open one of the project, an optional **priority** (normal when none is chosen) and, on the form and the reader, optional **dependencies** (the bulk bar takes each proposal's suggested ones) — **a ticket that waits on another cannot be started, so Start now is refused naming the tickets, and Put on hold is not**. (Ticket 79 reversed an earlier
 rule that chose neither for the person: a person who opens a ticket almost always wants it to run,
 and two equal buttons made every admission a decision.) **The ticket form alone also offers *Outside
 work*** in that menu (`outside-work.md` § Outside work): it admits the ticket already taken over by
@@ -4894,6 +4943,7 @@ record drawn where one is read.
 
 ## Not built yet
 
+- **The backlog page and a proposal item on a real phone** (ticket 127): headless Chromium at 375, 768 and 1440 measures that no row's title is squeezed below 180px and that *Put on hold* is on screen and under a finger at 375×667. Not verified: a real device, a push of a proposal to a real phone, and a drag on a touch screen.
 - **The Workflow view's map arrows do not say a transition's `start`** (ticket 119): the flow list
   beside the map does, after the outcome, and the state's words are on the node; the drawn arrow is
   not widened for a third label.

@@ -557,6 +557,8 @@ defmodule ForgeWeb.ReconnectTest do
         version_id: "v1",
         readable: true,
         suggested: "chore",
+        priority: nil,
+        depends: [],
         at: DateTime.utc_now()
       }
 
@@ -897,9 +899,9 @@ defmodule ForgeWeb.ReconnectTest do
             # reach and git survive a reconnect (`ForgeWeb.Components.Tokens`).
             {"components/tokens.ex", "issue"},
             # A half-typed milestone name or description and ticket title survive a reconnect
-            # (`docs/design/ui.md` § Milestones).
-            {"components/milestones_view.ex", "milestones:create"},
-            {"components/milestones_view.ex", "milestones:update"},
+            # (`docs/design/ui.md` § The backlog page).
+            {"components/backlog_views.ex", "milestones:create"},
+            {"components/backlog_views.ex", "milestones:update"},
             {"components/ticket_views.ex", "retitle"},
             # The word typed for a refusal on a request for access, held per request
             # (`ForgeWeb.Granting`): it survives a reconnect like the rest.

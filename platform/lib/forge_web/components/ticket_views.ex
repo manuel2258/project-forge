@@ -40,7 +40,7 @@ defmodule ForgeWeb.TicketViews do
            ticket.cancelled ticket.restored ticket.repinned ticket.held ticket.released
            ticket.stopped ticket.taken_over ticket.handed_back ticket.work_kept
            ticket.refreshed transition.held ticket.retitled
-           ticket.milestone_set ticket.moved ticket.branch_updated ticket.base_moved
+           ticket.milestone_set ticket.priority_set ticket.dependency_added ticket.dependency_removed ticket.moved ticket.branch_updated ticket.base_moved
            ticket.retried job.extended ticket.cap_raised ticket.admitted attachment.added
            attachment.withdrawn ticket.warm_cleared page.published page.data_changed
            page.outside_access queue.snoozed queue.brought_back
@@ -1273,6 +1273,57 @@ defmodule ForgeWeb.TicketViews do
         </label>
       </form>
 
+      <form
+        :if={@ticket.status in Forge.Tickets.Ticket.open_statuses()}
+        phx-change="set-priority"
+        phx-auto-recover="ignore"
+        class="ticket-milestone-form"
+      >
+        <input type="hidden" name="ticket" value={@ticket.id} />
+        <label class="ticket-retitle-field">
+          <span class="ui-field-label">Priority</span>
+          <select name="priority" id="ticket-priority" class="ui-field-input">
+            <option
+              :for={{value, label} <- [{"high", "High"}, {"normal", "Normal"}, {"low", "Low"}]}
+              value={value}
+              selected={to_string(@ticket.priority) == value}
+            >
+              {label}
+            </option>
+          </select>
+        </label>
+      </form>
+
+      <ForgeWeb.Components.DependsOn.picker
+        :if={@ticket.status in Forge.Tickets.Ticket.open_statuses() or @depends != []}
+        id="ticket-depends"
+        chosen={@depends}
+        options={@depends_options}
+        add="add-dependency"
+        remove="remove-dependency"
+        values={%{"ticket" => @ticket.id}}
+        disabled={@ticket.status not in Forge.Tickets.Ticket.open_statuses()}
+      />
+
+      <p :if={@dependents != []} id="ticket-dependents" class="ticket-details-sub">
+        Waited on by <span :for={{d, i} <- Enum.with_index(@dependents)}>
+          <.link navigate={~p"/tickets/#{@project.name}/#{d.number}"} class="text-link">
+            #{d.number}
+          </.link>{if i < length(@dependents) - 1, do: ", "}
+        </span>.
+      </p>
+
+      <p :if={@origin} id="ticket-origin" class="ticket-details-sub">
+        Proposed by
+        <.link
+          :if={origin_path(@origin, @project)}
+          navigate={origin_path(@origin, @project)}
+          class="text-link"
+        >{origin_words(@origin)}</.link><span :if={!origin_path(@origin, @project)}>{origin_words(
+          @origin
+        )}</span><span :if={@origin.title}> as “{@origin.title}”</span>.
+      </p>
+
       <div id="ticket-usage">
         <%!-- At zero, said in words with no meter (UX re-check #7). --%>
         <div class="flex items-baseline justify-between font-mono text-[13px]">
@@ -1417,17 +1468,28 @@ defmodule ForgeWeb.TicketViews do
       <div :if={@proposals != []} id="ticket-proposals">
         <.eyebrow>Proposed here</.eyebrow>
         <ul class="mt-2 flex flex-col gap-1 text-[12.5px] text-ink-2">
-          <li :for={p <- @proposals}>{proposal_title(p.version)}</li>
+          <li :for={p <- @proposals} class="ticket-proposal-row">
+            <span class="ticket-proposal-title">{p.title || "(could not be read)"}</span>
+            <span class="ticket-proposal-fate">{fate_words(p.fate)}</span>
+            <.link
+              :if={match?({:admitted, _ticket}, p.fate)}
+              navigate={~p"/tickets/#{@project.name}/#{elem(p.fate, 1).number}"}
+              class="text-link"
+            >
+              #{elem(p.fate, 1).number}
+            </.link>
+            <%!-- An open one is decided in the queue where it is an item, and else in the
+                  project's Proposals view. --%>
+            <.link
+              :if={match?({:open, _}, p.fate)}
+              id={"ticket-proposal-open-#{p.artifact.id}"}
+              navigate={open_path(p, @project)}
+              class="text-link whitespace-nowrap"
+            >
+              {if match?({:open, %{queued: true}}, p.fate), do: "open ›", else: "read ›"}
+            </.link>
+          </li>
         </ul>
-        <p class="mt-1 text-[12.5px] text-ink-3">
-          Waiting on you, in <.link
-            id="ticket-proposals-link"
-            navigate={~p"/projects/#{@project.name}?view=proposals"}
-            class="text-link"
-          >
-            the project's Proposals
-          </.link>.
-        </p>
       </div>
 
       <.warm_build
@@ -1444,7 +1506,7 @@ defmodule ForgeWeb.TicketViews do
         id="details-refusal"
         refusal={@refusal}
         at={
-          ~w(repin integrate cancel-ticket restore-ticket hold-ticket retitle set-milestone clear-warm-build workflow-edits)
+          ~w(repin integrate cancel-ticket restore-ticket hold-ticket retitle set-milestone set-priority add-dependency remove-dependency clear-warm-build workflow-edits)
         }
       />
     </div>
@@ -1935,13 +1997,36 @@ defmodule ForgeWeb.TicketViews do
     do:
       "Its changeset is not approved, so when the rebase ends done it comes back for your approval."
 
-  # The details name what this ticket's jobs proposed, by title.
-  defp proposal_title(version) do
-    case ForgeCore.Proposal.parse(version.content || "") do
-      {:ok, proposal} -> proposal.title
-      {:error, _errors} -> "(could not be read)"
-    end
-  end
+  # What became of a proposal a ticket's jobs wrote, in words.
+  defp fate_words({:open, %{queued: true}}), do: "waiting in the queue"
+  defp fate_words({:open, %{queued: false}}), do: "waiting in the project's Proposals"
+  defp fate_words({:declined, nil}), do: "declined"
+  defp fate_words({:declined, comment}), do: "declined: #{comment}"
+  defp fate_words({:admitted, _ticket}), do: "became"
+
+  # Where an admitted ticket came from: the conversation or the ticket's job that wrote it.
+  defp origin_words(%{kind: :chat, from_ticket: %{number: number}}) when is_integer(number),
+    do: "a conversation on ticket ##{number}"
+
+  defp origin_words(%{kind: :chat}), do: "a conversation"
+
+  defp origin_words(%{from_ticket: %{number: number}}) when is_integer(number),
+    do: "a job of ticket ##{number}"
+
+  defp origin_words(_origin), do: "a job"
+
+  defp origin_path(%{kind: :chat, job_id: id}, _project), do: ~p"/chats/#{id}"
+
+  defp origin_path(%{from_ticket: %{number: number}}, project) when is_integer(number),
+    do: ~p"/tickets/#{project.name}/#{number}"
+
+  defp origin_path(_origin, _project), do: nil
+
+  defp open_path(%{fate: {:open, %{queued: true}}, artifact: artifact}, _project),
+    do: ~p"/?#{[item: "proposal-" <> artifact.id]}"
+
+  defp open_path(%{version: version}, project),
+    do: ~p"/projects/#{project.name}?#{[view: "proposals", read: version.id]}"
 
   @doc """
   How much of its allowance a ticket has spent, as a meter (the details, `6d`, and Changes' Usage):

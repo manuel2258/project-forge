@@ -116,7 +116,8 @@ defmodule Forge.ProposalsTest do
       assert Proposals.open(job.project_id) == []
     end
 
-    test "open_for_ticket/1 shows only the proposals of that ticket's jobs" do
+    test "for_ticket/1 shows the proposals of that ticket's jobs, each with what became of it" do
+      user = user_fixture()
       ticket = ticket_fixture()
       mine = job_fixture(%{ticket: ticket})
 
@@ -126,8 +127,13 @@ defmodule Forge.ProposalsTest do
       version = proposal_fixture(%{job: mine})
       proposal_fixture(%{job: theirs, file: "other.md"})
 
-      assert [%{version: %{id: id}}] = Proposals.open_for_ticket(ticket.id)
+      assert [%{version: %{id: id}, fate: {:open, %{queued: false}}}] =
+               Proposals.for_ticket(ticket.id)
+
       assert id == version.id
+
+      {:ok, _} = Proposals.decline(version.id, user.id, "not now")
+      assert [%{fate: {:declined, "not now"}}] = Proposals.for_ticket(ticket.id)
     end
   end
 
@@ -325,6 +331,10 @@ defmodule Forge.ProposalsTest do
   end
 
   describe "put_from_result/4" do
+    test "a job may write two proposals unless its state says otherwise" do
+      assert Proposals.limit(job_fixture()) == 2
+    end
+
     defp record(job, proposals, invalid \\ %{}) do
       Multi.new()
       |> Proposals.put_from_result(job, proposals, invalid)
@@ -332,6 +342,72 @@ defmodule Forge.ProposalsTest do
     end
 
     defp proposal(title), do: Proposal.parse!("# #{title}\n\nWhy it matters.")
+
+    test "a job may write as many as its state declares, none included" do
+      declared = fn count ->
+        workflow = put_in(workflow_map(), ["states", "refining", "proposals"], count)
+        job_fixture(%{ticket: ticket_fixture(%{workflow: workflow})})
+      end
+
+      none = declared.(0)
+      {:ok, _} = record(none, %{"a.md" => proposal("A")})
+      assert artifacts_of(none.id) == []
+
+      three = declared.(3)
+      {:ok, _} = record(three, Map.new(1..4, &{"p#{&1}.md", proposal("P#{&1}")}))
+      assert length(artifacts_of(three.id)) == 3
+    end
+
+    test "a conversation's limit is each turn's, not the conversation's" do
+      chat = chat_fixture()
+
+      {:ok, _} = record(chat, Map.new(1..3, &{"a#{&1}.md", proposal("A#{&1}")}))
+      assert length(artifacts_of(chat.id)) == 2
+
+      {:ok, _} = record(chat, Map.new(1..3, &{"b#{&1}.md", proposal("B#{&1}")}))
+      assert length(artifacts_of(chat.id)) == 4
+    end
+
+    # A conversation reports the whole of `out/proposals/` every turn. A file refused on turn one was
+    # never stored, so by its name it would be new on turn two, and would fit.
+    test "a file a conversation was refused stays refused on the turns after" do
+      chat = chat_fixture()
+      files = Map.new(~w(a b c), &{"#{&1}.md", proposal(String.upcase(&1))})
+
+      refusals = fn ->
+        Repo.all(
+          from e in Events.Event, where: e.job_id == ^chat.id and e.type == "proposal.refused"
+        )
+      end
+
+      {:ok, _} = record(chat, files)
+      assert length(artifacts_of(chat.id)) == 2
+      assert [%{payload: %{"files" => ["c.md"]}}] = refusals.()
+
+      {:ok, _} = record(chat, files)
+      assert length(artifacts_of(chat.id)) == 2
+      assert length(refusals.()) == 1
+
+      # A rewrite of it is another text, and is a new proposal of this turn.
+      {:ok, _} = record(chat, Map.put(files, "c.md", proposal("C, said better")))
+      assert length(artifacts_of(chat.id)) == 3
+    end
+
+    # The refusal is of a text that was never stored. Once the file holds another text, writing the
+    # refused one is a revision, and a revision is never what the limit refuses.
+    test "a conversation's revision of a stored file back to a text refused earlier is kept" do
+      chat = chat_fixture()
+      files = Map.new(~w(a b c), &{"#{&1}.md", proposal(String.upcase(&1))})
+
+      {:ok, _} = record(chat, files)
+      {:ok, _} = record(chat, Map.put(files, "c.md", proposal("C, said better")))
+      {:ok, _} = record(chat, files)
+
+      name = Workflow.proposal_artifact("c.md")
+
+      assert %{version: %{content: "# C\n\nWhy it matters."}} =
+               Enum.find(Proposals.open(chat.project_id), &(&1.artifact.name == name))
+    end
 
     test "stores each proposal under the reserved prefix, scoped to the job that wrote it" do
       job = job_fixture()
@@ -396,7 +472,7 @@ defmodule Forge.ProposalsTest do
 
     test "refuses what is over the cap, loudly, and keeps the rest" do
       job = job_fixture()
-      cap = Proposals.cap()
+      cap = Proposals.limit(job)
 
       proposals =
         Map.new(1..(cap + 2), fn n ->
@@ -599,7 +675,7 @@ defmodule Forge.ProposalsTest do
     # version, which is the case this must not also swallow".
     test "at the cap, revising a proposal is still stored" do
       job = job_fixture()
-      cap = Proposals.cap()
+      cap = Proposals.limit(job)
 
       for n <- 1..cap do
         {:ok, _} = record(job, %{"p#{n}.md" => proposal("Proposal #{n}")})
@@ -625,7 +701,7 @@ defmodule Forge.ProposalsTest do
     # would have no cap at all.
     test "counts what is already stored against the cap" do
       job = job_fixture()
-      cap = Proposals.cap()
+      cap = Proposals.limit(job)
 
       for n <- 1..cap do
         {:ok, _} = record(job, %{"p#{n}.md" => proposal("Proposal #{n}")})

@@ -54,6 +54,9 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     # A project's releases, read-only: every member reads them, and nothing on them writes.
     "/projects/:name/releases" => :member,
     "/projects/:name/releases/:id" => :member,
+    # The backlog and one milestone's page: every member; their writes are the events below.
+    "/projects/:name/backlog" => :member,
+    "/projects/:name/milestones/:id" => :member,
     "/tickets/new" => :member,
     "/tickets/:project/:number" => :member,
     "/tickets/:project/:number/jobs/:job_id" => :member,
@@ -168,6 +171,11 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     "/api/v1/tickets/:project/:number/title" => :member,
     "/api/v1/tickets/:project/:number/milestone" => :member,
     "/api/v1/tickets/:project/:number/move" => :member,
+    # Priority and dependencies: `Forge.Operator.set_priority/3`, `add_dependency/3` and
+    # `remove_dependency/3`, each asking `:use` and Tickets write.
+    "/api/v1/tickets/:project/:number/priority" => :member,
+    "/api/v1/tickets/:project/:number/dependencies" => :member,
+    "/api/v1/tickets/:project/:number/dependencies/:on" => :member,
     "/api/v1/projects/:project/milestones" => :member,
     "/api/v1/projects/:project/milestones/:id" => :member,
     "/api/v1/projects/:project/milestones/:id/current" => :member,
@@ -304,22 +312,6 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     # member's event pushed by hand is refused there and draws the refusal on the row.
     {"project_live.ex", "schedule:on"} => :manage,
     {"project_live.ex", "schedule:off"} => :manage,
-    # The Milestones view: every one is a `Forge.Operator` function asking `:use`, and each ticket
-    # or milestone id off the wire is resolved inside this project first
-    # (`Forge.Milestones.get/2`, `ticket_of/2`), so another project's answers as one that is not
-    # there. The last is the catch-all for a name no clause knows, which does nothing.
-    {"project_live.ex", "milestones:create"} => :member,
-    {"project_live.ex", "milestones:update"} => :member,
-    {"project_live.ex", "milestones:current"} => :member,
-    {"project_live.ex", "milestones:close"} => :member,
-    {"project_live.ex", "milestones:reopen"} => :member,
-    {"project_live.ex", "milestones:move"} => :member,
-    {"project_live.ex", "milestones:ticket_move"} => :member,
-    {"project_live.ex", "milestones:drag"} => :member,
-    {"project_live.ex", "milestones:drag_milestone"} => :member,
-    {"project_live.ex", "milestones:place"} => :member,
-    {"project_live.ex", "milestones:release"} => :member,
-    {"project_live.ex", "milestones:"} => :local,
     # `Operator.open_chat/4` asks for `:use`.
     {"project_live.ex", "chat:start"} => :member,
     # `Operator.decline_proposals/3` resolves every id to its project and refuses the lot unless
@@ -529,6 +521,40 @@ defmodule ForgeWeb.AuthorizationInventoryTest do
     {"project_live.ex", "proposals:selecting"} => :local,
     {"project_live.ex", "proposals:select"} => :local,
     {"project_live.ex", "proposals:group"} => :local,
+    # A chip of a proposal's dependencies taken off its draft: page state only.
+    {"project_live.ex", "proposal:depends_remove"} => :local,
+    # The backlog and a milestone's page (`ForgeWeb.BacklogEvents`): every one that writes is a
+    # `Forge.Operator` function asking `:use`, and each ticket or milestone id off the wire is
+    # resolved inside this project first, so another project's answers as one that is not there.
+    # `milestones:` is the catch-all for a name no clause knows.
+    {"backlog_events.ex", "milestones:create"} => :member,
+    {"backlog_events.ex", "milestones:update"} => :member,
+    {"backlog_events.ex", "milestones:current"} => :member,
+    {"backlog_events.ex", "milestones:close"} => :member,
+    {"backlog_events.ex", "milestones:reopen"} => :member,
+    {"backlog_events.ex", "milestones:move"} => :member,
+    {"backlog_events.ex", "milestones:ticket_move"} => :member,
+    {"backlog_events.ex", "milestones:drag"} => :member,
+    {"backlog_events.ex", "milestones:drag_milestone"} => :member,
+    {"backlog_events.ex", "milestones:place"} => :member,
+    {"backlog_events.ex", "milestones:release"} => :member,
+    {"backlog_events.ex", "milestones:"} => :local,
+    {"backlog_events.ex", "backlog:menu"} => :local,
+    {"backlog_events.ex", "draft:change"} => :local,
+    # A proposal decided from the queue: `Operator.accept_proposal/5` and `decline_proposal/3`,
+    # each resolving the version's project and refusing a non-member (`allow_proposal/2`); the
+    # others are the page's own state and write nothing.
+    {"queue_live.ex", "queue:proposal"} => :member,
+    {"queue_live.ex", "queue:decline_open"} => :local,
+    {"queue_live.ex", "queue:decline_cancel"} => :local,
+    {"queue_live.ex", "queue:depends_remove"} => :local,
+    {"queue_live.ex", "draft:change"} => :local,
+    {"ticket_new_live.ex", "depends_remove"} => :local,
+    # Priority and dependencies (`Forge.Operator.set_priority/3`, `add_dependency/3`,
+    # `remove_dependency/3`), each resolving its ticket off the wire before it asks `:use`.
+    {"operator/actions.ex", "set-priority"} => :member,
+    {"operator/actions.ex", "add-dependency"} => :member,
+    {"operator/actions.ex", "remove-dependency"} => :member,
     {"operator/drafts.ex", "draft:change"} => :local,
     {"operator/question_form.ex", "form:change"} => :local,
     {"operator/question_form.ex", "form:open"} => :local,

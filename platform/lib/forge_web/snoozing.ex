@@ -104,6 +104,20 @@ defmodule ForgeWeb.Snoozing do
     end
   end
 
+  @doc """
+  What pressing one of a proposal's *all N proposals* rows asks for: `choice` for every item `refs`
+  names, as `Forge.Operator.snooze_proposals/4` snoozes them. The answers are `choose/3`'s.
+  """
+  @spec choose_all(Phoenix.LiveView.Socket.t(), [String.t()], String.t(), String.t() | nil) ::
+          {:snoozed, pos_integer(), Phoenix.LiveView.Socket.t()}
+          | {:refused, Phoenix.LiveView.Socket.t()}
+  def choose_all(socket, refs, choice, until) do
+    case Operator.snooze_proposals(socket.assigns.current_scope.user, refs, choice, until) do
+      {:ok, n} -> {:snoozed, n, close(socket)}
+      {:error, reason} -> {:refused, refuse(socket, reason)}
+    end
+  end
+
   @doc "Brings back one item (`ref`), or every item of `ticket` when there is no `ref`."
   @spec bring_back(Phoenix.LiveView.Socket.t(), String.t() | nil, Forge.Tickets.Ticket.t() | nil) ::
           {:ok, Phoenix.LiveView.Socket.t()} | {:refused, Phoenix.LiveView.Socket.t(), String.t()}

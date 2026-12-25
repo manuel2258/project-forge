@@ -46,7 +46,10 @@ defmodule ForgeWeb.Mcp.ToolsTest do
     "release" => {:post, "/api/v1/tickets/:project/:number/release"},
     "cancel" => {:post, "/api/v1/tickets/:project/:number/cancel"},
     "restore" => {:post, "/api/v1/tickets/:project/:number/restore"},
-    "unpack_ticket" => {:post, "/api/v1/tickets/:project/:number/unpack"}
+    "unpack_ticket" => {:post, "/api/v1/tickets/:project/:number/unpack"},
+    "set_priority" => {:post, "/api/v1/tickets/:project/:number/priority"},
+    "add_dependency" => {:post, "/api/v1/tickets/:project/:number/dependencies"},
+    "remove_dependency" => {:delete, "/api/v1/tickets/:project/:number/dependencies/:on"}
   }
 
   # The tools that are no API route's twin: what they need is written here, once.

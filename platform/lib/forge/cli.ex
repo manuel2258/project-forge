@@ -151,6 +151,10 @@ defmodule Forge.CLI do
     "SCHEDULE  #{project.name}  #{d.name}: #{d.reason}"
   end
 
+  defp queue_line(%{kind: :proposal, project: project, detail: d}) do
+    "PROPOSAL  #{project.name}  #{d.title || "(unreadable)"} — from #{d.source.words}"
+  end
+
   defp queue_line(%{kind: :review, ticket: ticket, detail: d}) do
     "REVIEW    #{label(ticket)}  in #{d.state}; next: #{Enum.join(d.transitions, ", ")}"
   end

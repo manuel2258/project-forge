@@ -19,7 +19,7 @@ defmodule Forge.Proposals do
   alias Forge.{Artifacts, Events, Projects, Repo, Tickets}
   alias Forge.Artifacts.{Artifact, Version}
   alias Forge.Jobs.Job
-  alias Forge.Proposals.Decision
+  alias Forge.Proposals.{Decision, Queued}
   alias ForgeCore.{Proposal, Workflow}
 
   require Logger
@@ -35,14 +35,27 @@ defmodule Forge.Proposals do
   @max_artifact_name_bytes 255
 
   @doc """
-  How many proposals one job may have recorded.
-
-  A cap held by the platform, beside the daily spend cap, rather than a key in
-  `.forge/workflow.yml`: how many follow-ups an agent may raise is not the project's business
-  to declare, for the same reason the state that discovers them cannot be known in advance.
+  How many proposals one job may write (`docs/design/ticket-proposals.md` § Any job, and its limit):
+  its state's `proposals` read from the ticket's pinned workflow — 0 to 5 — else the platform's
+  default of two, `Forge.Jobs.config(:max_proposals_per_job, 2)`. A project chat has no workflow and
+  takes the default. **A conversation's counts per turn**, a workflow job's over what it already
+  stored (`put_from_result/4`).
   """
-  @spec cap() :: pos_integer()
-  def cap, do: Forge.Jobs.config(:max_proposals_per_job, 5)
+  @spec limit(Job.t()) :: non_neg_integer()
+  def limit(%Job{ticket_id: ticket_id, state: state}) when is_binary(ticket_id) do
+    with %Forge.Tickets.Ticket{} = ticket <- Repo.get(Forge.Tickets.Ticket, ticket_id),
+         {:ok, workflow} <- Tickets.parsed_workflow(ticket),
+         %ForgeCore.Workflow.State{proposals: limit} when is_integer(limit) <-
+           Workflow.state(workflow, state) do
+      limit
+    else
+      _no_declared_limit -> default_limit()
+    end
+  end
+
+  def limit(%Job{}), do: default_limit()
+
+  defp default_limit, do: Forge.Jobs.config(:max_proposals_per_job, 2)
 
   @doc """
   Adds the steps recording a finished run's proposals to `multi`.
@@ -51,6 +64,17 @@ defmodule Forge.Proposals do
   land in the same transaction. Proposals beyond `cap/0` are **refused loudly** — an event
   names each one — rather than dropped: the whole point of this path is that nothing an agent
   said goes missing in silence.
+
+  **What a proposal writes is the platform's reading of its text, not the worker's**: every `raw`
+  is parsed again here, so a worker of an earlier release — which refuses `priority:` and
+  `depends:` and sends the text as unreadable — still has them stored readable, and a
+  conversation's proposals keep the type they suggest.
+
+  **A version that starts a wait is a queue item** (`queued_proposals`): a new file, a revision of
+  one whose latest version is decided, and (`reopen/2`) a reopen. A revision of an undecided
+  proposal leaves its item, or its absence, alone. The artifact's row is locked first, so a decision
+  and a rewrite cannot cross. The steps are `{:proposal_wait, file}`, which `announce/1` reads once
+  the transaction has committed.
 
   Recording is **idempotent by content**, which is what makes it safe to call more than once for
   one job. A conversation collects its proposals every turn and `out/proposals/` accumulates, so
@@ -61,6 +85,7 @@ defmodule Forge.Proposals do
   @spec put_from_result(Multi.t(), Job.t(), map(), map()) :: Multi.t()
   def put_from_result(multi, %Job{} = job, proposals, invalid) do
     stored = stored_proposals(job.id)
+    {proposals, invalid} = reparse(proposals, invalid)
 
     {named, unnameable} =
       proposals
@@ -82,27 +107,41 @@ defmodule Forge.Proposals do
         {file, Proposal.to_document(proposal)}
       end) ++ keepable(invalid)
 
+    # What this job was already refused is not new either: it was never stored, so without this a
+    # file refused on turn one — which `out/proposals/` reports again on every later turn — would
+    # count as new on turn two and fit. A *rewrite* of it is another text, and is new. **Only a file
+    # that is not stored is asked**: for a stored one the text may be what was refused earlier and
+    # is now a revision back to it (turn one refused X, turn two stored Y, turn three writes X),
+    # which is never what the limit refuses.
+    refused_before = refused_digests(job.id)
+
     fresh =
       Enum.reject(texts, fn {file, text} ->
-        Map.get(stored, Workflow.proposal_artifact(file)) == text
+        case Map.get(stored, Workflow.proposal_artifact(file)) do
+          %{text: ^text} -> true
+          nil -> MapSet.member?(refused_before, {file, digest(text)})
+          _revised -> false
+        end
       end)
 
-    # The cap is on the job, not on the call: a conversation that could add five more every turn
-    # would have no cap at all. What is already stored counts against it — but a *revision* of
-    # something already stored is not a new proposal, so it is never what the cap refuses. At the
-    # cap, an agent improving the wording of one proposal had the improvement refused for being
-    # over a cap it was not over.
+    # The limit is on the job, not on the call: a conversation that could add a limit's worth every
+    # turn would have no limit at all, so what is already stored counts against a workflow job's —
+    # but not against a conversation's, which counts per turn: a person starts every turn, so the
+    # flood the limit guards against cannot come from one. A *revision* of something already stored
+    # is not a new proposal, so it is never what the limit refuses.
     {revised, added} =
       Enum.split_with(fresh, fn {file, _text} ->
         Map.has_key?(stored, Workflow.proposal_artifact(file))
       end)
 
-    {new_kept, refused} = Enum.split(added, max(cap() - map_size(stored), 0))
+    room = limit(job) - if(job.kind == :chat, do: 0, else: map_size(stored))
+    {new_kept, refused} = Enum.split(added, max(room, 0))
 
     multi =
       Enum.reduce(revised ++ new_kept, multi, fn {file, text}, multi ->
-        Artifacts.put_version(
-          multi,
+        multi
+        |> lock_artifact(job, file)
+        |> Artifacts.put_version(
           {:proposal, file},
           {:job, job.id},
           Workflow.proposal_artifact(file),
@@ -122,11 +161,122 @@ defmodule Forge.Proposals do
           # See `docs/design/ticket-proposals.md` § Shape.
           %{content: text, parse: false}
         )
+        |> put_wait(job, file)
       end)
 
     multi
     |> log_refused(job, refused)
     |> log_invalid(job, invalid)
+  end
+
+  # Both parsers read the same text; the platform's is the newer. A proposal the worker sent
+  # readable is parsed again from its `raw` (it may carry what the worker's parser dropped), one it
+  # sent as unreadable may be readable now (a `priority:` line a worker of an earlier release
+  # refused), and one that is not stays as it was. No `raw` — a file that could not be opened —
+  # is left alone.
+  defp reparse(proposals, invalid) do
+    {kept, now_unreadable} =
+      Enum.reduce(proposals, {%{}, %{}}, fn {file, %Proposal{raw: raw} = proposal}, {ok, bad} ->
+        case is_binary(raw) && Proposal.parse(raw) do
+          {:ok, parsed} ->
+            {Map.put(ok, file, parsed), bad}
+
+          {:error, errors} ->
+            {ok, Map.put(bad, file, %{"reason" => ForgeCore.Error.format(errors), "raw" => raw})}
+
+          false ->
+            {Map.put(ok, file, proposal), bad}
+        end
+      end)
+
+    {readable, still} =
+      Enum.reduce(invalid, {kept, now_unreadable}, fn {file, why}, {ok, bad} ->
+        case is_binary(why["raw"]) && Proposal.parse(why["raw"]) do
+          {:ok, parsed} -> {Map.put(ok, file, parsed), bad}
+          _unreadable -> {ok, Map.put(bad, file, why)}
+        end
+      end)
+
+    {readable, still}
+  end
+
+  # The artifact's row, locked, before a new version of it is written: a decision on it takes the
+  # same lock, so one that has begun finishes first and this reads it. A file that has no artifact
+  # yet has nothing to lock.
+  defp lock_artifact(multi, job, file) do
+    Multi.run(multi, {:proposal_lock, file}, fn repo, _changes ->
+      artifact =
+        repo.one(
+          from a in Artifact,
+            where: a.job_id == ^job.id and a.name == ^Workflow.proposal_artifact(file),
+            lock: "FOR UPDATE"
+        )
+
+      {:ok, artifact && %{id: artifact.id, decided: decided_latest?(repo, artifact.id)}}
+    end)
+  end
+
+  defp decided_latest?(repo, artifact_id) do
+    latest =
+      repo.one(from v in Version, where: v.artifact_id == ^artifact_id, select: max(v.version))
+
+    latest != nil and
+      repo.exists?(
+        from v in Version,
+          join: d in Decision,
+          on: d.artifact_version_id == v.id,
+          where: v.artifact_id == ^artifact_id and v.version == ^latest
+      )
+  end
+
+  # A new file, or a revision of one whose latest version was decided, starts a wait: it is a queue
+  # item from now (`since`). A revision of an undecided proposal does not — the item it has, or
+  # lacks, stays as it is.
+  defp put_wait(multi, job, file) do
+    Multi.run(multi, {:proposal_wait, file}, fn repo, changes ->
+      lock = changes[{:proposal_lock, file}]
+      artifact = changes[{{:proposal, file}, :artifact}]
+      starts? = lock == nil or lock.decided
+
+      if starts? do
+        {:ok, _row} = upsert_wait(repo, artifact.id, job.project_id)
+        {:ok, artifact.id}
+      else
+        {:ok, nil}
+      end
+    end)
+  end
+
+  defp upsert_wait(repo, artifact_id, project_id) do
+    repo.insert(
+      %Queued{artifact_id: artifact_id, project_id: project_id, since: DateTime.utc_now(:second)},
+      on_conflict: {:replace, [:since, :project_id]},
+      conflict_target: :artifact_id
+    )
+  end
+
+  @doc """
+  What a committed transaction's proposals started waiting: pushes each to the members of its
+  project and tells every page counting the queue. Called by `Forge.Jobs` and
+  `Forge.Conversations` once their transaction has committed, **never inside it**, where a push
+  could go out for a result that rolls back. `Push.Watch` is per ticket and a project chat's
+  proposal has no ticket, so this is the `Forge.Schedules` precedent. Nothing to do for a
+  transaction that began no wait.
+  """
+  @spec announce(map()) :: :ok
+  def announce(changes) when is_map(changes) do
+    ids = for {{:proposal_wait, _file}, id} <- changes, is_binary(id), do: id
+
+    if ids != [] do
+      items = items(nil, ids)
+
+      for project_id <- items |> Enum.map(& &1.project.id) |> Enum.uniq(),
+          do: Events.notify_queue(project_id)
+
+      Enum.each(items, &Forge.Push.waiting/1)
+    end
+
+    :ok
   end
 
   # Checked here rather than left to the database, because the database's answer is a raise
@@ -157,7 +307,7 @@ defmodule Forge.Proposals do
         join: l in subquery(latest),
         on: l.artifact_id == v.artifact_id and l.version == v.version,
         where: a.job_id == ^job_id and like(a.name, ^(proposal_prefix() <> "%")),
-        select: {a.name, v.content}
+        select: {a.name, %{text: v.content, artifact_id: a.id}}
     )
     |> Map.new()
   end
@@ -178,9 +328,26 @@ defmodule Forge.Proposals do
     Events.log(multi, :proposals_refused, "proposal.refused", {:job, job.id}, %{
       ticket_id: job.ticket_id,
       job_id: job.id,
-      payload: %{"files" => Enum.map(refused, &elem(&1, 0)), "cap" => cap()}
+      payload: %{
+        "files" => Enum.map(refused, &elem(&1, 0)),
+        "cap" => limit(job),
+        "digests" => Map.new(refused, fn {file, text} -> {file, digest(text)} end)
+      }
     })
   end
+
+  # The files (with a digest of their text) this job has been refused, from the events that said so.
+  defp refused_digests(job_id) do
+    Repo.all(
+      from e in Forge.Events.Event,
+        where: e.job_id == ^job_id and e.type == "proposal.refused",
+        select: e.payload
+    )
+    |> Enum.flat_map(fn payload -> Map.to_list(payload["digests"] || %{}) end)
+    |> MapSet.new()
+  end
+
+  defp digest(text), do: Base.encode16(:crypto.hash(:sha256, text), case: :lower)
 
   defp log_invalid(multi, _job, invalid) when invalid == %{}, do: multi
 
@@ -210,16 +377,16 @@ defmodule Forge.Proposals do
   end
 
   @doc """
-  How many proposals are open across every project.
-
-  For the daily digest, which is where a proposal reaches a person who is not looking at a
-  project page. Counted rather than listed because the digest says a number.
+  How many proposals are open across every project **and are not queue items**: the digest says
+  *proposed* for those and counts the items under what waits on the person, so nothing is counted
+  twice (`docs/design/ticket-proposals.md` § Where it surfaces). Counted rather than listed because
+  the digest says a number.
   """
   @spec open_count() :: non_neg_integer()
-  def open_count, do: Repo.aggregate(from([v] in open_query(), select: v.id), :count)
+  def open_count, do: Repo.aggregate(from([v] in unqueued(open_query()), select: v.id), :count)
 
   @doc """
-  How many proposals are open across the projects this user is a member of.
+  How many proposals are open and not queue items across the projects this user is a member of.
 
   The digest is assembled per reader, so its proposal count has to be too: a number that counts
   projects the reader cannot open is a number they cannot act on.
@@ -229,7 +396,10 @@ defmodule Forge.Proposals do
     project_ids = Enum.map(Forge.Projects.list(user), & &1.id)
 
     Repo.aggregate(
-      from([v, _a, j] in open_query(), where: j.project_id in ^project_ids, select: v.id),
+      from([v, _a, j] in unqueued(open_query()),
+        where: j.project_id in ^project_ids,
+        select: v.id
+      ),
       :count
     )
   end
@@ -269,25 +439,151 @@ defmodule Forge.Proposals do
     end)
   end
 
-  @doc "Open proposals made by the jobs of one ticket, which is where its page shows them."
-  @spec open_for_ticket(String.t()) :: [%{artifact: Artifact.t(), version: Version.t()}]
-  def open_for_ticket(ticket_id) do
+  # Narrows an open proposal query to those that are not queue items.
+  defp unqueued(query) do
+    from [v, a] in query,
+      left_join: q in Queued,
+      on: q.artifact_id == a.id,
+      where: is_nil(q.artifact_id)
+  end
+
+  @typedoc "What became of a proposal a ticket's jobs wrote."
+  @type fate ::
+          {:open, %{queued: boolean()}}
+          | {:declined, String.t() | nil}
+          | {:admitted, Forge.Tickets.Ticket.t()}
+
+  @doc """
+  Every proposal the jobs of one ticket wrote, oldest first, each with what became of it as of its
+  latest version (`docs/design/ui.md` § The details): `{:open, %{queued: boolean}}`, `{:declined,
+  reason}` or `{:admitted, ticket}` — an admitted one links the ticket it became. A version that was
+  reopened after a decline is open again; a version decided before a newer one is not what the
+  proposal says now and is not what is listed.
+  """
+  @spec for_ticket(String.t()) :: [
+          %{artifact: Artifact.t(), version: Version.t(), title: String.t() | nil, fate: fate()}
+        ]
+  def for_ticket(ticket_id) do
+    latest =
+      from v in Version,
+        group_by: v.artifact_id,
+        select: %{artifact_id: v.artifact_id, version: max(v.version)}
+
     Repo.all(
-      from [v, a, j] in open_query(),
-        where: j.ticket_id == ^ticket_id,
-        select: %{artifact: a, version: v}
+      from v in Version,
+        join: a in Artifact,
+        on: a.id == v.artifact_id,
+        join: j in Job,
+        on: j.id == a.job_id,
+        join: l in subquery(latest),
+        on: l.artifact_id == v.artifact_id and l.version == v.version,
+        left_join: d in Decision,
+        on: d.artifact_version_id == v.id,
+        left_join: t in Forge.Tickets.Ticket,
+        on: t.id == d.ticket_id,
+        left_join: q in Queued,
+        on: q.artifact_id == a.id,
+        where: j.ticket_id == ^ticket_id and like(a.name, ^(proposal_prefix() <> "%")),
+        order_by: [asc: v.inserted_at, asc: a.name],
+        select: %{
+          artifact: a,
+          version: v,
+          decision: d,
+          ticket: t,
+          queued: not is_nil(q.artifact_id)
+        }
     )
+    |> Enum.map(fn row ->
+      %{
+        artifact: row.artifact,
+        version: row.version,
+        title: title_of(row.version),
+        fate: fate(row)
+      }
+    end)
+  end
+
+  defp fate(%{decision: nil, queued: queued}), do: {:open, %{queued: queued}}
+
+  defp fate(%{decision: %Decision{decision: :declined, comment: comment}}),
+    do: {:declined, comment}
+
+  defp fate(%{decision: %Decision{decision: :accepted}, ticket: ticket}), do: {:admitted, ticket}
+
+  defp title_of(%Version{content: content}) do
+    case Proposal.parse(content || "") do
+      {:ok, proposal} -> proposal.title
+      {:error, _errors} -> nil
+    end
+  end
+
+  @doc """
+  The proposal a ticket was admitted from, and where it came from: `%{version_id, artifact, title,
+  kind, job_id, from_ticket}` — `kind` `:chat` or `:workflow`, `from_ticket` `%{number, title}` of
+  the ticket whose job or conversation wrote it, or nil for a project's own chat. Nil for a ticket
+  that was not admitted from a proposal. One query, by `proposal_decisions.ticket_id`.
+  """
+  @spec origin(String.t()) :: map() | nil
+  def origin(ticket_id), do: origins([ticket_id])[ticket_id]
+
+  @doc "`origin/1` for many tickets in one query: `%{ticket_id => origin}`, those with none absent."
+  @spec origins([String.t()]) :: %{String.t() => map()}
+  def origins([]), do: %{}
+
+  def origins(ticket_ids) do
+    Repo.all(
+      from d in Decision,
+        join: v in Version,
+        on: v.id == d.artifact_version_id,
+        join: a in Artifact,
+        on: a.id == v.artifact_id,
+        join: j in Job,
+        on: j.id == a.job_id,
+        left_join: t in Forge.Tickets.Ticket,
+        on: t.id == j.ticket_id,
+        where: d.ticket_id in ^ticket_ids,
+        select: %{
+          ticket_id: d.ticket_id,
+          version_id: v.id,
+          artifact: a.name,
+          content: v.content,
+          kind: j.kind,
+          job_id: j.id,
+          number: t.number,
+          ticket_title: t.title
+        }
+    )
+    |> Map.new(fn row ->
+      {row.ticket_id,
+       %{
+         version_id: row.version_id,
+         artifact: row.artifact,
+         title: title_of(%Version{content: row.content}),
+         kind: row.kind,
+         job_id: row.job_id,
+         from_ticket: row.number && %{number: row.number, title: row.ticket_title}
+       }}
+    end)
   end
 
   # Every proposal artifact's latest version that nothing has decided, with its artifact and the
   # job that wrote it. The latest version is found by joining a grouped subquery rather than by
   # ordering and limiting, because the caller wants one row per proposal and several proposals
   # at once.
-  defp open_query do
+  defp open_query(only \\ :all) do
     latest =
       from v in Version,
         group_by: v.artifact_id,
         select: %{artifact_id: v.artifact_id, version: max(v.version)}
+
+    # `:queued` finds the latest version of the proposals that are queue items alone: this is read
+    # for every page's count of the queue, and grouping every version there is would make each page
+    # as slow as the history is long. Leaving the join out changes no row it returns, only what it
+    # reads: an equivalent mutant.
+    latest =
+      if only == :queued,
+        do: from(v in latest, join: q in Queued, on: q.artifact_id == v.artifact_id),
+        else: latest
 
     from v in Version,
       join: a in Artifact,
@@ -317,6 +613,127 @@ defmodule Forge.Proposals do
         select: %{artifact: a, version: v, job: j}
     )
   end
+
+  @doc """
+  The queue items of the proposals that are open **and** queued (`queued_proposals`): one per
+  proposal, oldest wait first, for the projects named (`nil`: every project; `artifact_ids`
+  narrows to those proposals). A `Forge.Queue` item of kind `:proposal` with no ticket; its
+  `ref` is `proposal:<artifact id>:<unix since>`, so a reopen — a new wait — is a new item, and
+  `detail` is JSON-safe because the API serves it:
+
+  `artifact_id`, `version_id`, `name`, `title` and `lead` (nil when unreadable), `body`,
+  `readable`, `reason` (why it is unreadable), the suggestions `ticket_type`, `priority` and
+  `depends`, and `source` — `%{kind: "ticket" | "chat", ticket: %{number, title, state} | nil,
+  words: String.t()}`.
+  """
+  @spec items([String.t()] | nil, [String.t()] | nil) :: [map()]
+  def items(project_ids, artifact_ids \\ nil) do
+    rows =
+      Repo.all(
+        from [v, a, j] in Ecto.Query.exclude(open_query(:queued), :order_by),
+          join: q in Queued,
+          as: :queued,
+          on: q.artifact_id == a.id,
+          where: ^scope(project_ids, artifact_ids),
+          order_by: [asc: q.since, asc: a.id],
+          select: %{artifact: a, version: v, job: j, since: q.since, project_id: q.project_id}
+      )
+
+    tickets =
+      from(t in Forge.Tickets.Ticket,
+        where: t.id in ^(rows |> Enum.map(& &1.job.ticket_id) |> Enum.reject(&is_nil/1)),
+        select: struct(t, [:id, :number, :title, :state])
+      )
+      |> Repo.all()
+      |> Map.new(&{&1.id, &1})
+
+    openings = openings(for %{job: %{kind: :chat, id: id}} <- rows, do: id)
+    projects = Map.new(Enum.uniq(Enum.map(rows, & &1.project_id)), &{&1, Projects.get!(&1)})
+
+    Enum.map(rows, fn row ->
+      %{
+        kind: :proposal,
+        ticket: nil,
+        project: projects[row.project_id],
+        since: row.since,
+        question: nil,
+        ref: "proposal:#{row.artifact.id}:#{DateTime.to_unix(row.since)}",
+        detail: detail(row, tickets, openings)
+      }
+    end)
+  end
+
+  defp scope(project_ids, nil) when is_list(project_ids),
+    do: Ecto.Query.dynamic([queued: q], q.project_id in ^project_ids)
+
+  defp scope(nil, nil), do: Ecto.Query.dynamic(true)
+
+  defp scope(_project_ids, artifact_ids),
+    do: Ecto.Query.dynamic([queued: q], q.artifact_id in ^artifact_ids)
+
+  defp detail(%{artifact: artifact, version: version, job: job}, tickets, openings) do
+    {readable, fields} =
+      case Proposal.parse(version.content || "") do
+        {:ok, proposal} ->
+          {true,
+           %{
+             title: proposal.title,
+             lead: Proposal.lead(proposal),
+             body: proposal.body,
+             reason: nil,
+             ticket_type: proposal.ticket_type,
+             priority: proposal.priority && Atom.to_string(proposal.priority),
+             depends: proposal.depends
+           }}
+
+        {:error, errors} ->
+          {false,
+           %{
+             title: nil,
+             lead: nil,
+             body: version.content || "",
+             reason: ForgeCore.Error.format(errors),
+             ticket_type: nil,
+             priority: nil,
+             depends: []
+           }}
+      end
+
+    ticket = job.ticket_id && tickets[job.ticket_id]
+
+    Map.merge(fields, %{
+      artifact_id: artifact.id,
+      version_id: version.id,
+      name: artifact.name,
+      readable: readable,
+      source: source(job, ticket, openings[job.id])
+    })
+  end
+
+  defp source(%Job{kind: :chat}, ticket, opening) do
+    %{
+      kind: "chat",
+      ticket: ticket && ticket_fields(ticket),
+      words:
+        case {opening, ticket} do
+          {nil, nil} -> "a conversation"
+          {nil, ticket} -> "a conversation on ##{ticket.number}"
+          {opening, _ticket} -> "the chat “#{String.slice(opening, 0, 80)}”"
+        end
+    }
+  end
+
+  defp source(%Job{}, nil, _opening), do: %{kind: "ticket", ticket: nil, words: "a job"}
+
+  defp source(%Job{}, ticket, _opening),
+    do: %{
+      kind: "ticket",
+      ticket: ticket_fields(ticket),
+      words: "ticket ##{ticket.number} · #{ticket.title}"
+    }
+
+  defp ticket_fields(ticket),
+    do: %{number: ticket.number, title: ticket.title, state: ticket.state}
 
   @doc "The decision on a version, or nil while it is still open."
   @spec decision(String.t()) :: Decision.t() | nil
@@ -367,12 +784,17 @@ defmodule Forge.Proposals do
     # `:on_hold` and `:milestone_id` are the person's, passed on to `put_admit/5` as they are given:
     # the ticket is admitted on hold and into the milestone in the transaction that records the
     # decision, or not at all.
+    # `:priority` and `:depends` are the person's too; **left unsaid they are the proposal's own
+    # suggestions**, the dependencies only where they are tickets of this project that can be
+    # waited on now (the person is not refused for what an agent guessed).
     attrs =
       %{title: proposal.title, body: proposal.body}
       |> Map.merge(Map.new(Keyword.take(opts, [:on_hold, :milestone_id])))
+      |> Map.merge(sorted(project, proposal, opts))
 
     with {:ok, prepared} <- prepare(project, ticket_type, proposal.ticket_type) do
       Multi.new()
+      |> lock_latest(found)
       |> Tickets.put_admit(prepared, project, attrs, Forge.Actor.of(user_id))
       |> put_decision(found, user_id, :accepted, comment)
       |> Repo.transaction()
@@ -387,10 +809,66 @@ defmodule Forge.Proposals do
         {:error, :milestone, :milestone, _changes} ->
           {:error, :milestone}
 
+        # What the ticket would wait on, and a proposal someone rewrote since: said as they are.
+        {:error, :dependencies, reason, _changes} ->
+          {:error, reason}
+
+        {:error, {:lock, _version}, reason, _changes} ->
+          {:error, reason}
+
         {:error, step, reason, _changes} ->
           {:error, {step, reason}}
       end
     end
+  end
+
+  defp sorted(project, proposal, opts) do
+    priority = Keyword.get(opts, :priority, proposal.priority)
+
+    depends =
+      if Keyword.has_key?(opts, :depends),
+        do: opts[:depends] || [],
+        else: valid_depends(project.id, proposal.depends)
+
+    %{depends: depends} |> then(&if(priority, do: Map.put(&1, :priority, priority), else: &1))
+  end
+
+  @doc """
+  The numbers among `numbers` that name a ticket of the project that is not cancelled: the part of
+  an agent's suggested dependencies a person is offered.
+  """
+  @spec valid_depends(String.t(), [pos_integer()]) :: [pos_integer()]
+  def valid_depends(_project_id, []), do: []
+
+  def valid_depends(project_id, numbers) do
+    existing =
+      Repo.all(
+        from t in Forge.Tickets.Ticket,
+          where: t.project_id == ^project_id and t.number in ^numbers and t.status != :cancelled,
+          select: t.number
+      )
+
+    Enum.filter(numbers, &(&1 in existing))
+  end
+
+  # The artifact's row, locked, and its latest version required to be the one decided: a decision
+  # attaches to the latest version only, and an agent's rewrite takes the same lock, so the two
+  # cannot cross (`docs/design/ticket-proposals.md` § Deciding). Under the lock, so what is checked
+  # is what is committed.
+  defp lock_latest(multi, found) do
+    Multi.run(multi, {:lock, found.version.id}, fn repo, _changes ->
+      _artifact =
+        repo.one!(from a in Artifact, where: a.id == ^found.artifact.id, lock: "FOR UPDATE")
+
+      if latest_in?(repo, found.version),
+        do: {:ok, nil},
+        else: {:error, :proposal_changed}
+    end)
+  end
+
+  defp latest_in?(repo, %Version{artifact_id: artifact_id, version: version}) do
+    repo.one(from v in Version, where: v.artifact_id == ^artifact_id, select: max(v.version)) ==
+      version
   end
 
   # Only a type left unsaid falls back to the suggestion — the API's accept with no `ticket_type`.
@@ -450,7 +928,10 @@ defmodule Forge.Proposals do
       found
       |> Enum.with_index()
       |> Enum.reduce(Multi.new(), fn {one, i}, multi ->
-        Multi.append(multi, put_decision(Multi.new(), one, user_id, :declined, comment, i))
+        Multi.append(
+          multi,
+          Multi.new() |> lock_latest(one) |> put_decision(one, user_id, :declined, comment, i)
+        )
       end)
       |> Repo.transaction()
       |> case do
@@ -497,6 +978,7 @@ defmodule Forge.Proposals do
       actor = Forge.Actor.of(user_id)
 
       Multi.new()
+      |> lock_latest(found)
       |> Artifacts.put_version(
         :reopen,
         {:job, found.job.id},
@@ -516,10 +998,19 @@ defmodule Forge.Proposals do
           }
         }
       end)
+      |> Multi.run(:wait, fn repo, _changes ->
+        # A reopen is a new wait: a new reference, so it pushes again as a new proposal does.
+        {:ok, _row} = upsert_wait(repo, found.artifact.id, found.job.project_id)
+        {:ok, found.artifact.id}
+      end)
       |> Repo.transaction()
       |> case do
-        {:ok, changes} -> {:ok, changes[{:reopen, :version}]}
-        {:error, _step, reason, _changes} -> {:error, reason}
+        {:ok, changes} ->
+          announce(%{{:proposal_wait, :reopened} => changes.wait})
+          {:ok, changes[{:reopen, :version}]}
+
+        {:error, _step, reason, _changes} ->
+          {:error, reason}
       end
     end
   end
@@ -650,6 +1141,7 @@ defmodule Forge.Proposals do
 
   defp record_decision(found, user_id, decision, comment) do
     Multi.new()
+    |> lock_latest(found)
     |> put_decision(found, user_id, decision, comment)
     |> Repo.transaction()
     |> case do

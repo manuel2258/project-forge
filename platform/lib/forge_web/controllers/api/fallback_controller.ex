@@ -478,6 +478,45 @@ defmodule ForgeWeb.Api.FallbackController do
   def call(conn, {:error, :blank}),
     do: error(conn, :unprocessable_entity, "blank", "the title cannot be empty")
 
+  def call(conn, {:error, {:waits_on, numbers}}),
+    do:
+      error(
+        conn,
+        :conflict,
+        "waits_on",
+        "it waits on #{Enum.map_join(numbers, ", ", &"##{&1}")} and cannot start until they are done"
+      )
+
+  def call(conn, {:error, {:cycle, numbers}}),
+    do:
+      error(
+        conn,
+        :unprocessable_entity,
+        "dependency_cycle",
+        "that would make a loop: #{Enum.map_join(numbers, " → ", &"##{&1}")}"
+      )
+
+  def call(conn, {:error, :no_such_dependency}),
+    do:
+      error(
+        conn,
+        :unprocessable_entity,
+        "no_such_dependency",
+        "a dependency is the number of another ticket of this project that is not cancelled"
+      )
+
+  def call(conn, {:error, :invalid_priority}),
+    do: error(conn, :unprocessable_entity, "invalid_priority", "priority is high, normal or low")
+
+  def call(conn, {:error, :proposal_changed}),
+    do:
+      error(
+        conn,
+        :conflict,
+        "proposal_changed",
+        "the proposal was rewritten since it was read; read it again"
+      )
+
   def call(conn, {:error, {:not_open, status}}),
     do: error(conn, :conflict, "not_open", "a #{status} ticket keeps its place and milestone")
 

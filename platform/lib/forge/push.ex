@@ -137,6 +137,7 @@ defmodule Forge.Push do
   @spec tag(Queue.item()) :: String.t()
   def tag(%{kind: :chat, detail: %{chat_id: chat_id}}), do: "chat-#{chat_id}"
   def tag(%{kind: :schedule, detail: detail}), do: "schedule-#{detail.id}"
+  def tag(%{kind: :proposal, detail: detail}), do: "proposal-#{detail.artifact_id}"
 
   def tag(%{kind: :question, ticket: ticket, question: question}),
     do: "question-#{ticket.id}-#{question.key}"
@@ -173,6 +174,13 @@ defmodule Forge.Push do
   defp describe(%{kind: :chat, project: project, detail: detail}) do
     {"Reply on #{project.name}", detail.text || "It replied.",
      "/chats/#{detail.chat_id}?tab=talk"}
+  end
+
+  # A proposal names the project, where it came from and its title — **never the paragraph or the
+  # body** (`docs/design/ui.md` § Push follows the queue) — and opens on its own queue item.
+  defp describe(%{kind: :proposal, project: project, detail: detail}) do
+    {"Proposal on #{project.name}", "#{detail.source.words} — #{detail.title || "unreadable"}",
+     "/?item=proposal-#{detail.artifact_id}"}
   end
 
   # A schedule has no ticket: it opens on the Workflow view, at the schedule.

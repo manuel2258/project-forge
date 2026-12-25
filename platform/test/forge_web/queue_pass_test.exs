@@ -246,4 +246,23 @@ defmodule ForgeWeb.QueuePassTest do
       assert merged.current == "z"
     end
   end
+
+  describe "several items left for later at once" do
+    test "go to the end, and the first other one shows" do
+      moved = pass(~w(a b c d)) |> QueuePass.later_all(~w(a c))
+
+      assert moved.order == ~w(b d a c)
+      assert moved.current == "b"
+      # None of them is met again on the way.
+      assert moved |> QueuePass.decide() |> QueuePass.decide() |> Map.fetch!(:current) == nil
+    end
+
+    test "leave the one on screen where it is when it is not among them" do
+      moved = pass(~w(a b c)) |> QueuePass.later_all(~w(c b))
+
+      assert moved.order == ~w(a b c)
+      assert moved.current == "a"
+      assert QueuePass.decide(moved).current == nil
+    end
+  end
 end

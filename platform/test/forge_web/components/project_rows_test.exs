@@ -19,6 +19,11 @@ defmodule ForgeWeb.ProjectRowsTest do
     assert ProjectRows.waits(%{kind: :other, ticket: @ticket}) == "#40 waits on you"
   end
 
+  test "a proposal, which has no ticket, is said as one to be sorted" do
+    assert ProjectRows.waits(%{kind: :proposal, ticket: nil}) ==
+             "a proposal waits to be sorted"
+  end
+
   test "a chat is said by its ticket when it has one, and as a chat when it has none" do
     assert ProjectRows.waits(%{kind: :chat, ticket: @ticket}) == "#40's chat waits for your reply"
     assert ProjectRows.waits(%{kind: :chat, ticket: nil}) == "a chat waits for your reply"

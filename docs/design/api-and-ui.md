@@ -123,6 +123,7 @@ is the same 401 body.
 | `POST /tickets/:project/:number/keep-work` `{job_id}` | Keeps the work of a job whose run ended with the branch moved under it (`outside-work.md` § Keeping the job's work): merges the kept commit onto the branch and carries on as the job's outcome would have. 409 `stale_stop` when the ticket is not stuck for that job's moved branch, 409 `nothing_kept`, 409 `kept_work_conflicts` naming the paths (the ticket stays stuck), 409 `keep_push_failed` when the branch moved again or refused the merge (nothing is written); a missing or non-text `job_id` is 400 `bad_request` |
 | `POST /tickets/:project/:number/take-over` `{running}`, `…/hand-back` `{to, note}` | Take an open ticket over (`outside-work.md` § Take-over: a hold with the caller's name on it); **`running` is `stop` or `finish` and required while a run of the state is going**, 422 `running_choice`, 409 `already_taken_over` naming who and since when, 409 `not_holdable` for a done or cancelled ticket. Hand it back: `to` defaults to the step it rests in and must be text (422 `bad_step`), `note` is at most 2000 characters (422 `note_too_long`, never cut; 422 `bad_note` for what is not text), 409 `not_taken_over`, and the refusals of a jump (409 `missing_input`, 422 `unknown_state`) leave it taken over. What was pushed is recorded first as a new `changeset` version, which a refusal after it leaves in place. |
 | `POST /tickets/:project/:number/workflow-edits` `{"on": bool}` | Turn the ticket's own-workflow switch on or off (`own-workflow.md`, ticket 108): Tickets *write* on the ticket, **a person's token only** — a project's token and any job's token, a granted one included, are refused, and there is no MCP tool; a done or cancelled ticket is refused (the error codes are not decided here). Recorded as `ticket.workflow_edits`, *the person via the token*. |
+| `POST /tickets/:project/:number/priority` `{priority: high\|normal\|low}`, `POST …/dependencies` `{on: number}`, `DELETE …/dependencies/:on` | Tickets *write* (ticket 127): set an open ticket's priority (422 `invalid_priority`, 409 `not_open`); add a dependency on an open or merged ticket of the same project (422 `no_such_dependency` for another project's, a cancelled one or a number no ticket can have, 422 `dependency_cycle` naming the tickets) or remove one. A ticket's JSON gains `priority`, `depends_on`, `waits_on` and `origin` |
 | `POST /tickets/:project/:number/title` `{title}`, `…/milestone` `{milestone_id}`, `…/move` `{to: top\|up\|down\|bottom}` or `{before: number}` | Retitle (a release's is 422 `release_title`); put in a milestone or none; order |
 | `GET /projects/:project/milestones`, `POST` | List with order, current, closed, progress and ticket numbers in order; create `{name, description}` |
 | `POST /projects/:project/milestones/:id` and `/:id/{current,close,reopen,move}` | Update; mark current (`current: false` unmarks); close; reopen; order. Other projects' ids answer 404. |
@@ -160,8 +161,8 @@ is the same 401 body.
 | `POST /tickets/:project/:number/clear-warm-build` | Makes every warm copy of the ticket on every machine unusable (`worker-tier.md` § The command copy): its next command starts from the ticket's volume or the seed. Build copies *write*; a token without it is 403, a job's own token 401 as for every write on a ticket, a ticket outside the reach 404. Answers with the ticket's `warm_build`. Records `ticket.warm_cleared` with who did it |
 | `POST /tickets/:project/:number/unpack` | Unpacks an archived ticket for seven days: `{restored, bytes, until}`; 409 `not_archived` when it was never archived. Tickets *write* (`tokens.md`). Every read of a file the archive took answers 409 `packed` or 410 `removed`; a packed one names this address |
 | `POST /tickets/:project/:number/cancel`, `…/restore` | Cancels the ticket; brings a cancelled one back — a cancelled release is refused with 409 `release_open` while another release is open (`ticket-types.md` § Releases) |
-| `GET /projects/:project/proposals` | Open ticket proposals on the project, each with the `suggested_type` it names |
-| `POST /proposals/:version_id/accept` | `{comment, ticket_type}`; answers with the ticket it admitted |
+| `GET /projects/:project/proposals` | Open ticket proposals on the project, each with the `suggested_type`, `suggested_priority` and `suggested_depends` it names |
+| `POST /proposals/:version_id/accept` | `{comment, ticket_type, on_hold, milestone_id, priority, depends}`; answers with the ticket it admitted. An older version than the latest is 409 `proposal_changed`; a start for a ticket that would wait is 409 `waits_on` |
 | `POST /proposals/:version_id/decline` | `{comment}` |
 
 `GET …/review` serves each answer with an `author` — `{kind: "user", id, name: null}` or `{kind: "api", id, name}`.
@@ -321,19 +322,19 @@ The API's `GET …/review` stays — it is the merge decision as data, and nothi
 Neither address answers any more: each lands on the Not found page inside the frame, which says
 where it went (`design/ui.md` § Not found).
 
-`/projects/:name` has a Proposals view: open ones grouped by the ticket or conversation they came
+`/projects/:name/backlog` is the project's **backlog page** and `/projects/:name/milestones/:id` a
+milestone's own page (`design/ui.md` § The backlog page); `?view=milestones` of the project page
+leads to the first. `/projects/:name` has a Proposals view: open ones grouped by the ticket or conversation they came
 from, each with Admit and Decline, and the history of what became of them (`design/ui.md`
 § Proposals). `/tickets/:project/:number` names
 what that ticket's own jobs proposed in its details (dropped from its title) and links to the
 project page, so the affordance that commits exists in one place rather than two.
 
-**Proposals are never queue items.** The queue's decisions are what will not move until a person
-acts, and a proposal blocks nothing — no job waits on it and no ticket is stuck behind it. That is
-not the whole queue any more: beneath the decisions it serves open non-blocking questions, as
-`assumption` items that wait on nobody and that no count of what is waiting includes
-(`design/ui.md` § Not waiting on you). A proposal is not among those either. It is decided on
-the project page, where its Accept and Decline are, and counted in the daily digest. See
-`design/ticket-proposals.md` § Where it surfaces.
+**A proposal recorded after ticket 127 is a queue item** (kind `proposal`, no ticket, in the queue of
+every member, counted and pushed) and is decided on the item itself; the ones open before it stay in
+the Proposals view and are never queued. The API's queue lists them, and a token reaches them as it
+reaches a schedule's alert (the whole project). See `design/ticket-proposals.md` § Where it
+surfaces.
 
 Pages subscribe to their ticket (or all tickets for the queue) and reload when an
 operation completes anywhere, including from the API or a running job.

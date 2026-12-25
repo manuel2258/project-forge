@@ -37,6 +37,22 @@ defmodule ForgeWeb.Operator.Admission do
   def ready?(_other), do: false
 
   @doc """
+  The types an admission is asked to choose between, each marked when its workflow does not parse:
+  only when there is more than one, so a project with one type (or the single workflow file) is
+  never asked. `types` is `Forge.Tickets.types/2`'s answer.
+  """
+  @spec choosable(term()) :: [%{name: String.t(), parses: boolean()}]
+  def choosable(types) do
+    case types |> Forge.ReleaseTickets.ordinary() |> ordinary_types() do
+      [_, _ | _] = list -> Enum.map(list, &%{name: &1.name, parses: ready?(&1.workflow)})
+      _none_or_one -> []
+    end
+  end
+
+  defp ordinary_types({:ok, %{types: types}}), do: types
+  defp ordinary_types(_error), do: []
+
+  @doc """
   The reason, as a clause that completes "this project cannot take a ticket: …".
 
   A repository whose default branch does not exist fails before the workflow is looked for —
@@ -113,6 +129,12 @@ defmodule ForgeWeb.Operator.Admission do
     reasons = Enum.map_join(not_types, "; ", &"#{&1.path} is #{&1.why}")
     "there is no .forge/workflow.yml, and nothing in #{dir} is a ticket type: #{reasons}"
   end
+
+  # Dependencies of a ticket's first start and priority: the request's, in the words the page says.
+  def explain({:waits_on, _numbers} = reason), do: ForgeWeb.Operator.Actions.describe(reason)
+
+  def explain(reason) when reason in [:no_such_dependency, :invalid_priority],
+    do: ForgeWeb.Operator.Actions.describe(reason)
 
   def explain(errors) when is_list(errors),
     do: "its workflow does not parse: " <> Error.format(errors)

@@ -64,7 +64,8 @@ defmodule Forge.Look.Setups do
     "access" => Forge.Look.Setups.Access,
     "windows" => Forge.Look.Setups.Windows,
     "model_usage" => Forge.Look.Setups.ModelUsage,
-    "archive" => Forge.Look.Setups.Archive
+    "archive" => Forge.Look.Setups.Archive,
+    "sorting" => Forge.Look.Setups.Sorting
   }
 
   @doc """

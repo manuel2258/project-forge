@@ -131,6 +131,24 @@ defmodule ForgeWeb.QueuePass do
     end
   end
 
+  @doc """
+  Every item of `keys` goes to the end of the pass, left for later, as `later/1` sends the one on
+  screen. Where the one on screen is among them, the first still to meet shows, or the end.
+  """
+  @spec later_all(t(), [key()]) :: t()
+  def later_all(%__MODULE__{current: from} = pass, keys) do
+    moved = Enum.filter(pass.order, &(&1 in keys))
+    order = (pass.order -- moved) ++ moved
+    pass = %{pass | order: order, later: MapSet.union(pass.later, MapSet.new(moved))}
+
+    if from in keys do
+      still = &(not MapSet.member?(pass.decided, &1) and not MapSet.member?(pass.later, &1))
+      leave(%{pass | current: Enum.find(order, still)}, from)
+    else
+      pass
+    end
+  end
+
   @doc "Shows `key`, when it is in the pass; `\"end\"` shows the end. Anything else changes nothing."
   @spec jump(t(), String.t()) :: t()
   def jump(%__MODULE__{current: from} = pass, "end"), do: leave(%{pass | current: nil}, from)

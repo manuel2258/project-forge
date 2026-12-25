@@ -1,7 +1,7 @@
 defmodule Forge.Milestones.Milestone do
   @moduledoc """
   A named goal of one project, with an order among the project's milestones
-  (`docs/design/ui.md` § Milestones). It has a name and an optional description and **no date**.
+  (`docs/design/ui.md` § The backlog page, § A milestone's page). It has a name and an optional description and **no date**.
 
   Never deleted: closing sets `closed_at`, and a closed milestone keeps its name, which stays
   taken. At most one open milestone of a project is `current`, which the database enforces with a

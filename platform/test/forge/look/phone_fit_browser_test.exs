@@ -602,7 +602,7 @@ defmodule Forge.Look.PhoneFitBrowserTest do
       "visit :project",
       ~s|wait ".project-section-head .ui-seg"|,
       fn session ->
-        # Five views with counts, `Tickets 209 · Milestones 4 · …`; four filters, `All 209 · … ·
+        # Five views with counts, `Tickets 209 · Backlog · …`; four filters, `All 209 · … ·
         # On hold 72`.
         assert length(Wallaby.Browser.all(session, Wallaby.Query.css(".ui-strip-tab"))) == 5
         assert spilled(session, ".ui-strip-tab") == []
@@ -960,6 +960,48 @@ defmodule Forge.Look.PhoneFitBrowserTest do
         assert tappable(session, ".you-plan-custom button") == "tappable", inspect(boxes)
       end
     ])
+  end
+
+  # One backlog on a short phone (`docs/design/ui.md` § The backlog page, § The queue): a row's title
+  # keeps the width its controls used to take, and a proposal is decided without scrolling.
+  test "a backlog row's title has the row's width, and a proposal's Put on hold is in reach on a short phone",
+       %{token: token} do
+    look(Setups.Sorting.build(), token, [
+      fn session -> size(session, @short) end,
+      "visit :backlog",
+      ~s|wait ".ms-title"|,
+      &assert_titles_wide/1,
+      fn session -> size(session, {768, 1024}) end,
+      &assert_titles_wide/1,
+      fn session -> size(session, {1440, 900}) end,
+      &assert_titles_wide/1,
+      fn session -> size(session, @short) end,
+      "visit :queue",
+      ~s|wait "#queue-proposal-admit-face"|,
+      &settle/1,
+      fn session ->
+        assert tappable(session, "#queue-proposal-admit-face") == "tappable",
+               inspect(placed(session, ["#queue-proposal-admit-face", "#queue-proposal-form"]))
+
+        assert tappable(session, "#queue-proposal-decline") == "tappable"
+      end
+    ])
+  end
+
+  # No row's controls narrow its title to a sliver: the desktop column that left one letter a line.
+  defp assert_titles_wide(session) do
+    [width, scroll] =
+      Look.script(session, "return [innerWidth, document.documentElement.scrollWidth]")
+
+    titles = placed(session, [".ms-title"])[".ms-title"]
+    assert titles != []
+
+    for [_top, _bottom, left, right] <- titles do
+      assert right <= width, inspect({width, titles})
+      assert right - left >= 180, inspect({width, titles})
+    end
+
+    assert scroll <= width, "the page is #{scroll}px wide in a #{width}px window"
   end
 
   # The moved-button guard ignores a press on a button that moved in the last half second

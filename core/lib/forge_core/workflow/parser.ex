@@ -42,7 +42,8 @@ defmodule ForgeCore.Workflow.Parser do
   @top_keys ~w(version description initial states transitions limits defaults commands schedules
                 release release_files release_notes)
   @state_keys ~w(prompt env model effort harness inputs produces optional outcomes budget on_enter
-                 on_conflict resources os timeout invoke exit may_invoke secrets chat opens on_return)
+                 on_conflict resources os timeout invoke exit may_invoke secrets chat opens on_return
+                 proposals)
   @command_keys ~w(run env produces timeout resources os secrets keep_build warm_start)
   @grant_keys ~w(max concurrent)
   @transition_keys ~w(from to when approve max queue start)
@@ -504,6 +505,22 @@ defmodule ForgeCore.Workflow.Parser do
     end
   end
 
+  # `proposals: <0..5>`: how many ticket proposals one job of the state may write
+  # (`docs/design/ticket-proposals.md` § Any job, and its limit). Where it may stand is the
+  # validator's; what a number is, is this.
+  defp proposals_limit(map, path) do
+    case Map.get(map, "proposals") do
+      nil ->
+        {nil, []}
+
+      value when is_integer(value) and value >= 0 and value <= 5 ->
+        {value, []}
+
+      _ ->
+        {nil, [Error.new(Error.join(path, "proposals"), "must be a whole number from 0 to 5")]}
+    end
+  end
+
   defp state(name, definition) when is_map(definition) do
     path = Error.join("states", name)
     {prompt, e1} = optional_string(definition, "prompt", path)
@@ -528,6 +545,7 @@ defmodule ForgeCore.Workflow.Parser do
     {timeout_ms, e20} = agent_timeout(definition, path)
     {os, e21} = os(definition, path)
     {on_return, e22} = start_value(definition, "on_return", path)
+    {proposals, e23} = proposals_limit(definition, path)
 
     state = %State{
       name: name,
@@ -552,7 +570,8 @@ defmodule ForgeCore.Workflow.Parser do
       secrets: secrets || [],
       chat: chat,
       opens: opens,
-      on_return: on_return
+      on_return: on_return,
+      proposals: proposals
     }
 
     {state,
@@ -566,7 +585,8 @@ defmodule ForgeCore.Workflow.Parser do
        e7 ++
        e8 ++
        e9 ++
-       e10 ++ e11 ++ e12 ++ e13 ++ e14 ++ e15 ++ e16 ++ e17 ++ e18 ++ e19 ++ e20 ++ e21 ++ e22}
+       e10 ++
+       e11 ++ e12 ++ e13 ++ e14 ++ e15 ++ e16 ++ e17 ++ e18 ++ e19 ++ e20 ++ e21 ++ e22 ++ e23}
   end
 
   defp state(name, _definition) do

@@ -27,7 +27,18 @@ transition waiting for release) and `held_entry` (`{state, entered, came_back}`,
 conversation waiting to be made) — a flag and not a status (`design/workflow-grammar-v1.md`
 § Holding a ticket). **The order**: `milestone_id` (null: in none; no cascade) and `position`
 within `(project_id, milestone_id)`, meaningful for open tickets; existing tickets were given their
-number.
+number. **The priority** (ticket 127): `priority`, smallint, not null, default 2 — `high` 1, `normal`
+2, `low` 3 — so ordering by `(priority, position)` is the priority order; every earlier ticket is normal.
+
+**ticket_dependency** (ticket 127) — `ticket_id` and `depends_on_id` (both cascade), unique on the
+pair, indexed on `depends_on_id`, and a check that the two differ. The row says who depends on whom and not who made it so: the
+`ticket.dependency_added` and `…_removed` events do — one each for what a ticket was admitted waiting
+on too, after its `ticket.admitted`, which also says a priority that is not normal. A dependency blocks while its ticket is open and
+is satisfied once done (`design/workflow-grammar-v1.md` § Dependencies of a ticket's first start).
+
+**queued_proposal** (ticket 127) — one row per proposal whose *current wait* began after the
+release: `artifact_id` (primary key), `project_id` (indexed) and `since`. A proposal is a queue item
+when it is open and has a row (`design/ticket-proposals.md` § Where it surfaces).
 
 **schedule** — one row per schedule of a workflow file that anyone has switched on
 (`design/schedules.md`): `project_id` (cascade), `ticket_type` (null for the single file), `name`
@@ -41,7 +52,7 @@ never here.
 **milestone** — `project_id`, `name` (at most 80 characters, unique among the project's, closed
 ones included), `description` (at most 2,000), `position` in the project's order, `current` (at
 most one per project: a partial unique index, and a check that a current one is not closed) and
-`closed_at`. Never deleted (`design/ui.md` § Milestones).
+`closed_at`. Never deleted (`design/ui.md` § The backlog page, § A milestone's page).
 
 **job** — one execution of one job state, one command invocation, or one conversation. `kind`
 (`workflow | command | chat`), `project_id`, `ticket_id`, `state`, `attempt` (per ticket and state

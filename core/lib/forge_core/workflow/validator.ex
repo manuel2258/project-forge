@@ -274,6 +274,7 @@ defmodule ForgeCore.Workflow.Validator do
         # Each command has its own `timeout`; the state has no run of its own to time.
         timeout: command.timeout_ms,
         on_return: command.on_return,
+        proposals: command.proposals,
         may_invoke: command.may_invoke,
         # Each command brings its own, as it brings its own `env` (`docs/design/secrets.md`).
         secrets: command.secrets,
@@ -325,6 +326,8 @@ defmodule ForgeCore.Workflow.Validator do
         # author believes is doing something.
         resources: human.resources,
         on_return: human.on_return,
+        # No agent runs, so there is nothing that proposes.
+        proposals: human.proposals,
         # Nor does it run on any machine: the same reason, the same message.
         os: human.os,
         exit: human.exit,

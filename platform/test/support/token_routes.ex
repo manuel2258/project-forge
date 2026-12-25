@@ -79,6 +79,9 @@ defmodule ForgeWeb.TokenRoutes do
       {:post, "/api/v1/tickets/:project/:number/title"} => route({:tickets, :write}),
       {:post, "/api/v1/tickets/:project/:number/milestone"} => route({:tickets, :write}),
       {:post, "/api/v1/tickets/:project/:number/move"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/priority"} => route({:tickets, :write}),
+      {:post, "/api/v1/tickets/:project/:number/dependencies"} => route({:tickets, :write}),
+      {:delete, "/api/v1/tickets/:project/:number/dependencies/:on"} => route({:tickets, :write}),
       {:get, "/api/v1/projects/:project/milestones"} =>
         route({:milestones, :read}, whole_project: true),
       {:post, "/api/v1/projects/:project/milestones"} =>

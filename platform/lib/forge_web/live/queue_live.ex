@@ -71,7 +71,7 @@ defmodule ForgeWeb.QueueLive do
     WorkflowMap
   }
 
-  alias ForgeWeb.Operator.Actions
+  alias ForgeWeb.Operator.{Actions, Admission}
   alias ForgeWeb.Operator.Drafts
   alias ForgeWeb.Operator.QuestionForm
 
@@ -93,13 +93,18 @@ defmodule ForgeWeb.QueueLive do
        forms: QuestionForm.init(),
        refusal: nil,
        drafts: Drafts.init(),
+       # The key of the proposal whose reason box is open, or nil.
+       declining: nil,
        opened: nil,
        pass: nil,
        snooze_menu: Snoozing.init(),
        # The Snoozed group (`docs/design/ui.md` § Snoozing): what this person has snoozed, read with
        # the queue and never part of the pass, and the refusal a Bring back is told in words.
        snoozed: [],
-       bring_refusal: nil
+       bring_refusal: nil,
+       # The references of the proposals waiting, in the queue's order: what *Proposal · i of n*
+       # counts, and what "all N proposals" snoozes.
+       proposal_refs: []
      )
      |> ForgeWeb.Operator.Decision.init()
      |> Granting.init()
@@ -176,6 +181,7 @@ defmodule ForgeWeb.QueueLive do
 
     socket
     |> assign(
+      proposal_refs: for(%{kind: :proposal, ref: ref} <- items, do: ref),
       pass: pass,
       snoozed: snoozed,
       digest: digest,
@@ -265,6 +271,7 @@ defmodule ForgeWeb.QueueLive do
   defp key(%{kind: :accounts}), do: "accounts"
   defp key(%{kind: :access, detail: %{request: request}}), do: "access-#{request.id}"
   defp key(%{kind: :schedule, detail: detail}), do: "schedule-#{detail.id}"
+  defp key(%{kind: :proposal, detail: detail}), do: "proposal-#{detail.artifact_id}"
   defp key(%{kind: kind, ticket: ticket}), do: "#{kind}-#{ticket.id}"
 
   # The ticket's workflow as a track — its states in the order it reaches them, the current one
@@ -403,6 +410,21 @@ defmodule ForgeWeb.QueueLive do
   # The choice last made for this item, offered first the next time (`docs/design/ui.md` § Snoozing).
   defp last_choice(user, %{ref: ref}),
     do: user |> Forge.Queue.Snoozes.last_choices([ref]) |> Map.get(ref)
+
+  # What a proposal's sorting needs, read for the item on screen alone: the project's ordinary
+  # types (asked only when there are several), its open milestones, and the tickets it may be made
+  # to wait on, with which of those are open (what stops *Start now*).
+  defp read_detail(%{kind: :proposal, project: name}, _socket) do
+    project = Projects.by_name(name)
+
+    %{
+      project: project,
+      types: Admission.choosable(Tickets.types(project)),
+      milestones:
+        Enum.filter(Forge.Milestones.list(project.id), &Forge.Milestones.Milestone.open?/1),
+      options: Forge.Tickets.Dependencies.options(project.id)
+    }
+  end
 
   defp read_detail(%{ticket: nil}, _socket), do: %{}
 
@@ -696,6 +718,32 @@ defmodule ForgeWeb.QueueLive do
     {:noreply, socket}
   end
 
+  # *All N proposals* is a choice of its own on a proposal's menu: the refs are what the page drew,
+  # and one decided meanwhile is passed over (`Forge.Operator.snooze_proposals/4`).
+  defp dispatch("snooze:choose", %{"choice" => "all:skip"}, socket) do
+    keys =
+      for ref <- socket.assigns.proposal_refs, key = key_of(socket.assigns.pass, ref), do: key
+
+    {:noreply,
+     socket
+     |> Snoozing.close()
+     |> update(:pass, &QueuePass.later_all(&1, keys))
+     |> detail()}
+  end
+
+  defp dispatch("snooze:choose", %{"choice" => "all:" <> choice} = params, socket) do
+    refs = socket.assigns.proposal_refs
+
+    case Snoozing.choose_all(socket, refs, choice, params["until"]) do
+      {:snoozed, _n, socket} ->
+        pass = snoozed_all(socket.assigns.pass, refs)
+        {:noreply, socket |> assign(pass: pass, bring_refusal: nil) |> load()}
+
+      {:refused, socket} ->
+        {:noreply, socket}
+    end
+  end
+
   defp dispatch("snooze:choose", params, socket) do
     case Snoozing.choose(socket, params, nil) do
       {:skip, socket} ->
@@ -754,6 +802,77 @@ defmodule ForgeWeb.QueueLive do
   # not the queue takes it with no such option.
   defp dispatch("transition", params, socket), do: deciding("transition", params, socket)
 
+  # A proposal decided from the queue. The press names the version it was drawn on, and one that is
+  # not the item on screen's is dropped: the item the person is on is the one they see. The decision is
+  # `Forge.Operator`'s as for the project's Proposals view, so a rewrite that landed meanwhile is
+  # refused (`:proposal_changed`) and the item, read again, shows the new version.
+  defp dispatch("queue:proposal", %{"version_id" => version_id} = params, socket) do
+    with %{kind: :proposal, detail: %{version_id: ^version_id}} <- socket.assigns.item,
+         {:ok, _decided} <- decide_proposal(params, socket) do
+      socket = Drafts.forget(socket, params["draft"])
+      pass = QueuePass.decide(socket.assigns.pass)
+      {:noreply, socket |> assign(pass: pass, declining: nil, refusal: nil) |> load()}
+    else
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> Actions.refuse("queue:proposal", "Failed: " <> Actions.describe(reason))
+         |> load()}
+
+      _not_this_item ->
+        {:noreply, socket}
+    end
+  end
+
+  defp dispatch("queue:decline_open", _params, socket) do
+    key = socket.assigns.item && socket.assigns.item.key
+    {:noreply, assign(socket, declining: key, refusal: nil)}
+  end
+
+  defp dispatch("queue:decline_cancel", _params, socket),
+    do: {:noreply, assign(socket, declining: nil, refusal: nil)}
+
+  # A chip of a proposal's dependencies taken off: the draft's `depends` field without it. What a
+  # proposal suggests is only on a proposal's item: the event is the browser's, and the chip it names
+  # may be drawn for one that is not.
+  defp dispatch("queue:depends_remove", %{"form" => form, "number" => number}, socket)
+       when is_binary(form) and is_binary(number) do
+    held =
+      case Drafts.field(socket.assigns.drafts, form, "depends", nil) do
+        nil -> suggested_depends(socket.assigns.item)
+        text -> ForgeWeb.Components.DependsOn.parse(text)
+      end
+
+    {:noreply,
+     ForgeWeb.Components.DependsOn.set(
+       socket,
+       form,
+       held -- ForgeWeb.Components.DependsOn.parse(number)
+     )}
+  end
+
+  # A change of a proposal's form. **After a reconnect it is the replay of what was typed**, on a
+  # page that shows the first item again: the proposal the form names is shown, and its reason box
+  # opened where the replay carries one — the textarea is in the form only while the box is open.
+  defp dispatch("draft:change", %{"draft" => "qprop-" <> artifact_id} = params, socket) do
+    key = "proposal-" <> artifact_id
+
+    socket =
+      if socket.assigns.item && socket.assigns.item.key != key,
+        do: socket |> update(:pass, &QueuePass.jump(&1, key)) |> detail(),
+        else: socket
+
+    socket =
+      if Map.has_key?(params, "comment"), do: assign(socket, declining: key), else: socket
+
+    generic("draft:change", ForgeWeb.Components.DependsOn.fold(params), socket)
+  end
+
+  # A pick of the inline dependency select arrives as a change of the form; it is folded into the
+  # draft's `depends` before the draft is held (`ForgeWeb.Components.DependsOn.fold/1`).
+  defp dispatch("draft:change", params, socket),
+    do: generic("draft:change", ForgeWeb.Components.DependsOn.fold(params), socket)
+
   # A step's line opened or closed (`ForgeWeb.QueuePast`). The form carries every box that is
   # checked, so the one just opened is the value that is not already open; none checked closes it.
   # A form that is not about the item on screen opens nothing there: `detail/1` drops a line opened
@@ -770,13 +889,47 @@ defmodule ForgeWeb.QueueLive do
   # `Operator.answer_chat/4` — which resolves the chat off the wire and refuses a non-member, the
   # hole a review once found in this page's answer buttons. Nothing is written to `answers`: the
   # transcript is already the record.
-  defp dispatch(event, params, socket) do
+  defp dispatch(event, params, socket), do: generic(event, params, socket)
+
+  defp suggested_depends(%{kind: :proposal, detail: %{depends: depends}}), do: depends
+  defp suggested_depends(_item), do: []
+
+  defp generic(event, params, socket) do
     case Actions.handle(event, params, socket) do
       {:handled, socket} -> {:noreply, load(socket)}
       {:state, socket} -> {:noreply, socket}
       :unknown -> {:noreply, socket}
     end
   end
+
+  # The accept or decline a proposal's form sent, through `Forge.Operator`.
+  defp decide_proposal(%{"version_id" => id, "admit" => how} = params, socket)
+       when how in ["start", "hold"] do
+    Forge.Operator.accept_proposal(
+      id,
+      socket.assigns.current_scope.user,
+      blank(params["comment"]),
+      blank(params["ticket_type"]),
+      on_hold: how == "hold",
+      milestone_id: blank(params["milestone_id"]),
+      priority: params["priority"],
+      depends: ForgeWeb.Components.DependsOn.parse(params["depends"])
+    )
+  end
+
+  defp decide_proposal(%{"version_id" => id, "decision" => "declined"} = params, socket),
+    do:
+      Forge.Operator.decline_proposal(
+        id,
+        socket.assigns.current_scope.user,
+        blank(params["comment"])
+      )
+
+  # Enter in a box sends neither verb, and decides nothing.
+  defp decide_proposal(_params, _socket), do: {:error, :start_or_hold}
+
+  defp blank(value) when value in [nil, ""], do: nil
+  defp blank(value), do: value
 
   # An approval or a reject, through the page's one decision (`ForgeWeb.Operator.Decision`): it
   # reads the ticket again, checks the press against what it drew and goes through
@@ -831,6 +984,20 @@ defmodule ForgeWeb.QueueLive do
   defp snoozed_pass(pass, ref) do
     case QueuePass.current(pass) do
       %{ref: ^ref} -> QueuePass.drop(pass)
+      _other -> pass
+    end
+  end
+
+  defp key_of(pass, ref),
+    do: Enum.find_value(pass.items, fn {key, item} -> item[:ref] == ref && key end)
+
+  # All of them snoozed at once: whichever the pass would show next among them leaves it too, or it
+  # would stay drawn as the item on screen.
+  defp snoozed_all(pass, refs) do
+    with %{ref: ref} <- QueuePass.current(pass),
+         true <- ref in refs do
+      pass |> QueuePass.drop() |> snoozed_all(refs)
+    else
       _other -> pass
     end
   end
@@ -935,6 +1102,9 @@ defmodule ForgeWeb.QueueLive do
           way_open={@decision_open}
           way_error={@decision_error}
           refusal={@refusal}
+          drafts={@drafts}
+          declining={@declining == @item.key}
+          proposals={length(@proposal_refs)}
           menu={@snooze_menu}
           last={@last_choice}
           bring_refusal={@bring_refusal}
@@ -977,6 +1147,7 @@ defmodule ForgeWeb.QueueLive do
           now={@now}
           me={@current_scope.user.id}
           bring_refusal={@bring_refusal}
+          position={place(@item, @pass)}
         />
         <%!-- A press refused with nothing on screen to say it (the approval was decided elsewhere
               and the item went with it, or the item draws no bar): said where the item stood
@@ -1107,6 +1278,7 @@ defmodule ForgeWeb.QueueLive do
   defp row_title(%{kind: kind} = item) when kind in [:chat, :accounts, :schedule],
     do: sentence(item)
 
+  defp row_title(%{kind: :proposal, detail: detail}), do: detail.title || "Could not be read"
   defp row_title(item), do: item.ticket.title
 
   defp row_meta(%{kind: :accounts}), do: "this node"
@@ -1114,6 +1286,7 @@ defmodule ForgeWeb.QueueLive do
   defp row_meta(%{kind: :schedule, project: project, detail: detail}),
     do: "#{project} · #{detail.ticket_type || "workflow"}"
 
+  defp row_meta(%{kind: :proposal, project: project}), do: "#{project} · proposal"
   defp row_meta(%{ticket: nil, project: project}), do: "#{project} · chat"
 
   defp row_meta(%{ticket: ticket, project: project}),
@@ -1126,6 +1299,7 @@ defmodule ForgeWeb.QueueLive do
   defp row_latest(%{kind: :questions, version: version}),
     do: "#{version.artifact.name} v#{version.version}"
 
+  defp row_latest(%{kind: :proposal, detail: %{source: %{words: words}}}), do: "from #{words}"
   defp row_latest(_item), do: nil
 
   attr :item, :map, required: true
@@ -1133,6 +1307,7 @@ defmodule ForgeWeb.QueueLive do
   attr :now, :any, required: true
   attr :me, :string, required: true
   attr :bring_refusal, :string, default: nil
+  attr :position, :string, default: nil, doc: "a proposal's place among those waiting"
 
   defp item(assigns) do
     ~H"""
@@ -1148,7 +1323,7 @@ defmodule ForgeWeb.QueueLive do
         refusal={@bring_refusal}
       />
       <div class="queue-eyebrow">
-        <.eyebrow tone="accent">{kind_label(@item)}</.eyebrow>
+        <.eyebrow tone="accent">{kind_label(@item)}{@position}</.eyebrow>
         <span class="queue-age">waiting {Format.lasted(@item.since, @now)}</span>
       </div>
 
@@ -1178,6 +1353,7 @@ defmodule ForgeWeb.QueueLive do
       <.stuck :if={@item.kind == :stuck} item={@item} detail={@detail} me={@me} />
       <.chat_reply :if={@item.kind == :chat} item={@item} detail={@detail} />
       <.schedule_alert :if={@item.kind == :schedule} item={@item} />
+      <.proposal_card :if={@item.kind == :proposal} item={@item} />
       <.access_ask :if={@item.kind == :access} item={@item} detail={@detail} />
     </article>
     """
@@ -1660,6 +1836,9 @@ defmodule ForgeWeb.QueueLive do
     doc: "what a press of the bar or the sheet was refused with"
 
   attr :refusal, :map, default: nil
+  attr :drafts, :map, default: %{}
+  attr :declining, :boolean, default: false, doc: "a proposal's reason box is open"
+  attr :proposals, :integer, default: 0, doc: "how many proposals are waiting"
   attr :menu, :any, default: nil, doc: "the open snooze menu (`ForgeWeb.Snoozing`), or nil"
   attr :last, :atom, default: nil, doc: "the choice last made for this item"
   attr :bring_refusal, :string, default: nil
@@ -1778,6 +1957,21 @@ defmodule ForgeWeb.QueueLive do
         <:dock><.later item={@item} menu={@menu} last={@last} /></:dock>
       </.question_form>
     </.split_pane>
+    """
+  end
+
+  defp dock(%{item: %{kind: :proposal}} = assigns) do
+    ~H"""
+    <.proposal_dock
+      item={@item}
+      detail={@detail}
+      drafts={@drafts}
+      declining={@declining}
+      refusal={@refusal}
+      menu={@menu}
+      last={@last}
+      proposals={@proposals}
+    />
     """
   end
 
@@ -1903,6 +2097,248 @@ defmodule ForgeWeb.QueueLive do
     """
   end
 
+  attr :item, :map, required: true
+
+  # A proposal at reading size (`docs/design/ui.md` § The queue, *proposal*): where it came from, its
+  # title and its first paragraph, what it suggests, and the whole of it one disclosure further.
+  # Its words are an agent's, so they are drawn as text and as Markdown, never as markup of ours.
+  defp proposal_card(assigns) do
+    assigns = assign(assigns, :d, assigns.item.detail)
+
+    ~H"""
+    <section id="queue-proposal" class="queue-block queue-proposal">
+      <h2 id="queue-proposal-title" class="queue-proposal-title">
+        {@d.title || "Could not be read"}
+      </h2>
+      <p :if={@d.lead} id="queue-proposal-lead" class="queue-proposal-lead">{@d.lead}</p>
+      <.notice :if={not @d.readable} tone="danger" title="This cannot be read as a proposal">
+        It cannot be admitted. Decline it. {@d.reason}
+      </.notice>
+      <p :if={not @d.readable} id="queue-proposal-raw" class="queue-said">{@d.body}</p>
+      <p :if={@d.ticket_type || @d.priority || @d.depends != []} class="queue-quiet">
+        Suggests{suggested(@d)}.
+      </p>
+      <details :if={@d.readable and @d.body != ""} id="queue-proposal-all" class="queue-proposal-all">
+        <summary class="ms-edit-summary">Read all of it ›</summary>
+        <div class="doc">{ForgeWeb.Markdown.to_html(@d.body, %{})}</div>
+      </details>
+    </section>
+    """
+  end
+
+  defp suggested(d) do
+    parts =
+      Enum.reject(
+        [
+          d.ticket_type && " type #{d.ticket_type}",
+          d.priority && " #{d.priority} priority",
+          d.depends != [] && " waiting on #{Enum.map_join(d.depends, ", ", &"##{&1}")}"
+        ],
+        &(&1 in [nil, false])
+      )
+
+    Enum.join(parts, ",")
+  end
+
+  attr :item, :map, required: true
+  attr :detail, :map, required: true
+  attr :drafts, :map, required: true
+  attr :declining, :boolean, default: false
+  attr :refusal, :map, default: nil
+  attr :menu, :any, default: nil
+  attr :last, :atom, default: nil
+  attr :proposals, :integer, default: 0
+
+  # The proposal's foot (`docs/design/ui.md` § The queue): where it goes (milestone, priority, a type
+  # only where the project has several), what it waits on, and the decision. *Put on hold* is the face
+  # of the split button and *Start now* its menu's item, disabled with its reason while the ticket
+  # would wait on an open ticket or a type is not chosen. **Decline** opens a box for an optional
+  # reason and its buttons become *Cancel* and *Decline*. What is typed is the page's draft, so a
+  # reconnect gives it back.
+  defp proposal_dock(assigns) do
+    d = assigns.item.detail
+    form = "qprop-#{d.artifact_id}"
+    detail = assigns.detail
+
+    depends = proposal_depends(assigns.drafts, form, d, detail.options)
+    open_waits = Enum.filter(depends, &(&1.status in Forge.Tickets.Ticket.open_statuses()))
+    chosen_type = Drafts.field(assigns.drafts, form, "ticket_type", d.ticket_type)
+    typeless = detail.types != [] and not Enum.any?(detail.types, &(&1.name == chosen_type))
+
+    assigns =
+      assign(assigns,
+        d: d,
+        form: form,
+        depends: depends,
+        chosen_type: chosen_type,
+        typeless: typeless,
+        start_why:
+          cond do
+            typeless ->
+              "Choose a type to start it."
+
+            open_waits != [] ->
+              "It waits on #{Enum.map_join(open_waits, ", ", &"##{&1.number}")}, still open."
+
+            true ->
+              nil
+          end,
+        priority:
+          case Drafts.field(assigns.drafts, form, "priority", nil) do
+            nil -> d.priority || "normal"
+            chosen -> chosen
+          end
+      )
+
+    ~H"""
+    <Actions.refused id="queue-proposal-refusal" refusal={@refusal} at={["queue:proposal"]} />
+    <form
+      id="queue-proposal-form"
+      phx-change="draft:change"
+      phx-submit="queue:proposal"
+      class="queue-proposal-form"
+    >
+      <input type="hidden" name="draft" value={@form} />
+      <input type="hidden" name="version_id" value={@d.version_id} />
+      <input
+        type="hidden"
+        name="depends"
+        value={ForgeWeb.Components.DependsOn.join(Enum.map(@depends, & &1.number))}
+      />
+      <%!-- Hidden and not removed while the reason box is open: a change of the form then still
+            carries what was picked, and the draft keeps it. --%>
+      <div :if={@d.readable} class="queue-proposal-fields" hidden={@declining}>
+        <label :if={@detail.milestones != []} class="ms-field">
+          <span class="ui-field-label">Milestone</span>
+          <select name="milestone_id" class="ui-field-input" aria-label="Milestone">
+            <option value="">None</option>
+            <option
+              :for={m <- @detail.milestones}
+              value={m.id}
+              selected={m.id == Drafts.field(@drafts, @form, "milestone_id", nil)}
+            >
+              {m.name}
+            </option>
+          </select>
+        </label>
+        <label class="ms-field">
+          <span class="ui-field-label">Priority</span>
+          <select name="priority" class="ui-field-input" aria-label="Priority">
+            <option :for={p <- ~w(high normal low)} value={p} selected={p == @priority}>
+              {String.capitalize(p)}
+            </option>
+          </select>
+        </label>
+        <label :if={@detail.types != []} class="ms-field">
+          <span class="ui-field-label">Type</span>
+          <select name="ticket_type" class="ui-field-input" aria-label="Ticket type">
+            <option value="">Choose a type</option>
+            <option :for={t <- @detail.types} value={t.name} selected={t.name == @chosen_type}>
+              {if t.parses, do: t.name, else: "#{t.name} — does not parse"}
+            </option>
+          </select>
+        </label>
+        <ForgeWeb.Components.DependsOn.picker
+          id="queue-proposal-depends"
+          chosen={@depends}
+          options={@detail.options}
+          add="draft:change"
+          remove="queue:depends_remove"
+          values={%{"form" => @form}}
+          inline
+        />
+      </div>
+
+      <label :if={@declining} class="ms-field">
+        <span class="ui-field-label">Reason, optional</span>
+        <textarea
+          name="comment"
+          rows="3"
+          class="ui-field-input"
+          id="queue-proposal-reason"
+        >{Drafts.field(@drafts, @form, "comment")}</textarea>
+      </label>
+
+      <p :if={@start_why != nil and not @declining} id="queue-proposal-start-why" class="queue-quiet">
+        {@start_why}
+      </p>
+
+      <div class="queue-proposal-buttons">
+        <%!-- Cancel and Decline once the reason box is open; Decline alone otherwise. --%>
+        <.button
+          :if={@declining}
+          type="button"
+          variant="outline"
+          size="lg"
+          phx-click="queue:decline_cancel"
+        >
+          Cancel
+        </.button>
+        <.button
+          :if={@declining}
+          type="submit"
+          name="decision"
+          value="declined"
+          variant="secondary"
+          size="lg"
+          phx-disable-with="Declining…"
+        >
+          Decline
+        </.button>
+        <.button
+          :if={not @declining}
+          id="queue-proposal-decline"
+          type="button"
+          variant="outline"
+          size="lg"
+          phx-click="queue:decline_open"
+        >
+          Decline
+        </.button>
+        <.split_submit
+          :if={@d.readable and not @declining}
+          id="queue-proposal-admit"
+          face={%{label: "◆ Put on hold", name: "admit", value: "hold"}}
+          items={[
+            %{
+              id: "queue-proposal-start",
+              label: "Start now",
+              name: "admit",
+              value: "start",
+              disabled: @start_why != nil,
+              title: @start_why
+            }
+          ]}
+          disabled={@typeless}
+          size="lg"
+          up
+          busy="Admitting…"
+        />
+        <.later
+          :if={not @declining}
+          item={@item}
+          menu={@menu}
+          last={@last}
+          all={if @proposals > 1, do: @proposals}
+        />
+      </div>
+    </form>
+    """
+  end
+
+  # What a proposal waits on as its dock draws it: the draft's `depends` field, else what it suggests
+  # that names a ticket here, each with the ticket's status.
+  defp proposal_depends(drafts, form, d, options) do
+    numbers =
+      case Drafts.field(drafts, form, "depends", nil) do
+        nil -> d.depends
+        text -> ForgeWeb.Components.DependsOn.parse(text)
+      end
+
+    by_number = Map.new(options, &{&1.number, &1})
+    for n <- numbers, option = by_number[n], do: option
+  end
+
   # The ticket's pages but the one its state asks to be opened, which leads the dock.
   defp other_pages(detail) do
     opened = detail[:opens] && detail.opens.name
@@ -1912,6 +2348,7 @@ defmodule ForgeWeb.QueueLive do
   attr :item, :map, required: true
   attr :menu, :any, default: nil
   attr :last, :atom, default: nil
+  attr :all, :integer, default: nil, doc: "a proposal's: how many the menu's *all* rows snooze"
 
   # Later opens a menu above itself: *Skip for this pass*, which is today's skip, and the snooze's
   # times (`docs/design/ui.md` § Snoozing). An item opened from the Snoozed group is the same.
@@ -1934,9 +2371,21 @@ defmodule ForgeWeb.QueueLive do
       at={@at}
       refusal={@refusal}
       last={@last}
+      all={@all}
     />
     """
   end
+
+  # *· 2 of 5* after a proposal's eyebrow, its place in the pass; nothing for any other item, or
+  # one opened from the Snoozed group, which has no place in it.
+  defp place(%{kind: :proposal}, %QueuePass{} = pass) do
+    case QueuePass.position(pass) do
+      nil -> nil
+      position -> " · #{position} of #{length(pass.order)}"
+    end
+  end
+
+  defp place(_item, _pass), do: nil
 
   # The approval's way on, by the same rule as a way forward's (`review_link/5`): what it pins
   # decides where it leads.
@@ -2161,6 +2610,7 @@ defmodule ForgeWeb.QueueLive do
   defp kind_label(%{kind: :access} = item),
     do: "access asked · #{item.detail.state} ##{item.detail.attempt}"
 
+  defp kind_label(%{kind: :proposal}), do: "proposal"
   defp kind_label(item), do: QueueItems.kind(item)
 
   defp sentence(%{kind: :questions, questions: [question]}), do: question.text
@@ -2203,6 +2653,12 @@ defmodule ForgeWeb.QueueLive do
 
   defp sentence(%{kind: :schedule, detail: d}),
     do: "Schedule #{d.name} could not admit its ticket: #{d.reason}."
+
+  # Where it came from: a ticket with its title and state, or the conversation by its opening.
+  defp sentence(%{kind: :proposal, detail: %{source: %{kind: "ticket", ticket: %{} = ticket}}}),
+    do: "From ticket ##{ticket.number} · #{ticket.title} · #{ticket.state}."
+
+  defp sentence(%{kind: :proposal, detail: %{source: %{words: words}}}), do: "From #{words}."
 
   defp sentence(%{kind: :accounts, count: 1}), do: "1 account waits to be approved."
   defp sentence(%{kind: :accounts, count: count}), do: "#{count} accounts wait to be approved."

@@ -74,6 +74,7 @@ defmodule ForgeWeb.QueueItems do
     do: "schedule switched off"
 
   def kind(%{kind: :schedule}), do: "schedule failed"
+  def kind(%{kind: :proposal}), do: "proposal"
 
   @doc """
   What waits on a ticket, in the kicker's words, joined by ` · `: its items grouped as the queue

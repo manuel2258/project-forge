@@ -1,6 +1,6 @@
 defmodule Forge.MilestonesTest do
   @moduledoc """
-  Milestones and the order of the tickets in them (`docs/design/ui.md` § Milestones), and a
+  Milestones and the order of the tickets in them (`docs/design/ui.md` § The backlog page, § A milestone's page), and a
   ticket's title: what each write does, what it refuses, that every one is a member's and leaves
   its event.
   """
@@ -323,6 +323,26 @@ defmodule Forge.MilestonesTest do
       # Reopening brings nothing back.
       {:ok, _} = Operator.reopen_milestone(project, user, m.id)
       assert numbers(project, m.id) == []
+    end
+
+    # `moved` is kept for good and served by the events API, in the order the tickets go to the
+    # bottom of the unplaced: by priority, then by place.
+    test "closing records the tickets it moved in priority order", %{
+      project: project,
+      user: user
+    } do
+      m = milestone!(project, user)
+      low = ticket!(project, user, milestone_id: m.id)
+      high = ticket!(project, user, milestone_id: m.id)
+      {:ok, _} = Operator.set_priority(Repo.get!(Forge.Tickets.Ticket, low.id), user, "low")
+      {:ok, _} = Operator.set_priority(Repo.get!(Forge.Tickets.Ticket, high.id), user, "high")
+
+      {:ok, _} = Operator.close_milestone(project, user, m.id)
+
+      assert %{payload: %{"moved" => [first, second]}} =
+               project.id |> Events.for_project(20) |> Enum.find(&(&1.type == "milestone.closed"))
+
+      assert [first, second] == [high.id, low.id]
     end
 
     test "progress is merged out of open and merged; cancelled count towards nothing", %{

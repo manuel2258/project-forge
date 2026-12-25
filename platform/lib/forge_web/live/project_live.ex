@@ -1,7 +1,7 @@
 defmodule ForgeWeb.ProjectLive do
   @moduledoc """
   One project (`docs/design/ui.md` § The project page, `7a`–`7h`, `21c`, `21d`): its views
-  **Tickets · Milestones · Merge · Chats · Workflow · Proposals**, its details dropped from its name, and
+  **Tickets · Backlog · Merge · Chats · Workflow · Proposals**, its details dropped from its name, and
   `+ New` — a ticket, a chat, and for a project admin the release.
 
   **There is no board.** Tickets says what each open ticket is doing; the Workflow view's map puts
@@ -42,7 +42,6 @@ defmodule ForgeWeb.ProjectLive do
 
   alias ForgeWeb.{
     Format,
-    MilestonesView,
     ProjectTickets,
     ProposalsView,
     ReleaseComponents,
@@ -52,7 +51,7 @@ defmodule ForgeWeb.ProjectLive do
 
   alias ForgeWeb.Operator.{Actions, Admission, Drafts}
 
-  @views ~w(tickets milestones merge chats workflow proposals)
+  @views ~w(tickets merge chats workflow proposals)
 
   @impl true
   def mount(%{"name" => name}, _session, socket) do
@@ -61,7 +60,7 @@ defmodule ForgeWeb.ProjectLive do
     if connected?(socket) do
       Events.subscribe()
       Events.subscribe_chats()
-      # Milestones have no ticket to change: their writes say so on this project's own topic.
+      # A milestone has no ticket to change: its writes say so on this project's own topic.
       Events.subscribe_project(project.id)
     end
 
@@ -97,6 +96,11 @@ defmodule ForgeWeb.ProjectLive do
   end
 
   @impl true
+  # The Milestones view is the backlog page now: an address that still names it goes there.
+  def handle_params(%{"view" => "milestones"}, _uri, socket),
+    do:
+      {:noreply, push_navigate(socket, to: ~p"/projects/#{socket.assigns.project.name}/backlog")}
+
   def handle_params(params, _uri, socket) do
     view = if params["view"] in @views, do: params["view"], else: "tickets"
     state = if is_binary(params["state"]) and params["state"] != "", do: params["state"]
@@ -119,6 +123,15 @@ defmodule ForgeWeb.ProjectLive do
        reading: read,
        new: Map.has_key?(params, "new")
      )}
+  end
+
+  # The open tickets each of `tickets` waits on, as numbers, by ticket id: what a row says it waits on.
+  defp waiting_on(tickets) do
+    for {id, list} <- Forge.Tickets.Dependencies.for_tickets(Enum.map(tickets, & &1.id)),
+        numbers = for(d <- list, Forge.Tickets.Dependencies.blocking?(d), do: d.number),
+        numbers != [],
+        into: %{},
+        do: {id, numbers}
   end
 
   defp load(%{assigns: %{project_id: id}} = socket) do
@@ -157,6 +170,7 @@ defmodule ForgeWeb.ProjectLive do
         open,
         Map.merge(Doing.facts(open, places: places), %{
           items: items,
+          waits: waiting_on(open),
           # What waits on the tickets on hold: no item, but named in their latest line.
           held: Queue.held_items(open),
           now: now
@@ -167,7 +181,8 @@ defmodule ForgeWeb.ProjectLive do
       project: project,
       rows: rows,
       awake: MapSet.new(awake),
-      milestones: Milestones.overview(project.id),
+      milestones: Enum.filter(Milestones.list(project.id), &Milestones.Milestone.open?/1),
+      depends_options: Forge.Tickets.Dependencies.options(project.id),
       history: Enum.sort_by(closed, & &1.updated_at, {:desc, DateTime}),
       # The merge queue in order. Replaced only by a read that succeeded: `load/1` raises on a
       # failure, so the last known order stays.
@@ -390,7 +405,7 @@ defmodule ForgeWeb.ProjectLive do
   # rather than matched on purpose: the payload is off the wire, and a crafted one naming no
   # form would otherwise take the page down with a match error.
   def handle_event("draft:change", params, socket) do
-    case Drafts.handle("draft:change", params, socket) do
+    case Drafts.handle("draft:change", ForgeWeb.Components.DependsOn.fold(params), socket) do
       {:state, socket} -> {:noreply, socket}
       :unknown -> {:noreply, socket}
     end
@@ -402,121 +417,6 @@ defmodule ForgeWeb.ProjectLive do
       :unknown -> {:noreply, socket}
     end
   end
-
-  # -- milestones (`docs/design/ui.md` § Milestones) -------------------------------------------
-  #
-  # Every one is `Forge.Operator`'s, as the signed-in member: the page decides nothing, so a crafted
-  # event naming another project's milestone or ticket is refused there, as `:not_found`. A refusal
-  # is said where the person acted — the view's head, a milestone's card or the ticket's own row —
-  # and leaves what they saw as it was.
-
-  def handle_event("milestones:create", %{"name" => name}, socket) when is_binary(name) do
-    case Operator.create_milestone(socket.assigns.project, user(socket), %{name: name}) do
-      {:ok, _milestone} -> {:noreply, socket |> forget("milestone-create") |> load()}
-      {:error, reason} -> {:noreply, refuse(socket, "milestones", reason)}
-    end
-  end
-
-  def handle_event("milestones:update", %{"milestone" => id} = params, socket)
-      when is_binary(id) do
-    attrs = %{name: params["name"], description: params["description"]}
-
-    case Operator.update_milestone(socket.assigns.project, user(socket), id, attrs) do
-      {:ok, _milestone} -> {:noreply, socket |> forget("ms-edit-" <> id) |> load()}
-      {:error, reason} -> {:noreply, refuse(socket, {:milestone, id}, reason)}
-    end
-  end
-
-  # An empty id unmarks whichever is current.
-  def handle_event("milestones:current", %{"id" => id}, socket) when is_binary(id) do
-    target = blank_to_nil(id)
-
-    socket.assigns.project
-    |> Operator.set_current_milestone(user(socket), target)
-    |> milestone_result(socket, {:milestone, target})
-  end
-
-  def handle_event("milestones:close", %{"id" => id}, socket) when is_binary(id),
-    do:
-      milestone_result(
-        Operator.close_milestone(socket.assigns.project, user(socket), id),
-        socket,
-        {:milestone, id}
-      )
-
-  def handle_event("milestones:reopen", %{"id" => id}, socket) when is_binary(id),
-    do:
-      milestone_result(
-        Operator.reopen_milestone(socket.assigns.project, user(socket), id),
-        socket,
-        "milestones"
-      )
-
-  def handle_event("milestones:move", %{"id" => id, "to" => to}, socket)
-      when is_binary(id) and to in ~w(up down top bottom) do
-    {_outcome, socket} = move_milestone(socket, id, String.to_existing_atom(to))
-    {:noreply, socket}
-  end
-
-  # A milestone dragged: the card and the card it now sits before, nothing meaning the bottom.
-  # The reply says whether the browser keeps the order it drew under the finger.
-  def handle_event("milestones:drag_milestone", %{"milestone" => id} = params, socket)
-      when is_binary(id) do
-    to =
-      case params["before"] do
-        before when is_binary(before) -> {:before, before}
-        _bottom -> :bottom
-      end
-
-    socket |> move_milestone(id, to) |> drag_reply()
-  end
-
-  # A ticket's place in its order, by the buttons: relative to the order under the lock.
-  def handle_event("milestones:ticket_move", %{"ticket" => id, "to" => to}, socket)
-      when is_binary(id) and to in ~w(top up down bottom) do
-    {_outcome, socket} = move_ticket(socket, id, String.to_existing_atom(to))
-    {:noreply, socket}
-  end
-
-  # A drag, which ends in one event: the row and the row it now sits before, nothing meaning the
-  # bottom. The same operation as the buttons.
-  def handle_event("milestones:drag", %{"ticket" => id} = params, socket) when is_binary(id) do
-    to =
-      case params["before"] do
-        before when is_binary(before) -> {:before, before}
-        _bottom -> :bottom
-      end
-
-    socket |> move_ticket(id, to) |> drag_reply()
-  end
-
-  # The select on a row: into a milestone, or into none.
-  def handle_event("milestones:place", %{"ticket" => id, "milestone" => milestone}, socket)
-      when is_binary(id) and is_binary(milestone) do
-    result =
-      with {:ok, ticket} <- ticket_of(socket, id) do
-        Operator.set_milestone(ticket, user(socket), blank_to_nil(milestone))
-      end
-
-    case result do
-      {:ok, _ticket} -> {:noreply, load(socket)}
-      {:error, reason} -> {:noreply, socket |> refuse({:row, id}, reason) |> load()}
-    end
-  end
-
-  # Release from the row: what releasing from the ticket does, refused the same way, and said on
-  # the row.
-  def handle_event("milestones:release", %{"ticket" => id}, socket) when is_binary(id) do
-    result =
-      with {:ok, ticket} <- ticket_of(socket, id), do: Operator.release(ticket, user(socket))
-
-    case result do
-      {:ok, _ticket} -> {:noreply, load(socket)}
-      {:error, reason} -> {:noreply, socket |> refuse({:row, id}, reason) |> load()}
-    end
-  end
-
-  def handle_event("milestones:" <> _other, _params, socket), do: {:noreply, socket}
 
   # The open tickets narrowed to what waits on you or what runs. The page's own; nothing written.
   def handle_event("tickets:filter", %{"value" => value}, socket)
@@ -612,7 +512,12 @@ defmodule ForgeWeb.ProjectLive do
         user,
         params["comment"],
         params["ticket_type"],
-        [on_hold: how == "hold", milestone_id: blank_to_nil(params["milestone_id"])] ++
+        [
+          on_hold: how == "hold",
+          milestone_id: blank_to_nil(params["milestone_id"]),
+          priority: params["priority"],
+          depends: ForgeWeb.Components.DependsOn.parse(params["depends"])
+        ] ++
           ForgeWeb.Attaching.opts(params)
       )
     end)
@@ -629,6 +534,33 @@ defmodule ForgeWeb.ProjectLive do
   end
 
   def handle_event("decide_proposal", _params, socket), do: {:noreply, socket}
+
+  # A chip of a proposal's dependencies taken off: the draft's `depends` field without it. A
+  # proposal that has no draft yet starts from what it suggests.
+  def handle_event(
+        "proposal:depends_remove",
+        %{"form" => form, "id" => id, "number" => number},
+        socket
+      )
+      when is_binary(form) and is_binary(id) do
+    held =
+      case Drafts.field(socket.assigns.drafts, form, "depends", nil) do
+        nil ->
+          socket.assigns.proposals |> Enum.find(&(&1.version_id == id)) |> suggested_depends()
+
+        text ->
+          ForgeWeb.Components.DependsOn.parse(text)
+      end
+
+    {:noreply,
+     ForgeWeb.Components.DependsOn.set(
+       socket,
+       form,
+       held -- ForgeWeb.Components.DependsOn.parse(number)
+     )}
+  end
+
+  def handle_event("proposal:depends_remove", _params, socket), do: {:noreply, socket}
 
   # Which list the Proposals view shows: the open ones, or what became of the decided ones.
   def handle_event("proposals:list", %{"value" => value}, socket)
@@ -707,7 +639,11 @@ defmodule ForgeWeb.ProjectLive do
     results =
       Enum.map(
         ids,
-        &Operator.accept_proposal(&1, user, nil, type, on_hold: on_hold, milestone_id: milestone)
+        &Operator.accept_proposal(&1, user, nil, type,
+          on_hold: on_hold,
+          milestone_id: milestone,
+          priority: blank_to_nil(params["priority"])
+        )
       )
 
     admitted = Enum.count(results, &match?({:ok, _}, &1))
@@ -882,76 +818,8 @@ defmodule ForgeWeb.ProjectLive do
     end
   end
 
-  defp user(socket), do: socket.assigns.current_scope.user
-
-  defp refuse(socket, at, reason),
-    do: Actions.refuse(socket, at, "Failed: " <> Actions.describe(reason))
-
-  defp forget(socket, draft), do: Drafts.forget(socket, draft)
-
-  defp milestone_result({:ok, _value}, socket, _at), do: {:noreply, load(socket)}
-
-  defp milestone_result({:error, reason}, socket, at),
-    do: {:noreply, socket |> refuse(at, reason) |> load()}
-
-  # `{:moved | :refused, socket}`: the buttons draw what the server says either way, and a drag
-  # also needs to know whether the order it drew under the finger stands. A move that changed
-  # nothing is `:refused` here for that reason — the order the browser drew is not the stored one.
-  # It is read off the orders themselves, before and after: `Operator.move_ticket/3` answers the
-  # ticket either way, and a ticket's own `position` is no sign, since positions are not dense
-  # (a merged ticket's place is kept) and a real move can rewrite one to the value it had.
-  defp move_ticket(socket, id, to) do
-    before = placed(socket)
-
-    with {:ok, ticket} <- ticket_of(socket, id),
-         {:ok, _moved} <- Operator.move_ticket(ticket, user(socket), to) do
-      outcome = if placed(socket) == before, do: :refused, else: :moved
-      {outcome, load(socket)}
-    else
-      {:error, reason} -> {:refused, socket |> refuse({:row, id}, reason) |> load()}
-    end
-  end
-
-  # Every list of open tickets in the order it is stored in: the tickets in no milestone, then each
-  # open milestone's.
-  defp placed(socket) do
-    overview = Forge.Milestones.overview(socket.assigns.project.id)
-
-    [overview.unplaced | Enum.map(overview.milestones, & &1.open)]
-    |> Enum.map(fn tickets -> Enum.map(tickets, & &1.id) end)
-  end
-
-  # The order a milestone is moved in is the one the view draws: the current one is pinned first
-  # and is not moved by anything (`ForgeWeb.MilestonesView.target/3`), so a move is worked out
-  # against the others and the stored order is only what they share.
-  defp move_milestone(socket, id, to) do
-    case MilestonesView.target(socket.assigns.milestones, id, to) do
-      :same ->
-        {:refused, socket}
-
-      {:ok, target} ->
-        case Operator.move_milestone(socket.assigns.project, user(socket), id, target) do
-          {:ok, _moved} -> {:moved, load(socket)}
-          {:error, reason} -> {:refused, socket |> refuse({:milestone, id}, reason) |> load()}
-        end
-    end
-  end
-
-  # The reply a drag waits for: `restore` puts the order the browser drew back, where the server
-  # kept the old one — a refusal, or a move that changes nothing.
-  defp drag_reply({outcome, socket}), do: {:reply, %{restore: outcome == :refused}, socket}
-
-  # The ticket a row event names, **in this project**: an id off the wire that is another project's,
-  # or not an id at all, is a ticket that does not exist here.
-  defp ticket_of(socket, id) do
-    with {:ok, uuid} <- Ecto.UUID.cast(id),
-         %Ticket{project_id: project_id} = ticket <- Forge.Repo.get(Ticket, uuid),
-         true <- project_id == socket.assigns.project.id do
-      {:ok, ticket}
-    else
-      _other -> {:error, :not_found}
-    end
-  end
+  defp suggested_depends(nil), do: []
+  defp suggested_depends(item), do: item.depends
 
   defp blank_to_nil(value) when value in [nil, ""], do: nil
   defp blank_to_nil(value), do: value
@@ -977,17 +845,7 @@ defmodule ForgeWeb.ProjectLive do
 
   defp open_by_type(rows), do: Enum.frequencies_by(rows, & &1.ticket.ticket_type)
 
-  # The types an Accept is asked to choose between, each marked when its workflow does not parse:
-  # only when there is more than one.
-  defp choosable(current) do
-    case current |> ReleaseTickets.ordinary() |> current_types() do
-      [_, _ | _] = types ->
-        Enum.map(types, &%{name: &1.name, parses: Admission.ready?(&1.workflow)})
-
-      _none_or_one ->
-        []
-    end
-  end
+  defp choosable(current), do: Admission.choosable(current)
 
   defp not_types({:ok, %{not_types: not_types}}), do: not_types
   defp not_types(_error), do: []
@@ -1027,7 +885,6 @@ defmodule ForgeWeb.ProjectLive do
       assigns.project,
       %{
         "tickets" => length(assigns.rows),
-        "milestones" => length(assigns.milestones.milestones),
         "merge" => length(assigns.queue),
         "chats" => length(assigns.chats),
         "proposals" => length(assigns.proposals)
@@ -1047,14 +904,27 @@ defmodule ForgeWeb.ProjectLive do
   def strip(project, counts, link) do
     for {key, label} <- [
           {"tickets", "Tickets"},
-          {"milestones", "Milestones"},
+          {"backlog", "Backlog"},
           {"merge", "Merge"},
           {"chats", "Chats"},
           {"workflow", "Workflow"},
           {"proposals", "Proposals"}
         ] do
-      %{key: key, label: label, count: counts[key]}
-      |> Map.put(link, ~p"/projects/#{project.name}?#{[view: key]}")
+      # The backlog is a page of its own, so its tab is a navigation from every page, this one too.
+      if key == "backlog" do
+        %{
+          key: key,
+          label: label,
+          count: counts[key],
+          navigate: ~p"/projects/#{project.name}/backlog"
+        }
+      else
+        Map.put(
+          %{key: key, label: label, count: counts[key]},
+          link,
+          ~p"/projects/#{project.name}?#{[view: key]}"
+        )
+      end
       # Six do not fit a phone's strip, which is at most five: the Workflow view is the one the
       # strip leaves out there, and the details link to it (`docs/design/ui.md` § The bottom strip).
       |> Map.put(:phone, key != "workflow")
@@ -1380,7 +1250,8 @@ defmodule ForgeWeb.ProjectLive do
   attr :selected, :any, required: true
   attr :reading, :string, default: nil
   attr :current, :any, required: true
-  attr :milestones, :map, required: true, doc: "`Forge.Milestones.overview/1`"
+  attr :milestones, :list, required: true, doc: "the open milestones, for a select"
+  attr :depends_options, :list, default: [], doc: "the tickets a proposal may be made to wait on"
   attr :drafts, :map, required: true
   attr :proposal_error, :string, default: nil
   attr :history_error, :string, default: nil
@@ -1450,7 +1321,8 @@ defmodule ForgeWeb.ProjectLive do
             group={elem(@reader, 1)}
             position={elem(@reader, 2)}
             types={choosable(@current)}
-            milestones={Enum.map(@milestones.milestones, & &1.milestone)}
+            milestones={@milestones}
+            options={@depends_options}
             drafts={@drafts}
             error={@proposal_error}
             now={@now}
@@ -1528,7 +1400,7 @@ defmodule ForgeWeb.ProjectLive do
         <ProposalsView.bulk
           count={MapSet.size(@selected)}
           types={choosable(@current)}
-          milestones={Enum.map(@milestones.milestones, & &1.milestone)}
+          milestones={@milestones}
           drafts={@drafts}
           error={@bulk_error}
         />
@@ -1556,6 +1428,14 @@ defmodule ForgeWeb.ProjectLive do
               size="desk"
             >
               + New chat
+            </.button>
+            <.button
+              navigate={~p"/projects/#{@project.name}/backlog"}
+              variant="outline"
+              size="desk"
+              class="project-backlog-link"
+            >
+              Backlog ›
             </.button>
             <.button
               :if={@release}
@@ -1649,13 +1529,6 @@ defmodule ForgeWeb.ProjectLive do
         </section>
 
         <div class="project-side">
-          <MilestonesView.view
-            overview={@milestones}
-            project={@project}
-            drafts={@drafts}
-            refusal={@refusal}
-          />
-
           <section id="project-proposals" class="project-section" data-section="proposals">
             <%!-- From 768, outside the Proposals view: the open ones in brief, each opening the
                   reader. The view itself is below. --%>

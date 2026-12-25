@@ -304,10 +304,16 @@ it for the author).
   YAML. One rule an agent can follow without knowing YAML's indicator characters beats a list of
   them.
 - Propose a ticket for work that is real but not this ticket's, instead of doing it or losing
-  it: one file per proposal in `out/proposals/`, an H1 title and a body, and no `question`
-  blocks. Its only front matter is the ticket type it suggests, `type: bug`, when the index lists
-  types (`ticket-types.md` § Proposals). A proposal is a suggestion; nothing runs until a person accepts it,
-  and there is a limit per job (`ticket-proposals.md`).
+  it: one file per proposal in `out/proposals/`, an H1 title, **one short paragraph saying what and
+  why**, then any detail, and no `question` blocks. Its only front matter is what it suggests —
+  `type: bug` when the index lists types (`ticket-types.md` § Proposals), `priority: high|normal|low`,
+  `depends: [44]` — each once. A proposal is a suggestion; nothing runs until a person sorts it. **It is
+  not free** (ticket 127): each one is pushed to the project's people, who must decide it. So a job
+  proposes only a **real finding** — a defect it hit or confirmed that is not its ticket's work, or
+  something a person asked for — never an idea that would merely be nice; fixes a small thing in its
+  own ticket right away; asks in its document, or in its reply in a chat, when unsure whether
+  something is its to fix; and writes at most two (two a turn in a chat) unless the state's
+  `proposals` says otherwise (`ticket-proposals.md` § Any job, and its limit).
 - **Except a check that fails on the default branch as well.** That blocks every ticket, so
   clearing it is this ticket's work: the smallest fix, never a deleted, skipped or weakened test or
   a lowered threshold, recorded in the job's document; a fix that is more than small is proposed

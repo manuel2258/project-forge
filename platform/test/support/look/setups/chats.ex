@@ -31,7 +31,9 @@ defmodule Forge.Look.Setups.Chats do
 
   Users: `member`. Paths: `list`, `new`, `responding`, `changes`, `released`, `updated`, `ended`, `lost`, `conflict`,
   `conflict_changes`, `step`, `step_ticket`, `queued`, `files_only`, `step_empty`, `files_lost`, `files_lost_activity`,
-  `swapped`, `swapped_activity`, `swapped_other`, `switching`, `options`.
+  `swapped`, `swapped_activity`, `swapped_other`, `switching`, `options`, and three of ticket 129:
+  `long_step` and `long_step_ticket`, a step like `step` whose document has 200 paragraphs more, and
+  `long_patch`, a chat whose branch adds one file of 120 lines.
   """
 
   @behaviour Forge.Look.Setups
@@ -89,11 +91,14 @@ defmodule Forge.Look.Setups.Chats do
       })
 
     {step, step_chat} = step!(game, member)
+    {long_step, long_chat} = step!(game, member, "Shape the long screen", long_document())
     released = released!(game)
     updated = updated!(game)
     ended = ended!(game, member)
     lost = lost!(game)
     conflict = conflict!(game)
+    # After `conflict!`, which moves `main`: its branch is then one file ahead of it and no more.
+    long_patch = long_patch!(game)
     responding = responding!(game, machine)
     queued = queued!(game, machine)
     files_only = files_only!(game, member)
@@ -127,6 +132,9 @@ defmodule Forge.Look.Setups.Chats do
         "conflict_changes" => "/chats/#{conflict.id}?tab=changes",
         "step" => "/chats/#{step_chat.id}",
         "step_ticket" => "/tickets/#{game.name}/#{step.number}",
+        "long_step" => "/chats/#{long_chat.id}",
+        "long_step_ticket" => "/tickets/#{game.name}/#{long_step.number}",
+        "long_patch" => "/chats/#{long_patch.id}",
         "queued" => "/chats/#{queued.id}",
         "files_only" => "/chats/#{files_only.id}",
         "step_empty" => "/chats/#{step_empty.id}",
@@ -186,6 +194,22 @@ defmodule Forge.Look.Setups.Chats do
       chat,
       "Rebuild only the textures that changed\n\nEach texture is now keyed on its source and import settings.\n"
     )
+
+    chat
+  end
+
+  # A patch far taller than the column it is opened in on a wide screen (ticket 129).
+  defp long_patch!(project) do
+    {:ok, chat} = Conversations.open(project, "List every texture the build reads.")
+
+    run!(chat)
+    chat_started!(chat)
+    said(chat, "They are in `textures.txt`, one to a line.")
+    turn(chat, 1, "0.02")
+
+    commit_files!(Projects.repo_path(project), Jobs.chat_branch(chat), %{
+      "textures.txt" => Enum.map_join(1..120, &"texture_#{&1}.png\n")
+    })
 
     chat
   end
@@ -504,9 +528,8 @@ defmodule Forge.Look.Setups.Chats do
         })
 
   # 16f–16i: brief.md at v2, the second reply asking one question.
-  defp step!(project, member) do
-    {:ok, ticket} =
-      Tickets.admit(project, %{title: "Shape the leaderboard screen"}, {:user, member.id})
+  defp step!(project, member, title \\ "Shape the leaderboard screen", extra \\ "") do
+    {:ok, ticket} = Tickets.admit(project, %{title: title}, {:user, member.id})
 
     [chat] = Jobs.step_chats_for_ticket(ticket.id)
     run!(chat)
@@ -544,27 +567,35 @@ defmodule Forge.Look.Setups.Chats do
         "turn" => 2,
         "commit" => String.duplicate("b", 40),
         "documents" => %{
-          "brief.md" => """
-          # Leaderboard screen
+          "brief.md" =>
+            """
+            # Leaderboard screen
 
-          One screen reached from the title menu and the end-of-game screen. It shows the top 10
-          scores from `Game.Scores.top/1` with name, score and date.
+            One screen reached from the title menu and the end-of-game screen. It shows the top 10
+            scores from `Game.Scores.top/1` with name, score and date.
 
-          ## Your row
+            ## Your row
 
-          When you are outside the top 10, your best score is pinned under a divider at the
-          bottom. What the row shows is open.
+            When you are outside the top 10, your best score is pinned under a divider at the
+            bottom. What the row shows is open.
 
-          ## Done when
+            ## Done when
 
-          - the screen opens from both places
-          - an empty table shows one line saying so
-          """
+            - the screen opens from both places
+            - an empty table shows one line saying so
+            """ <> extra
         },
         "harness" => %{"turns" => 1, "cost_usd" => 0.03, "session_id" => "look"}
       })
 
     {ticket, chat}
+  end
+
+  # A document far longer than a window, each line its own paragraph, the last one named: what the
+  # column beside a chat step has to scroll to (ticket 129).
+  defp long_document do
+    lines = for n <- 1..199, do: "\nLine #{n} of a brief that runs well past the window.\n"
+    Enum.join(lines) <> "\nThe very last line of the brief.\n"
   end
 
   defp said(chat, text),

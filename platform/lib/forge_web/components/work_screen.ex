@@ -1,7 +1,8 @@
 defmodule ForgeWeb.WorkScreen do
   @moduledoc """
   What a conversation and a ticket both draw inside the frame (`docs/design/ui.md` § The frame):
-  a state row, then the body of the view on screen, which is the page's only scroller.
+  a state row, then the body of the view on screen, which scrolls in itself (as the column beside
+  it does, from 1440px).
 
   The frame itself is `Layouts.app` with `fill`: the title and the parent are its top bar, the
   views its strip and title-row tabs (`views/2`), the facts its details panel. The view is in the

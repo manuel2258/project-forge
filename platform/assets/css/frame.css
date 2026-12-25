@@ -12,9 +12,9 @@
     --safe-left: env(safe-area-inset-left, 0px);
   }
 
-  /* The viewport exactly: fixed bands and one scroller, so the composer is never below the fold
-     and the strip never scrolls away. The `.ViewportFrame` hook resizes it where the browser
-     ignores `interactive-widget`. */
+  /* The viewport exactly: fixed bands and a scroller of the page's own (a fill page has more,
+     below), so the composer is never below the fold and the strip never scrolls away. The
+     `.ViewportFrame` hook resizes it where the browser ignores `interactive-widget`. */
   .frame {
     position: fixed;
     top: 0;
@@ -39,8 +39,8 @@
      row it drops from stays where it is. */
   .frame-decision .ui-drop { max-height: calc(100dvh - 160px); overflow-y: auto; animation: frame-drop var(--dur-panel) var(--ease-out); }
 
-  /* The page's only scroller. When the frame is shorter than everything fixed in it, this is what
-     gives way. */
+  /* The page's only scroller, except on a fill page (below). When the frame is shorter than
+     everything fixed in it, this is what gives way. */
   .frame-content {
     display: flex;
     min-height: 0;
@@ -88,7 +88,8 @@
      scroll, and the sticky dock rode up with its containing block, leaving empty screen under it
      (ticket 107, a step's Talk in Vanadium). `clip`, not `hidden`: focus and `scrollIntoView` still
      scroll a `hidden` box, and so a clipped one never moves. A view whose root is not bounded
-     scrolls in `.frame-body` instead, above the dock. */
+     scrolls in `.frame-body` instead, above the dock. The column beside the content, drawn from
+     1440px, is clipped by the same box and so scrolls in itself (the wide layout below). */
   .frame--fill #frame-content { overflow: clip; }
   .frame--fill .frame-body { overflow-y: auto; overscroll-behavior: contain; }
 
@@ -260,7 +261,7 @@
 
     .frame-body { padding: 24px var(--gutter-desk) 64px; }
     .frame-list,
-    .frame-aside { padding: 24px var(--gutter-desk); }
+    .frame-aside { --aside-pad-top: 24px; padding: var(--aside-pad-top) var(--gutter-desk) 24px; }
     .frame-composer { padding: 0 var(--gutter-desk); }
 
     /* On a desktop a panel is anchored to its trigger rather than spanning the window: the menu
@@ -288,6 +289,14 @@
     .frame-main { flex: 1 1 0%; }
     .frame-list { width: var(--column-list); min-width: 320px; flex-shrink: 0; border-right: 1px solid var(--border); }
     .frame-aside { width: var(--column-context); min-width: 360px; flex-shrink: 0; border-left: 1px solid var(--border); }
+    /* On a fill page `#frame-content` is clipped, so the column needs a scrollbar of its own or a
+       long document is cut off at the foot (ticket 129). Contained, so that reaching its end
+       scrolls nothing else. A fill page draws no `.frame-list`, so none is given one. */
+    .frame--fill .frame-aside { overflow-y: auto; overscroll-behavior: contain; }
+    /* A sticky box holds inside its scroller's content box, so with the column the scroller its top
+       padding would keep an open patch's file name 24px down, lines of code running through the gap
+       (ticket 129's review). The name sticks to the column's own top, the padding taken back. */
+    .frame--fill .frame-aside .diff-details[open] > .diff-summary { top: calc(-1 * var(--aside-pad-top)); }
 
     /* The context column of a ticket and a chat is the person's to resize (ticket 48). Its width
        is `--frame-aside-width` on <html>, set by `.AsideResize` and by the early script in

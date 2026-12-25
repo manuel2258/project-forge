@@ -11,7 +11,8 @@ defmodule Forge.Look.PhoneFitBrowserTest do
   the Chats list's send button cut off at the phone's right edge, a job's stream that held the scroll
   at its end with the plan under it, New chat's typed lines under its Start with the keyboard up,
   the keyboard's height on the frame lost at the first keystroke, a project's five views drawn over
-  each other at 360 and its filter run off the edge.
+  each other at 360 and its filter run off the edge, a step's long document cut off at the foot of
+  its column on a wide window.
   """
 
   use Forge.DataCase, tier: :e2e
@@ -344,6 +345,248 @@ defmodule Forge.Look.PhoneFitBrowserTest do
 
         assert_in_delta bar["bottom"], window, 1.5
         assert say["bottom"] <= bar["top"] + 1.5, inspect(where)
+      end
+    ])
+  end
+
+  # The document beside a chat step, drawn from 1440px (ticket 129). How far each scroller has
+  # gone: the column's, the frame's, and every one in the middle that has something to scroll (a
+  # conversation's is `#messages-pane`), by id or class.
+  @aside_state """
+  const last = [...document.querySelectorAll('#aside-document p')].pop()
+  return {
+    aside: document.querySelector('#frame-aside').scrollTop,
+    frame: document.querySelector('#frame-content').scrollTop,
+    middle: [...document.querySelectorAll('.frame-main, .frame-main *')]
+      .filter(e => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY))
+      .map(e => [e.id || e.className, e.scrollTop]),
+    lastBottom: last && last.getBoundingClientRect().bottom, lastText: last && last.textContent,
+    window: innerHeight
+  }
+  """
+
+  defp aside_state(session),
+    do: Look.script(session, "return (function () { #{@aside_state} })()")
+
+  @docked ["#frame-composer", "#say", "#way-bar", "#frame-aside-handle"]
+
+  # The column at its end, or the frame's scroller moved in its place (which the assertions that
+  # follow refuse). Where neither moves, this never becomes true and the test says so.
+  @scrolled_aside """
+  const aside = document.querySelector('#frame-aside')
+  return aside.scrollTop >= aside.scrollHeight - aside.clientHeight - 1
+    || document.querySelector('#frame-content').scrollTop > 0
+  """
+
+  # The wheel over the column's middle, as a mouse's: `dy` down it, or up where it is negative.
+  defp wheel(session, dy) do
+    %{"x" => x, "y" => y} =
+      Look.script(session, """
+      const r = document.querySelector('#frame-aside').getBoundingClientRect()
+      return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}
+      """)
+
+    Device.cdp(session, "Input.dispatchMouseEvent", %{
+      type: "mouseWheel",
+      x: x,
+      y: y,
+      deltaX: 0,
+      deltaY: dy
+    })
+  end
+
+  # Scrolls the column to its end.
+  defp scroll_aside(session, how) do
+    ask_to_scroll(session, how)
+    Device.until(session, @scrolled_aside, "the column at its end (#{how})")
+  end
+
+  defp ask_to_scroll(session, :wheel), do: wheel(session, 100_000)
+
+  # The same by key: End with *Open ›* focused, a real key event as a keyboard sends it.
+  defp ask_to_scroll(session, :keys) do
+    Look.script(session, "document.querySelector('#aside-document a').focus(); return true")
+
+    for type <- ["rawKeyDown", "keyUp"] do
+      Device.cdp(session, "Input.dispatchKeyEvent", %{
+        type: type,
+        key: "End",
+        code: "End",
+        windowsVirtualKeyCode: 35,
+        nativeVirtualKeyCode: 35
+      })
+    end
+  end
+
+  # Something 3,000px tall past the foot of the frame's content, taking no room of its own: what
+  # ticket 107's clip is there for. Nothing on these pages overflows it now, so without this a clip
+  # turned back into a scroller would change nothing a test could see. Answers whether it overflows,
+  # and where the frame's scroller is after being sent to its end.
+  @overflow_frame """
+  const content = document.querySelector('#frame-content')
+  const box = document.createElement('div')
+  box.style.cssText = 'height: 0; flex-shrink: 0'
+  box.innerHTML = '<div style="height: 3000px"></div>'
+  content.append(box)
+  content.scrollTop = 99999
+  return {overflows: content.scrollHeight > content.clientHeight + 1000, top: content.scrollTop}
+  """
+
+  # The frame's scroller made one a wheel can move, so that the column's end has something to hand
+  # the wheel on to: the column is contained, and hands it nothing.
+  @scrollable_frame """
+  const content = document.querySelector('#frame-content')
+  content.style.overflowY = 'auto'
+  return {aside: document.querySelector('#frame-aside').scrollTop, top: content.scrollTop}
+  """
+
+  # What the document beside a chat step does when it is longer than the window. Ticket 107 clipped
+  # `#frame-content` so that the dock stays at the foot, and with it the column had nothing that
+  # scrolled it: everything under the fold was cut off. The column scrolls in itself (`.frame-aside`
+  # on a fill page), and nothing else moves. Seen failing without the rule: the column does not move
+  # and the last line stays about 7,300px down a window of 857. With `#frame-content` scrolling in
+  # the column's place, it carries the dock off the screen, and the dock assertions fail.
+  # `clip` turned to `auto` with the column's rule kept changes nothing a person sees today, and the
+  # test above (375px) passes with it: the assertions on a made overflow are what hold it. Nothing
+  # else on these pages scrolls at the column's end today either, so `overscroll-behavior` is held
+  # by the last step, on a frame made to scroll.
+  # The step's Talk has a conversation to leave where it is; the ticket's page opens on Steps.
+  for {path, conversation} <- [long_step: "messages-pane", long_step_ticket: nil],
+      how <- [:wheel, :keys] do
+    @tag conversation: conversation
+    test "the document beside a step scrolls in a column of its own and moves nothing else (#{path}, #{how})",
+         %{token: token, conversation: conversation} do
+      look(Setups.Chats.build(), token, [
+        "width wide",
+        "visit :#{unquote(path)}",
+        ~s|wait "#aside-document p"|,
+        fn session ->
+          before = placed(session, @docked)
+          before_state = aside_state(session)
+          assert before_state["aside"] == 0
+          # Nothing of it is in reach yet: the premise of the test.
+          assert before_state["lastBottom"] > before_state["window"] * 2
+
+          if conversation,
+            do:
+              assert(
+                Enum.any?(before_state["middle"], &match?([^conversation, _], &1)),
+                inspect(before_state)
+              )
+
+          scroll_aside(session, unquote(how))
+
+          after_state = aside_state(session)
+          where = inspect({before_state, after_state, before, placed(session, @docked)})
+          # Nothing docked has moved, nor the frame's scroller, nor the conversation's.
+          assert placed(session, @docked) == before, where
+          assert after_state["frame"] == 0, where
+          assert after_state["middle"] == before_state["middle"], where
+          # And the document's end is in view, by the column's own scrolling.
+          assert after_state["lastText"] =~ "The very last line", where
+          assert after_state["aside"] > 0, where
+          assert after_state["lastBottom"] <= after_state["window"], where
+        end,
+        fn session ->
+          before = placed(session, @docked)
+
+          %{"overflows" => overflows, "top" => top} =
+            Look.script(session, "return (function () { #{@overflow_frame} })()")
+
+          assert overflows
+          assert top == 0
+          assert placed(session, @docked) == before
+        end,
+        fn session ->
+          %{"aside" => at_end, "top" => 0} =
+            Look.script(session, "return (function () { #{@scrollable_frame} })()")
+
+          assert at_end > 0
+          wheel(session, 900)
+          # Back up again: once this has moved the column, the wheel down before it has been dealt
+          # with too.
+          wheel(session, -300)
+
+          Device.until(
+            session,
+            "return document.querySelector('#frame-aside').scrollTop < #{at_end}" <>
+              " || document.querySelector('#frame-content').scrollTop > 0",
+            "the wheel up over the column"
+          )
+
+          assert aside_state(session)["frame"] == 0
+        end
+      ])
+    end
+  end
+
+  # The same column on a project chat, *What it changed*, on a window too short for it.
+  test "a chat's changes column is reached to its end on a short wide window", %{token: token} do
+    end_of_column = """
+    const e = document.querySelector('#chat-aside-branch')
+    return {bottom: e.getBoundingClientRect().bottom, window: innerHeight}
+    """
+
+    look(Setups.Chats.build(), token, [
+      fn session -> size(session, {1600, 420}) end,
+      "visit :responding",
+      ~s|wait "#chat-aside-branch"|,
+      fn session ->
+        before = placed(session, @docked)
+        %{"bottom" => bottom, "window" => window} = Look.script(session, end_of_column)
+        assert bottom > window
+
+        scroll_aside(session, :wheel)
+
+        %{"bottom" => bottom, "window" => window} = Look.script(session, end_of_column)
+        assert bottom <= window
+        assert placed(session, @docked) == before
+        assert aside_state(session)["frame"] == 0
+      end
+    ])
+  end
+
+  # Where the open patch's file name is against the column's top, what is drawn just under that
+  # top, and whether the patch runs on above and below the column.
+  @patch_name """
+  const aside = document.querySelector('#frame-aside').getBoundingClientRect()
+  const name = document.querySelector('#aside-files .diff-details[open] > summary')
+  const patch = name.parentElement.getBoundingClientRect()
+  const r = name.getBoundingClientRect()
+  const hit = document.elementFromPoint(r.left + r.width / 2, aside.top + 3)
+  return {
+    gap: r.top - aside.top,
+    atTop: name.contains(hit) ? 'the name' : hit.className,
+    through: patch.top < aside.top && patch.bottom > aside.bottom
+  }
+  """
+
+  # The name sticks to the top of whatever scrolls the patch (UX pass, B3), and a sticky box holds
+  # below its scroller's top padding: with the column the scroller and the padding its own, the name
+  # stopped 24px down and lines of code ran through the gap above it (ticket 129's review).
+  test "an open patch keeps its file's name at the top of a chat's column", %{token: token} do
+    look(Setups.Chats.build(), token, [
+      "width wide",
+      "visit :long_patch",
+      ~s|click "#aside-files summary"|,
+      ~s|wait "#aside-files .diff-patch"|,
+      fn session ->
+        # Put there, and not wheeled: where the column is is what is asked, not how it got there.
+        Look.script(
+          session,
+          "document.querySelector('#frame-aside').scrollTop = 800; return true"
+        )
+
+        Device.until(
+          session,
+          "return document.querySelector('#frame-aside').scrollTop >= 800",
+          "the column 800px down its patch"
+        )
+
+        state = Look.script(session, "return (function () { #{@patch_name} })()")
+        assert state["through"], inspect(state)
+        assert abs(state["gap"]) < 1, inspect(state)
+        assert state["atTop"] == "the name", inspect(state)
       end
     ])
   end

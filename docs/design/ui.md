@@ -404,13 +404,14 @@ Width reference 412px. Top to bottom, every band a fixed height except the conte
 | 5-hour usage line | 3 | § Usage. Tappable: opens the usage panel. |
 | Top bar | 52 | Left, **the queue button**: a 34px pill in a 46px target, `‹`, the inbox icon and the mono count; amber while the count is above zero, quiet at zero; **always goes to the queue**, never back. Middle, **the title** (15/600, cut with an ellipsis) over **the subline** (mono 11.5: the object's number, state and status). Right, **the context button**: the object's parent by name, `game ›`, bordered — or on a project's own page, `+ New` (§ The project page). |
 | Week usage line | 2 | Replaces the top bar's bottom border. Tappable, as above. |
-| Content | the rest | The page's only scroller. An optional split pane for questions (§ The question card). |
+| Content | the rest | The page's only scroller, except on a page that fills the frame (below). An optional split pane for questions (§ The question card). |
 | Composer | 64, when there is one | § Talk. |
 | Foot bar | 64 and up, when something waits | § The way forward. In the dock, above the strip, beneath the composer. |
 | Bottom strip | 56, when the object has views | § The bottom strip. |
 
-**The frame fills the viewport exactly.** `100dvh`, less nothing: fixed bands and one scroller,
-so the composer is never below the fold and the strip never scrolls away. The composer and the
+**The frame fills the viewport exactly.** `100dvh`, less nothing: fixed bands and a scroller of the
+page's own (a page that fills the frame has several, below), so the composer is never below the fold
+and the strip never scrolls away. The composer and the
 strip sit above the safe-area inset (§ The phone). The viewport declares `interactive-widget=resizes-content`,
 and a hook sizes the frame from `visualViewport` where the browser ignores that, so the on-screen
 keyboard pushes the composer up rather than covering it. **The height it sets lasts through the
@@ -449,14 +450,16 @@ navigates (§ The bottom strip), and nobody switches views mid-sentence. A point
 keeps it: a desktop's keyboard covers nothing.
 
 **What is docked stays at the foot of what is visible.** On a page that fills the frame (a chat, a
-step's Talk) the scroller of the page's own is the only thing that scrolls: `#frame-content` is
-`overflow: clip` there, and a view whose root is not a bounded pane scrolls in `.frame-body`, above
-the dock. Before, anything that overflowed the middle column made `#frame-content` scroll, the sticky
-dock rode up with the column it sticks in, and the reply box stood where the bottom had been with
-empty screen under it (the person, 2026-12-10, with a screenshot of the keyboard up in Vanadium).
-`clip`, not `hidden`, because focus and `scrollIntoView` still scroll a `hidden` box. A dock still
-taller than the room scrolls in itself, capped at the column's height. A page that is not a fill page
-(the queue, a job, a project) grows with its content, and the sticky dock holds there.
+ticket) the frame's own content does not scroll: `#frame-content` is `overflow: clip` there, the
+page's views scroll in themselves, and a view whose root is not a bounded pane scrolls in
+`.frame-body`, above the dock. So anything else drawn inside the content has to scroll itself: the
+right-hand column does (§ Three layouts). Before, anything that overflowed the middle column made
+`#frame-content` scroll, the sticky dock rode up with the column it sticks in, and the reply box
+stood where the bottom had been with empty screen under it (the person, 2026-12-10, with a
+screenshot of the keyboard up in Vanadium). `clip`, not `hidden`, because focus and `scrollIntoView`
+still scroll a `hidden` box. A dock still taller than the room scrolls in itself, capped at the
+column's height. A page that is not a fill page (the queue, a job, a project) grows with its
+content, and the sticky dock holds there.
 
 **The phone's insets are the frame's to keep.** The viewport says `viewport-fit=cover`, so
 `env(safe-area-inset-*)` is real (`--safe-top/right/bottom/left`, zero on a desktop): the top bar's
@@ -640,6 +643,12 @@ layout inside that width, not an exception to it.
 
 **The right-hand column is the person's to resize** — on a ticket and a chat, from 1440px, where
 they draw one: the document an approval or a step's Accept waits on, a chat's *What it changed*.
+**It scrolls in itself**, with a scrollbar of its own when what it holds is taller than the window,
+its header line included, and scrolling it moves nothing else: not the conversation, the reply box,
+the way-forward bar or the tabs. An open patch's file name sticks to the column's top, its padding
+taken back so that no code runs above it. These pages are clipped to the window (§ The phone, *What
+is docked stays at the foot*), so without it the rest of a long document could not be reached, which
+is how 0.33.0 to 0.37.0 drew it (ticket 129).
 **The line between the content and the column is the handle**, `col-resize` on hover, a separator
 that resizes the column, focusable, moved by the arrow keys (← widens the column; 16px, 64 with
 Shift) and put back to its 400px by a double click. **One width serves every ticket and chat**, kept

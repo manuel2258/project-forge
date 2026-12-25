@@ -16,7 +16,8 @@ defmodule ForgeWeb.Layouts do
   @doc """
   The frame every signed-in page is drawn in (`docs/design/ui.md` § The frame): the usage lines,
   the top bar on a phone and the header and title row on a desktop, the object's bands,
-  the content — the page's only scroller — the composer, and the strip of the object's views.
+  the content (which scrolls, except on a `fill` page, where what is in it does), the composer, and
+  the strip of the object's views.
   `ForgeWeb.Frame` reads what it draws; a page passes `frame={@frame}` and `capacity={@capacity}`
   and says what it is.
 
@@ -105,7 +106,8 @@ defmodule ForgeWeb.Layouts do
 
   attr :fill, :boolean,
     default: false,
-    doc: "the content is one scroller of the page's own, given the whole height"
+    doc:
+      "the content is held to the window and scrolls in parts of its own, not as one: the conversation or tab body, the dock, and from 1440px the right-hand column"
 
   attr :resizable, :boolean,
     default: false,
